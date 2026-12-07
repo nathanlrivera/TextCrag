@@ -97,11 +97,16 @@ impl QuickFilterState {
             container_rect.min + egui::vec2(6.0, 4.0),
             galley.size() + pad * 2.0,
         );
-        ui.painter().rect_filled(chip_rect, 2.0, pal.header_focused);
+        let (chip_bg, chip_border) = if !has_matches && pal.is_high_contrast {
+            (pal.popup_bg, pal.error_color)
+        } else {
+            (pal.header_focused, pal.tab_underline)
+        };
+        ui.painter().rect_filled(chip_rect, 2.0, chip_bg);
         ui.painter().rect_stroke(
             chip_rect,
             2.0,
-            Stroke::new(1.0_f32, pal.tab_underline),
+            Stroke::new(1.0_f32, chip_border),
             egui::StrokeKind::Inside,
         );
         ui.painter().galley(chip_rect.min + pad, galley, text_col);

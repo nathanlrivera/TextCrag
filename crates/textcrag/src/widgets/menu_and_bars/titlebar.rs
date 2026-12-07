@@ -35,6 +35,10 @@ pub(crate) struct MacTitlebarOutput {
     pub(crate) open_search_all: bool,
     pub(crate) double_clicked: bool,
     pub(crate) start_drag: bool,
+    /// Temp-data latch key set when `start_drag` fires; callers that decline the OS drag handoff
+    /// (e.g. non-mouse `NSApp.currentEvent` such as trackpad `Pressure`) clear it so the next
+    /// `PointerMoved` frame of the same press retries immediately.
+    pub(crate) drag_init_id: Option<egui::Id>,
 }
 
 /// Renders the unified macOS titlebar with traffic-light clearance on the left,
@@ -105,6 +109,7 @@ pub(crate) fn show_macos_titlebar(ui: &mut Ui, ctx: &MacTitlebarContext<'_>) -> 
                 if pointer_moved {
                     ui.ctx().data_mut(|d| d.insert_temp(drag_init_id, true));
                     out.start_drag = true;
+                    out.drag_init_id = Some(drag_init_id);
                 }
             }
         }
@@ -584,5 +589,78 @@ mod tests {
             &pal_big,
         );
         assert!(find_text_pos(&out_merge, "Merge: conflict.rs").is_some());
+    }
+
+    #[test]
+    fn macos_titlebar_declined_drag_handoff_retries_when_latch_cleared() {
+        let ctx = make_ctx();
+        let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 14.0);
+        let keymap =
+            KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &HashMap::new());
+
+        let _ = render_titlebar(
+            &ctx,
+            raw_input_sized(1200.0, 800.0, vec![]),
+            "main.rs",
+            &keymap,
+            false,
+            &pal,
+        );
+
+        let p0 = Pos2::new(320.0, 16.0);
+        let p1 = Pos2::new(348.0, 16.0);
+        let p2 = Pos2::new(376.0, 16.0);
+        let (_, res0) = render_titlebar(
+            &ctx,
+            raw_input_sized(
+                1200.0,
+                800.0,
+                vec![
+                    egui::Event::PointerMoved(p0),
+                    egui::Event::PointerButton {
+                        pos: p0,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            ),
+            "main.rs",
+            &keymap,
+            false,
+            &pal,
+        );
+        assert!(!res0.start_drag);
+
+        // First motion emits start_drag + drag_init_id; simulate AppKit declining due to a
+        // non-mouse currentEvent (e.g. Force Touch trackpad Pressure) by clearing the latch
+        // WITHOUT calling ctx.stop_dragging().
+        let (_, res1) = render_titlebar(
+            &ctx,
+            raw_input_sized(1200.0, 800.0, vec![egui::Event::PointerMoved(p1)]),
+            "main.rs",
+            &keymap,
+            false,
+            &pal,
+        );
+        assert!(res1.start_drag);
+        let latch_id = res1
+            .drag_init_id
+            .expect("drag_init_id when start_drag fires");
+        ctx.data_mut(|d| d.insert_temp(latch_id, false));
+
+        // Next PointerMoved frame of the same press must immediately retry start_drag.
+        let (_, res2) = render_titlebar(
+            &ctx,
+            raw_input_sized(1200.0, 800.0, vec![egui::Event::PointerMoved(p2)]),
+            "main.rs",
+            &keymap,
+            false,
+            &pal,
+        );
+        assert!(
+            res2.start_drag,
+            "clearing drag_init_id on a declined OS handoff must allow immediate retry on next move"
+        );
     }
 }

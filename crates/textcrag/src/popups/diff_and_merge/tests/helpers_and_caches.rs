@@ -706,4 +706,52 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
             "modified F7 ({mods:?}) must not step diff hunks"
         );
     }
+
+    // Active Unified inline edit must mark tab dirty when draft diverges AND block diff shortcuts
+    // (Option/Alt+Shift+Arrow, F4, F7) so uncommitted inline edits are never silently discarded.
+    multi_st.unified_mode = true;
+    multi_st.nav_series = Some(DiffFileSeries::WorkingTree {
+        paths: vec![PathBuf::from("a.rs"), PathBuf::from("b.rs")],
+        index: 0,
+    });
+    assert!(!multi_st.is_dirty());
+    multi_st.editing_unified_line = Some((0, "A".to_string()));
+    assert!(
+        !multi_st.is_dirty(),
+        "unchanged inline draft must not mark diff tab dirty"
+    );
+    multi_st.editing_unified_line = Some((0, "A edited inline".to_string()));
+    assert!(
+        multi_st.is_dirty(),
+        "modified uncommitted Unified inline edit must mark diff tab dirty"
+    );
+    let alt_shift = Modifiers {
+        alt: true,
+        shift: true,
+        ..Modifiers::NONE
+    };
+    for ev in [
+        super::key_ev(Key::ArrowRight, alt_shift),
+        super::key_ev(Key::F4, Modifiers::NONE),
+        super::key_ev(Key::F7, Modifiers::NONE),
+    ] {
+        let mut inline_out = crate::popups::diff_and_merge::two_way_model::DiffTabOutput::default();
+        let _ = ctx.run(raw(vec![ev], 1280.0, 800.0), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                inline_out = multi_st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            });
+        });
+        assert!(
+            inline_out.step_series.is_none(),
+            "Alt/Option+Shift+Arrow must not step diff file while inline Unified TextEdit is open"
+        );
+        assert!(
+            inline_out.jump_to_source.is_none(),
+            "F4 must not jump to source while inline Unified TextEdit is open"
+        );
+        assert_eq!(
+            multi_st.current_diff_idx, 0,
+            "F7 must not jump hunks while inline Unified TextEdit is open"
+        );
+    }
 }

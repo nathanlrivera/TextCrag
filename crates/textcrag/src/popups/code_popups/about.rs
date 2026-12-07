@@ -91,7 +91,8 @@ impl AboutDialog {
                         ui.add_space(2.0);
                         ui.hyperlink_to(
                             egui::RichText::new("github.com/nathanlrivera/TextCrag")
-                                .size(pal.m.font_sm),
+                                .size(pal.m.font_sm)
+                                .color(pal.text_accent),
                             crate::brand::APP_REPOSITORY_URL,
                         );
                         ui.add_space(2.0);

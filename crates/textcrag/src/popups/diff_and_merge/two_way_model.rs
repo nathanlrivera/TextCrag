@@ -900,13 +900,22 @@ impl DiffTabState {
     }
 
     pub(crate) fn is_dirty(&self) -> bool {
+        let unified_inline_dirty = self.target_right_path.is_some()
+            && self.right_editable
+            && !self.disable_editing
+            && self
+                .editing_unified_line
+                .as_ref()
+                .is_some_and(|(line, draft)| {
+                    self.right_buf.line_cow_no_nl(*line) != draft.as_str()
+                });
         let right_dirty = self.target_right_path.is_some()
             && self.right_editable
             && self.right_buf.version != self.saved_right_version;
         let left_dirty = self.target_left_path.is_some()
             && self.left_editable
             && self.left_buf.version != self.saved_left_version;
-        right_dirty || left_dirty
+        right_dirty || left_dirty || unified_inline_dirty
     }
 
     pub(crate) fn has_editable_target(&self) -> bool {

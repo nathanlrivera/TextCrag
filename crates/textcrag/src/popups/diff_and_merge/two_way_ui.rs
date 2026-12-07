@@ -741,7 +741,7 @@ impl DiffTabState {
             }
         }
 
-        if is_focused {
+        if is_focused && self.editing_unified_line.is_none() && !ui.ctx().wants_keyboard_input() {
             self.handle_keyboard_shortcuts(ui, line_height, &mut out);
         }
 

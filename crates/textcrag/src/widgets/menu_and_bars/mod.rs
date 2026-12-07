@@ -507,6 +507,7 @@ pub(super) fn paint_search_all_chip(
             rect.max.x - 6.0,
             rect.center().y,
             &layout.shortcut,
+            pal.text_muted,
             pal,
         );
     }

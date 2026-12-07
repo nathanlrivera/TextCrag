@@ -211,7 +211,7 @@ impl ThemePalette {
                 diff_mod_bg: Color32::from_rgba_unmultiplied(0x2B, 0x3C, 0x55, 175),
                 diff_del_bg: Color32::from_rgba_unmultiplied(0x58, 0x28, 0x2C, 185),
                 diff_conflict_bg: Color32::from_rgba_unmultiplied(0x5E, 0x2B, 0x2B, 190),
-                diff_inline_add: Color32::from_rgba_unmultiplied(0x44, 0x71, 0x52, 220),
+                diff_inline_add: Color32::from_rgba_unmultiplied(0x2E, 0x5A, 0x3C, 220),
                 diff_inline_mod: Color32::from_rgba_unmultiplied(0x38, 0x55, 0x70, 220),
                 error_color: Color32::from_rgb(0xF4, 0x7B, 0x7B),
                 warn_color: Color32::from_rgb(0xCE, 0x9B, 0x2C),
@@ -416,7 +416,7 @@ impl ThemePalette {
                 caret_color: Color32::from_rgb(0xFF, 0xFF, 0xFF),
                 match_brace_bg: Color32::from_rgb(0x00, 0x66, 0x44),
                 search_match_bg: Color32::from_rgb(0x66, 0x55, 0x00),
-                search_active_bg: Color32::from_rgb(0x00, 0x77, 0x22),
+                search_active_bg: Color32::from_rgb(0x00, 0x5A, 0x1A),
                 ident_usage_bg: Color32::from_rgb(0x22, 0x33, 0x22),
                 indent_guide: Color32::from_rgb(0x44, 0x44, 0x44),
                 indent_guide_active: Color32::from_rgb(0xAA, 0xAA, 0xAA),
@@ -433,8 +433,8 @@ impl ThemePalette {
                 diff_mod_bg: Color32::from_rgba_unmultiplied(0x00, 0x44, 0x88, 180),
                 diff_del_bg: Color32::from_rgba_unmultiplied(0x88, 0x11, 0x22, 200),
                 diff_conflict_bg: Color32::from_rgba_unmultiplied(0x88, 0x00, 0x00, 200),
-                diff_inline_add: Color32::from_rgba_unmultiplied(0x00, 0x99, 0x33, 220),
-                diff_inline_mod: Color32::from_rgba_unmultiplied(0x00, 0x66, 0xCC, 220),
+                diff_inline_add: Color32::from_rgba_unmultiplied(0x00, 0x60, 0x20, 220),
+                diff_inline_mod: Color32::from_rgba_unmultiplied(0x00, 0x4A, 0x9E, 220),
                 error_color: Color32::from_rgb(0xFF, 0x8A, 0x8A),
                 warn_color: Color32::from_rgb(0xFF, 0xEE, 0x33),
                 ok_green: Color32::from_rgb(0x44, 0xFF, 0x66),
@@ -801,13 +801,14 @@ pub(crate) fn measure_shortcut_keycaps_width(
 }
 
 /// Paints right-aligned recessed keyboard shortcut keycap pills (splitting `"; "` multi-chords
-/// with a muted `·` separator and preserving literal `+` keys like `Cmd+Alt++`), returning the
-/// leftmost `x` occupied.
+/// with a `·` separator painted in `sep_color` and preserving literal `+` keys like `Cmd+Alt++`),
+/// returning the leftmost `x` occupied.
 pub(crate) fn paint_shortcut_keycaps(
     painter: &egui::Painter,
     right_x: f32,
     center_y: f32,
     shortcut: &str,
+    sep_color: Color32,
     pal: &ThemePalette,
 ) -> f32 {
     if shortcut.is_empty() {
@@ -851,7 +852,7 @@ pub(crate) fn paint_shortcut_keycaps(
         }
         if c_idx > 0 {
             let sep_g =
-                painter.layout_no_wrap(KEYCAP_CHORD_SEP.to_owned(), font.clone(), pal.text_muted);
+                painter.layout_no_wrap(KEYCAP_CHORD_SEP.to_owned(), font.clone(), sep_color);
             let sep_w = sep_g.size().x;
             cursor_x -= KEYCAP_CHORD_GAP + sep_w;
             painter.galley(
@@ -1524,6 +1525,7 @@ pub(crate) fn apply_app_theme(ctx: &egui::Context, cfg: &AppConfig) -> ThemePale
     vis.popup_shadow = shadow;
     vis.selection.bg_fill = pal.selection_bg;
     vis.selection.stroke = Stroke::new(1.0_f32, pal.tab_underline);
+    vis.hyperlink_color = pal.text_accent;
     vis.override_text_color = Some(pal.text_primary);
 
     // Noninteractive separators / frames
@@ -1718,7 +1720,14 @@ mod tests {
                     let measured = measure_shortcut_keycaps_width(ui.painter(), sc, &pal);
                     assert!(measured > 0.0, "expected positive width for {sc}");
                     let right_x = 400.0;
-                    let left_x = paint_shortcut_keycaps(ui.painter(), right_x, 20.0, sc, &pal);
+                    let left_x = paint_shortcut_keycaps(
+                        ui.painter(),
+                        right_x,
+                        20.0,
+                        sc,
+                        pal.text_muted,
+                        &pal,
+                    );
                     assert!(
                         ((right_x - left_x) - measured).abs() < 0.01,
                         "painted span ({}) must match measured width ({measured}) for {sc}",
@@ -1982,6 +1991,77 @@ mod tests {
                 assert!(
                     ign_btn_cr >= min_req,
                     "{theme:?}: contrast_fg_on(surface_raised) contrast {ign_btn_cr:.2} < {min_req:.1}"
+                );
+            }
+
+            // Quick Filter no-match chip (`QuickFilterState::paint_chip`), multi-chord keycap
+            // separator on selected SearchAll rows, hyperlinks on popup_bg, and composited editor
+            // highlight fills (`search_active_bg`, `diff_inline_add`, `diff_inline_mod`).
+            let qf_no_match_bg = if pal.is_high_contrast {
+                pal.popup_bg
+            } else {
+                pal.header_focused
+            };
+            let qf_cr = ThemePalette::contrast_ratio(pal.error_color, qf_no_match_bg);
+            assert!(
+                qf_cr >= min_req,
+                "{theme:?}: QuickFilter no-match chip contrast {qf_cr:.2} < {min_req:.1}"
+            );
+            let sep_sel_cr =
+                ThemePalette::contrast_ratio(pal.row_muted_fg(true, true), pal.tree_sel_focused);
+            assert!(
+                sep_sel_cr >= min_req,
+                "{theme:?}: multi-chord separator on tree_sel_focused contrast {sep_sel_cr:.2} < {min_req:.1}"
+            );
+            let link_cr = ThemePalette::contrast_ratio(pal.text_accent, pal.popup_bg);
+            assert!(
+                link_cr >= min_req,
+                "{theme:?}: hyperlink text_accent on popup_bg contrast {link_cr:.2} < {min_req:.1}"
+            );
+
+            fn composite_over(fg: Color32, bg: Color32) -> Color32 {
+                let a = f32::from(fg.a()) / 255.0;
+                let blend = |f: u8, b: u8| -> u8 {
+                    (f32::from(f) * a + f32::from(b) * (1.0 - a)).round() as u8
+                };
+                Color32::from_rgb(
+                    blend(fg.r(), bg.r()),
+                    blend(fg.g(), bg.g()),
+                    blend(fg.b(), bg.b()),
+                )
+            }
+            let add_line_bg = composite_over(pal.diff_add_bg, pal.editor_bg);
+            let mod_line_bg = composite_over(pal.diff_mod_bg, pal.editor_bg);
+            for (hl_name, hl_bg) in [
+                (
+                    "search_active_bg",
+                    composite_over(pal.search_active_bg, pal.editor_bg),
+                ),
+                (
+                    "search_match_bg",
+                    composite_over(pal.search_match_bg, pal.editor_bg),
+                ),
+                (
+                    "diff_inline_add_over_editor",
+                    composite_over(pal.diff_inline_add, pal.editor_bg),
+                ),
+                (
+                    "diff_inline_add_over_line",
+                    composite_over(pal.diff_inline_add, add_line_bg),
+                ),
+                (
+                    "diff_inline_mod_over_editor",
+                    composite_over(pal.diff_inline_mod, pal.editor_bg),
+                ),
+                (
+                    "diff_inline_mod_over_line",
+                    composite_over(pal.diff_inline_mod, mod_line_bg),
+                ),
+            ] {
+                let cr = ThemePalette::contrast_ratio(pal.text_primary, hl_bg);
+                assert!(
+                    cr >= min_req,
+                    "{theme:?}: text_primary over {hl_name} ({hl_bg:?}) contrast {cr:.2} < {min_req:.1}"
                 );
             }
 

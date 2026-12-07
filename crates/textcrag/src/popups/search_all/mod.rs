@@ -535,6 +535,7 @@ fn render_result_row(
                 rect.max.x - 18.0,
                 rect.center().y,
                 goto_shortcut,
+                pal.row_muted_fg(is_sel, true),
                 pal,
             );
             let left_max_x = (caps_left - 10.0).max(text_x + 30.0);
@@ -614,6 +615,7 @@ fn render_result_row(
                     rect.max.x - 18.0,
                     rect.center().y,
                     shortcut,
+                    pal.row_muted_fg(is_sel, true),
                     pal,
                 );
                 (caps_left - 10.0).max(text_x + 30.0)

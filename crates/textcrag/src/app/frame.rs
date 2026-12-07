@@ -709,20 +709,26 @@ impl TextCragApp {
             }
             if title_out.start_drag && !any_modal_open {
                 #[cfg(target_os = "macos")]
-                let drag_started = if let Some(ref ns_win) = self.runtime.native_macos_window {
-                    ns_win.start_window_drag()
-                } else {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                    true
-                };
+                {
+                    let drag_started = if let Some(ref ns_win) = self.runtime.native_macos_window {
+                        ns_win.start_window_drag()
+                    } else {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                        true
+                    };
+                    if drag_started {
+                        ctx.stop_dragging();
+                        self.runtime.pending_macos_drag_release = true;
+                    } else if let Some(latch_id) = title_out.drag_init_id {
+                        ctx.data_mut(|d| d.insert_temp(latch_id, false));
+                    }
+                }
                 #[cfg(not(target_os = "macos"))]
-                let drag_started = {
+                {
+                    let _ = title_out.drag_init_id;
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                    true
-                };
-                if drag_started {
                     ctx.stop_dragging();
-                    #[cfg(any(target_os = "macos", test))]
+                    #[cfg(test)]
                     {
                         self.runtime.pending_macos_drag_release = true;
                     }
