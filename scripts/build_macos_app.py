@@ -130,6 +130,11 @@ def _parse_macos_version(version: str) -> tuple[int, int, int]:
             "expected numeric X, X.Y, or X.Y.Z."
         )
     parts = [int(p) for p in cleaned.split(".")]
+    if parts[0] < 10:
+        raise ValueError(
+            f"Invalid macOS deployment target version {version!r}; "
+            "major version must be >= 10."
+        )
     while len(parts) < 3:
         parts.append(0)
     return (parts[0], parts[1], parts[2])

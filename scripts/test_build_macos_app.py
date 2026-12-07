@@ -840,8 +840,12 @@ class BuildMacosAppTests(unittest.TestCase):
         self.assertEqual(bma.effective_min_macos_version(x64, "10.14"), "10.15")
         self.assertEqual(bma.effective_min_macos_version(univ, "10.14.6"), "10.15")
 
-        # Malformed overrides raise ValueError
+        # Malformed or pre-Mac OS X (< 10) overrides raise ValueError
         for bad_ver in (
+            "0",
+            "0.0",
+            "0.0.0",
+            "9.0",
             "not-a-version",
             "13.5.1.0",
             "13.",
@@ -853,6 +857,8 @@ class BuildMacosAppTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "Invalid macOS deployment target"):
                 bma.effective_min_macos_version(arm64, bad_ver)
+            with self.assertRaisesRegex(ValueError, "Invalid macOS deployment target"):
+                bma.build_info_plist(self.version, min_macos_version=bad_ver)
 
         # assemble_macos_app and verify_macos_app_bundle reflect min_macos_version in Info.plist
         with tempfile.TemporaryDirectory() as td:
