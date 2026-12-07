@@ -55,7 +55,6 @@ impl TextCragApp {
         };
         let project_opts = (tw == ToolWindowId::Project).then_some(ProjectViewOptions {
             compact_folders: self.cfg.compact_folders,
-            open_files_single_click: self.cfg.open_files_single_click,
             always_select_open_file: self.cfg.always_select_open_file,
             show_compare: self.panels.project_tree.selected.len() == 2,
         });
@@ -97,10 +96,6 @@ impl TextCragApp {
             self.cfg.compact_folders = !self.cfg.compact_folders;
             self.save_config();
         }
-        if hdr.toggle_single_click_open {
-            self.cfg.open_files_single_click = !self.cfg.open_files_single_click;
-            self.save_config();
-        }
         if hdr.toggle_always_select_open {
             self.cfg.always_select_open_file = !self.cfg.always_select_open_file;
             self.save_config();
@@ -115,7 +110,6 @@ impl TextCragApp {
                         project_root: self.workspace.project_root.as_deref(),
                         vcs_statuses: &self.vcs.vcs_statuses,
                         compact_dirs: self.cfg.compact_folders,
-                        single_click_open: self.cfg.open_files_single_click,
                         pal,
                     },
                 );

@@ -52,7 +52,6 @@ pub(crate) struct ProjectTreeContext<'a> {
     pub(crate) project_root: Option<&'a Path>,
     pub(crate) vcs_statuses: &'a HashMap<PathBuf, FileVcsStatus>,
     pub(crate) compact_dirs: bool,
-    pub(crate) single_click_open: bool,
     pub(crate) pal: &'a ThemePalette,
 }
 
@@ -61,14 +60,11 @@ enum RowAction {
     None,
     DirClick {
         path: PathBuf,
-        ctrl: bool,
+        multi_select: bool,
         was_open: bool,
     },
     FileOpen(PathBuf),
-    FileSelect {
-        path: PathBuf,
-        ctrl: bool,
-    },
+    FileMultiSelect(PathBuf),
     OpenModal(FileOpModal),
 }
 
@@ -300,10 +296,10 @@ impl ProjectTreeState {
                 RowAction::None => {}
                 RowAction::DirClick {
                     path,
-                    ctrl,
+                    multi_select,
                     was_open,
                 } => {
-                    if ctrl {
+                    if multi_select {
                         if !self.selected.contains(&path) {
                             self.selected.push(path.clone());
                         }
@@ -320,13 +316,9 @@ impl ProjectTreeState {
                     self.selected = vec![path.clone()];
                     outcome.open_file = Some(path);
                 }
-                RowAction::FileSelect { path, ctrl } => {
-                    if ctrl {
-                        if !self.selected.contains(&path) {
-                            self.selected.push(path);
-                        }
-                    } else {
-                        self.selected = vec![path];
+                RowAction::FileMultiSelect(path) => {
+                    if !self.selected.contains(&path) {
+                        self.selected.push(path);
                     }
                 }
                 RowAction::OpenModal(modal) => {
@@ -437,7 +429,8 @@ impl ProjectTreeState {
         if resp.clicked() {
             action = RowAction::DirClick {
                 path: row.path.clone(),
-                ctrl: ui.input(|i| i.modifiers.ctrl),
+                multi_select: ui
+                    .input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd),
                 was_open: row.is_open,
             };
         }
@@ -555,14 +548,12 @@ impl ProjectTreeState {
         );
 
         let mut action = RowAction::None;
-        let ctrl = ui.input(|i| i.modifiers.ctrl);
-        if resp.double_clicked() || (ctx.single_click_open && resp.clicked() && !ctrl) {
+        let multi_select =
+            ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd);
+        if multi_select && resp.clicked() {
+            action = RowAction::FileMultiSelect(row.path.clone());
+        } else if resp.clicked() || resp.double_clicked() {
             action = RowAction::FileOpen(row.path.clone());
-        } else if resp.clicked() {
-            action = RowAction::FileSelect {
-                path: row.path.clone(),
-                ctrl,
-            };
         }
 
         resp.context_menu(|ui| {

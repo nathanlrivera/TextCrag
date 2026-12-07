@@ -23,7 +23,6 @@ fn project_tree_dir_cache_hits_and_invalidates_on_sort_and_mutations() {
         project_root: Some(root),
         vcs_statuses: &vcs,
         compact_dirs: true,
-        single_click_open: false,
         pal: &pal,
     };
 
@@ -115,7 +114,6 @@ fn project_tree_sort_tiebreak_deep_filter_unfocused_dir_ctrl_clicks_and_root_men
             project_root: Some(&missing_root),
             vcs_statuses: &vcs,
             compact_dirs: false,
-            single_click_open: false,
             pal: &pal,
         },
     );
@@ -128,7 +126,6 @@ fn project_tree_sort_tiebreak_deep_filter_unfocused_dir_ctrl_clicks_and_root_men
             project_root: Some(Path::new("")),
             vcs_statuses: &vcs,
             compact_dirs: false,
-            single_click_open: false,
             pal: &pal,
         },
     );
@@ -138,7 +135,6 @@ fn project_tree_sort_tiebreak_deep_filter_unfocused_dir_ctrl_clicks_and_root_men
         project_root: Some(root),
         vcs_statuses: &vcs,
         compact_dirs: false,
-        single_click_open: false,
         pal: &pal,
     };
 
@@ -266,7 +262,6 @@ fn arrow_right_expands_and_descends_with_explicit_case_alias_project_root() {
             project_root: Some(&alias_root),
             vcs_statuses: &vcs,
             compact_dirs: false,
-            single_click_open: false,
             pal: &pal,
         };
 

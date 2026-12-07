@@ -200,7 +200,6 @@ fn settings_dialog_all_six_sections_toggles_apply_cancel_and_ok() {
         "Show Status Bar",
         "Compact Nested Folders",
         "Reveal Active File in Tree",
-        "Single-Click to Open",
     ] {
         let f_cur = ctx.run(raw(vec![]), |ctx| {
             changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);

@@ -172,7 +172,6 @@ pub struct AppConfig {
     pub show_status_bar: bool,
     pub compact_folders: bool,
     pub always_select_open_file: bool,
-    pub open_files_single_click: bool,
 
     // Editor Tabs
     pub tab_limit: usize,
@@ -228,7 +227,6 @@ impl Default for AppConfig {
             show_status_bar: true,
             compact_folders: true,
             always_select_open_file: false,
-            open_files_single_click: false,
 
             tab_limit: 25,
             show_modified_asterisk: true,

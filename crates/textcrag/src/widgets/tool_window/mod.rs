@@ -15,7 +15,6 @@ mod tests;
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ProjectViewOptions {
     pub(crate) compact_folders: bool,
-    pub(crate) open_files_single_click: bool,
     pub(crate) always_select_open_file: bool,
     pub(crate) show_compare: bool,
 }
@@ -28,7 +27,6 @@ pub(crate) struct ToolHeaderAction {
     pub(crate) clicked_new_dir: bool,
     pub(crate) clicked_compare_selected: bool,
     pub(crate) toggle_compact_folders: bool,
-    pub(crate) toggle_single_click_open: bool,
     pub(crate) toggle_always_select_open: bool,
 }
 
@@ -284,16 +282,6 @@ pub(crate) fn paint_tool_window_header(
                     pal,
                 ) {
                     act.toggle_compact_folders = true;
-                    ui.memory_mut(egui::Memory::close_popup);
-                }
-                if menu_row(
-                    ui,
-                    Some(po.open_files_single_click),
-                    "Single-Click to Open",
-                    "",
-                    pal,
-                ) {
-                    act.toggle_single_click_open = true;
                     ui.memory_mut(egui::Memory::close_popup);
                 }
                 if menu_row(

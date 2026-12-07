@@ -454,3 +454,76 @@ fn menu_submenus_open_to_the_right_on_hover() {
         "Submenu should align beside its parent row rather than below it (parent={parent_rect:?}, child={child_rect:?})"
     );
 }
+
+#[test]
+fn project_tree_single_click_opens_file_in_main_pane_and_focuses_editor() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let first = dir.path().join("alpha.rs");
+    let second = dir.path().join("beta.rs");
+    std::fs::write(&first, "fn alpha() {}\n").unwrap();
+    std::fs::write(&second, "fn beta() {}\n").unwrap();
+
+    let ctx = egui::Context::default();
+    init_app_context(&ctx);
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.panels.open_left_tw = Some(widgets::stripe::ToolWindowId::Project);
+    app.panels.focus = app::FocusTarget::ToolWindow(widgets::stripe::ToolWindowId::Project);
+
+    let out = ctx.run(test_support::raw_input(vec![]), |ctx| app.render_frame(ctx));
+    let alpha_pos = test_support::find_text_pos(&out, "alpha.rs").expect("alpha.rs row");
+    let beta_pos = test_support::find_text_pos(&out, "beta.rs").expect("beta.rs row");
+
+    let click_at = |pos: egui::Pos2, modifiers: egui::Modifiers| -> egui::RawInput {
+        test_support::raw_input(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers,
+            },
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers,
+            },
+        ])
+    };
+
+    // Plain single-click opens alpha.rs in the main pane and focuses the editor immediately
+    let _ = ctx.run(click_at(alpha_pos, egui::Modifiers::NONE), |ctx| {
+        app.render_frame(ctx);
+    });
+    let active_path = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .and_then(|b| b.path.as_ref())
+        .map(|p| crag_core::canonicalize_loose(p));
+    assert_eq!(active_path, Some(crag_core::canonicalize_loose(&first)));
+    assert_eq!(app.panels.focus, app::FocusTarget::Editor);
+
+    // Modifier+click multi-selects beta.rs without switching the active editor tab
+    let _ = ctx.run(click_at(beta_pos, egui::Modifiers::CTRL), |ctx| {
+        app.render_frame(ctx);
+    });
+    let still_active = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .and_then(|b| b.path.as_ref())
+        .map(|p| crag_core::canonicalize_loose(p));
+    assert_eq!(still_active, Some(crag_core::canonicalize_loose(&first)));
+    assert_eq!(app.panels.project_tree.selected.len(), 2);
+
+    // Plain single-click on beta.rs opens beta.rs as a normal tab in the main pane
+    let _ = ctx.run(click_at(beta_pos, egui::Modifiers::NONE), |ctx| {
+        app.render_frame(ctx);
+    });
+    let switched_path = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .and_then(|b| b.path.as_ref())
+        .map(|p| crag_core::canonicalize_loose(p));
+    assert_eq!(switched_path, Some(crag_core::canonicalize_loose(&second)));
+    assert_eq!(app.panels.focus, app::FocusTarget::Editor);
+}

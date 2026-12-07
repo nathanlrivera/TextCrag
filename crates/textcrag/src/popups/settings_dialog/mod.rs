@@ -640,13 +640,6 @@ fn show_appearance_section(
     {
         changed = true;
     }
-    if matches_filter(q, "single click to open project tree")
-        && ui
-            .checkbox(&mut cfg.open_files_single_click, "Single-Click to Open")
-            .changed()
-    {
-        changed = true;
-    }
     changed
 }
 

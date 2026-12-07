@@ -19,7 +19,6 @@ fn project_tree_empty_state_when_no_folder_open() {
             project_root: None,
             vcs_statuses: &vcs,
             compact_dirs: true,
-            single_click_open: false,
             pal: &pal,
         },
     );
@@ -58,7 +57,6 @@ fn project_tree_compact_dirs_reveal_selection_compare_context_menus_and_shortcut
         project_root: Some(root),
         vcs_statuses: &vcs,
         compact_dirs: true,
-        single_click_open: false,
         pal: &pal,
     };
 
@@ -157,12 +155,12 @@ fn project_tree_compact_dirs_reveal_selection_compare_context_menus_and_shortcut
         let _ = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &compact_ctx);
     }
 
-    // Single-click open & double-click open + Ctrl+click multi-selection & Ctrl+D Compare
+    // Single-click always opens file + Ctrl/Cmd+click multi-selection & Ctrl+D Compare
     let (out_files, _) = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &compact_ctx);
     let f2_pos = find_text_pos(&out_files, "README.md").expect("README.md");
     let f3_pos = find_text_pos(&out_files, "Cargo.toml").expect("Cargo.toml");
 
-    // Single click with single_click_open=true opens file
+    // Plain single click opens file and selects it
     let (_, act) = run_tree_frame(
         &ctx,
         raw_with(click_at(
@@ -171,21 +169,29 @@ fn project_tree_compact_dirs_reveal_selection_compare_context_menus_and_shortcut
             egui::Modifiers::NONE,
         )),
         &mut st,
-        &ProjectTreeContext {
-            single_click_open: true,
-            ..compact_ctx
-        },
+        &compact_ctx,
     );
     assert_eq!(act.open_file, Some(crag_core::canonicalize_loose(&f2)));
+    assert_eq!(st.selected, vec![crag_core::canonicalize_loose(&f2)]);
 
-    // Hover over Cargo.toml, then normal click README, Ctrl+click Cargo.toml -> 2 selected
+    // Hover over Cargo.toml, then Cmd+click Cargo.toml -> 2 selected without opening
     let _ = run_tree_frame(
         &ctx,
         raw_with(vec![egui::Event::PointerMoved(f3_pos)]),
         &mut st,
         &compact_ctx,
     );
-    let _ = run_tree_frame(
+    let cmd_f3 = raw_with(click_at(
+        f3_pos,
+        egui::PointerButton::Primary,
+        egui::Modifiers::MAC_CMD,
+    ));
+    let (_, act_cmd) = run_tree_frame(&ctx, cmd_f3, &mut st, &compact_ctx);
+    assert!(act_cmd.open_file.is_none());
+    assert_eq!(st.selected.len(), 2);
+
+    // Reset selection with single-click README.md, then Ctrl+click Cargo.toml -> 2 selected without opening
+    let (_, act_f2) = run_tree_frame(
         &ctx,
         raw_with(click_at(
             f2_pos,
@@ -195,12 +201,14 @@ fn project_tree_compact_dirs_reveal_selection_compare_context_menus_and_shortcut
         &mut st,
         &compact_ctx,
     );
+    assert_eq!(act_f2.open_file, Some(crag_core::canonicalize_loose(&f2)));
     let ctrl_f3 = raw_with(click_at(
         f3_pos,
         egui::PointerButton::Primary,
         egui::Modifiers::CTRL,
     ));
-    let _ = run_tree_frame(&ctx, ctrl_f3, &mut st, &compact_ctx);
+    let (_, act_ctrl) = run_tree_frame(&ctx, ctrl_f3, &mut st, &compact_ctx);
+    assert!(act_ctrl.open_file.is_none());
     assert_eq!(st.selected.len(), 2);
 
     // Ctrl+D compares the 2 selected files
@@ -343,7 +351,6 @@ fn toolbar_icon_buttons_and_active_target_dir_paths() {
         project_root: Some(root),
         vcs_statuses: &vcs,
         compact_dirs: true,
-        single_click_open: false,
         pal: &pal,
     };
 
@@ -377,7 +384,6 @@ fn project_tree_keyboard_navigation_arrows_enter_and_empty_selection_guards() {
         project_root: None,
         vcs_statuses: &vcs,
         compact_dirs: false,
-        single_click_open: false,
         pal: &pal,
     };
     let (out_empty, _) = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &no_root_ctx);
@@ -423,7 +429,6 @@ fn project_tree_keyboard_navigation_arrows_enter_and_empty_selection_guards() {
         project_root: Some(root),
         vcs_statuses: &vcs,
         compact_dirs: false,
-        single_click_open: false,
         pal: &pal,
     };
 

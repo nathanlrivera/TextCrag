@@ -865,25 +865,16 @@ fn tool_window_header_project_options_hide_compare_rerun_and_confirm_modals() {
     );
     assert_ne!(app.cfg.compact_folders, prev_compact);
 
-    let prev_single = app.cfg.open_files_single_click;
+    let prev_select = app.cfg.always_select_open_file;
     let gear_menu2 = send_click(&ctx, &mut app, gear_pos, 1400.0, 900.0);
+    assert!(
+        find_text_rect(&gear_menu2, "Single-Click to Open").is_none(),
+        "Single-Click to Open toggle should no longer appear in Project gear popup"
+    );
     assert!(click_in(
         &ctx,
         &mut app,
         &gear_menu2,
-        "Single-Click to Open",
-        1400.0,
-        900.0,
-    )
-    .is_some());
-    assert_ne!(app.cfg.open_files_single_click, prev_single);
-
-    let prev_select = app.cfg.always_select_open_file;
-    let gear_menu3 = send_click(&ctx, &mut app, gear_pos, 1400.0, 900.0);
-    assert!(click_in(
-        &ctx,
-        &mut app,
-        &gear_menu3,
         "Reveal Active File in Tree",
         1400.0,
         900.0,

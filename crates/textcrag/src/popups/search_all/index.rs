@@ -70,7 +70,6 @@ impl SearchAllIndex {
             cfg.show_navigation_bar,
             cfg.show_status_bar,
             cfg.compact_folders,
-            cfg.open_files_single_click,
         ];
         let mut bits = 0u32;
         for (i, &on) in flags.iter().enumerate() {
