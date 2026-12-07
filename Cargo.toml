@@ -21,7 +21,7 @@ readme = "README.md"
 [workspace.dependencies]
 # UI & Windowing
 egui = { version = "0.31", default-features = false }
-eframe = { version = "0.31", default-features = false, features = ["glow", "persistence"] }
+eframe = { version = "0.31", default-features = false, features = ["glow", "persistence", "x11", "wayland"] }
 fontdb = "0.23"
 raw-window-handle = "0.6"
 rfd = "0.15"

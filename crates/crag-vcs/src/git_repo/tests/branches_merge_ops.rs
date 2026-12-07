@@ -365,7 +365,13 @@ fn local_bare_remote_push_fetch_pull_rebase_and_outgoing_commits() {
     let dir_b = tempfile::tempdir().unwrap();
     run_git_stdout(
         bare_dir.path(),
-        ["clone", &bare_url, &dir_b.path().to_string_lossy()],
+        [
+            "clone",
+            "-c",
+            "core.autocrlf=false",
+            &bare_url,
+            &dir_b.path().to_string_lossy(),
+        ],
     )
     .unwrap();
     let ws_b = GitWorkspace::discover(dir_b.path()).unwrap();

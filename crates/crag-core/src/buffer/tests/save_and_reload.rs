@@ -629,7 +629,7 @@ fn save_as_to_original_file_preserves_lossy_bytes_and_allows_distinct_copy() {
     assert!(buf.had_decode_errors);
     let mut carets = CaretSet::single(0);
 
-    let mut equivalent_paths = vec![
+    let base_paths = [
         orig_path.clone(),
         tmp.path().join(".").join("lossy.txt"),
         sub.join("..").join("lossy.txt"),
@@ -640,14 +640,15 @@ fn save_as_to_original_file_preserves_lossy_bytes_and_allows_distinct_copy() {
         PathBuf::from(orig_path.to_string_lossy().replace('\\', "/")),
     ];
     #[cfg(windows)]
-    {
-        let upper = orig_path.to_string_lossy().to_uppercase();
-        equivalent_paths.push(PathBuf::from(&upper));
-        equivalent_paths.push(PathBuf::from(format!(
-            r"\\?\{orig_path}",
-            orig_path = orig_path.display()
-        )));
-    }
+    let equivalent_paths: Vec<PathBuf> = base_paths
+        .into_iter()
+        .chain([
+            PathBuf::from(orig_path.to_string_lossy().to_uppercase()),
+            PathBuf::from(format!(r"\\?\{orig_path}", orig_path = orig_path.display())),
+        ])
+        .collect();
+    #[cfg(not(windows))]
+    let equivalent_paths = base_paths;
 
     for same_dest in equivalent_paths {
         let err = buf

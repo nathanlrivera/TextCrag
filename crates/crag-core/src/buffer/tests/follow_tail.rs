@@ -88,10 +88,32 @@ fn buffer_encoding_follow_tail_and_bookmark_regressions() {
     assert!(rot_buf.poll_tail_append());
     assert_eq!(rot_buf.text(), "NEW_HDR\nline2\nline3_extra\n");
     assert!(!rot_buf.is_dirty());
-    // Replace with a SAME-LENGTH file having a different header
+    // Replace with a SAME-LENGTH file having a different header (advance mtime deterministically
+    // so coarse filesystem timestamp ticks like Windows ~15.6 ms NTFS granularity never mask the edit)
     fs::write(&rot_path, "ALT_HDR\nline2\nline3_extra\n").unwrap();
+    let bumped_mtime =
+        rot_buf.disk_mtime.unwrap_or_else(SystemTime::now) + std::time::Duration::from_secs(2);
+    OpenOptions::new()
+        .write(true)
+        .open(&rot_path)
+        .unwrap()
+        .set_modified(bumped_mtime)
+        .unwrap();
     assert!(rot_buf.poll_tail_append());
     assert_eq!(rot_buf.text(), "ALT_HDR\nline2\nline3_extra\n");
+    // Same-length replacement within an identical mtime tick is still caught when watcher requests verify
+    fs::write(&rot_path, "SAM_HDR\nline2\nline3_extra\n").unwrap();
+    if let Some(prev_mtime) = rot_buf.disk_mtime {
+        OpenOptions::new()
+            .write(true)
+            .open(&rot_path)
+            .unwrap()
+            .set_modified(prev_mtime)
+            .unwrap();
+    }
+    rot_buf.mark_tail_verify_needed();
+    assert!(rot_buf.poll_tail_append());
+    assert_eq!(rot_buf.text(), "SAM_HDR\nline2\nline3_extra\n");
 
     // Bug 11: Follow Tail absorbs pure external tail appends while keeping unsaved local edits dirty
     // (preserving both edits on save and supporting undo/redo), while refusing to clobber drafts on
