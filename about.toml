@@ -376,8 +376,9 @@ checksum = "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
 # - `dispatch 0.2.0` (`SSheldon/rust-dispatch`, pulled transitively on macOS
 #   by `winit 0.30.13 -> objc2-foundation 0.2.2`) declares `MIT` only and has
 #   no license text file in its tarball or upstream Git history
-#   (`SSheldon/rust-dispatch#18`), so it is intentionally left unclarified
-#   and continues to fail macOS placeholder validation.
+#   (`SSheldon/rust-dispatch#18`), so it is left unclarified and explicitly
+#   allowlisted for SPDX MIT fallback on Apple Darwin targets in
+#   `scripts/package_release.py` (and documented in `THIRD-PARTY-NOTICES.md`).
 
 [block2.clarify]
 license = "MIT"

@@ -60,6 +60,10 @@ TARGET_STAMP_PREFIX = "<!-- textcrag-notice-target:"
 LOCK_STAMP_PREFIX = "<!-- textcrag-cargo-lock-sha256:"
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 MIN_LICENSE_TEXT_LEN = 80
+# `dispatch 0.2.0` (SSheldon/rust-dispatch, MIT in Cargo.toml, transitive via
+# winit 0.30.13 -> objc2-foundation 0.2.2 on macOS) omits a LICENSE file from both
+# its crates.io tarball and upstream Git history (SSheldon/rust-dispatch#18).
+MACOS_SPDX_FALLBACK_ALLOWLIST = {("dispatch", "0.2.0")}
 LICENSE_EVIDENCE_KEYWORDS = (
     "permission",
     "copyright",
@@ -349,6 +353,26 @@ def verify_binary_provenance(binary: Path, expected_version: str, expected_targe
     )
 
 
+def is_allowed_cargo_about_warning(line: str, target: str) -> bool:
+    """Allow only the documented missing-license-file warning for `dispatch 0.2.0` on macOS."""
+    if "[ERROR]" in line or "[WARN]" not in line:
+        return False
+    if "apple" not in target and "darwin" not in target:
+        return False
+    low = line.lower()
+    return "dispatch" in low and ("license" in low or "failed to find" in low or "unable to find" in low)
+
+
+def find_unexpected_cargo_about_diagnostics(combined_log: str, target: str) -> list[str]:
+    unexpected: list[str] = []
+    for line in combined_log.splitlines():
+        if "[ERROR]" in line:
+            unexpected.append(line)
+        elif "[WARN]" in line and not is_allowed_cargo_about_warning(line, target):
+            unexpected.append(line)
+    return unexpected
+
+
 def generate_third_party_html(target: str, out_html: Path, lock_sha256: str) -> None:
     out_html.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -375,7 +399,8 @@ def generate_third_party_html(target: str, out_html: Path, lock_sha256: str) -> 
             f"`cargo about generate` failed (exit {proc.returncode}) for target {target}:\n"
             f"{combined_log.strip()}"
         )
-    if "[ERROR]" in combined_log or "[WARN]" in combined_log:
+    unexpected_diags = find_unexpected_cargo_about_diagnostics(combined_log, target)
+    if unexpected_diags:
         out_html.unlink(missing_ok=True)
         hint = ""
         if "from remote git host" in combined_log:
@@ -407,7 +432,7 @@ def generate_third_party_html(target: str, out_html: Path, lock_sha256: str) -> 
         f"<h1>TextCrag Third-Party Licenses</h1>\n    <p><strong>Target triple:</strong> <code>{target}</code></p>",
         1,
     )
-    out_html.write_text(stamped, encoding="utf-8", newline="\n")
+    out_html.write_bytes(stamped.encode("utf-8"))
 
 
 def extract_crate_refs(used_html: str) -> list[tuple[str, str]]:
@@ -499,6 +524,11 @@ def validate_third_party_html(
             check_text = text.split("APPENDIX: How to apply the Apache License", 1)[0]
         else:
             check_text = text
+        allow_spdx_fallback = (
+            ("apple" in expected_target or "darwin" in expected_target)
+            and lid == "MIT"
+            and set(crate_refs) == MACOS_SPDX_FALLBACK_ALLOWLIST
+        )
         low = check_text.lower()
         for placeholder in (
             "<year>",
@@ -511,7 +541,7 @@ def validate_third_party_html(
             "[name of copyright owner]",
             "[organization]",
         ):
-            if placeholder in low:
+            if placeholder in low and not allow_spdx_fallback:
                 raise RuntimeError(
                     f"Unresolved license placeholder {placeholder!r} in {lid} block for crates {crate_names} "
                     f"in {html_path}."
@@ -836,7 +866,7 @@ def main() -> int:
         digest = sha256_file(artifact)
         lines.append(f"{digest}  {artifact.name}")
         print(f"{artifact.name:48s}  {artifact.stat().st_size:>10,d} bytes  {digest}")
-    checksums_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    checksums_path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     print(f"Wrote checksums to {checksums_path}")
     return 0
 

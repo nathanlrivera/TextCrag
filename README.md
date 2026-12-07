@@ -49,7 +49,14 @@
 ### Install
 
 - **Windows (x64 — pre-built binary):** Download the latest standalone ZIP from [GitHub Releases](https://github.com/nathanlrivera/TextCrag/releases), extract it, and run `textcrag.exe` (no installer or Visual C++ Redistributable required). Add the extracted folder to your `PATH` to launch `textcrag` from any terminal.
-- **macOS, Linux, or Windows (from Git via Cargo):** Pre-built binaries are currently published for Windows x64; on macOS and Linux (or to compile from source on Windows), install straight into `~/.cargo/bin`:
+- **macOS (Apple Silicon — pre-built `.dmg`):** Download `TextCrag-<version>-macos-arm64.dmg` from [GitHub Releases](https://github.com/nathanlrivera/TextCrag/releases), open it, and drag `TextCrag.app` into `~/Applications` or `/Applications`. Because the release bundle is ad-hoc signed (not Apple-notarized), clear the browser quarantine attribute before first launch:
+
+  ```sh
+  xattr -dr com.apple.quarantine ~/Applications/TextCrag.app
+  ```
+
+  *(Or approve it via **System Settings → Privacy & Security → Open Anyway**. To also launch `textcrag` from your terminal, symlink `~/Applications/TextCrag.app/Contents/MacOS/textcrag` onto your `PATH`.)*
+- **Linux, Intel macOS, or any platform (from Git via Cargo):** Install straight into `~/.cargo/bin`:
 
   ```sh
   cargo install --git https://github.com/nathanlrivera/TextCrag.git textcrag --locked
@@ -173,6 +180,14 @@ Then choose how you want to run or install it:
   cargo build --release --locked -p textcrag
   ```
 
+- **Build a macOS `.app` bundle** (written to `target/macos/TextCrag.app`, ready to drag into `~/Applications` or `/Applications`):
+
+  ```sh
+  python3 scripts/build_macos_app.py
+  ```
+
+  *(Generates the macOS `TextCrag.icns` app icon, `Info.plist`, and ad-hoc code signature automatically. Pass `--install` to copy straight into `~/Applications`, `--dmg` to also produce a drag-to-Applications `.dmg`, or `--universal` to combine Apple Silicon + Intel builds via `lipo`.)*
+
 - **Install onto your `PATH`** (installs `textcrag` into `~/.cargo/bin`):
 
   ```sh
@@ -209,6 +224,11 @@ python scripts/package_release.py
 cargo deny check licenses sources
 cargo build --release --locked --target x86_64-pc-windows-msvc -p textcrag
 python scripts/package_release.py --target x86_64-pc-windows-msvc
+
+# Example: macOS Apple Silicon (.app + drag-to-Applications .dmg with full release notices)
+cargo deny check licenses sources
+cargo build --release --locked --target aarch64-apple-darwin -p textcrag
+python3 scripts/build_macos_app.py --target aarch64-apple-darwin --skip-build --release-notices --dmg --out-dir target/release-dist
 ```
 
 **The binary ZIP bundles:**

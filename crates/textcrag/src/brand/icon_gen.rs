@@ -1,6 +1,16 @@
 // Pure-`std` supersampled rasterizer and Windows `.ico` encoder for TextCrag's
-// **Basalt Monolith** brand icon (Windows 11 full-keyline square plate + hero-scaled
-// basalt crag & Caret Ice I-beam). Shared by `src/brand/mod.rs` and `build.rs`.
+// **Basalt Monolith** brand icon (Windows 11 full-keyline square plate, macOS HIG
+// padded squircle icon, and hero-scaled basalt crag & Caret Ice I-beam). Shared by
+// `src/brand/mod.rs`, `build.rs`, and `scripts/build_macos_app.py`.
+
+fn signed_distance_rounded_rect(x: f32, y: f32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> f32 {
+    let hx = (x1 - x0) * 0.5;
+    let hy = (y1 - y0) * 0.5;
+    let r = r.min(hx).min(hy).max(0.0);
+    let qx = (x - (x0 + hx)).abs() - (hx - r);
+    let qy = (y - (y0 + hy)).abs() - (hy - r);
+    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
+}
 
 fn inside_rounded_rect(x: f32, y: f32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> bool {
     if x < x0 || x > x1 || y < y0 || y > y1 {
@@ -115,14 +125,50 @@ fn sample_basalt_monolith(x: f32, y: f32, small_opt: bool) -> ([f32; 3], f32) {
     (rgb, 1.0)
 }
 
+/// Samples the **Basalt Monolith** icon inset to the macOS HIG app icon safe area
+/// (824×824 inside a 1024×1024 canvas, i.e., `12.5..115.5` in 128-unit space) with
+/// a subtle analytical drop shadow so the Dock/Finder icon aligns with native macOS apps.
+fn sample_macos_basalt_monolith(x: f32, y: f32, small_opt: bool) -> ([f32; 3], f32) {
+    let plate_lo = if small_opt { 0.8_f32 } else { 2.0_f32 };
+    let plate_w = 128.0 - 2.0 * plate_lo;
+    let mac_lo = 12.5_f32;
+    let mac_hi = 115.5_f32;
+    let mac_w = mac_hi - mac_lo;
+    let scale = plate_w / mac_w;
+
+    let sx = plate_lo + (x - mac_lo) * scale;
+    let sy = plate_lo + (y - mac_lo) * scale;
+    let (rgb, a) = sample_basalt_monolith(sx, sy, small_opt);
+    if a > 0.0 {
+        return (rgb, a);
+    }
+
+    let mac_r = 26.0_f32 / scale;
+    let shadow_dy = 1.8_f32;
+    let blur = 4.2_f32;
+    let sd = signed_distance_rounded_rect(x, y - shadow_dy, mac_lo, mac_lo, mac_hi, mac_hi, mac_r);
+    if sd < blur {
+        let t = (1.0 - sd.max(0.0) / blur).clamp(0.0, 1.0);
+        return ([0.0, 0.0, 0.0], 0.28 * t * t);
+    }
+    ([0.0, 0.0, 0.0], 0.0)
+}
+
 /// Rasterizes the **Basalt Monolith** icon into `size × size` straight unpremultiplied RGBA
-/// using adaptive supersampled anti-aliasing (8×8 for `<=64px`, 4×4 for `>64px`).
-pub(crate) fn rasterize_brand_icon_rgba(size: u32) -> Vec<u8> {
+/// using adaptive supersampled anti-aliasing. When `macos_hig_padding` is `true`, insets the
+/// icon to the standard macOS HIG squircle safe area with a subtle drop shadow.
+pub(crate) fn rasterize_icon_rgba(size: u32, macos_hig_padding: bool) -> Vec<u8> {
     let sz = size.max(1);
     let mut out = vec![0u8; (sz * sz * 4) as usize];
     let small_opt = sz <= 32;
     let inv_sz = 1.0_f32 / (sz as f32);
-    let ss: u32 = if sz <= 64 { 8 } else { 4 };
+    let ss: u32 = if sz <= 64 {
+        8
+    } else if macos_hig_padding && sz >= 512 {
+        2
+    } else {
+        4
+    };
     let inv_ss = 1.0_f32 / (ss as f32);
     let total_samples = (ss * ss) as f32;
 
@@ -137,7 +183,11 @@ pub(crate) fn rasterize_brand_icon_rgba(size: u32) -> Vec<u8> {
                 let y = (py as f32 + (sy as f32 + 0.5) * inv_ss) * inv_sz * 128.0;
                 for sx in 0..ss {
                     let x = (px as f32 + (sx as f32 + 0.5) * inv_ss) * inv_sz * 128.0;
-                    let (rgb, a) = sample_basalt_monolith(x, y, small_opt);
+                    let (rgb, a) = if macos_hig_padding {
+                        sample_macos_basalt_monolith(x, y, small_opt)
+                    } else {
+                        sample_basalt_monolith(x, y, small_opt)
+                    };
                     sum_r += rgb[0] * a;
                     sum_g += rgb[1] * a;
                     sum_b += rgb[2] * a;
@@ -156,6 +206,12 @@ pub(crate) fn rasterize_brand_icon_rgba(size: u32) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Rasterizes the **Basalt Monolith** icon into `size × size` straight unpremultiplied RGBA
+/// using adaptive supersampled anti-aliasing (8×8 for `<=64px`, 4×4 for `>64px`).
+pub(crate) fn rasterize_brand_icon_rgba(size: u32) -> Vec<u8> {
+    rasterize_icon_rgba(size, false)
 }
 
 /// Encodes a multi-resolution Windows `.ico` file using 32-bit BGRA `BITMAPINFOHEADER` DIB frames
@@ -358,5 +414,23 @@ mod tests {
         assert_eq!(&zero_ico[0..6], &[0, 0, 1, 0, 1, 0]);
         assert_eq!(zero_ico[6], 1);
         assert_eq!(zero_ico[7], 1);
+
+        // macOS HIG padded icon leaves transparent outer border and opaque Caret Ice center
+        let mac_rgba = rasterize_icon_rgba(64, true);
+        assert_eq!(mac_rgba.len(), 64 * 64 * 4);
+        // Outer edge pixels are transparent (inset ~10% per macOS HIG)
+        assert_eq!(mac_rgba[3], 0);
+        assert_eq!(mac_rgba[(32 * 64) * 4 + 3], 0);
+        // Center pixel hits opaque Caret Ice stem
+        let center_idx = (32 * 64 + 32) * 4;
+        assert_eq!(mac_rgba[center_idx + 3], 255);
+        assert!(mac_rgba[center_idx] >= 220 && mac_rgba[center_idx + 2] >= 245);
+        // Subtle drop shadow just below the bottom plate edge (~y=117 in 128-unit space -> py=58)
+        let shadow_idx = (58 * 64 + 32) * 4;
+        assert!(
+            mac_rgba[shadow_idx + 3] > 0 && mac_rgba[shadow_idx + 3] < 128,
+            "expected translucent macOS drop shadow below plate, got alpha {}",
+            mac_rgba[shadow_idx + 3]
+        );
     }
 }

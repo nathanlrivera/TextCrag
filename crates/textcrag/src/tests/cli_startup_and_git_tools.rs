@@ -249,6 +249,28 @@ fn parse_cli_args_covers_all_modes_and_goto_suffixes() {
         parse_cli_invocation(&s(&["--", "-weird.txt"])),
         CliInvocation::OpenTargets(vec![target("-weird.txt", None, None)])
     );
+
+    // macOS LaunchServices `-psn_*` process serial number args are stripped on macOS only
+    let psn_only = strip_macos_launch_args(&s(&["-psn_0_123456"]), true);
+    assert_eq!(
+        parse_cli_invocation(&psn_only),
+        CliInvocation::OpenTargets(vec![])
+    );
+    let psn_with_file = strip_macos_launch_args(&s(&["-psn_0_123456", "notes.md:10"]), true);
+    assert_eq!(
+        parse_cli_invocation(&psn_with_file),
+        CliInvocation::OpenTargets(vec![target("notes.md", Some(9), None)])
+    );
+    let psn_after_double_dash = strip_macos_launch_args(&s(&["--", "-psn_0_123456"]), true);
+    assert_eq!(
+        parse_cli_invocation(&psn_after_double_dash),
+        CliInvocation::OpenTargets(vec![target("-psn_0_123456", None, None)])
+    );
+    let psn_non_macos = strip_macos_launch_args(&s(&["-psn_0_123456"]), false);
+    assert!(matches!(
+        parse_cli_invocation(&psn_non_macos),
+        CliInvocation::UsageError(_)
+    ));
 }
 
 #[test]

@@ -66,6 +66,16 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      - name: Verify macOS .app bundle & DMG
+        if: runner.os == 'macOS'
+        run: |
+          python3 -B scripts/test_build_macos_app.py
+          python3 -B scripts/build_macos_app.py --profile debug --dmg
+          target/macos/TextCrag.app/Contents/MacOS/textcrag --version
+          target/macos/TextCrag.app/Contents/MacOS/textcrag -psn_0_123456 --version
+          target/macos/TextCrag.app/Contents/MacOS/textcrag --self-test
+          test -s target/macos/TextCrag-*-macos-*.dmg
+
   licenses:
     name: License & Source Policy
     runs-on: ubuntu-latest

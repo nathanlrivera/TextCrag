@@ -69,6 +69,28 @@ fn parse_cli_target(raw: &str) -> CliTarget {
     }
 }
 
+/// Filters out macOS `LaunchServices` process serial number arguments (`-psn_*`)
+/// passed when launching an `.app` bundle, while preserving any arguments after `--`.
+fn strip_macos_launch_args(args: &[String], is_macos: bool) -> Vec<String> {
+    if !is_macos {
+        return args.to_vec();
+    }
+    let mut out = Vec::with_capacity(args.len());
+    let mut after_double_dash = false;
+    for arg in args {
+        if !after_double_dash && arg == "--" {
+            after_double_dash = true;
+            out.push(arg.clone());
+            continue;
+        }
+        if !after_double_dash && arg.starts_with("-psn_") {
+            continue;
+        }
+        out.push(arg.clone());
+    }
+    out
+}
+
 fn parse_cli_invocation(args: &[String]) -> CliInvocation {
     let Some(first) = args.first() else {
         return CliInvocation::OpenTargets(Vec::new());
@@ -524,7 +546,8 @@ fn build_app_from_invocation(
 
 fn main() {
     std::hint::black_box(BUILD_PROVENANCE_MARKER);
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let args = strip_macos_launch_args(&raw_args, cfg!(target_os = "macos"));
     let invocation = parse_cli_invocation(&args);
 
     match invocation {

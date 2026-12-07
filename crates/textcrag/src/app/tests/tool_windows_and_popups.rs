@@ -647,8 +647,11 @@ fn tool_window_bodies_and_git_branches_full_outcomes() {
         for cs in &base_b.shapes {
             collect_text_rects(&cs.shape, &mut items);
         }
+        // Search in reverse paint order so the foreground `BranchesPopup` row wins over
+        // identically named editor tokens such as `fn main()` painted underneath it.
         let pos = items
             .iter()
+            .rev()
             .find(|(t, r)| t.trim() == branch && r.min.y > 200.0 && r.max.y < 840.0)
             .map(|(_, r)| r.center())
             .expect("branch row in BranchesPopup");

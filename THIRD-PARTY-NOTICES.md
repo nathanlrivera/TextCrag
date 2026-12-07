@@ -73,7 +73,7 @@ Compiled TextCrag executables statically link the Rust standard library (`std`, 
 
 All Rust crate dependencies in the workspace dependency graph are permissively licensed (`Apache-2.0`, `Apache-2.0 WITH LLVM-exception`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `Zlib`, `ISC`, `Unicode-3.0`, `CC0-1.0`, `BSL-1.0`, `Unlicense`, or `0BSD`). Git repository integration invokes the host system `git` CLI at runtime and does not link `libgit2` or `LibXDiff`.
 
-Full per-crate license texts and copyright notices—generated from the locked dependency graph specifically for the target triple being packaged—ship in binary releases as `licenses/THIRD-PARTY-LICENSES.html`. For macOS targets (`aarch64-apple-darwin`), `madsmtm/objc2` crates are clarified against verified upstream texts from commit `ee9a7ada2131f5944b8750428e265c15632f2a19` (while earlier locked `0.5.x` / `0.2.2` releases also carried `Copyright (c) Steven Sheldon` in `LICENSE.txt`, preserved via `objc-sys 0.3.5`). Key direct dependencies include:
+Full per-crate license texts and copyright notices—generated from the locked dependency graph specifically for the target triple being packaged—ship in binary releases as `licenses/THIRD-PARTY-LICENSES.html`. For macOS targets (`aarch64-apple-darwin`), `madsmtm/objc2` crates are clarified against verified upstream texts from commit `ee9a7ada2131f5944b8750428e265c15632f2a19` (while earlier locked `0.5.x` / `0.2.2` releases also carried `Copyright (c) Steven Sheldon` in `LICENSE.txt`, preserved via `objc-sys 0.3.5`), and `dispatch 0.2.0` (`SSheldon/rust-dispatch`, author Steven Sheldon, declared `MIT` in `Cargo.toml` without a bundled `LICENSE` file upstream) ships with the standard SPDX MIT text. Key direct dependencies include:
 
 | Crate | Purpose | License |
 | --- | --- | --- |
@@ -101,7 +101,7 @@ Full per-crate license texts and copyright notices—generated from the locked d
 
 ## 6. Binary Redistribution & Branding
 
-Each binary release ZIP (`textcrag-<version>-<target>.zip`) contains:
+Each official binary release (`textcrag-<version>-<target>.zip` on Windows, or `TextCrag.app/Contents/Resources/` inside `TextCrag-<version>-macos-arm64.dmg` on macOS) contains:
 
 - `textcrag` / `textcrag.exe`
 - `LICENSE` (TextCrag MIT License)

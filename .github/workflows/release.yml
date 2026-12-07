@@ -1,7 +1,7 @@
-# Official pre-built GitHub Release binaries currently target Windows x64 alongside the Git source
-# archive; Linux and macOS builds are continuously verified in ci.yml and installed via Cargo
-# (or packaged locally with `scripts/package_release.py`) to avoid shipping unverified Linux glibc
-# builds or unsigned macOS Gatekeeper bundles.
+# Official pre-built GitHub Release binaries target Windows x64 (standalone ZIP) and macOS
+# Apple Silicon (ad-hoc signed drag-to-Applications DMG) alongside the Git source archive and
+# unified SHA256SUMS.txt. Linux builds are continuously verified in ci.yml and installed via
+# Cargo (or packaged locally with `scripts/package_release.py`).
 name: Release
 
 on:
@@ -16,11 +16,43 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  release:
-    name: Build & Draft Windows x64 Release
+  verify-tag:
+    name: Verify Release Tag
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify tag matches Cargo.toml version
+        id: version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          text = Path("Cargo.toml").read_text(encoding="utf-8")
+          m = re.search(r'(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"', text)
+          if not m:
+              sys.exit("Could not read [workspace.package] version from Cargo.toml")
+          ver = m.group(1)
+          if not re.match(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$", ver):
+              sys.exit(f"Invalid workspace version format {ver!r}")
+          if tag != f"v{ver}":
+              sys.exit(f"Tag {tag!r} does not match Cargo.toml version 'v{ver}'")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={ver}\n")
+              out.write(f"tag={tag}\n")
+          PY
+
+  build-windows:
+    name: Build Windows x64 & Source ZIP
+    needs: verify-tag
     runs-on: windows-latest
-    permissions:
-      contents: write
     defaults:
       run:
         shell: pwsh
@@ -28,27 +60,6 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
-
-      - name: Verify tag matches Cargo.toml version
-        id: version
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          $tag = $env:RELEASE_TAG
-          $toml = Get-Content Cargo.toml -Raw
-          if ($toml -match '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"') {
-            $ver = $Matches[1]
-          } else {
-            throw "Could not read [workspace.package] version from Cargo.toml"
-          }
-          if ($ver -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$') {
-            throw "Invalid workspace version format '$ver'"
-          }
-          if ($tag -cne "v$ver") {
-            throw "Tag '$tag' does not match Cargo.toml version 'v$ver'"
-          }
-          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - uses: Swatinem/rust-cache@v2
 
@@ -92,21 +103,129 @@ jobs:
       - name: Package & verify release artifacts
         run: python -B scripts/package_release.py --target x86_64-pc-windows-msvc
 
+      - name: Upload Windows & source archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: target/release-dist/*.zip
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS arm64 DMG
+    needs: verify-tag
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny,cargo-about
+
+      - name: Check license & source policy
+        run: cargo deny check licenses sources
+
+      - name: Build release binary
+        run: |
+          CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+          WORKSPACE_DIR="$(pwd)"
+          REG_SRC="${CARGO_HOME_DIR}/registry/src"
+          SEP=$'\x1f'
+          export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=${REG_SRC}=/cargo/registry/src${SEP}--remap-path-prefix=${CARGO_HOME_DIR}=/cargo${SEP}--remap-path-prefix=${WORKSPACE_DIR}=/src/textcrag${SEP}--remap-path-prefix=${HOME}=/home/user"
+          export CFLAGS="-ffile-prefix-map=${REG_SRC}=/cargo/registry/src -ffile-prefix-map=${CARGO_HOME_DIR}=/cargo -ffile-prefix-map=${WORKSPACE_DIR}=/src/textcrag -ffile-prefix-map=${HOME}=/home/user"
+          export CXXFLAGS="$CFLAGS"
+          cargo build --release --locked --target aarch64-apple-darwin -p textcrag
+
+      - name: Package & verify macOS .app bundle and DMG
+        run: |
+          python3 -B scripts/build_macos_app.py \
+            --target aarch64-apple-darwin \
+            --skip-build \
+            --release-notices \
+            --dmg \
+            --out-dir target/release-dist
+          target/release-dist/TextCrag.app/Contents/MacOS/textcrag --version
+          target/release-dist/TextCrag.app/Contents/MacOS/textcrag -psn_0_123456 --version
+          target/release-dist/TextCrag.app/Contents/MacOS/textcrag --self-test
+          codesign --verify --deep --strict --verbose=2 target/release-dist/TextCrag.app
+
+      - name: Upload macOS DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: target/release-dist/TextCrag-*-macos-arm64.dmg
+          if-no-files-found: error
+
+  publish:
+    name: Create Draft GitHub Release
+    needs: [verify-tag, build-windows, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Verify artifacts & write unified SHA256SUMS.txt
+        env:
+          RELEASE_VERSION: ${{ needs.verify-tag.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, sys
+          from pathlib import Path
+
+          ver = os.environ["RELEASE_VERSION"]
+          dist = Path("dist")
+          expected = [
+              f"TextCrag-{ver}-macos-arm64.dmg",
+              f"textcrag-{ver}-src.zip",
+              f"textcrag-{ver}-x86_64-pc-windows-msvc.zip",
+          ]
+          missing = [name for name in expected if not (dist / name).is_file()]
+          if missing:
+              sys.exit(f"Missing expected release artifact(s): {missing}")
+
+          lines = []
+          for name in sorted(expected):
+              path = dist / name
+              h = hashlib.sha256()
+              with path.open("rb") as f:
+                  for chunk in iter(lambda: f.read(65536), b""):
+                      h.update(chunk)
+              digest = h.hexdigest()
+              lines.append(f"{digest}  {name}")
+              print(f"{name:48s}  {path.stat().st_size:>10,d} bytes  {digest}")
+          (dist / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
+
       - name: Create draft GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_TAG: ${{ needs.verify-tag.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.verify-tag.outputs.version }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:RELEASE_TAG) -or [string]::IsNullOrWhiteSpace($env:RELEASE_VERSION)) {
-            throw "Missing validated release tag or version"
-          }
-          if ($env:RELEASE_TAG -cne "v$($env:RELEASE_VERSION)") {
-            throw "Validated tag '$($env:RELEASE_TAG)' does not match version 'v$($env:RELEASE_VERSION)'"
-          }
-          $files = Get-ChildItem target/release-dist -File | ForEach-Object { $_.FullName }
-          gh release create $env:RELEASE_TAG `
-            --draft `
-            --title "TextCrag $($env:RELEASE_VERSION)" `
-            --notes "See CHANGELOG.md for release notes." `
-            @files
+          cat <<'EOF' > release_notes.md
+          See `CHANGELOG.md` for release notes.
+
+          ### macOS (Apple Silicon) First Launch
+          `TextCrag.app` is ad-hoc signed (not Apple-notarized). After dragging `TextCrag.app` into `/Applications` or `~/Applications`, clear the browser quarantine attribute before first launch:
+
+          ```sh
+          xattr -dr com.apple.quarantine ~/Applications/TextCrag.app
+          ```
+
+          *(Or open via **System Settings → Privacy & Security → Open Anyway**.)*
+          EOF
+          gh release create "$RELEASE_TAG" \
+            --draft \
+            --title "TextCrag $RELEASE_VERSION" \
+            --notes-file release_notes.md \
+            dist/*

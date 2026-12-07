@@ -8,7 +8,7 @@ mod icon_gen;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use icon_gen::{encode_brand_ico, rasterize_brand_icon_rgba};
+pub(crate) use icon_gen::{encode_brand_ico, rasterize_brand_icon_rgba, rasterize_icon_rgba};
 
 use crate::theme::ThemePalette;
 use egui::epaint::{Mesh, Vertex, WHITE_UV};

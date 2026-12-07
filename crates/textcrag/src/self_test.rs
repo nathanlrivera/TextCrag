@@ -4,7 +4,7 @@
 //! geometry stability across real `egui` frames.
 
 use crate::app::{init_app_context, TextCragApp};
-use crate::brand::encode_brand_ico;
+use crate::brand::{encode_brand_ico, rasterize_icon_rgba};
 use crate::popups::diff_and_merge::{DiffPaneSpec, DiffTabSpec};
 use crate::popups::search_all::SearchAllTab;
 use crate::popups::settings_dialog::SettingsSection;
@@ -66,6 +66,10 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
     ensure!(
         !encode_brand_ico(&[16]).is_empty(),
         "Basalt Monolith ICO encoder should produce a non-empty payload"
+    );
+    ensure!(
+        rasterize_icon_rgba(32, true).len() == 32 * 32 * 4,
+        "Basalt Monolith macOS icon rasterizer should produce 32x32 RGBA"
     );
 
     let ctx = egui::Context::default();

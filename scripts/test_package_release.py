@@ -167,6 +167,78 @@ class PackageReleaseRegressionTests(unittest.TestCase):
                     {("example", "1.0.0")},
                 )
 
+    def test_macos_dispatch_spdx_fallback_allowlist_is_strictly_scoped(self) -> None:
+        lock_sha = "b" * 64
+        mac_target = "aarch64-apple-darwin"
+        html = (
+            "<!DOCTYPE html><html><head>\n"
+            f"<!-- textcrag-notice-target: {mac_target} -->\n"
+            f"<!-- textcrag-cargo-lock-sha256: {lock_sha} -->\n"
+            "</head><body><h1>TextCrag Third-Party Licenses</h1>\n"
+            '<section class="license-block" id="MIT"><h3>MIT License</h3>'
+            '<ul class="used-by"><li>dispatch 0.2.0</li></ul>'
+            "<pre>MIT License\n\nCopyright (c) &lt;year&gt; &lt;copyright holders&gt;\n\n"
+            "Permission is hereby granted, free of charge, to any person obtaining a copy "
+            "of this software.</pre></section></body></html>"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            html_path = Path(td) / "mac-notices.html"
+            html_path.write_text(html, encoding="utf-8")
+            # Allowed strictly for dispatch 0.2.0 MIT on Apple Darwin targets
+            pr.validate_third_party_html(html_path, mac_target, lock_sha, {("dispatch", "0.2.0")})
+
+            # Rejected on Windows even for dispatch 0.2.0
+            win_html = html.replace(mac_target, self.target)
+            win_path = Path(td) / "win-notices.html"
+            win_path.write_text(win_html, encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "Unresolved license placeholder"):
+                pr.validate_third_party_html(win_path, self.target, lock_sha, {("dispatch", "0.2.0")})
+
+            # Rejected on macOS if any other crate shares the placeholder block
+            mixed_html = html.replace(
+                "<li>dispatch 0.2.0</li>",
+                "<li>dispatch 0.2.0</li><li>other-crate 1.0.0</li>",
+            )
+            mixed_path = Path(td) / "mixed-notices.html"
+            mixed_path.write_text(mixed_html, encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "Unresolved license placeholder"):
+                pr.validate_third_party_html(
+                    mixed_path,
+                    mac_target,
+                    lock_sha,
+                    {("dispatch", "0.2.0"), ("other-crate", "1.0.0")},
+                )
+
+        # cargo-about diagnostic allowlist only accepts dispatch missing-license warning on Darwin
+        self.assertEqual(
+            pr.find_unexpected_cargo_about_diagnostics(
+                "2026-01-01 [WARN] unable to find license text for dispatch 0.2.0",
+                mac_target,
+            ),
+            [],
+        )
+        self.assertNotEqual(
+            pr.find_unexpected_cargo_about_diagnostics(
+                "2026-01-01 [WARN] unable to find license text for dispatch 0.2.0",
+                self.target,
+            ),
+            [],
+        )
+        self.assertNotEqual(
+            pr.find_unexpected_cargo_about_diagnostics(
+                "2026-01-01 [WARN] unable to find license text for other-crate 1.0.0",
+                mac_target,
+            ),
+            [],
+        )
+        self.assertNotEqual(
+            pr.find_unexpected_cargo_about_diagnostics(
+                "2026-01-01 [ERROR] dispatch 0.2.0 license rejected",
+                mac_target,
+            ),
+            [],
+        )
+
     def test_live_regex_syntax_unicode_notice_discovery(self) -> None:
         meta = pr.load_cargo_metadata()
         lic_path = pr.find_regex_syntax_unicode_license(meta)

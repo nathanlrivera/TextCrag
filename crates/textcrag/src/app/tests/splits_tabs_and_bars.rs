@@ -343,9 +343,19 @@ fn bars_stripes_splits_dividers_and_diff_tab_ui_outcomes() {
         );
     }
 
-    // Status bar branch click
+    // Status bar branch click (constrain to bottom status bar so `main` doesn't match `main.rs`)
     let br_name = app.vcs.git.as_ref().unwrap().current_branch();
-    assert!(click_label(&ctx, &mut app, &br_name, 1400.0, 900.0));
+    let out_br = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let mut br_items = Vec::new();
+    for cs in &out_br.shapes {
+        collect_text_rects(&cs.shape, &mut br_items);
+    }
+    let br_pos = br_items
+        .iter()
+        .find(|(t, r)| t.contains(&br_name) && r.min.y > 850.0)
+        .map(|(_, r)| r.center())
+        .expect("branch label in status bar");
+    let _ = send_click(&ctx, &mut app, br_pos, 1400.0, 900.0);
     assert!(app.modals.branches_popup.open);
     app.modals.branches_popup.open = false;
 
