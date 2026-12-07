@@ -7,14 +7,15 @@
 //! synchronously through the exact same execution and result-application pipeline, or tests
 //! can opt into real async threads via `BackgroundWorkers::set_sync_mode`.
 
+use crate::widgets::tabs_and_splits::DiffTabId;
 use crag_core::ropey::Rope;
 use crag_core::{
     execute_tail_poll, BufferId, ByteEdit, TailPollOutcome, TailPollRequest, TextBuffer,
 };
 use crag_syntax::{IncrementalTreeCache, LanguageId, SyntaxSnapshot};
 use crag_vcs::{
-    compute_gutter_hunks, BlameLine, BranchInfo, ChangedFileEntry, CommitGraphRow, FileVcsStatus,
-    GitWorkspace, GutterHunk, LogFilter, PartialCommitFile, StashEntry, VcsError,
+    compute_gutter_hunks, BlameLine, BranchInfo, ChangedFileEntry, CommitGraphRow, DiffOptions,
+    FileVcsStatus, GitWorkspace, GutterHunk, LogFilter, PartialCommitFile, StashEntry, VcsError,
 };
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use parking_lot::Mutex;
@@ -130,7 +131,7 @@ pub(super) enum GitJob {
         filter: LogFilter,
         selected_idx: usize,
         selected_oid: Option<String>,
-        head_diff_paths: Vec<(PathBuf, crag_vcs::DiffOptions)>,
+        head_diff_paths: Vec<(PathBuf, DiffOptions)>,
     },
     PollBranch {
         repo_gen: u64,
@@ -146,6 +147,17 @@ pub(super) enum GitJob {
         /// `None` means `HEAD` blob is not cached yet; `Some(inner)` reuses the cached blob lookup.
         cached_head: Option<Option<Arc<str>>>,
         current_text: String,
+    },
+    DiffTabStagedHunks {
+        refresh_gen: u64,
+        repo_gen: u64,
+        did: DiffTabId,
+        left_version: u64,
+        right_version: u64,
+        diff_opts: DiffOptions,
+        git: GitWorkspace,
+        path: PathBuf,
+        working_text: String,
     },
     BlameFile {
         refresh_gen: u64,
@@ -217,6 +229,15 @@ pub(super) enum GitResult {
         /// Present when the worker queried `HEAD` via `crag-vcs` so the UI thread can cache it.
         fetched_head: Option<Option<Arc<str>>>,
         hunks: Arc<[GutterHunk]>,
+        staged_hunk_ids: HashSet<usize>,
+    },
+    DiffTabStagedHunks {
+        refresh_gen: u64,
+        repo_gen: u64,
+        did: DiffTabId,
+        left_version: u64,
+        right_version: u64,
+        diff_opts: DiffOptions,
         staged_hunk_ids: HashSet<usize>,
     },
     BlameLoaded {
@@ -474,6 +495,28 @@ pub(super) fn execute_git_job(job: GitJob) -> GitResult {
                 staged_hunk_ids,
             }
         }
+        GitJob::DiffTabStagedHunks {
+            refresh_gen,
+            repo_gen,
+            did,
+            left_version,
+            right_version,
+            diff_opts,
+            git,
+            path,
+            working_text,
+        } => {
+            let staged_hunk_ids = git.staged_hunk_ids_for_diff(&path, &working_text, diff_opts);
+            GitResult::DiffTabStagedHunks {
+                refresh_gen,
+                repo_gen,
+                did,
+                left_version,
+                right_version,
+                diff_opts,
+                staged_hunk_ids,
+            }
+        }
         GitJob::BlameFile {
             refresh_gen,
             repo_gen,
@@ -663,6 +706,8 @@ fn coalesce_git_batch(first: GitJob, rx: &Receiver<GitJob>) -> (Vec<GitJob>, usi
     let mut latest_branch_poll: Option<GitJob> = None;
     let mut gutter_order: Vec<BufferId> = Vec::new();
     let mut gutters: HashMap<BufferId, GitJob> = HashMap::new();
+    let mut diff_staged_order: Vec<DiffTabId> = Vec::new();
+    let mut diff_staged: HashMap<DiffTabId, GitJob> = HashMap::new();
     let mut blame_order: Vec<PathBuf> = Vec::new();
     let mut blames: HashMap<PathBuf, GitJob> = HashMap::new();
     let mut latest_commit_files: Option<GitJob> = None;
@@ -687,6 +732,14 @@ fn coalesce_git_batch(first: GitJob, rx: &Receiver<GitJob>) -> (Vec<GitJob>, usi
                 } else {
                     gutter_order.push(bid);
                     gutters.insert(bid, job);
+                }
+            }
+            GitJob::DiffTabStagedHunks { did, .. } => {
+                if let Some(existing) = diff_staged.get_mut(&did) {
+                    *existing = job;
+                } else {
+                    diff_staged_order.push(did);
+                    diff_staged.insert(did, job);
                 }
             }
             GitJob::BlameFile { ref path, .. } => {
@@ -721,6 +774,11 @@ fn coalesce_git_batch(first: GitJob, rx: &Receiver<GitJob>) -> (Vec<GitJob>, usi
     }
     for bid in gutter_order {
         if let Some(job) = gutters.remove(&bid) {
+            out.push(job);
+        }
+    }
+    for did in diff_staged_order {
+        if let Some(job) = diff_staged.remove(&did) {
             out.push(job);
         }
     }
@@ -1333,7 +1391,8 @@ impl BackgroundWorkers {
                 self.pending_blame
                     .insert(path.clone(), (*refresh_gen, *buf_version));
             }
-            GitJob::CommitFiles { .. }
+            GitJob::DiffTabStagedHunks { .. }
+            | GitJob::CommitFiles { .. }
             | GitJob::PushPreview { .. }
             | GitJob::StashList { .. }
             | GitJob::Commit { .. }
@@ -1473,7 +1532,8 @@ impl BackgroundWorkers {
                             self.pending_blame.remove(path);
                         }
                     }
-                    GitResult::CommitFilesLoaded { .. }
+                    GitResult::DiffTabStagedHunks { .. }
+                    | GitResult::CommitFilesLoaded { .. }
                     | GitResult::PushPreviewLoaded { .. }
                     | GitResult::StashListLoaded { .. }
                     | GitResult::CommitFinished { .. }

@@ -765,12 +765,16 @@ impl TextCragApp {
                 let staged_map: HashMap<PathBuf, HashSet<usize>> =
                     snap.head_diff_staged.into_iter().collect();
                 for diff in self.diff_merge.diff_tabs.values_mut() {
-                    if diff.is_working_tree_git_diff {
+                    if diff.is_working_tree_git_diff && !diff.is_dirty() {
                         if let Some(ref p) = diff.target_right_path {
                             if let Some(staged) = staged_map.get(p) {
-                                diff.staged_hunk_ids = staged.clone();
-                            } else if !diff.is_dirty() {
-                                diff.staged_hunk_ids.clear();
+                                diff.set_staged_hunk_ids(staged.clone());
+                            } else if diff
+                                .dedup_key
+                                .as_deref()
+                                .is_some_and(|k| k.starts_with("git_head:"))
+                            {
+                                diff.set_staged_hunk_ids(HashSet::new());
                             }
                         }
                     }
@@ -823,6 +827,32 @@ impl TextCragApp {
                     self.vcs
                         .staged_hunks_cache
                         .insert(bid, Arc::new(staged_hunk_ids));
+                }
+            }
+            GitResult::DiffTabStagedHunks {
+                refresh_gen,
+                repo_gen,
+                did,
+                left_version,
+                right_version,
+                diff_opts,
+                staged_hunk_ids,
+            } => {
+                if refresh_gen != self.workers.git_refresh_gen()
+                    || repo_gen != self.workers.git_repo_gen()
+                {
+                    return;
+                }
+                if let Some(diff) = self.diff_merge.diff_tabs.get_mut(&did) {
+                    if diff.is_working_tree_git_diff
+                        && (
+                            diff.left_buf.version,
+                            diff.right_buf.version,
+                            diff.diff_opts,
+                        ) == (left_version, right_version, diff_opts)
+                    {
+                        diff.set_staged_hunk_ids(staged_hunk_ids);
+                    }
                 }
             }
             GitResult::BlameLoaded {
@@ -985,6 +1015,17 @@ impl TextCragApp {
             self.panels.commit_pane.has_unresolved_conflicts = false;
             return;
         };
+        for diff in self.diff_merge.diff_tabs.values_mut() {
+            if diff.is_working_tree_git_diff
+                && (diff.is_dirty()
+                    || !diff
+                        .dedup_key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("git_head:")))
+            {
+                diff.staged_hunk_ids_key = None;
+            }
+        }
         let head_diff_paths: Vec<(PathBuf, crag_vcs::DiffOptions)> = self
             .diff_merge
             .diff_tabs

@@ -993,6 +993,10 @@ fn working_tree_stage_unstage_hunk_targets_exact_clicked_hunk_after_inline_commi
     );
     assert!(st.editing_unified_line.is_none());
     assert_eq!(st.right_buf.text(), "A\nx\nb\nc\nDD\n");
+    assert!(
+        st.staged_hunk_ids.is_empty(),
+        "editing inside a staged hunk must drop its stale staged_hunk_id so the button flips to Stage Hunk"
+    );
 }
 
 #[test]
@@ -1149,4 +1153,105 @@ fn unified_toolbar_controls_commit_active_inline_edit() {
         "Open in Editor (F4) must commit active inline edit"
     );
     assert!(st.right_buf.text().contains("same_3_f4_edit\n"));
+}
+
+#[test]
+fn collapse_unchanged_keeps_newly_clicked_inline_edit_expanded_after_adjacent_commit() {
+    use std::fmt::Write as _;
+
+    let ctx = make_ctx();
+    let cfg = AppConfig::default();
+    let pal = ThemePalette::for_theme(cfg.theme, cfg.ui_font_size);
+
+    let mut left_txt = String::from("top_old\n");
+    let mut right_txt = String::from("top_new\n");
+    for i in 1..=20 {
+        let _ = writeln!(left_txt, "same_{i}");
+        let _ = writeln!(right_txt, "same_{i}");
+    }
+    left_txt.push_str("bot_old\n");
+    right_txt.push_str("bot_new\n");
+
+    let mut st = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "collapse_inline.rs".into(),
+        tooltip: "Diff".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: &left_txt,
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "collapse_inline.rs".into(),
+            text: &right_txt,
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("collapse_inline.rs")),
+    });
+    st.unified_mode = true;
+    st.collapse_unchanged = true;
+    st.pending_scroll_to_first_hunk = false;
+    st.recompute_diff_and_folds();
+
+    // Expand the collapsed unchanged block (lines 1..=20), edit line 5, then click line 12.
+    let unchanged_h_idx = st
+        .cached_diff
+        .hunks
+        .iter()
+        .position(|h| h.kind == crag_vcs::HunkKind::Unchanged)
+        .expect("unchanged hunk");
+    st.expanded_unified_hunks.insert(unchanged_h_idx);
+    st.editing_unified_line = Some((5, "same_5_edited".into()));
+
+    let out_expanded = ctx.run(raw(vec![], 1280.0, 900.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+    let line12_pos =
+        crate::test_support::find_text_pos(&out_expanded, "same_12").expect("same_12 visible");
+    let _ = ctx.run(
+        raw(crate::test_support::click_at(line12_pos), 1280.0, 900.0),
+        |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            });
+        },
+    );
+    assert!(st.right_buf.text().contains("same_5_edited\n"));
+    assert_eq!(st.editing_unified_line, Some((12, "same_12".into())));
+
+    // Next frame runs recompute_diff_and_folds(); line 12 MUST remain expanded (not collapsed
+    // behind a CollapsedBanner) and Escape must cancel it + request an immediate repaint.
+    let out_after = ctx.run(raw(vec![], 1280.0, 900.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+    assert!(
+        crate::test_support::find_text_pos(&out_after, "same_12").is_some(),
+        "newly clicked inline-edit line 12 must stay expanded after adjacent commit recomputes folds"
+    );
+
+    let out_esc = ctx.run(
+        raw(
+            vec![super::key_ev(egui::Key::Escape, egui::Modifiers::NONE)],
+            1280.0,
+            900.0,
+        ),
+        |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            });
+        },
+    );
+    assert!(
+        st.editing_unified_line.is_none(),
+        "Escape must cancel active inline edit when line 12 stays expanded"
+    );
+    assert_eq!(
+        out_esc.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "Escape cancel must request an immediate repaint to clear the edit box"
+    );
 }

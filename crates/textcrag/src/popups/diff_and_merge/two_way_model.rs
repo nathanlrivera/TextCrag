@@ -763,6 +763,17 @@ pub(super) struct StashedWorkingTreeGitDiff {
     pub(super) swapped_versions: (u64, u64),
 }
 
+/// Transient per-frame snapshot of the selected working-tree hunk immediately before an inline
+/// edit mutated `right_buf`, so a second split pane sharing this [`DiffTabState`] on the same
+/// frame preserves exact-hunk matching and the `Unstage` edit guard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PreCommitHunkSnapshot {
+    pub(super) frame_nr: u64,
+    pub(super) orig_range: (usize, usize, usize, usize),
+    pub(super) orig_was_staged: bool,
+    pub(super) edited_line: usize,
+}
+
 /// First-class two-way Diff viewer tab state (Side-by-Side & Unified modes).
 pub(crate) struct DiffTabState {
     pub(crate) dedup_key: Option<String>,
@@ -783,6 +794,7 @@ pub(crate) struct DiffTabState {
     pub(crate) target_right_disk_snapshot: Option<crag_core::DiskSnapshot>,
     pub(crate) is_working_tree_git_diff: bool,
     pub(crate) staged_hunk_ids: HashSet<usize>,
+    pub(crate) staged_hunk_ids_key: Option<(u64, u64, DiffOptions)>,
     pub(crate) saved_left_version: u64,
     pub(crate) saved_right_version: u64,
     pub(crate) base_left_text: String,
@@ -803,6 +815,8 @@ pub(crate) struct DiffTabState {
     pub(crate) nav_series: Option<DiffFileSeries>,
     pub(super) expanded_unified_hunks: HashSet<usize>,
     pub(crate) editing_unified_line: Option<(usize, String)>,
+    pub(super) last_inline_edit: Option<(u64, usize)>,
+    pub(super) same_frame_inline_commit: Option<PreCommitHunkSnapshot>,
     pub(crate) unchanged_fold_pairs: Vec<(usize, usize)>,
     pub(super) unified_scroll_to_hunk: Option<usize>,
     pub(crate) pending_scroll_to_first_hunk: bool,
@@ -862,6 +876,7 @@ impl DiffTabState {
             target_right_disk_snapshot,
             is_working_tree_git_diff: false,
             staged_hunk_ids: HashSet::new(),
+            staged_hunk_ids_key: None,
             saved_left_version,
             saved_right_version,
             base_left_text,
@@ -882,6 +897,8 @@ impl DiffTabState {
             nav_series: None,
             expanded_unified_hunks: HashSet::new(),
             editing_unified_line: None,
+            last_inline_edit: None,
+            same_frame_inline_commit: None,
             unchanged_fold_pairs: Vec::new(),
             unified_scroll_to_hunk: None,
             pending_scroll_to_first_hunk: true,
@@ -941,6 +958,13 @@ impl DiffTabState {
     /// Commits any active Unified inline edit into `right_buf` and clears `editing_unified_line`.
     /// Returns `true` when `right_buf` was modified.
     pub(crate) fn commit_unified_inline_edit(&mut self) -> bool {
+        self.commit_unified_inline_edit_with_frame(None)
+    }
+
+    /// Commits any active Unified inline edit and, when `frame_nr` is `Some`, records a transient
+    /// [`PreCommitHunkSnapshot`] so sibling split panes rendering on the same frame preserve exact
+    /// working-tree hunk matching and the `Unstage` edit guard.
+    pub(super) fn commit_unified_inline_edit_with_frame(&mut self, frame_nr: Option<u64>) -> bool {
         let Some((line, draft)) = self.editing_unified_line.take() else {
             return false;
         };
@@ -949,10 +973,53 @@ impl DiffTabState {
             return false;
         }
         let before_ver = self.right_buf.version;
+        let orig_hunk =
+            if self.is_working_tree_git_diff && !self.cached_diff.changed_indices.is_empty() {
+                let cur_idx = self
+                    .current_diff_idx
+                    .min(self.cached_diff.changed_indices.len() - 1);
+                self.cached_diff
+                    .changed_indices
+                    .get(cur_idx)
+                    .and_then(|&h_idx| self.cached_diff.hunks.get(h_idx))
+                    .map(|h| {
+                        (
+                            (h.left_start, h.left_end, h.right_start, h.right_end),
+                            self.staged_hunk_ids.contains(&h.id),
+                        )
+                    })
+            } else {
+                None
+            };
         if self.right_buf.line_cow_no_nl(line) != draft.as_str() {
             replace_single_line_in_buf(&mut self.right_buf, &mut self.right_view, line, &draft);
         }
-        self.right_buf.version != before_ver
+        let modified = self.right_buf.version != before_ver;
+        if modified {
+            if !draft.contains('\n') {
+                self.last_inline_edit = Some((self.right_buf.version, line));
+            }
+            if let (Some(frame_nr), Some((orig_range, orig_was_staged))) = (frame_nr, orig_hunk) {
+                self.same_frame_inline_commit = Some(PreCommitHunkSnapshot {
+                    frame_nr,
+                    orig_range,
+                    orig_was_staged,
+                    edited_line: line,
+                });
+            }
+        }
+        modified
+    }
+
+    /// Updates `staged_hunk_ids` and records the `(left_version, right_version, diff_opts)` key
+    /// they correspond to.
+    pub(crate) fn set_staged_hunk_ids(&mut self, ids: HashSet<usize>) {
+        self.staged_hunk_ids = ids;
+        self.staged_hunk_ids_key = Some((
+            self.left_buf.version,
+            self.right_buf.version,
+            self.diff_opts,
+        ));
     }
 
     pub(crate) fn is_dirty(&self) -> bool {
@@ -1064,7 +1131,11 @@ impl DiffTabState {
     /// restores the Git staging orientation cleanly (dropping stale `staged_hunk_ids` if either
     /// buffer was edited while swapped).
     pub(crate) fn swap_sides(&mut self) {
-        self.commit_unified_inline_edit();
+        if self.commit_unified_inline_edit() {
+            self.recompute_diff_and_folds();
+        }
+        self.same_frame_inline_commit = None;
+        self.last_inline_edit = None;
         std::mem::swap(&mut self.left_label, &mut self.right_label);
         std::mem::swap(&mut self.left_buf, &mut self.right_buf);
         std::mem::swap(&mut self.left_view, &mut self.right_view);
@@ -1089,6 +1160,7 @@ impl DiffTabState {
         if self.is_working_tree_git_diff {
             self.is_working_tree_git_diff = false;
             let staged = std::mem::take(&mut self.staged_hunk_ids);
+            self.staged_hunk_ids_key = None;
             self.stashed_working_tree_git_diff = Some(StashedWorkingTreeGitDiff {
                 staged_hunk_ids: staged,
                 swapped_versions: (self.left_buf.version, self.right_buf.version),
@@ -1101,6 +1173,7 @@ impl DiffTabState {
             } else {
                 self.staged_hunk_ids.clear();
             }
+            self.staged_hunk_ids_key = None;
         }
 
         self.last_versions = (u64::MAX, u64::MAX);
@@ -1131,6 +1204,8 @@ impl DiffTabState {
             return false;
         };
         self.commit_unified_inline_edit();
+        self.last_inline_edit = None;
+        self.same_frame_inline_commit = None;
         if left_to_right {
             let updated =
                 apply_hunk_left_to_right(&self.left_buf.text(), &self.right_buf.text(), &h, append);
@@ -1147,11 +1222,67 @@ impl DiffTabState {
 
     /// Recomputes `cached_diff` with `self.diff_opts` and rebuilds paired unchanged folds when `collapse_unchanged` is enabled.
     pub(crate) fn recompute_diff_and_folds(&mut self) {
-        self.cached_diff = compute_diff_with_options(
+        let prev_selected_range = self
+            .cached_diff
+            .changed_indices
+            .get(self.current_diff_idx)
+            .and_then(|&idx| self.cached_diff.hunks.get(idx))
+            .map(|h| (h.left_start, h.left_end, h.right_start, h.right_end));
+        let inline_edited_line = self
+            .last_inline_edit
+            .take()
+            .and_then(|(ver, line)| (ver == self.right_buf.version).then_some(line));
+        let left_changed = self.left_buf.version != self.last_versions.0;
+        let right_changed = self.right_buf.version != self.last_versions.1;
+        let opts_changed = self.diff_opts != self.last_diff_opts;
+
+        let new_diff = compute_diff_with_options(
             &self.left_buf.text(),
             &self.right_buf.text(),
             self.diff_opts,
         );
+
+        // Remap or clear sequential `staged_hunk_ids` whenever buffers or diff options changed
+        // (skipping the `u64::MAX` sentinel used by `swap_sides()` to force a clean recompute).
+        let is_swap_sentinel = self.last_versions == (u64::MAX, u64::MAX);
+        if self.is_working_tree_git_diff
+            && !is_swap_sentinel
+            && !self.staged_hunk_ids.is_empty()
+            && (left_changed || right_changed || opts_changed)
+        {
+            if opts_changed || left_changed {
+                self.staged_hunk_ids.clear();
+            } else if let Some(edited_line) = inline_edited_line {
+                let mut remapped = HashSet::new();
+                for old_h in &self.cached_diff.hunks {
+                    if !self.staged_hunk_ids.contains(&old_h.id) {
+                        continue;
+                    }
+                    if edited_line >= old_h.right_start && edited_line < old_h.right_end {
+                        continue;
+                    }
+                    if let Some(new_h) = new_diff.hunks.iter().find(|nh| {
+                        nh.kind == old_h.kind
+                            && (nh.left_start, nh.left_end, nh.right_start, nh.right_end)
+                                == (
+                                    old_h.left_start,
+                                    old_h.left_end,
+                                    old_h.right_start,
+                                    old_h.right_end,
+                                )
+                    }) {
+                        remapped.insert(new_h.id);
+                    }
+                }
+                self.staged_hunk_ids = remapped;
+            } else {
+                // Multi-line or Side-by-Side edit: clear stale sequential IDs immediately;
+                // the background GitWorker refresh restores exact staged hunk IDs.
+                self.staged_hunk_ids.clear();
+            }
+        }
+
+        self.cached_diff = new_diff;
         self.diff_version = self.diff_version.wrapping_add(1);
         self.last_versions = (self.left_buf.version, self.right_buf.version);
         self.last_diff_opts = self.diff_opts;
@@ -1161,7 +1292,21 @@ impl DiffTabState {
         self.right_visible_cache.invalidate();
         self.unified_rows_cache.invalidate();
         self.unified_wrap_cache.invalidate();
-        if !self.cached_diff.changed_indices.is_empty() {
+        if let Some(prev_range) = prev_selected_range {
+            if let Some(pos) = self.cached_diff.changed_indices.iter().position(|&idx| {
+                self.cached_diff.hunks.get(idx).is_some_and(|h| {
+                    (h.left_start, h.left_end, h.right_start, h.right_end) == prev_range
+                })
+            }) {
+                self.current_diff_idx = pos;
+            } else if !self.cached_diff.changed_indices.is_empty() {
+                self.current_diff_idx = self
+                    .current_diff_idx
+                    .min(self.cached_diff.changed_indices.len() - 1);
+            } else {
+                self.current_diff_idx = 0;
+            }
+        } else if !self.cached_diff.changed_indices.is_empty() {
             self.current_diff_idx = self
                 .current_diff_idx
                 .min(self.cached_diff.changed_indices.len() - 1);
@@ -1227,6 +1372,19 @@ impl DiffTabState {
             self.left_view.collapsed_folds.insert(ls);
             self.right_view.collapsed_folds.insert(rs);
             self.unchanged_fold_pairs.push((ls, rs));
+        }
+        // Keep any active Unified inline-edit line expanded so committing an adjacent edit
+        // never collapses and strands the newly focused inline `TextEdit` behind a banner.
+        if let Some((edit_line, _)) = self.editing_unified_line {
+            for (h_idx, h) in self.cached_diff.hunks.iter().enumerate() {
+                if h.kind == HunkKind::Unchanged
+                    && edit_line >= h.right_start
+                    && edit_line < h.right_end
+                {
+                    self.expanded_unified_hunks.insert(h_idx);
+                    break;
+                }
+            }
         }
     }
 
@@ -1378,6 +1536,9 @@ impl DiffTabState {
         self.base_right_text = self.right_buf.text();
         self.current_diff_idx = 0;
         self.editing_unified_line = None;
+        self.last_inline_edit = None;
+        self.same_frame_inline_commit = None;
+        self.staged_hunk_ids_key = None;
         self.stashed_working_tree_git_diff = None;
         self.left_syntax_cache = None;
         self.right_syntax_cache = None;

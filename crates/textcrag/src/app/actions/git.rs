@@ -184,7 +184,12 @@ impl TextCragApp {
                         });
                         if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
                             d.is_working_tree_git_diff = true;
-                            d.staged_hunk_ids = staged;
+                            if d.diff_opts == crag_vcs::DiffOptions::default() {
+                                d.set_staged_hunk_ids(staged);
+                            } else {
+                                d.staged_hunk_ids.clear();
+                                d.staged_hunk_ids_key = None;
+                            }
                         }
                     } else {
                         let start_dir = self.active_start_dir();

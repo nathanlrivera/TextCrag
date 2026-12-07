@@ -847,7 +847,7 @@ impl TextCragApp {
                 let staged = git.staged_hunk_ids_for_diff(p, &working, diff_opts);
                 self.refresh_git_state();
                 if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
-                    d.staged_hunk_ids = staged;
+                    d.set_staged_hunk_ids(staged);
                 }
                 let verb = if stage { "Staged" } else { "Unstaged" };
                 self.runtime.status_msg = format!("{verb} hunk in {}", p.display());
@@ -1101,11 +1101,13 @@ impl TextCragApp {
                     d.right_buf
                         .replace_all_text(&rolled_text, &mut d.right_view.carets);
                     d.target_right_disk_snapshot = Some(new_snap);
-                    d.staged_hunk_ids = staged;
                     d.mark_saved();
                     d.recompute_diff_and_folds();
                 }
                 self.refresh_git_state();
+                if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
+                    d.set_staged_hunk_ids(staged);
+                }
                 self.runtime.status_msg = format!("Rolled back hunk in {}", p.display());
             }
             SplitUiAction::StageBufferFile(bid) => {

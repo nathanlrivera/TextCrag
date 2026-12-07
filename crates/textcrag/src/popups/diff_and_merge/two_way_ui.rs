@@ -657,17 +657,25 @@ impl DiffTabState {
                     out.clicked_focus = true;
                 }
             }
-            if self.is_working_tree_git_diff && count > 0 {
+            let same_frame_snap = self.same_frame_inline_commit;
+            if self.is_working_tree_git_diff && (count > 0 || same_frame_snap.is_some()) {
                 if let Some(target_path) = self.target_right_path.clone() {
-                    let cur_idx = self.current_diff_idx.min(count - 1);
-                    let cur_hunk_meta = self
-                        .cached_diff
-                        .changed_indices
-                        .get(cur_idx)
-                        .and_then(|&h_idx| self.cached_diff.hunks.get(h_idx))
-                        .map(|h| (h.id, h.left_start, h.left_end, h.right_start, h.right_end));
-                    if let Some((orig_id, l0, l1, r0, r1)) = cur_hunk_meta {
-                        let is_staged = self.staged_hunk_ids.contains(&orig_id);
+                    let cur_idx = self.current_diff_idx.min(count.saturating_sub(1));
+                    let btn_meta = if let Some(snap) = same_frame_snap {
+                        Some((snap.orig_range, snap.orig_was_staged))
+                    } else {
+                        self.cached_diff
+                            .changed_indices
+                            .get(cur_idx)
+                            .and_then(|&h_idx| self.cached_diff.hunks.get(h_idx))
+                            .map(|h| {
+                                (
+                                    (h.left_start, h.left_end, h.right_start, h.right_end),
+                                    self.staged_hunk_ids.contains(&h.id),
+                                )
+                            })
+                    };
+                    if let Some(((l0, l1, r0, r1), is_staged)) = btn_meta {
                         let clicked_revert = compact_button(
                             ui,
                             if compact_tb { "Revert" } else { "Revert Hunk" },
@@ -706,13 +714,20 @@ impl DiffTabState {
                             )
                         };
                         if clicked_revert || clicked_unstage || clicked_stage {
-                            let edited_line = self.editing_unified_line.as_ref().map(|(l, _)| *l);
-                            let committed = self.commit_unified_inline_edit();
-                            if committed {
-                                self.recompute_diff_and_folds();
-                                ui.ctx().request_repaint();
-                            }
-                            let target_h_idx = if committed {
+                            let (match_exact, edited_line) =
+                                if let Some(snap) = self.same_frame_inline_commit.take() {
+                                    ui.ctx().request_repaint();
+                                    (true, Some(snap.edited_line))
+                                } else {
+                                    let el = self.editing_unified_line.as_ref().map(|(l, _)| *l);
+                                    let committed = self.commit_unified_inline_edit();
+                                    if committed {
+                                        self.recompute_diff_and_folds();
+                                        ui.ctx().request_repaint();
+                                    }
+                                    (committed, el)
+                                };
+                            let target_h_idx = if match_exact {
                                 // Match the exact clicked hunk range after recomputation so newly
                                 // introduced/removed hunks never silently shift Stage/Unstage/Revert
                                 // onto an unrelated hunk.
@@ -781,6 +796,14 @@ impl DiffTabState {
         pal: &ThemePalette,
     ) -> DiffTabOutput {
         let mut out = DiffTabOutput::default();
+        let cur_frame_nr = ui.ctx().cumulative_pass_nr();
+        let pointer_gesture_active = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
+        if self
+            .same_frame_inline_commit
+            .is_some_and(|s| s.frame_nr != cur_frame_nr && !pointer_gesture_active)
+        {
+            self.same_frame_inline_commit = None;
+        }
         if self.last_versions != (self.left_buf.version, self.right_buf.version)
             || self.last_diff_opts != self.diff_opts
             || self.last_collapse_unchanged != self.collapse_unchanged
@@ -1274,6 +1297,12 @@ impl DiffTabState {
             self.apply_hunk(h_idx, left_to_right, append_mod);
         }
 
+        if self
+            .same_frame_inline_commit
+            .is_some_and(|s| s.frame_nr != cur_frame_nr && ui.input(|i| i.pointer.any_released()))
+        {
+            ui.ctx().request_repaint();
+        }
         out
     }
 }

@@ -249,4 +249,254 @@ fn split_diff_tab_preserves_unified_inline_edit_and_same_group_tab_switch_commit
         app.diff_merge.diff_tabs[&did].right_buf.text(),
         "alpha_left_edit\nbeta_header_click_edit\n"
     );
+
+    // 4. No-op unfocused commit via commit_unfocused_diff_inline_edits must request immediate repaint.
+    app.execute_action(&ctx, ActionId::NextTab);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 800.0));
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.editing_unified_line = Some((1, "beta_header_click_edit".into()));
+    }
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Project);
+    let noop_out = run_frame(&ctx, &mut app, make_raw(1400.0, 800.0));
+    assert!(app.diff_merge.diff_tabs[&did]
+        .editing_unified_line
+        .is_none());
+    assert_eq!(
+        noop_out.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "no-op unfocused inline commit must request an immediate repaint"
+    );
+}
+
+#[test]
+fn split_working_tree_diff_right_toolbar_stage_unstage_preserves_exact_hunk_and_remaps_staged_ids()
+{
+    let ctx = make_ctx();
+    let (dir, main_rs, _lib_rs, ws) = make_git_project();
+    let head_txt = "a\nx\nb\nc\nd\ne\nf\n";
+    let work_txt = "a\nx\nB\nc\nD\ne\nF\n";
+    std::fs::write(&main_rs, head_txt).unwrap();
+    ws.stage_file(&main_rs).unwrap();
+    ws.commit_selected(
+        &[crag_vcs::PartialCommitFile {
+            rel_path: "src/main.rs".into(),
+            selected_hunks: None,
+        }],
+        &HashSet::new(),
+        "seed multi-hunk",
+        false,
+    )
+    .unwrap();
+    std::fs::write(&main_rs, work_txt).unwrap();
+
+    // Stage ONLY hunk d->D in the Git index.
+    let init_diff = crag_vcs::compute_diff(head_txt, work_txt);
+    let d_hunk = init_diff
+        .hunks
+        .iter()
+        .find(|h| h.left_start == 4 && h.left_end == 5)
+        .expect("d->D hunk");
+    let d_sel = crag_vcs::HunkSelection::from_diff_hunk(head_txt, work_txt, d_hunk);
+    ws.stage_hunk_selection(&main_rs, None, &d_sel).unwrap();
+
+    let mut app = TextCragApp::new(None, None, None, true);
+    app.open_project_folder(dir.path().to_path_buf(), true);
+    let did = app.open_diff_tab(DiffTabSpec {
+        dedup_key: Some(format!("git_head:{}", main_rs.display())),
+        tab_title: "Diff: main.rs".into(),
+        tooltip: "Git Diff".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: head_txt,
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "main.rs".into(),
+            text: work_txt,
+            editable: true,
+        },
+        target_right_path: Some(main_rs.clone()),
+    });
+    let init_staged = ws.staged_hunk_ids(&main_rs, work_txt);
+    assert!(init_staged.contains(&d_hunk.id));
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.is_working_tree_git_diff = true;
+        d.unified_mode = true;
+        d.pending_scroll_to_first_hunk = false;
+        d.set_staged_hunk_ids(init_staged);
+    }
+
+    // Split right so left_gid (focused) and right_gid (unfocused) share the same working-tree Diff.
+    app.execute_action(&ctx, ActionId::SplitRight);
+    let mut group_ids = Vec::new();
+    app.workspace.splits.group_ids(&mut group_ids);
+    assert_eq!(group_ids.len(), 2);
+    let left_gid = group_ids[0];
+    app.workspace.active_group_id = left_gid;
+    app.panels.focus = FocusTarget::Editor;
+
+    // Advance selection from hunk 0 (b->B) to hunk 1 (d->D, staged) via F7 shortcut.
+    let _ = run_frame(&ctx, &mut app, make_raw(1800.0, 800.0));
+    let _ = send_key(
+        &ctx,
+        &mut app,
+        egui::Key::F7,
+        egui::Modifiers::NONE,
+        1800.0,
+        800.0,
+    );
+
+    // Case A (Split pane): Edit line 0 (a->A) inline in LEFT split, then click Unstage in RIGHT
+    // split toolbar. Left pane commits on blur before right pane renders; right pane must still
+    // unstage exact d->D (NOT flip to Stage and stage b->B!).
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.editing_unified_line = Some((0, "A".into()));
+    }
+    let f_edit = run_frame(&ctx, &mut app, make_raw(1800.0, 800.0));
+    let mut unstage_rects = Vec::new();
+    for cs in &f_edit.shapes {
+        collect_text_rects(&cs.shape, &mut unstage_rects);
+    }
+    let right_unstage = unstage_rects
+        .into_iter()
+        .filter(|(t, _)| t.contains("Unstage"))
+        .map(|(_, r)| r)
+        .max_by(|a, b| a.min.x.total_cmp(&b.min.x))
+        .expect("right pane Unstage button");
+    let _ = send_click(&ctx, &mut app, right_unstage.center(), 1800.0, 800.0);
+    let _ = run_frame(&ctx, &mut app, make_raw(1800.0, 800.0));
+
+    assert_eq!(
+        app.diff_merge.diff_tabs[&did].right_buf.text(),
+        "A\nx\nB\nc\nD\ne\nF\n"
+    );
+    let staged_after_a = ws.staged_hunk_ids(&main_rs, "A\nx\nB\nc\nD\ne\nF\n");
+    assert!(
+        staged_after_a.is_empty(),
+        "clicking right-pane Unstage after left-pane inline edit must unstage d->D and never stage b->B, got {staged_after_a:?}"
+    );
+
+    // Case A2 (Split pane, real 2-frame click on Stage while left-pane inline edit eliminates
+    // selected hunk b->B): Press blurs left TextEdit on frame 1, release clicks Stage on frame 2;
+    // must commit B->b and NOT silently stage shifted hunk d->D!
+    app.workspace.active_group_id = left_gid;
+    app.panels.focus = FocusTarget::Editor;
+    let _ = run_frame(&ctx, &mut app, make_raw(1800.0, 800.0));
+    // Step back from hunk 2 (d->D) to hunk 1 (b->B) via Shift+F7.
+    let _ = send_key(
+        &ctx,
+        &mut app,
+        egui::Key::F7,
+        egui::Modifiers::SHIFT,
+        1800.0,
+        800.0,
+    );
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.editing_unified_line = Some((2, "b".into()));
+    }
+    let f_b = run_frame(&ctx, &mut app, make_raw(1800.0, 800.0));
+    let mut stage_rects = Vec::new();
+    for cs in &f_b.shapes {
+        collect_text_rects(&cs.shape, &mut stage_rects);
+    }
+    let right_stage = stage_rects
+        .into_iter()
+        .filter(|(t, _)| t.contains("Stage"))
+        .map(|(_, r)| r)
+        .max_by(|a, b| a.min.x.total_cmp(&b.min.x))
+        .expect("right pane Stage button");
+    let _ = send_click(&ctx, &mut app, right_stage.center(), 1800.0, 800.0);
+    let _ = run_frame(&ctx, &mut app, make_raw(1800.0, 800.0));
+    assert_eq!(
+        app.diff_merge.diff_tabs[&did].right_buf.text(),
+        "A\nx\nb\nc\nD\ne\nF\n"
+    );
+    assert!(
+        ws.staged_hunk_ids(&main_rs, "A\nx\nb\nc\nD\ne\nF\n")
+            .is_empty(),
+        "2-frame right-pane Stage click when left-pane edit eliminated b->B must NOT stage d->D"
+    );
+    // Restore B for subsequent remap checks.
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.right_buf
+            .replace_all_text("A\nx\nB\nc\nD\ne\nF\n", &mut d.right_view.carets);
+        d.recompute_diff_and_folds();
+    }
+
+    // Case B (Remap on hunk merge/shift): Re-stage ONLY d->D against A\nx\nB\nc\nD\ne\nF\n.
+    let cur_diff = crag_vcs::compute_diff(head_txt, "A\nx\nB\nc\nD\ne\nF\n");
+    let d_hunk2 = cur_diff
+        .hunks
+        .iter()
+        .find(|h| h.left_start == 4 && h.left_end == 5)
+        .expect("d->D hunk after a->A");
+    let d_sel2 =
+        crag_vcs::HunkSelection::from_diff_hunk(head_txt, "A\nx\nB\nc\nD\ne\nF\n", d_hunk2);
+    ws.stage_hunk_selection(&main_rs, Some(b"A\nx\nB\nc\nD\ne\nF\n"), &d_sel2)
+        .unwrap();
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.set_staged_hunk_ids(ws.staged_hunk_ids(&main_rs, "A\nx\nB\nc\nD\ne\nF\n"));
+        // Edit line 1 (x -> X), merging lines 0..3 into id=0, shifting d->D to id=2 and f->F to id=4!
+        d.editing_unified_line = Some((1, "X".into()));
+        assert!(d.commit_unified_inline_edit());
+        d.recompute_diff_and_folds();
+        let new_d_id = d
+            .cached_diff
+            .hunks
+            .iter()
+            .find(|h| h.left_start == 4 && h.left_end == 5)
+            .expect("remapped d->D")
+            .id;
+        let new_f_id = d
+            .cached_diff
+            .hunks
+            .iter()
+            .find(|h| h.left_start == 6 && h.left_end == 7)
+            .expect("unstaged f->F")
+            .id;
+        assert!(
+            d.staged_hunk_ids.contains(&new_d_id),
+            "staged d->D must remap to its new sequential id {new_d_id}"
+        );
+        assert!(
+            !d.staged_hunk_ids.contains(&new_f_id),
+            "unstaged f->F (id={new_f_id}) must never inherit d->D's stale id"
+        );
+
+        // Case C (swap_sides with inline edit inside staged hunk): Editing d->DD and calling
+        // swap_sides() twice must NOT stash/restore stale staged_hunk_ids for d->DD.
+        d.editing_unified_line = Some((4, "DD".into()));
+        d.swap_sides();
+        d.swap_sides();
+        assert!(
+            d.staged_hunk_ids.is_empty(),
+            "swap_sides must remap/drop staged_hunk_ids for inline edits before stashing"
+        );
+    }
+
+    // Case D (diff_opts change refreshes staged_hunk_ids via GitWorker):
+    // Reset working text to match staged d->D, change diff_opts, and verify sync worker refresh.
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.right_buf
+            .replace_all_text("A\nx\nB\nc\nD\ne\nF\n", &mut d.right_view.carets);
+        d.diff_opts.ignore = crag_vcs::DiffIgnoreMode::IgnoreWhitespaces;
+        d.recompute_diff_and_folds();
+        assert!(
+            d.staged_hunk_ids.is_empty(),
+            "changing diff_opts must immediately clear stale staged_hunk_ids"
+        );
+    }
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 800.0));
+    let d_refreshed = &app.diff_merge.diff_tabs[&did];
+    let d_id_opts = d_refreshed
+        .cached_diff
+        .hunks
+        .iter()
+        .find(|h| h.left_start == 4 && h.left_end == 5)
+        .expect("d->D under IgnoreAllWhitespaces")
+        .id;
+    assert!(
+        d_refreshed.staged_hunk_ids.contains(&d_id_opts),
+        "GitWorker DiffTabStagedHunks must restore exact staged_hunk_ids after diff_opts change"
+    );
 }
