@@ -1,6 +1,7 @@
 mod helpers_and_caches;
 mod three_way_merge;
 mod two_way_diff;
+mod unified_inline_edits;
 
 pub(super) use crate::test_support::{
     click_at as click_evs, collect_text_rects as collect_texts, find_exact_pos as find_exact,

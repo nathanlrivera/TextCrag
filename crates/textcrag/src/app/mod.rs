@@ -762,20 +762,26 @@ impl TextCragApp {
                     }
                 }
 
-                let staged_map: HashMap<PathBuf, HashSet<usize>> =
-                    snap.head_diff_staged.into_iter().collect();
                 for diff in self.diff_merge.diff_tabs.values_mut() {
-                    if diff.is_working_tree_git_diff && !diff.is_dirty() {
-                        if let Some(ref p) = diff.target_right_path {
-                            if let Some(staged) = staged_map.get(p) {
-                                diff.set_staged_hunk_ids(staged.clone());
-                            } else if diff
-                                .dedup_key
-                                .as_deref()
-                                .is_some_and(|k| k.starts_with("git_head:"))
-                            {
-                                diff.set_staged_hunk_ids(HashSet::new());
+                    if !diff.is_working_tree_git_diff {
+                        continue;
+                    }
+                    if diff.is_dirty() {
+                        diff.staged_hunk_ids_key = None;
+                        continue;
+                    }
+                    if let Some(ref p) = diff.target_right_path {
+                        if let Some((_, _, staged)) = snap
+                            .head_diff_staged
+                            .iter()
+                            .find(|(hp, ho, _)| hp == p && *ho == diff.diff_opts)
+                        {
+                            diff.set_staged_hunk_ids(staged.clone());
+                        } else {
+                            if snap.head_diff_staged.iter().any(|(hp, _, _)| hp == p) {
+                                diff.staged_hunk_ids.clear();
                             }
+                            diff.staged_hunk_ids_key = None;
                         }
                     }
                 }
@@ -1008,6 +1014,7 @@ impl TextCragApp {
         let Some(git) = self.vcs.git.clone() else {
             self.vcs.cached_branch = None;
             self.vcs.vcs_statuses.clear();
+            self.diff_merge.clear_staged_hunk_caches();
             self.panels.commit_pane.head_commit = None;
             self.panels.commit_pane.is_merging = false;
             self.panels.commit_pane.is_cherry_picking = false;

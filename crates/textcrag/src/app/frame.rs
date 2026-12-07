@@ -1404,7 +1404,10 @@ impl TextCragApp {
     /// Triggers a one-shot background `staged_hunk_ids_for_diff` refresh for any working-tree
     /// Git diff tab whose buffer versions or `diff_opts` changed since its last sync.
     fn request_diff_tab_staged_hunks_refresh(&mut self) {
-        let Some(git) = self.vcs.git.clone() else {
+        if self.diff_merge.diff_tabs.is_empty() {
+            return;
+        }
+        let Some(git) = self.vcs.git.as_ref() else {
             return;
         };
         let refresh_gen = self.workers.git_refresh_gen();
@@ -1414,7 +1417,7 @@ impl TextCragApp {
             if !diff.is_working_tree_git_diff {
                 continue;
             }
-            let Some(path) = diff.target_right_path.clone() else {
+            let Some(path) = diff.target_right_path.as_deref() else {
                 continue;
             };
             let key = (
@@ -1432,7 +1435,7 @@ impl TextCragApp {
                     right_version: key.1,
                     diff_opts: key.2,
                     git: git.clone(),
-                    path,
+                    path: path.to_path_buf(),
                     working_text: diff.right_buf.text(),
                 });
             }

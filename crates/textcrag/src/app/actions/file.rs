@@ -41,6 +41,7 @@ impl TextCragApp {
                 self.workspace.project_root = None;
                 self.workspace.workspace_index = crag_syntax::WorkspaceIndex::new();
                 self.vcs.clear_for_project_close();
+                self.diff_merge.clear_staged_hunk_caches();
                 self.workers.bump_git_repo_gen();
                 self.workers.bump_git_refresh_gen();
                 self.workers.clear_syntax_trees();
@@ -61,6 +62,9 @@ impl TextCragApp {
                     }
                 } else if let Some(did) = self.active_diff_tab_id() {
                     let pending = self.diff_merge.diff_tabs.get_mut(&did).map_or_default(|d| {
+                        if d.editing_unified_line.is_some() {
+                            ctx.request_repaint();
+                        }
                         d.commit_unified_inline_edit();
                         d.collect_pending_saves()
                     });
@@ -77,6 +81,12 @@ impl TextCragApp {
                 }
             }
             ActionId::SaveAll => {
+                for d in self.diff_merge.diff_tabs.values_mut() {
+                    if d.editing_unified_line.is_some() {
+                        d.commit_unified_inline_edit();
+                        ctx.request_repaint();
+                    }
+                }
                 let mut dirty_dids: Vec<_> = self
                     .diff_merge
                     .diff_tabs

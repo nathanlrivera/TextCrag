@@ -336,6 +336,15 @@ impl Default for DiffMergeRegistry {
     }
 }
 
+impl DiffMergeRegistry {
+    /// Clears repository-scoped staged hunk caches across all open diff tabs.
+    pub(super) fn clear_staged_hunk_caches(&mut self) {
+        for diff in self.diff_tabs.values_mut() {
+            diff.clear_staged_hunk_cache();
+        }
+    }
+}
+
 /// Focus target, docked tool-window visibility/sizing, and persistent panel widget states.
 pub(crate) struct PanelDockState {
     pub(crate) focus: FocusTarget,

@@ -367,6 +367,9 @@ impl DiffTabState {
             pal,
         ) && count > 0
         {
+            if self.clear_same_frame_inline_commit() {
+                ui.ctx().request_repaint();
+            }
             if self.commit_unified_inline_edit() {
                 self.recompute_diff_and_folds();
                 ui.ctx().request_repaint();
@@ -383,6 +386,9 @@ impl DiffTabState {
             pal,
         ) && count > 0
         {
+            if self.clear_same_frame_inline_commit() {
+                ui.ctx().request_repaint();
+            }
             if self.commit_unified_inline_edit() {
                 self.recompute_diff_and_folds();
                 ui.ctx().request_repaint();
@@ -406,6 +412,9 @@ impl DiffTabState {
                 format_series_step_tooltip(false, cfg!(target_os = "macos")),
                 pal,
             ) {
+                if self.clear_same_frame_inline_commit() {
+                    ui.ctx().request_repaint();
+                }
                 self.commit_unified_inline_edit();
                 out.step_series = Some(-1);
                 out.clicked_focus = true;
@@ -423,6 +432,9 @@ impl DiffTabState {
                 format_series_step_tooltip(true, cfg!(target_os = "macos")),
                 pal,
             ) {
+                if self.clear_same_frame_inline_commit() {
+                    ui.ctx().request_repaint();
+                }
                 self.commit_unified_inline_edit();
                 out.step_series = Some(1);
                 out.clicked_focus = true;
@@ -471,6 +483,9 @@ impl DiffTabState {
             ui.painter()
                 .text(r.center(), egui::Align2::CENTER_CENTER, label, font, col);
             if resp.clicked() {
+                if self.clear_same_frame_inline_commit() {
+                    ui.ctx().request_repaint();
+                }
                 self.commit_unified_inline_edit();
                 self.unified_mode = unified_val;
                 out.clicked_focus = true;
@@ -496,6 +511,9 @@ impl DiffTabState {
                 for &mode in DiffIgnoreMode::all() {
                     let sel = self.diff_opts.ignore == mode;
                     if menu_row(ui, Some(sel), mode.label(), "", pal) {
+                        if self.clear_same_frame_inline_commit() {
+                            ui.ctx().request_repaint();
+                        }
                         self.commit_unified_inline_edit();
                         self.diff_opts.ignore = mode;
                         out.clicked_focus = true;
@@ -522,6 +540,9 @@ impl DiffTabState {
                 for &mode in DiffHighlightMode::all() {
                     let sel = self.diff_opts.highlight == mode;
                     if menu_row(ui, Some(sel), mode.label(), "", pal) {
+                        if self.clear_same_frame_inline_commit() {
+                            ui.ctx().request_repaint();
+                        }
                         self.commit_unified_inline_edit();
                         self.diff_opts.highlight = mode;
                         out.clicked_focus = true;
@@ -542,6 +563,9 @@ impl DiffTabState {
             pill_h,
             pal,
         ) {
+            if self.clear_same_frame_inline_commit() {
+                ui.ctx().request_repaint();
+            }
             self.commit_unified_inline_edit();
             self.collapse_unchanged = !self.collapse_unchanged;
             out.clicked_focus = true;
@@ -564,6 +588,9 @@ impl DiffTabState {
                 pill_h,
                 pal,
             ) {
+                if self.clear_same_frame_inline_commit() {
+                    ui.ctx().request_repaint();
+                }
                 self.commit_unified_inline_edit();
                 out.jump_to_source = Some(target);
                 out.clicked_focus = true;
@@ -582,6 +609,9 @@ impl DiffTabState {
             pal,
             |ui| {
                 if menu_row(ui, Some(self.sync_scroll), "Synchronize Scrolling", "", pal) {
+                    if self.clear_same_frame_inline_commit() {
+                        ui.ctx().request_repaint();
+                    }
                     self.commit_unified_inline_edit();
                     self.sync_scroll = !self.sync_scroll;
                     out.clicked_focus = true;
@@ -594,12 +624,18 @@ impl DiffTabState {
                     "",
                     pal,
                 ) {
+                    if self.clear_same_frame_inline_commit() {
+                        ui.ctx().request_repaint();
+                    }
                     self.commit_unified_inline_edit();
                     self.collapse_unchanged = !self.collapse_unchanged;
                     out.clicked_focus = true;
                     ui.close_menu();
                 }
                 if menu_row(ui, Some(self.disable_editing), "Disable Editing", "", pal) {
+                    if self.clear_same_frame_inline_commit() {
+                        ui.ctx().request_repaint();
+                    }
                     if !self.disable_editing {
                         self.commit_unified_inline_edit();
                     }
@@ -610,6 +646,9 @@ impl DiffTabState {
                 menu_separator(ui, pal);
                 let ws = self.view_overrides.effective_show_whitespaces(cfg);
                 if menu_row(ui, Some(ws), "Show Whitespaces", "", pal) {
+                    if self.clear_same_frame_inline_commit() {
+                        ui.ctx().request_repaint();
+                    }
                     self.commit_unified_inline_edit();
                     self.view_overrides.show_whitespaces = Some(!ws);
                     out.clicked_focus = true;
@@ -617,6 +656,9 @@ impl DiffTabState {
                 }
                 let ln = self.view_overrides.effective_show_line_numbers(cfg);
                 if menu_row(ui, Some(ln), "Show Line Numbers", "", pal) {
+                    if self.clear_same_frame_inline_commit() {
+                        ui.ctx().request_repaint();
+                    }
                     self.commit_unified_inline_edit();
                     self.view_overrides.show_line_numbers = Some(!ln);
                     out.clicked_focus = true;
@@ -624,6 +666,9 @@ impl DiffTabState {
                 }
                 let ig = self.view_overrides.effective_show_indent_guides(cfg);
                 if menu_row(ui, Some(ig), "Show Indent Guides", "", pal) {
+                    if self.clear_same_frame_inline_commit() {
+                        ui.ctx().request_repaint();
+                    }
                     self.commit_unified_inline_edit();
                     self.view_overrides.show_indent_guides = Some(!ig);
                     out.clicked_focus = true;
@@ -631,6 +676,9 @@ impl DiffTabState {
                 }
                 let sw = self.view_overrides.effective_soft_wrap(cfg);
                 if menu_row(ui, Some(sw), "Soft Wrap", "", pal) {
+                    if self.clear_same_frame_inline_commit() {
+                        ui.ctx().request_repaint();
+                    }
                     self.commit_unified_inline_edit();
                     self.view_overrides.soft_wrap = Some(!sw);
                     out.clicked_focus = true;
@@ -652,6 +700,9 @@ impl DiffTabState {
                     .on_hover_text(format_diff_save_tooltip(keymap))
                     .clicked()
                 {
+                    if self.clear_same_frame_inline_commit() {
+                        ui.ctx().request_repaint();
+                    }
                     self.commit_unified_inline_edit();
                     out.apply_changes = self.collect_all_editable_saves();
                     out.clicked_focus = true;
@@ -895,406 +946,407 @@ impl DiffTabState {
                 pal,
             };
             self.show_unified_viewer(ui, &view, &mut out);
-            return out;
-        }
-
-        let pane_cfg = self.view_overrides.resolve(cfg);
-
-        // Side-by-Side 2-Pane Editor + Center Straight-Edged Hunk Connector Channel (edge-to-edge)
-        let avail = body_rect;
-        let header_h = (30.0 * pal.m.scale).round();
-        let btn_sz = (18.0 * pal.m.scale).round().clamp(16.0, 24.0);
-        let channel_w = (btn_sz * 2.0 + 10.0)
-            .round()
-            .max((46.0 * pal.m.scale).round());
-        let pane_w = ((avail.width() - channel_w) * 0.5).max(80.0).floor();
-        let right_w = (avail.width() - pane_w - channel_w).max(80.0);
-        let pane_h = (avail.height() - header_h).max(60.0);
-
-        let left_rect = Rect::from_min_size(
-            Pos2::new(avail.min.x, avail.min.y + header_h),
-            Vec2::new(pane_w, pane_h),
-        );
-        let channel_rect = Rect::from_min_size(
-            Pos2::new(left_rect.max.x, avail.min.y + header_h),
-            Vec2::new(channel_w, pane_h),
-        );
-        let right_rect = Rect::from_min_size(
-            Pos2::new(channel_rect.max.x, avail.min.y + header_h),
-            Vec2::new(right_w, pane_h),
-        );
-
-        // Seamless edge-to-edge pane headers
-        let left_hdr_rect = Rect::from_min_size(avail.min, Vec2::new(pane_w, header_h));
-        let ch_hdr_rect = Rect::from_min_size(
-            Pos2::new(left_rect.max.x, avail.min.y),
-            Vec2::new(channel_w, header_h),
-        );
-        let right_hdr_rect = Rect::from_min_size(
-            Pos2::new(right_rect.min.x, avail.min.y),
-            Vec2::new(right_w, header_h),
-        );
-        ui.painter().rect_filled(ch_hdr_rect, 0.0, pal.chrome_bg);
-        for (hr, lbl, editable) in [
-            (left_hdr_rect, self.left_label.as_str(), eff_left_edit),
-            (right_hdr_rect, self.right_label.as_str(), eff_right_edit),
-        ] {
-            ui.painter().rect_filled(hr, 0.0, pal.panel_bg);
-            let mut title_text = lbl.to_string();
-            if !editable {
-                title_text.push_str("  (Read-Only)");
-            }
-            ui.painter()
-                .with_clip_rect(hr.intersect(ui.clip_rect()))
-                .text(
-                    Pos2::new(hr.min.x + 14.0, hr.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    title_text,
-                    FontId::proportional(pal.m.font_sm),
-                    if editable {
-                        pal.text_accent
-                    } else {
-                        pal.text_muted
-                    },
-                );
-        }
-        // Continuous bottom border across headers + crisp channel side borders
-        ui.painter().line_segment(
-            [
-                Pos2::new(avail.min.x, avail.min.y + header_h - 0.5),
-                Pos2::new(avail.max.x, avail.min.y + header_h - 0.5),
-            ],
-            Stroke::new(1.0_f32, pal.border_dark),
-        );
-        ui.painter().line_segment(
-            [
-                Pos2::new(channel_rect.min.x + 0.5, avail.min.y),
-                Pos2::new(channel_rect.min.x + 0.5, avail.max.y),
-            ],
-            Stroke::new(1.0_f32, pal.border_dark),
-        );
-        ui.painter().line_segment(
-            [
-                Pos2::new(channel_rect.max.x - 0.5, avail.min.y),
-                Pos2::new(channel_rect.max.x - 0.5, avail.max.y),
-            ],
-            Stroke::new(1.0_f32, pal.border_dark),
-        );
-
-        let prev_ly = self.left_view.scroll_y;
-        let prev_ry = self.right_view.scroll_y;
-        self.snapshot_paired_fold_states();
-
-        let left_focused =
-            is_focused && eff_left_edit && (!eff_right_edit || !self.active_pane_right);
-        let right_focused =
-            is_focused && eff_right_edit && (!eff_left_edit || self.active_pane_right);
-
-        let mut l_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect));
-        l_ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
-        let l_ev = {
-            let vp = EditorViewportContext {
-                cfg: &pane_cfg,
-                keymap,
-                pal,
-                snap: &l_snap,
-                gutter_hunks: &[],
-                blame_lines: &[],
-                diff_overlay: if show_highlights {
-                    Some(&self.overlay_cache.left)
-                } else {
-                    None
-                },
-                is_focused: left_focused,
-                allow_input: left_focused,
-                compact_embed: true,
-            };
-            show_editor_viewport(
-                &mut l_ui,
-                ("diff_left", group_id, tab_id),
-                &mut self.left_buf,
-                &mut self.left_view,
-                &vp,
-            )
-        };
-        if l_ev.clicked_focus {
-            self.active_pane_right = false;
-            out.clicked_focus = true;
-        }
-
-        let mut r_ui = ui.new_child(egui::UiBuilder::new().max_rect(right_rect));
-        r_ui.set_clip_rect(right_rect.intersect(ui.clip_rect()));
-        let r_ev = {
-            let vp = EditorViewportContext {
-                cfg: &pane_cfg,
-                keymap,
-                pal,
-                snap: &r_snap,
-                gutter_hunks: &[],
-                blame_lines: &[],
-                diff_overlay: if show_highlights {
-                    Some(&self.overlay_cache.right)
-                } else {
-                    None
-                },
-                is_focused: right_focused,
-                allow_input: right_focused,
-                compact_embed: true,
-            };
-            show_editor_viewport(
-                &mut r_ui,
-                ("diff_right", group_id, tab_id),
-                &mut self.right_buf,
-                &mut self.right_view,
-                &vp,
-            )
-        };
-        if r_ev.clicked_focus {
-            self.active_pane_right = true;
-            out.clicked_focus = true;
-        }
-
-        // Sync paired unchanged fold expand/collapse toggles across both panes (zero per-frame HashSet clones)
-        self.sync_paired_unchanged_folds_from_snapshot();
-
-        let append_mod =
-            ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd);
-        let append_mod_lbl = if cfg!(target_os = "macos") {
-            "Cmd"
         } else {
-            "Ctrl"
-        };
-        let mut apply_action: Option<(usize, bool)> = None;
-        let mut cur_ly = self.left_view.scroll_y;
-        let mut cur_ry = self.right_view.scroll_y;
+            let pane_cfg = self.view_overrides.resolve(cfg);
 
-        // Borrow visible line maps without cloning fold vectors or soft-wrap row tables
-        {
-            let left_visible = self.left_visible_cache.resolve(
-                pane_cfg.soft_wrap,
-                self.left_buf.version,
-                self.left_buf.len_lines(),
-                &self.left_view,
-                &l_snap.folds,
+            // Side-by-Side 2-Pane Editor + Center Straight-Edged Hunk Connector Channel (edge-to-edge)
+            let avail = body_rect;
+            let header_h = (30.0 * pal.m.scale).round();
+            let btn_sz = (18.0 * pal.m.scale).round().clamp(16.0, 24.0);
+            let channel_w = (btn_sz * 2.0 + 10.0)
+                .round()
+                .max((46.0 * pal.m.scale).round());
+            let pane_w = ((avail.width() - channel_w) * 0.5).max(80.0).floor();
+            let right_w = (avail.width() - pane_w - channel_w).max(80.0);
+            let pane_h = (avail.height() - header_h).max(60.0);
+
+            let left_rect = Rect::from_min_size(
+                Pos2::new(avail.min.x, avail.min.y + header_h),
+                Vec2::new(pane_w, pane_h),
             );
-            let right_visible = self.right_visible_cache.resolve(
-                pane_cfg.soft_wrap,
-                self.right_buf.version,
-                self.right_buf.len_lines(),
-                &self.right_view,
-                &r_snap.folds,
+            let channel_rect = Rect::from_min_size(
+                Pos2::new(left_rect.max.x, avail.min.y + header_h),
+                Vec2::new(channel_w, pane_h),
+            );
+            let right_rect = Rect::from_min_size(
+                Pos2::new(channel_rect.max.x, avail.min.y + header_h),
+                Vec2::new(right_w, pane_h),
             );
 
-            // Hunk-aligned proportional synchronized scroll (when enabled)
-            if self.sync_scroll {
-                if (cur_ly - prev_ly).abs() > 0.1 {
-                    cur_ry = map_scroll_across_diff_map(
-                        &self.cached_diff,
-                        cur_ly,
-                        line_height,
-                        left_visible,
-                        right_visible,
-                        true,
-                    );
-                } else if (cur_ry - prev_ry).abs() > 0.1 {
-                    cur_ly = map_scroll_across_diff_map(
-                        &self.cached_diff,
-                        cur_ry,
-                        line_height,
-                        right_visible,
-                        left_visible,
-                        false,
-                    );
+            // Seamless edge-to-edge pane headers
+            let left_hdr_rect = Rect::from_min_size(avail.min, Vec2::new(pane_w, header_h));
+            let ch_hdr_rect = Rect::from_min_size(
+                Pos2::new(left_rect.max.x, avail.min.y),
+                Vec2::new(channel_w, header_h),
+            );
+            let right_hdr_rect = Rect::from_min_size(
+                Pos2::new(right_rect.min.x, avail.min.y),
+                Vec2::new(right_w, header_h),
+            );
+            ui.painter().rect_filled(ch_hdr_rect, 0.0, pal.chrome_bg);
+            for (hr, lbl, editable) in [
+                (left_hdr_rect, self.left_label.as_str(), eff_left_edit),
+                (right_hdr_rect, self.right_label.as_str(), eff_right_edit),
+            ] {
+                ui.painter().rect_filled(hr, 0.0, pal.panel_bg);
+                let mut title_text = lbl.to_string();
+                if !editable {
+                    title_text.push_str("  (Read-Only)");
                 }
-            }
-
-            // Paint Center Channel Straight-Edged Hunk Connectors + crisp vector `⇥` / `⇤` apply buttons
-            let ch_inner = Rect::from_min_max(
-                Pos2::new(channel_rect.min.x + 1.0, channel_rect.min.y),
-                Pos2::new(channel_rect.max.x - 1.0, channel_rect.max.y),
-            );
-            let ch_painter = ui.painter_at(ch_inner);
-            ch_painter.rect_filled(ch_inner, 0.0, pal.chrome_bg);
-
-            let both_editable = eff_left_edit && eff_right_edit;
-            let show_git_stage_btn = self.is_working_tree_git_diff
-                && !eff_left_edit
-                && eff_right_edit
-                && self.target_right_path.is_some();
-
-            for &h_idx in &self.cached_diff.changed_indices {
-                let h = &self.cached_diff.hunks[h_idx];
-                let l_row0 = left_visible.line_to_vis_row(h.left_start);
-                let l_row1 = left_visible.line_to_vis_row(h.left_end.max(h.left_start));
-                let r_row0 = right_visible.line_to_vis_row(h.right_start);
-                let r_row1 = right_visible.line_to_vis_row(h.right_end.max(h.right_start));
-
-                let ly0 = channel_rect.min.y + l_row0 as f32 * line_height - cur_ly;
-                let ly1 = channel_rect.min.y + l_row1 as f32 * line_height - cur_ly;
-                let ry0 = channel_rect.min.y + r_row0 as f32 * line_height - cur_ry;
-                let ry1 = channel_rect.min.y + r_row1 as f32 * line_height - cur_ry;
-
-                if ly1.max(ry1) < channel_rect.min.y - 20.0
-                    || ly0.min(ry0) > channel_rect.max.y + 20.0
-                {
-                    continue;
-                }
-                if show_highlights {
-                    let (fill, stroke_col) = match h.kind {
-                        HunkKind::Added => (pal.diff_add_bg, pal.vcs_added.gamma_multiply(0.75)),
-                        HunkKind::Modified => {
-                            (pal.diff_mod_bg, pal.vcs_modified.gamma_multiply(0.75))
-                        }
-                        HunkKind::Removed => {
-                            (pal.diff_del_bg, pal.error_color.gamma_multiply(0.75))
-                        }
-                        HunkKind::Unchanged => (Color32::TRANSPARENT, pal.border_light),
-                    };
-                    paint_hunk_connector(
-                        &ch_painter,
-                        &HunkConnectorSpec {
-                            x0: ch_inner.min.x,
-                            x1: ch_inner.max.x,
-                            ly0,
-                            ly1: ly1.max(ly0 + 3.0),
-                            ry0,
-                            ry1: ry1.max(ry0 + 3.0),
-                            fill,
-                            stroke_col,
+                ui.painter()
+                    .with_clip_rect(hr.intersect(ui.clip_rect()))
+                    .text(
+                        Pos2::new(hr.min.x + 14.0, hr.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        title_text,
+                        FontId::proportional(pal.m.font_sm),
+                        if editable {
+                            pal.text_accent
+                        } else {
+                            pal.text_muted
                         },
                     );
-                }
+            }
+            // Continuous bottom border across headers + crisp channel side borders
+            ui.painter().line_segment(
+                [
+                    Pos2::new(avail.min.x, avail.min.y + header_h - 0.5),
+                    Pos2::new(avail.max.x, avail.min.y + header_h - 0.5),
+                ],
+                Stroke::new(1.0_f32, pal.border_dark),
+            );
+            ui.painter().line_segment(
+                [
+                    Pos2::new(channel_rect.min.x + 0.5, avail.min.y),
+                    Pos2::new(channel_rect.min.x + 0.5, avail.max.y),
+                ],
+                Stroke::new(1.0_f32, pal.border_dark),
+            );
+            ui.painter().line_segment(
+                [
+                    Pos2::new(channel_rect.max.x - 0.5, avail.min.y),
+                    Pos2::new(channel_rect.max.x - 0.5, avail.max.y),
+                ],
+                Stroke::new(1.0_f32, pal.border_dark),
+            );
 
-                let btn_y = f32::midpoint(ly0, ry0)
-                    .clamp(channel_rect.min.y + 2.0, channel_rect.max.y - btn_sz - 2.0);
-                if eff_right_edit {
-                    let bx = if both_editable || show_git_stage_btn {
-                        ch_inner.min.x + 2.0
+            let prev_ly = self.left_view.scroll_y;
+            let prev_ry = self.right_view.scroll_y;
+            self.snapshot_paired_fold_states();
+
+            let left_focused =
+                is_focused && eff_left_edit && (!eff_right_edit || !self.active_pane_right);
+            let right_focused =
+                is_focused && eff_right_edit && (!eff_left_edit || self.active_pane_right);
+
+            let mut l_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect));
+            l_ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+            let l_ev = {
+                let vp = EditorViewportContext {
+                    cfg: &pane_cfg,
+                    keymap,
+                    pal,
+                    snap: &l_snap,
+                    gutter_hunks: &[],
+                    blame_lines: &[],
+                    diff_overlay: if show_highlights {
+                        Some(&self.overlay_cache.left)
                     } else {
-                        (ch_inner.center().x - btn_sz * 0.5).round()
-                    };
-                    let br = Rect::from_min_size(Pos2::new(bx, btn_y), Vec2::splat(btn_sz));
-                    let tip = if show_git_stage_btn {
-                        "Revert Hunk to HEAD (Apply Left -> Right)".to_string()
+                        None
+                    },
+                    is_focused: left_focused,
+                    allow_input: left_focused,
+                    compact_embed: true,
+                };
+                show_editor_viewport(
+                    &mut l_ui,
+                    ("diff_left", group_id, tab_id),
+                    &mut self.left_buf,
+                    &mut self.left_view,
+                    &vp,
+                )
+            };
+            if l_ev.clicked_focus {
+                self.active_pane_right = false;
+                out.clicked_focus = true;
+            }
+
+            let mut r_ui = ui.new_child(egui::UiBuilder::new().max_rect(right_rect));
+            r_ui.set_clip_rect(right_rect.intersect(ui.clip_rect()));
+            let r_ev = {
+                let vp = EditorViewportContext {
+                    cfg: &pane_cfg,
+                    keymap,
+                    pal,
+                    snap: &r_snap,
+                    gutter_hunks: &[],
+                    blame_lines: &[],
+                    diff_overlay: if show_highlights {
+                        Some(&self.overlay_cache.right)
                     } else {
-                        format!("Apply Left -> Right ({append_mod_lbl}+Click to append)")
-                    };
-                    let resp = ui
-                        .interact(
-                            br,
-                            ui.id().with(("diff_l2r", group_id, tab_id, h.id)),
-                            Sense::click(),
-                        )
-                        .on_hover_text(tip);
-                    let bg = if resp.hovered() {
-                        pal.button_primary_hover_bg()
-                    } else {
-                        pal.button_primary_bg
-                    };
-                    ch_painter.rect_filled(br, 2.0, bg);
-                    paint_apply_arrow(
-                        &ch_painter,
-                        br.center(),
-                        btn_sz * 0.85,
-                        true,
-                        ThemePalette::contrast_fg_on(bg),
-                    );
-                    if resp.clicked() {
-                        apply_action = Some((h_idx, true));
-                        out.clicked_focus = true;
+                        None
+                    },
+                    is_focused: right_focused,
+                    allow_input: right_focused,
+                    compact_embed: true,
+                };
+                show_editor_viewport(
+                    &mut r_ui,
+                    ("diff_right", group_id, tab_id),
+                    &mut self.right_buf,
+                    &mut self.right_view,
+                    &vp,
+                )
+            };
+            if r_ev.clicked_focus {
+                self.active_pane_right = true;
+                out.clicked_focus = true;
+            }
+
+            // Sync paired unchanged fold expand/collapse toggles across both panes (zero per-frame HashSet clones)
+            self.sync_paired_unchanged_folds_from_snapshot();
+
+            let append_mod =
+                ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd);
+            let append_mod_lbl = if cfg!(target_os = "macos") {
+                "Cmd"
+            } else {
+                "Ctrl"
+            };
+            let mut apply_action: Option<(usize, bool)> = None;
+            let mut cur_ly = self.left_view.scroll_y;
+            let mut cur_ry = self.right_view.scroll_y;
+
+            // Borrow visible line maps without cloning fold vectors or soft-wrap row tables
+            {
+                let left_visible = self.left_visible_cache.resolve(
+                    pane_cfg.soft_wrap,
+                    self.left_buf.version,
+                    self.left_buf.len_lines(),
+                    &self.left_view,
+                    &l_snap.folds,
+                );
+                let right_visible = self.right_visible_cache.resolve(
+                    pane_cfg.soft_wrap,
+                    self.right_buf.version,
+                    self.right_buf.len_lines(),
+                    &self.right_view,
+                    &r_snap.folds,
+                );
+
+                // Hunk-aligned proportional synchronized scroll (when enabled)
+                if self.sync_scroll {
+                    if (cur_ly - prev_ly).abs() > 0.1 {
+                        cur_ry = map_scroll_across_diff_map(
+                            &self.cached_diff,
+                            cur_ly,
+                            line_height,
+                            left_visible,
+                            right_visible,
+                            true,
+                        );
+                    } else if (cur_ry - prev_ry).abs() > 0.1 {
+                        cur_ly = map_scroll_across_diff_map(
+                            &self.cached_diff,
+                            cur_ry,
+                            line_height,
+                            right_visible,
+                            left_visible,
+                            false,
+                        );
                     }
                 }
-                if show_git_stage_btn {
-                    if let Some(ref target_path) = self.target_right_path {
-                        let is_staged = self.staged_hunk_ids.contains(&h.id);
-                        let bx = ch_inner.max.x - btn_sz - 2.0;
+
+                // Paint Center Channel Straight-Edged Hunk Connectors + crisp vector `⇥` / `⇤` apply buttons
+                let ch_inner = Rect::from_min_max(
+                    Pos2::new(channel_rect.min.x + 1.0, channel_rect.min.y),
+                    Pos2::new(channel_rect.max.x - 1.0, channel_rect.max.y),
+                );
+                let ch_painter = ui.painter_at(ch_inner);
+                ch_painter.rect_filled(ch_inner, 0.0, pal.chrome_bg);
+
+                let both_editable = eff_left_edit && eff_right_edit;
+                let show_git_stage_btn = self.is_working_tree_git_diff
+                    && !eff_left_edit
+                    && eff_right_edit
+                    && self.target_right_path.is_some();
+
+                for &h_idx in &self.cached_diff.changed_indices {
+                    let h = &self.cached_diff.hunks[h_idx];
+                    let l_row0 = left_visible.line_to_vis_row(h.left_start);
+                    let l_row1 = left_visible.line_to_vis_row(h.left_end.max(h.left_start));
+                    let r_row0 = right_visible.line_to_vis_row(h.right_start);
+                    let r_row1 = right_visible.line_to_vis_row(h.right_end.max(h.right_start));
+
+                    let ly0 = channel_rect.min.y + l_row0 as f32 * line_height - cur_ly;
+                    let ly1 = channel_rect.min.y + l_row1 as f32 * line_height - cur_ly;
+                    let ry0 = channel_rect.min.y + r_row0 as f32 * line_height - cur_ry;
+                    let ry1 = channel_rect.min.y + r_row1 as f32 * line_height - cur_ry;
+
+                    if ly1.max(ry1) < channel_rect.min.y - 20.0
+                        || ly0.min(ry0) > channel_rect.max.y + 20.0
+                    {
+                        continue;
+                    }
+                    if show_highlights {
+                        let (fill, stroke_col) = match h.kind {
+                            HunkKind::Added => {
+                                (pal.diff_add_bg, pal.vcs_added.gamma_multiply(0.75))
+                            }
+                            HunkKind::Modified => {
+                                (pal.diff_mod_bg, pal.vcs_modified.gamma_multiply(0.75))
+                            }
+                            HunkKind::Removed => {
+                                (pal.diff_del_bg, pal.error_color.gamma_multiply(0.75))
+                            }
+                            HunkKind::Unchanged => (Color32::TRANSPARENT, pal.border_light),
+                        };
+                        paint_hunk_connector(
+                            &ch_painter,
+                            &HunkConnectorSpec {
+                                x0: ch_inner.min.x,
+                                x1: ch_inner.max.x,
+                                ly0,
+                                ly1: ly1.max(ly0 + 3.0),
+                                ry0,
+                                ry1: ry1.max(ry0 + 3.0),
+                                fill,
+                                stroke_col,
+                            },
+                        );
+                    }
+
+                    let btn_y = f32::midpoint(ly0, ry0)
+                        .clamp(channel_rect.min.y + 2.0, channel_rect.max.y - btn_sz - 2.0);
+                    if eff_right_edit {
+                        let bx = if both_editable || show_git_stage_btn {
+                            ch_inner.min.x + 2.0
+                        } else {
+                            (ch_inner.center().x - btn_sz * 0.5).round()
+                        };
+                        let br = Rect::from_min_size(Pos2::new(bx, btn_y), Vec2::splat(btn_sz));
+                        let tip = if show_git_stage_btn {
+                            "Revert Hunk to HEAD (Apply Left -> Right)".to_string()
+                        } else {
+                            format!("Apply Left -> Right ({append_mod_lbl}+Click to append)")
+                        };
+                        let resp = ui
+                            .interact(
+                                br,
+                                ui.id().with(("diff_l2r", group_id, tab_id, h.id)),
+                                Sense::click(),
+                            )
+                            .on_hover_text(tip);
+                        let bg = if resp.hovered() {
+                            pal.button_primary_hover_bg()
+                        } else {
+                            pal.button_primary_bg
+                        };
+                        ch_painter.rect_filled(br, 2.0, bg);
+                        paint_apply_arrow(
+                            &ch_painter,
+                            br.center(),
+                            btn_sz * 0.85,
+                            true,
+                            ThemePalette::contrast_fg_on(bg),
+                        );
+                        if resp.clicked() {
+                            apply_action = Some((h_idx, true));
+                            out.clicked_focus = true;
+                        }
+                    }
+                    if show_git_stage_btn {
+                        if let Some(ref target_path) = self.target_right_path {
+                            let is_staged = self.staged_hunk_ids.contains(&h.id);
+                            let bx = ch_inner.max.x - btn_sz - 2.0;
+                            let br = Rect::from_min_size(Pos2::new(bx, btn_y), Vec2::splat(btn_sz));
+                            let resp = ui
+                                .interact(
+                                    br,
+                                    ui.id().with(("diff_stage", group_id, tab_id, h.id)),
+                                    Sense::click(),
+                                )
+                                .on_hover_text(if is_staged {
+                                    "Unstage Hunk"
+                                } else {
+                                    "Stage Hunk"
+                                });
+                            let bg = if is_staged {
+                                if resp.hovered() {
+                                    pal.error_color
+                                } else {
+                                    pal.ok_green
+                                }
+                            } else if resp.hovered() {
+                                pal.ok_green
+                            } else {
+                                pal.vcs_added
+                            };
+                            ch_painter.rect_filled(br, 2.0, bg);
+                            let stage_fg = ThemePalette::contrast_fg_on(bg);
+                            if is_staged {
+                                paint_minus_icon(&ch_painter, br.center(), btn_sz, stage_fg);
+                            } else {
+                                paint_plus_icon(&ch_painter, br.center(), btn_sz, stage_fg);
+                            }
+                            if resp.clicked() {
+                                let sel = crag_vcs::HunkSelection::from_diff_hunk(
+                                    &self.left_buf.text(),
+                                    &self.right_buf.text(),
+                                    h,
+                                );
+                                if is_staged {
+                                    out.unstage_hunk = Some((target_path.clone(), sel));
+                                } else {
+                                    out.stage_hunk = Some((target_path.clone(), sel));
+                                }
+                                out.clicked_focus = true;
+                            }
+                        }
+                    }
+                    if eff_left_edit {
+                        let bx = if both_editable {
+                            ch_inner.max.x - btn_sz - 2.0
+                        } else {
+                            (ch_inner.center().x - btn_sz * 0.5).round()
+                        };
                         let br = Rect::from_min_size(Pos2::new(bx, btn_y), Vec2::splat(btn_sz));
                         let resp = ui
                             .interact(
                                 br,
-                                ui.id().with(("diff_stage", group_id, tab_id, h.id)),
+                                ui.id().with(("diff_r2l", group_id, tab_id, h.id)),
                                 Sense::click(),
                             )
-                            .on_hover_text(if is_staged {
-                                "Unstage Hunk"
-                            } else {
-                                "Stage Hunk"
-                            });
-                        let bg = if is_staged {
-                            if resp.hovered() {
-                                pal.error_color
-                            } else {
-                                pal.ok_green
-                            }
-                        } else if resp.hovered() {
-                            pal.ok_green
+                            .on_hover_text(format!(
+                                "Apply Right -> Left ({append_mod_lbl}+Click to append)"
+                            ));
+                        let bg = if resp.hovered() {
+                            pal.button_primary_hover_bg()
                         } else {
-                            pal.vcs_added
+                            pal.button_primary_bg
                         };
                         ch_painter.rect_filled(br, 2.0, bg);
-                        let stage_fg = ThemePalette::contrast_fg_on(bg);
-                        if is_staged {
-                            paint_minus_icon(&ch_painter, br.center(), btn_sz, stage_fg);
-                        } else {
-                            paint_plus_icon(&ch_painter, br.center(), btn_sz, stage_fg);
-                        }
+                        paint_apply_arrow(
+                            &ch_painter,
+                            br.center(),
+                            btn_sz * 0.85,
+                            false,
+                            ThemePalette::contrast_fg_on(bg),
+                        );
                         if resp.clicked() {
-                            let sel = crag_vcs::HunkSelection::from_diff_hunk(
-                                &self.left_buf.text(),
-                                &self.right_buf.text(),
-                                h,
-                            );
-                            if is_staged {
-                                out.unstage_hunk = Some((target_path.clone(), sel));
-                            } else {
-                                out.stage_hunk = Some((target_path.clone(), sel));
-                            }
+                            apply_action = Some((h_idx, false));
                             out.clicked_focus = true;
                         }
                     }
                 }
-                if eff_left_edit {
-                    let bx = if both_editable {
-                        ch_inner.max.x - btn_sz - 2.0
-                    } else {
-                        (ch_inner.center().x - btn_sz * 0.5).round()
-                    };
-                    let br = Rect::from_min_size(Pos2::new(bx, btn_y), Vec2::splat(btn_sz));
-                    let resp = ui
-                        .interact(
-                            br,
-                            ui.id().with(("diff_r2l", group_id, tab_id, h.id)),
-                            Sense::click(),
-                        )
-                        .on_hover_text(format!(
-                            "Apply Right -> Left ({append_mod_lbl}+Click to append)"
-                        ));
-                    let bg = if resp.hovered() {
-                        pal.button_primary_hover_bg()
-                    } else {
-                        pal.button_primary_bg
-                    };
-                    ch_painter.rect_filled(br, 2.0, bg);
-                    paint_apply_arrow(
-                        &ch_painter,
-                        br.center(),
-                        btn_sz * 0.85,
-                        false,
-                        ThemePalette::contrast_fg_on(bg),
-                    );
-                    if resp.clicked() {
-                        apply_action = Some((h_idx, false));
-                        out.clicked_focus = true;
-                    }
-                }
             }
-        }
 
-        self.left_view.scroll_y = cur_ly;
-        self.right_view.scroll_y = cur_ry;
+            self.left_view.scroll_y = cur_ly;
+            self.right_view.scroll_y = cur_ry;
 
-        if let Some((h_idx, left_to_right)) = apply_action {
-            self.apply_hunk(h_idx, left_to_right, append_mod);
+            if let Some((h_idx, left_to_right)) = apply_action {
+                self.apply_hunk(h_idx, left_to_right, append_mod);
+            }
         }
 
         if self

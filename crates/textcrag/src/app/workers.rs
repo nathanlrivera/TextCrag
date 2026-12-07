@@ -114,7 +114,7 @@ pub(super) struct GitStateSnapshot {
     pub(super) has_unresolved_conflicts: bool,
     pub(super) changed_files: Vec<ChangedFileEntry>,
     pub(super) head_diff_updates: Vec<(PathBuf, String, String)>,
-    pub(super) head_diff_staged: Vec<(PathBuf, HashSet<usize>)>,
+    pub(super) head_diff_staged: Vec<(PathBuf, DiffOptions, HashSet<usize>)>,
     pub(super) branches: Option<Vec<BranchInfo>>,
     pub(super) commit_graph_rows: Option<Vec<CommitGraphRow>>,
     pub(super) selected_commit_oid: Option<String>,
@@ -422,7 +422,7 @@ pub(super) fn execute_git_job(job: GitJob) -> GitResult {
                     decoded.replace("\r\n", "\n").replace('\r', "\n")
                 });
                 let staged = git.staged_hunk_ids_for_diff(&path, &working, diff_opts);
-                head_diff_staged.push((path.clone(), staged));
+                head_diff_staged.push((path.clone(), diff_opts, staged));
                 head_diff_updates.push((path, head, working));
             }
             let branches = git.list_branches().ok();

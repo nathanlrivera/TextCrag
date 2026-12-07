@@ -500,3 +500,218 @@ fn split_working_tree_diff_right_toolbar_stage_unstage_preserves_exact_hunk_and_
         "GitWorker DiffTabStagedHunks must restore exact staged_hunk_ids after diff_opts change"
     );
 }
+
+#[test]
+fn reopen_dirty_diff_state_refresh_races_close_project_cache_and_save_repaint() {
+    let ctx = make_ctx();
+    let (dir, main_rs, _lib_rs, ws) = make_git_project();
+    let head_txt = "a\nx\nb\nc\nd\n";
+    let work_txt = "a\nx\nB\nc\nD\n";
+    std::fs::write(&main_rs, head_txt).unwrap();
+    ws.stage_file(&main_rs).unwrap();
+    ws.commit_selected(
+        &[crag_vcs::PartialCommitFile {
+            rel_path: "src/main.rs".into(),
+            selected_hunks: None,
+        }],
+        &HashSet::new(),
+        "seed dirty reopen test",
+        false,
+    )
+    .unwrap();
+    std::fs::write(&main_rs, work_txt).unwrap();
+
+    // Stage d->D in Git index.
+    let init_diff = crag_vcs::compute_diff(head_txt, work_txt);
+    let d_hunk = init_diff
+        .hunks
+        .iter()
+        .find(|h| h.left_start == 4 && h.left_end == 5)
+        .expect("d->D");
+    let d_sel = crag_vcs::HunkSelection::from_diff_hunk(head_txt, work_txt, d_hunk);
+    ws.stage_hunk_selection(&main_rs, None, &d_sel).unwrap();
+
+    let mut app = TextCragApp::new(None, None, None, true);
+    app.open_project_folder(dir.path().to_path_buf(), true);
+    app.open_file_at(&main_rs, Some(0), Some(0));
+
+    // Open working-tree diff via ActionId::CompareFiles.
+    app.execute_action(&ctx, ActionId::CompareFiles);
+    let did = app.active_diff_tab_id().expect("opened git_head diff tab");
+    assert!(app.diff_merge.diff_tabs[&did].is_working_tree_git_diff);
+    assert!(app.diff_merge.diff_tabs[&did]
+        .staged_hunk_ids
+        .contains(&d_hunk.id));
+
+    // 1. Re-opening an already-open DIRTY unswapped tab via CompareFiles must NOT stamp disk's
+    //    staged_hunk_ids onto the dirty d->DD right buffer.
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.unified_mode = true;
+        d.editing_unified_line = Some((4, "DD".into()));
+        assert!(d.commit_unified_inline_edit());
+        d.recompute_diff_and_folds();
+        assert!(d.staged_hunk_ids.is_empty());
+    }
+    // Focus main.rs buffer tab so CompareFiles targets main.rs, then re-invoke CompareFiles.
+    app.open_file_at(&main_rs, Some(0), Some(0));
+    app.execute_action(&ctx, ActionId::CompareFiles);
+    assert_eq!(app.active_diff_tab_id(), Some(did));
+    assert!(
+        app.diff_merge.diff_tabs[&did].staged_hunk_ids.is_empty(),
+        "re-opening dirty git_head diff must not overwrite staged_hunk_ids with disk's staged set"
+    );
+    assert!(
+        app.diff_merge.diff_tabs[&did].staged_hunk_ids_key.is_none(),
+        "re-opening dirty git_head diff must leave staged_hunk_ids_key invalidated for worker sync"
+    );
+
+    // 2. Re-opening an already-open DIRTY+SWAPPED tab must NOT clobber is_working_tree_git_diff = false.
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.swap_sides();
+        assert!(!d.is_working_tree_git_diff);
+        assert!(d.is_dirty());
+    }
+    app.open_file_at(&main_rs, Some(0), Some(0));
+    app.execute_action(&ctx, ActionId::CompareFiles);
+    assert!(
+        !app.diff_merge.diff_tabs[&did].is_working_tree_git_diff,
+        "re-opening a dirty swapped diff tab must keep is_working_tree_git_diff == false"
+    );
+
+    // Swap back and restore clean buffer matching disk for async StateRefreshed race tests.
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.swap_sides();
+        d.right_buf
+            .replace_all_text(work_txt, &mut d.right_view.carets);
+        d.mark_saved();
+        d.recompute_diff_and_folds();
+        d.set_staged_hunk_ids(ws.staged_hunk_ids(&main_rs, work_txt));
+    }
+
+    // 3. Async StateRefreshed arriving while diff_opts changed must NOT stamp DoNotIgnore IDs
+    //    under IgnoreWhitespaces; and arriving while an uncommitted inline edit is open must
+    //    clear staged_hunk_ids_key so cancelling via Escape still re-syncs.
+    let tab_path = app.diff_merge.diff_tabs[&did]
+        .target_right_path
+        .clone()
+        .expect("diff target_right_path");
+    let refresh_gen = app.workers.git_refresh_gen();
+    let repo_gen = app.workers.git_repo_gen();
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.diff_opts.ignore = crag_vcs::DiffIgnoreMode::IgnoreWhitespaces;
+        d.set_staged_hunk_ids([999].into_iter().collect());
+    }
+    let stale_snap = GitResult::StateRefreshed(Box::new(workers::GitStateSnapshot {
+        refresh_gen,
+        repo_gen,
+        current_branch: "master".into(),
+        vcs_statuses: HashMap::new(),
+        head_commit: None,
+        is_merging: false,
+        is_cherry_picking: false,
+        is_reverting: false,
+        has_unresolved_conflicts: false,
+        changed_files: Vec::new(),
+        head_diff_updates: Vec::new(),
+        head_diff_staged: vec![(
+            tab_path.clone(),
+            crag_vcs::DiffOptions::default(),
+            [d_hunk.id].into_iter().collect(),
+        )],
+        branches: None,
+        commit_graph_rows: None,
+        selected_commit_oid: None,
+        selected_commit_files: None,
+    }));
+    app.apply_git_result(stale_snap);
+    assert!(
+        app.diff_merge.diff_tabs[&did].staged_hunk_ids.is_empty(),
+        "StateRefreshed with DoNotIgnore staged IDs must clear mismatched IDs under IgnoreWhitespaces"
+    );
+    assert!(app.diff_merge.diff_tabs[&did].staged_hunk_ids_key.is_none());
+
+    // Uncommitted inline edit race: StateRefreshed while editing_unified_line is dirty must clear key.
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.diff_opts = crag_vcs::DiffOptions::default();
+        d.set_staged_hunk_ids([d_hunk.id].into_iter().collect());
+        d.editing_unified_line = Some((0, "A_uncommitted".into()));
+    }
+    let dirty_snap = GitResult::StateRefreshed(Box::new(workers::GitStateSnapshot {
+        refresh_gen,
+        repo_gen,
+        current_branch: "master".into(),
+        vcs_statuses: HashMap::new(),
+        head_commit: None,
+        is_merging: false,
+        is_cherry_picking: false,
+        is_reverting: false,
+        has_unresolved_conflicts: false,
+        changed_files: Vec::new(),
+        head_diff_updates: Vec::new(),
+        head_diff_staged: vec![(tab_path, crag_vcs::DiffOptions::default(), HashSet::new())],
+        branches: None,
+        commit_graph_rows: None,
+        selected_commit_oid: None,
+        selected_commit_files: None,
+    }));
+    app.apply_git_result(dirty_snap);
+    assert!(
+        app.diff_merge.diff_tabs[&did].staged_hunk_ids_key.is_none(),
+        "StateRefreshed skipped on dirty inline-edit tab must clear staged_hunk_ids_key"
+    );
+
+    // 4. ActionId::Save and ActionId::SaveAll on a no-op inline edit clear editing_unified_line
+    //    AND schedule an immediate repaint.
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.editing_unified_line = Some((0, "a".into())); // no-op draft
+    }
+    let save_out = ctx.run(make_raw(1280.0, 800.0), |c| {
+        app.execute_action(c, ActionId::Save);
+    });
+    assert!(app.diff_merge.diff_tabs[&did]
+        .editing_unified_line
+        .is_none());
+    assert_eq!(
+        save_out.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "ActionId::Save dismissing a no-op inline edit must request immediate repaint"
+    );
+
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.editing_unified_line = Some((0, "a".into()));
+    }
+    let save_all_out = ctx.run(make_raw(1280.0, 800.0), |c| {
+        app.execute_action(c, ActionId::SaveAll);
+    });
+    assert!(app.diff_merge.diff_tabs[&did]
+        .editing_unified_line
+        .is_none());
+    assert_eq!(
+        save_all_out.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "ActionId::SaveAll dismissing a no-op inline edit must request immediate repaint"
+    );
+
+    // 5. CloseProject and refresh_git_state() with vcs.git == None must clear staged_hunk_ids
+    //    and staged_hunk_ids_key on open diff tabs (including stashed swapped state).
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.set_staged_hunk_ids([d_hunk.id].into_iter().collect());
+    }
+    app.execute_action(&ctx, ActionId::CloseProject);
+    assert!(app.diff_merge.diff_tabs[&did].staged_hunk_ids.is_empty());
+    assert!(app.diff_merge.diff_tabs[&did].staged_hunk_ids_key.is_none());
+
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.set_staged_hunk_ids([d_hunk.id].into_iter().collect());
+        d.swap_sides(); // stash staged_hunk_ids while swapped
+    }
+    app.vcs.git = None;
+    app.refresh_git_state();
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.swap_sides();
+        assert!(
+            d.staged_hunk_ids.is_empty(),
+            "refresh_git_state with vcs.git == None must also clear stashed staged_hunk_ids"
+        );
+    }
+}
