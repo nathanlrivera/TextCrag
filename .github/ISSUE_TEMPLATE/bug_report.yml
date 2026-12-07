@@ -42,7 +42,7 @@ body:
     id: environment
     attributes:
       label: Environment (TextCrag version, OS, architecture)
-      description: Paste the output of `Help -> About TextCrag -> Copy` or `textcrag --version`.
+      description: Paste the output of `Help -> About TextCrag -> Copy` (Windows/Linux), `TextCrag -> About TextCrag -> Copy` (macOS), or `textcrag --version`.
       placeholder: |
         TextCrag 1.1.0
         OS: windows (x86_64)

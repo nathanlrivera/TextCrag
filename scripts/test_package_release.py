@@ -256,17 +256,79 @@ class PackageReleaseRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             out_html = Path(td) / "notices.html"
 
-            def fake_run(_cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            recorded_kwargs: list[dict[str, object]] = []
+
+            def fake_run(_cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+                recorded_kwargs.append(dict(kwargs))
                 out_html.write_text(raw_html, encoding="utf-8")
                 return subprocess.CompletedProcess([], 0, stdout="", stderr="")
 
             with mock.patch.object(pr.subprocess, "run", side_effect=fake_run):
                 pr.generate_third_party_html(weird_target, out_html, lock_sha)
 
+            self.assertEqual(len(recorded_kwargs), 1)
+            self.assertIs(recorded_kwargs[0].get("text"), True)
+            self.assertEqual(recorded_kwargs[0].get("encoding"), "utf-8")
+            self.assertEqual(recorded_kwargs[0].get("errors"), "replace")
+
             content = out_html.read_text(encoding="utf-8")
             self.assertNotIn("<script>", content)
             self.assertIn("&lt;script&gt;", content)
             self.assertIn("weird&#45;&#45;&quot;&gt;&lt;script&gt;", content)
+
+    def test_load_cargo_metadata_uses_utf8_encoding(self) -> None:
+        from unittest import mock
+
+        recorded: list[tuple[list[str], dict[str, object]]] = []
+
+        def fake_check_output(cmd: list[str], **kwargs: object) -> str:
+            recorded.append((list(cmd), dict(kwargs)))
+            return '{"packages": [{"name": "caf\\u00e9", "version": "1.0.0"}]}'
+
+        with mock.patch.object(pr.subprocess, "check_output", side_effect=fake_check_output):
+            meta = pr.load_cargo_metadata()
+
+        self.assertEqual(meta["packages"][0]["name"], "caf\u00e9")
+        self.assertEqual(len(recorded), 1)
+        cmd, kwargs = recorded[0]
+        self.assertEqual(cmd, ["cargo", "metadata", "--format-version", "1", "--locked"])
+        self.assertIs(kwargs.get("text"), True)
+        self.assertEqual(kwargs.get("encoding"), "utf-8")
+        self.assertEqual(kwargs.get("cwd"), pr.ROOT)
+
+    def test_subprocess_text_helpers_pass_utf8_encoding(self) -> None:
+        from unittest import mock
+
+        recorded_kwargs: list[dict[str, object]] = []
+
+        def fake_check_output(cmd: list[str], **kwargs: object) -> str:
+            recorded_kwargs.append(dict(kwargs))
+            if cmd[:2] == ["rustc", "-vV"]:
+                return "rustc 1.85.0\nhost: x86_64-pc-windows-msvc\n"
+            if cmd[:2] == ["cargo", "tree"]:
+                if "-f" in cmd:
+                    return "regex-syntax v0.8.12 [default, unicode]\n"
+                return "regex-syntax v0.8.12\n"
+            raise AssertionError(f"Unexpected command: {cmd}")
+
+        with mock.patch.object(pr.subprocess, "check_output", side_effect=fake_check_output):
+            self.assertEqual(pr.detect_host_target(), "x86_64-pc-windows-msvc")
+            self.assertTrue(pr.regex_syntax_uses_unicode_tables(self.target))
+            self.assertEqual(pr.expected_runtime_deps(self.target), {("regex-syntax", "0.8.12")})
+
+        self.assertEqual(len(recorded_kwargs), 3)
+        for kw in recorded_kwargs:
+            self.assertIs(kw.get("text"), True)
+            self.assertEqual(kw.get("encoding"), "utf-8")
+            self.assertEqual(kw.get("errors"), "replace")
+
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(pr.subprocess, "check_output", return_value=f"{td}\n") as mock_co:
+                with self.assertRaises(FileNotFoundError):
+                    pr.find_rust_stdlib_notices("prefix")
+            _, kw = mock_co.call_args
+            self.assertIs(kw.get("text"), True)
+            self.assertEqual(kw.get("encoding"), "utf-8")
 
     def test_live_regex_syntax_unicode_notice_discovery(self) -> None:
         meta = pr.load_cargo_metadata()

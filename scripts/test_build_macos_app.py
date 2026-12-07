@@ -250,15 +250,8 @@ class BuildMacosAppTests(unittest.TestCase):
         self.assertEqual(parsed["NSPrincipalClass"], "NSApplication")
         self.assertIs(parsed["NSHighResolutionCapable"], True)
         self.assertIs(parsed["NSSupportsAutomaticGraphicsSwitching"], True)
-
-        doc_types = parsed["CFBundleDocumentTypes"]
-        self.assertEqual(len(doc_types), 1)
-        self.assertEqual(doc_types[0]["CFBundleTypeRole"], "Editor")
-        self.assertEqual(doc_types[0]["LSHandlerRank"], "Alternate")
-        self.assertEqual(
-            doc_types[0]["LSItemContentTypes"],
-            ["public.text", "public.source-code", "public.plain-text", "public.data"],
-        )
+        self.assertNotIn("CFBundleDocumentTypes", parsed)
+        self.assertFalse(hasattr(bma, "BUNDLE_DOCUMENT_TYPES"))
 
         # SemVer prerelease & build metadata sanitize CFBundleVersion to numeric X.Y.Z
         pre_raw = bma.build_info_plist(version="1.2.0-rc.1+build.42")
@@ -318,6 +311,8 @@ class BuildMacosAppTests(unittest.TestCase):
                 [sys.executable, "-B", str(script), *cli_args],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
             )
             self.assertEqual(proc.returncode, 2)
             self.assertIn(expected_err, proc.stderr)
@@ -427,9 +422,18 @@ class BuildMacosAppTests(unittest.TestCase):
                     },
                 )
 
-            # Tampering with Info.plist NSPrincipalClass is caught
+            # Injecting CFBundleDocumentTypes into Info.plist is rejected until kAEOpenDocuments is wired up
             plist_path = app / "Contents" / "Info.plist"
-            plist_data = plistlib.loads(plist_path.read_bytes())
+            orig_plist_bytes = plist_path.read_bytes()
+            plist_with_docs = plistlib.loads(orig_plist_bytes)
+            plist_with_docs["CFBundleDocumentTypes"] = [{"CFBundleTypeName": "Text"}]
+            plist_path.write_bytes(plistlib.dumps(plist_with_docs, fmt=plistlib.FMT_XML))
+            with self.assertRaisesRegex(RuntimeError, "CFBundleDocumentTypes"):
+                bma.verify_macos_app_bundle(app, self.version, arm64)
+            plist_path.write_bytes(orig_plist_bytes)
+
+            # Tampering with Info.plist NSPrincipalClass is caught
+            plist_data = plistlib.loads(orig_plist_bytes)
             plist_data.pop("NSPrincipalClass")
             plist_path.write_bytes(plistlib.dumps(plist_data, fmt=plistlib.FMT_XML))
             with self.assertRaisesRegex(RuntimeError, "NSPrincipalClass"):
@@ -507,15 +511,17 @@ class BuildMacosAppTests(unittest.TestCase):
             out_dmg.write_bytes(b"previous-good-dmg")
 
             calls: list[list[str]] = []
+            create_kwargs: list[dict[str, object]] = []
             create_attempts = 0
 
-            def fake_run_retry(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            def fake_run_retry(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
                 nonlocal create_attempts
                 calls.append(list(cmd))
                 if cmd[0] == "/usr/bin/ditto":
                     Path(cmd[-1]).mkdir(parents=True, exist_ok=True)
                     return subprocess.CompletedProcess(cmd, 0)
                 if cmd[:2] == ["/usr/bin/hdiutil", "create"]:
+                    create_kwargs.append(dict(kwargs))
                     create_attempts += 1
                     if create_attempts == 1:
                         return subprocess.CompletedProcess(
@@ -542,6 +548,9 @@ class BuildMacosAppTests(unittest.TestCase):
             self.assertEqual(result, out_dmg)
             self.assertEqual(out_dmg.read_bytes(), b"new-verified-dmg")
             self.assertEqual(create_attempts, 2)
+            for kw in create_kwargs:
+                self.assertEqual(kw.get("encoding"), "utf-8")
+                self.assertEqual(kw.get("errors"), "replace")
             mock_sleep.assert_called_once()
             self.assertEqual(calls[0][:2], ["/usr/bin/ditto", "--norsrc"])
             self.assertIn("-fs", calls[1])
@@ -653,6 +662,77 @@ class BuildMacosAppTests(unittest.TestCase):
         self.assertIn("--profile debug", cmd)
         self.assertIn("--release-notices", cmd)
         self.assertIn("--install", cmd)
+
+    def test_build_cargo_binary_sets_macosx_deployment_target_and_respects_override(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            target_dir = Path(td)
+            for triple in bma.UNIVERSAL_TARGETS:
+                bin_path = target_dir / triple / "release" / bma.EXECUTABLE_NAME
+                bin_path.parent.mkdir(parents=True, exist_ok=True)
+                bin_path.write_bytes(b"fake-binary")
+
+            recorded: list[tuple[list[str], dict[str, object]]] = []
+
+            def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+                recorded.append((list(cmd), dict(kwargs)))
+                return subprocess.CompletedProcess(cmd, 0)
+
+            base_env = {k: v for k, v in os.environ.items() if k != "MACOSX_DEPLOYMENT_TARGET"}
+            with mock.patch.dict(os.environ, base_env, clear=True):
+                with mock.patch.object(bma, "load_target_directory", return_value=target_dir):
+                    with mock.patch.object(bma.subprocess, "run", side_effect=fake_run):
+                        arm_bin = bma.build_cargo_binary(
+                            "aarch64-apple-darwin", explicit_target=True, profile="release"
+                        )
+                        x64_bin = bma.build_cargo_binary(
+                            "x86_64-apple-darwin", explicit_target=True, profile="release"
+                        )
+                        self.assertNotIn("MACOSX_DEPLOYMENT_TARGET", os.environ)
+
+            self.assertEqual(arm_bin, target_dir / "aarch64-apple-darwin" / "release" / "textcrag")
+            self.assertEqual(x64_bin, target_dir / "x86_64-apple-darwin" / "release" / "textcrag")
+            self.assertEqual(len(recorded), 2)
+            arm_env = recorded[0][1]["env"]
+            x64_env = recorded[1][1]["env"]
+            self.assertIsInstance(arm_env, dict)
+            self.assertIsInstance(x64_env, dict)
+            self.assertEqual(arm_env["MACOSX_DEPLOYMENT_TARGET"], "11.0")
+            self.assertEqual(x64_env["MACOSX_DEPLOYMENT_TARGET"], "10.15")
+            self.assertEqual(recorded[0][1]["cwd"], bma.ROOT)
+            self.assertIs(recorded[0][1]["check"], True)
+
+            # Explicit caller override in os.environ must be respected for both architectures
+            recorded.clear()
+            override_env = dict(base_env)
+            override_env["MACOSX_DEPLOYMENT_TARGET"] = "13.5"
+            with mock.patch.dict(os.environ, override_env, clear=True):
+                with mock.patch.object(bma, "load_target_directory", return_value=target_dir):
+                    with mock.patch.object(bma.subprocess, "run", side_effect=fake_run):
+                        bma.build_cargo_binary(
+                            "aarch64-apple-darwin", explicit_target=True, profile="release"
+                        )
+                        bma.build_cargo_binary(
+                            "x86_64-apple-darwin", explicit_target=True, profile="release"
+                        )
+
+            self.assertEqual(len(recorded), 2)
+            self.assertEqual(recorded[0][1]["env"]["MACOSX_DEPLOYMENT_TARGET"], "13.5")
+            self.assertEqual(recorded[1][1]["env"]["MACOSX_DEPLOYMENT_TARGET"], "13.5")
+
+    def test_load_target_directory_uses_utf8_encoding(self) -> None:
+        recorded_kwargs: list[dict[str, object]] = []
+
+        def fake_check_output(cmd: list[str], **kwargs: object) -> str:
+            recorded_kwargs.append(dict(kwargs))
+            return '{"target_directory": "/tmp/textcrag-target"}'
+
+        with mock.patch.object(bma.subprocess, "check_output", side_effect=fake_check_output):
+            result = bma.load_target_directory()
+
+        self.assertEqual(result, Path("/tmp/textcrag-target"))
+        self.assertEqual(len(recorded_kwargs), 1)
+        self.assertIs(recorded_kwargs[0].get("text"), True)
+        self.assertEqual(recorded_kwargs[0].get("encoding"), "utf-8")
 
 
 if __name__ == "__main__":

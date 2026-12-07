@@ -40,20 +40,6 @@ SEMVER_CORE_RE = re.compile(
     r"^([0-9]+\.[0-9]+\.[0-9]+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
 )
 
-BUNDLE_DOCUMENT_TYPES: list[dict[str, object]] = [
-    {
-        "CFBundleTypeName": "Text & Source Files",
-        "CFBundleTypeRole": "Editor",
-        "LSHandlerRank": "Alternate",
-        "LSItemContentTypes": [
-            "public.text",
-            "public.source-code",
-            "public.plain-text",
-            "public.data",
-        ],
-    }
-]
-
 ICNS_CHUNK_TYPES: tuple[tuple[bytes, int], ...] = (
     (b"icp4", 16),
     (b"ic11", 32),
@@ -332,10 +318,11 @@ def build_info_plist(
     """Build valid XML `Info.plist` bytes for `TextCrag.app`."""
     validate_bundle_id(bundle_id)
     cf_bundle_version = normalize_cf_bundle_version(version)
+    # `CFBundleDocumentTypes` is intentionally omitted until macOS `kAEOpenDocuments` /
+    # `application:openURLs:` handling is wired up (`winit 0.30.13` does not implement it).
     plist_data = {
         "CFBundleDevelopmentRegion": "en",
         "CFBundleDisplayName": APP_NAME,
-        "CFBundleDocumentTypes": BUNDLE_DOCUMENT_TYPES,
         "CFBundleExecutable": EXECUTABLE_NAME,
         "CFBundleIconFile": ICON_NAME,
         "CFBundleIdentifier": bundle_id,
@@ -509,11 +496,15 @@ def verify_macos_app_bundle(
         raise RuntimeError(f"Unexpected Contents/PkgInfo bytes in {pkginfo_path}")
 
     parsed = plistlib.loads(plist_path.read_bytes())
+    if "CFBundleDocumentTypes" in parsed:
+        raise RuntimeError(
+            "Info.plist must not declare 'CFBundleDocumentTypes' until macOS "
+            "kAEOpenDocuments / application:openURLs: handling is implemented"
+        )
     expected_plist_values = {
         "CFBundleDevelopmentRegion": "en",
         "CFBundleName": APP_NAME,
         "CFBundleDisplayName": APP_NAME,
-        "CFBundleDocumentTypes": BUNDLE_DOCUMENT_TYPES,
         "CFBundleExecutable": EXECUTABLE_NAME,
         "CFBundleIconFile": ICON_NAME,
         "CFBundleIdentifier": expected_bundle_id,
@@ -552,6 +543,7 @@ def load_target_directory() -> Path:
     out = subprocess.check_output(
         ["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"],
         text=True,
+        encoding="utf-8",
         cwd=ROOT,
     )
     return Path(json.loads(out)["target_directory"])
@@ -564,8 +556,11 @@ def build_cargo_binary(target: str, explicit_target: bool, profile: str) -> Path
         cmd.append("--release")
     if explicit_target:
         cmd.extend(["--target", target])
+    env = os.environ.copy()
+    if not env.get("MACOSX_DEPLOYMENT_TARGET", "").strip():
+        env["MACOSX_DEPLOYMENT_TARGET"] = min_macos_version_for_targets([target])
     print(f"Running: {' '.join(cmd)}")
-    subprocess.run(cmd, cwd=ROOT, check=True)
+    subprocess.run(cmd, cwd=ROOT, env=env, check=True)
 
     target_dir = load_target_directory()
     profile_dir = "release" if profile == "release" else "debug"
@@ -836,7 +831,13 @@ def create_macos_dmg(app_path: Path, out_dmg: Path, version: str) -> Path:
         max_attempts = 3
         for attempt in range(1, max_attempts + 1):
             staged_dmg.unlink(missing_ok=True)
-            proc = subprocess.run(create_cmd, capture_output=True, text=True)
+            proc = subprocess.run(
+                create_cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             if proc.returncode == 0:
                 break
             combined = f"{proc.stdout}\n{proc.stderr}".strip()

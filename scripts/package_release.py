@@ -89,7 +89,13 @@ def read_workspace_version(cargo_toml: Path) -> str:
 
 
 def detect_host_target() -> str:
-    out = subprocess.check_output(["rustc", "-vV"], text=True, cwd=ROOT)
+    out = subprocess.check_output(
+        ["rustc", "-vV"],
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        cwd=ROOT,
+    )
     for line in out.splitlines():
         if line.startswith("host:"):
             return line.split(":", 1)[1].strip()
@@ -118,6 +124,7 @@ def load_cargo_metadata() -> dict:
     out = subprocess.check_output(
         ["cargo", "metadata", "--format-version", "1", "--locked"],
         text=True,
+        encoding="utf-8",
         cwd=ROOT,
     )
     return json.loads(out)
@@ -172,6 +179,8 @@ def regex_syntax_uses_unicode_tables(target: str) -> bool:
             "{p} [{f}]",
         ],
         text=True,
+        encoding="utf-8",
+        errors="replace",
         cwd=ROOT,
     )
     for line in out.splitlines():
@@ -214,7 +223,12 @@ def validate_query_notices_text(text: str, label: str) -> None:
 
 def find_rust_stdlib_notices(prefix: str) -> list[tuple[Path, str]]:
     """Locate COPYRIGHT-library.html and applicable stdlib license texts from the active Rust sysroot."""
-    sysroot_str = subprocess.check_output(["rustc", "--print", "sysroot"], text=True, cwd=ROOT).strip()
+    sysroot_str = subprocess.check_output(
+        ["rustc", "--print", "sysroot"],
+        text=True,
+        encoding="utf-8",
+        cwd=ROOT,
+    ).strip()
     sysroot = Path(sysroot_str)
     doc_dir = sysroot / "share" / "doc" / "rust"
     copyright_html = doc_dir / "COPYRIGHT-library.html"
@@ -275,6 +289,8 @@ def expected_runtime_deps(target: str) -> set[tuple[str, str]]:
             "none",
         ],
         text=True,
+        encoding="utf-8",
+        errors="replace",
         cwd=ROOT,
     )
     deps: set[tuple[str, str]] = set()
@@ -385,7 +401,14 @@ def generate_third_party_html(target: str, out_html: Path, lock_sha256: str) -> 
         str(out_html),
         str(ROOT / "about.hbs"),
     ]
-    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    proc = subprocess.run(
+        cmd,
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     combined_log = ANSI_ESCAPE_RE.sub("", f"{proc.stdout}\n{proc.stderr}")
     if proc.returncode != 0:
         out_html.unlink(missing_ok=True)

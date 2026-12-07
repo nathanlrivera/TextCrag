@@ -102,10 +102,24 @@ jobs:
 
       - name: Smoke-test Windows release binary
         run: |
-          $exe = "target/x86_64-pc-windows-msvc/release/textcrag.exe"
-          & $exe --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $exe --self-test
+          # textcrag.exe uses windows_subsystem = "windows", so bare `& $exe` in pwsh
+          # returns asynchronously with $LASTEXITCODE = $null. Run synchronously via Python
+          # with inherited stdout/stderr handles so both outputs print and failures abort CI.
+          $script = @'
+          import subprocess
+          import sys
+
+          exe = 'target/x86_64-pc-windows-msvc/release/textcrag.exe'
+          for arg in ('--version', '--self-test'):
+              subprocess.run(
+                  [exe, arg],
+                  stdin=subprocess.DEVNULL,
+                  stdout=sys.stdout,
+                  stderr=sys.stderr,
+                  check=True,
+              )
+          '@
+          python -B -c $script
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package & verify release artifacts
@@ -148,11 +162,12 @@ jobs:
           REG_SRC="${CARGO_HOME_DIR}/registry/src"
           SEP=$'\x1f'
           export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=${REG_SRC}=/cargo/registry/src${SEP}--remap-path-prefix=${CARGO_HOME_DIR}=/cargo${SEP}--remap-path-prefix=${WORKSPACE_DIR}=/src/textcrag${SEP}--remap-path-prefix=${HOME}=/home/user"
-          export CFLAGS="$(python3 -c 'import shlex, sys; print(shlex.join(sys.argv[1:]))' \
+          CFLAGS="$(python3 -c 'import shlex, sys; print(shlex.join(sys.argv[1:]))' \
             "-ffile-prefix-map=${REG_SRC}=/cargo/registry/src" \
             "-ffile-prefix-map=${CARGO_HOME_DIR}=/cargo" \
             "-ffile-prefix-map=${WORKSPACE_DIR}=/src/textcrag" \
             "-ffile-prefix-map=${HOME}=/home/user")"
+          export CFLAGS
           export CXXFLAGS="$CFLAGS"
           cargo build --release --locked --target aarch64-apple-darwin -p textcrag
 
@@ -182,7 +197,7 @@ jobs:
           test -L "$MOUNT_DIR/Applications"
           test "$(readlink "$MOUNT_DIR/Applications")" = "/Applications"
           codesign --verify --deep --strict "$MOUNT_DIR/TextCrag.app"
-          hdiutil detach "$MOUNT_DIR"
+          hdiutil detach "$MOUNT_DIR" || { sleep 2; hdiutil detach "$MOUNT_DIR" -force; }
 
       - name: Upload macOS DMG
         uses: actions/upload-artifact@v4

@@ -18,6 +18,6 @@ Please include:
 
 - A clear description of the vulnerability and its potential impact.
 - Minimal steps to reproduce (or a proof-of-concept file/input, if applicable).
-- Your TextCrag version (`textcrag --version` or `Help -> About TextCrag -> Copy`) and OS/architecture.
+- Your TextCrag version (`textcrag --version`, `Help -> About TextCrag -> Copy` on Windows/Linux, or `TextCrag -> About TextCrag -> Copy` on macOS) and OS/architecture.
 
 You can expect an acknowledgment and follow-up via the private advisory thread while the report is investigated and a fix is prepared.
