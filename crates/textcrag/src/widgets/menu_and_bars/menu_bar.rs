@@ -27,13 +27,14 @@ pub(crate) struct MenuBarOutput {
 }
 
 /// Declarative menu descriptor for static action rows, separators, and submenus.
-enum MenuEntry {
+#[derive(Clone, Copy)]
+pub(crate) enum MenuEntry {
     Action(&'static str, ActionId),
     Separator,
     Submenu(&'static str, &'static [MenuEntry]),
 }
 
-const FIND_SUBMENU: &[MenuEntry] = &[
+pub(crate) const FIND_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Find...", ActionId::FindInFile),
     MenuEntry::Action("Replace...", ActionId::ReplaceInFile),
     MenuEntry::Action("Find Next Occurrence", ActionId::FindNext),
@@ -52,7 +53,7 @@ const FIND_SUBMENU: &[MenuEntry] = &[
     ),
 ];
 
-const JSON_SUBMENU: &[MenuEntry] = &[
+pub(crate) const JSON_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Format JSON", ActionId::FormatJson),
     MenuEntry::Action("Sort JSON Keys", ActionId::SortJsonKeys),
     MenuEntry::Action("Minify JSON", ActionId::MinifyJson),
@@ -61,26 +62,26 @@ const JSON_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Fold / Unfold JSON Container", ActionId::FoldJsonAtCaret),
 ];
 
-const SORT_LINES_SUBMENU: &[MenuEntry] = &[
+pub(crate) const SORT_LINES_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Sort Lines (A-Z)", ActionId::SortLinesAsc),
     MenuEntry::Action("Sort Lines (Z-A)", ActionId::SortLinesDesc),
     MenuEntry::Action("Reverse Lines", ActionId::ReverseLines),
     MenuEntry::Action("Delete Duplicate Lines", ActionId::DeleteDuplicateLines),
 ];
 
-const CONVERT_INDENTS_SUBMENU: &[MenuEntry] = &[
+pub(crate) const CONVERT_INDENTS_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("To Spaces", ActionId::ConvertIndentsToSpaces),
     MenuEntry::Action("To Tabs", ActionId::ConvertIndentsToTabs),
 ];
 
-const PANELS_SUBMENU: &[MenuEntry] = &[
+pub(crate) const PANELS_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Project", ActionId::ToggleProjectPanel),
     MenuEntry::Action("Commit", ActionId::ToggleCommitPanel),
     MenuEntry::Action("Git", ActionId::ToggleGitPanel),
     MenuEntry::Action("Find", ActionId::ToggleFindPanel),
 ];
 
-const FOLDING_SUBMENU: &[MenuEntry] = &[
+pub(crate) const FOLDING_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Expand", ActionId::ExpandRegion),
     MenuEntry::Action("Collapse", ActionId::CollapseRegion),
     MenuEntry::Action("Expand All", ActionId::ExpandAll),
@@ -95,7 +96,7 @@ const BOOKMARKS_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Clear Bookmarks in File", ActionId::ClearBookmarks),
 ];
 
-const NAVIGATE_MENU: &[MenuEntry] = &[
+pub(crate) const NAVIGATE_MENU: &[MenuEntry] = &[
     MenuEntry::Action("Back", ActionId::NavigateBack),
     MenuEntry::Action("Forward", ActionId::NavigateForward),
     MenuEntry::Separator,
@@ -126,7 +127,7 @@ const GIT_UNCOMMITTED_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Revert Lines", ActionId::GitRevertLines),
 ];
 
-const GIT_ACTIVE_MENU: &[MenuEntry] = &[
+pub(crate) const GIT_ACTIVE_MENU: &[MenuEntry] = &[
     MenuEntry::Action("Commit...", ActionId::GitCommit),
     MenuEntry::Action("Push...", ActionId::GitPush),
     MenuEntry::Action("Pull...", ActionId::GitPull),
@@ -138,7 +139,7 @@ const GIT_ACTIVE_MENU: &[MenuEntry] = &[
     MenuEntry::Submenu("Uncommitted Changes", GIT_UNCOMMITTED_SUBMENU),
 ];
 
-const WINDOW_EDITOR_TABS_SUBMENU: &[MenuEntry] = &[
+pub(crate) const WINDOW_EDITOR_TABS_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Select Next Tab", ActionId::NextTab),
     MenuEntry::Action("Select Previous Tab", ActionId::PrevTab),
     MenuEntry::Separator,

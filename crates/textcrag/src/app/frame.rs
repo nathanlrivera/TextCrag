@@ -11,12 +11,17 @@ use super::window_guard::{
 };
 use super::{FocusTarget, PendingCloseAction, TextCragApp};
 use crate::input::{collect_triggered_actions_in_context, collect_triggered_actions_matching};
+use crate::macos_native::{
+    format_macos_window_title, perform_macos_window_zoom, sync_macos_document_edited,
+    sync_macos_window_appearance, MacMenuCommand, MacMenuSyncKey,
+};
 use crate::popups::diff_and_merge::{DiffPaneSpec, DiffTabSpec};
 use crate::theme::{apply_app_theme, compact_button, ThemePalette};
 use crate::widgets::icons::{paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{
-    show_menu_bar, show_navigation_bar, show_status_bar, MenuBarContext, MenuBarOutput,
-    StatusBarAction, StatusBarContext,
+    show_macos_titlebar, show_menu_bar, show_navigation_bar, show_status_bar, MacTitlebarContext,
+    MacTitlebarOutput, MenuBarContext, MenuBarOutput, StatusBarAction, StatusBarContext,
+    MACOS_TITLEBAR_HEIGHT,
 };
 use crate::widgets::stripe::{vertical_stripe_button, ToolWindowId};
 
@@ -42,6 +47,24 @@ impl TextCragApp {
                     !pal.is_light,
                 );
                 ctx.data_mut(|d| d.insert_temp(dwm_key_id, theme_id));
+            }
+        }
+        if let Some(ns_win) = self.runtime.native_macos_window {
+            let mac_key_id = egui::Id::new("textcrag_macos_theme_key");
+            let theme_id = self.cfg.theme as u8;
+            if ctx.data(|d| d.get_temp::<u8>(mac_key_id) != Some(theme_id)) {
+                sync_macos_window_appearance(
+                    ns_win,
+                    [pal.chrome_bg.r(), pal.chrome_bg.g(), pal.chrome_bg.b()],
+                    !pal.is_light,
+                );
+                ctx.data_mut(|d| d.insert_temp(mac_key_id, theme_id));
+            }
+            let any_dirty = self.workspace.vfs.iter().any(|(_, b)| b.is_dirty())
+                || self.has_dirty_diff_or_merge_for_exit();
+            if self.runtime.last_macos_document_edited != Some(any_dirty) {
+                sync_macos_document_edited(ns_win, any_dirty);
+                self.runtime.last_macos_document_edited = Some(any_dirty);
             }
         }
         let in_dpi_transition = self.sync_window_and_dpi(ctx);
@@ -431,23 +454,82 @@ impl TextCragApp {
             .and_then(|g| g.active_tab())
             .is_some_and(|t| t.view.carets.column_mode);
         let mut menu_out = MenuBarOutput::default();
-        egui::TopBottomPanel::top("menu_bar")
-            .exact_height(pal.m.menu_bar_h)
-            .frame(egui::Frame::NONE.fill(pal.chrome_bg))
-            .show(ctx, |ui| {
-                let active_buf = active_bid.and_then(|id| self.workspace.vfs.get(id));
-                menu_out = show_menu_bar(
-                    ui,
-                    &MenuBarContext {
-                        keymap: &self.keymap,
-                        cfg: &self.cfg,
-                        git_active: self.vcs.git.is_some(),
-                        active_buf,
-                        column_mode,
-                        pal,
-                    },
-                );
-            });
+        if self.runtime.native_menu_bar_active {
+            let active_buf = active_bid.and_then(|id| self.workspace.vfs.get(id));
+            let sync_key = MacMenuSyncKey::capture(
+                self.runtime.keymap_revision,
+                &self.cfg,
+                self.vcs.git.is_some(),
+                active_buf,
+                column_mode,
+            );
+            self.runtime.macos_menu.sync(sync_key, &self.keymap);
+
+            let mut mac_cmds = Vec::new();
+            self.runtime.macos_menu.drain_commands(&mut mac_cmds);
+            for cmd in mac_cmds {
+                match cmd {
+                    MacMenuCommand::Action(act) => menu_out.dispatched.push(act),
+                    MacMenuCommand::OpenRecentProject(p) => menu_out.open_recent_project = Some(p),
+                    MacMenuCommand::ClearRecentProjects => menu_out.clear_recent_projects = true,
+                    MacMenuCommand::SetEncoding(enc) => menu_out.set_encoding = Some(enc),
+                    MacMenuCommand::SetLineEnding(le) => menu_out.set_line_ending = Some(le),
+                }
+            }
+
+            let active_title = active_buf.map(|b| b.title.as_str());
+            let active_dirty = active_buf.is_some_and(TextBuffer::is_dirty);
+            let title_text = format_macos_window_title(
+                self.workspace.project_root.as_deref(),
+                active_title,
+                active_dirty,
+            );
+            let is_fullscreen = ctx.input(|i| i.viewport().fullscreen == Some(true));
+            let window_focused = self.runtime.currently_focused;
+
+            let mut title_out = MacTitlebarOutput::default();
+            egui::TopBottomPanel::top("macos_titlebar")
+                .exact_height(MACOS_TITLEBAR_HEIGHT)
+                .frame(egui::Frame::NONE.fill(pal.chrome_bg))
+                .show(ctx, |ui| {
+                    title_out = show_macos_titlebar(
+                        ui,
+                        &MacTitlebarContext {
+                            title: &title_text,
+                            keymap: &self.keymap,
+                            window_focused,
+                            is_fullscreen,
+                            pal,
+                        },
+                    );
+                });
+            if title_out.open_search_all {
+                menu_out.dispatched.push(ActionId::SearchAll);
+            }
+            if title_out.double_clicked {
+                if let Some(ns_win) = self.runtime.native_macos_window {
+                    perform_macos_window_zoom(ns_win);
+                }
+            }
+        } else {
+            egui::TopBottomPanel::top("menu_bar")
+                .exact_height(pal.m.menu_bar_h)
+                .frame(egui::Frame::NONE.fill(pal.chrome_bg))
+                .show(ctx, |ui| {
+                    let active_buf = active_bid.and_then(|id| self.workspace.vfs.get(id));
+                    menu_out = show_menu_bar(
+                        ui,
+                        &MenuBarContext {
+                            keymap: &self.keymap,
+                            cfg: &self.cfg,
+                            git_active: self.vcs.git.is_some(),
+                            active_buf,
+                            column_mode,
+                            pal,
+                        },
+                    );
+                });
+        }
         dispatched.extend(menu_out.dispatched);
         if let Some(p) = menu_out.open_recent_project {
             self.open_project_folder(p, false);

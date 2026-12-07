@@ -5,6 +5,7 @@
 mod app;
 mod brand;
 mod input;
+mod macos_native;
 mod popups;
 mod self_test;
 mod theme;
@@ -433,11 +434,55 @@ fn window_init_params(cfg: &crag_core::AppConfig) -> (f32, f32, bool) {
     )
 }
 
+/// Returns `true` when `exe_path` resides inside a macOS `.app` bundle
+/// (`<App>.app/Contents/MacOS/<bin>`).
+#[cfg(any(target_os = "macos", test))]
+fn is_running_from_macos_app_bundle(exe_path: &Path) -> bool {
+    let Some(macos_dir) = exe_path.parent() else {
+        return false;
+    };
+    if macos_dir.file_name().and_then(|n| n.to_str()) != Some("MacOS") {
+        return false;
+    }
+    let Some(contents_dir) = macos_dir.parent() else {
+        return false;
+    };
+    if contents_dir.file_name().and_then(|n| n.to_str()) != Some("Contents") {
+        return false;
+    }
+    let Some(bundle_dir) = contents_dir.parent() else {
+        return false;
+    };
+    bundle_dir
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+}
+
 fn build_root_viewport(init_w: f32, init_h: f32, init_maximized: bool) -> egui::ViewportBuilder {
     let builder = egui::ViewportBuilder::default()
         .with_title(brand::APP_WINDOW_TITLE)
-        .with_maximized(init_maximized)
-        .with_icon(brand::app_window_icon());
+        .with_maximized(init_maximized);
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.with_icon(brand::app_window_icon());
+    #[cfg(target_os = "macos")]
+    let builder = {
+        let bundled = std::env::current_exe()
+            .ok()
+            .is_some_and(|exe| is_running_from_macos_app_bundle(&exe));
+        let builder = builder
+            .with_fullsize_content_view(true)
+            .with_titlebar_shown(false)
+            .with_title_shown(false);
+        if bundled {
+            // Pass `IconData::default()` (eframe's explicit "keep bundle icon" sentinel) so
+            // `eframe` neither injects its default `"e"` icon nor calls `setApplicationIconImage:`,
+            // letting macOS render `Contents/Resources/TextCrag.icns` natively at exact HIG size.
+            builder.with_icon(egui::IconData::default())
+        } else {
+            builder.with_icon(brand::app_macos_dock_icon())
+        }
+    };
     if init_maximized {
         // Omit `inner_size` when starting maximized so `egui-winit`'s
         // `apply_viewport_builder_to_window` does not call `request_inner_size`
@@ -639,6 +684,10 @@ fn main() {
                 app.set_cli_merge_resolved(cli_merge_flag_for_app);
             }
             app.set_native_hwnd(hwnd);
+            if cfg!(target_os = "macos") {
+                let ns_win = macos_native::extract_macos_window(cc);
+                app.enable_macos_native_chrome(cc.egui_ctx.clone(), ns_win);
+            }
             theme::apply_app_theme(&cc.egui_ctx, &app.cfg);
             Ok(Box::new(app))
         }),

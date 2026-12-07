@@ -271,6 +271,17 @@ fn parse_cli_args_covers_all_modes_and_goto_suffixes() {
         parse_cli_invocation(&psn_non_macos),
         CliInvocation::UsageError(_)
     ));
+
+    // macOS .app bundle detection distinguishes bundled launches from cargo/CLI binaries
+    assert!(is_running_from_macos_app_bundle(Path::new(
+        "/Users/nathan/Applications/TextCrag.app/Contents/MacOS/textcrag"
+    )));
+    assert!(!is_running_from_macos_app_bundle(Path::new(
+        "/Users/nathan/Projects/TextCrag/target/release/textcrag"
+    )));
+    let mac_dock = brand::app_macos_dock_icon();
+    assert_eq!((mac_dock.width, mac_dock.height), (256, 256));
+    assert_eq!(mac_dock.rgba[3], 0, "macOS Dock icon must keep HIG margin");
 }
 
 #[test]

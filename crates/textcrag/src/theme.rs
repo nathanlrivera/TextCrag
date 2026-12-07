@@ -588,6 +588,30 @@ pub(crate) fn paint_top_inner_highlight(
     );
 }
 
+/// Formats a single shortcut chord token for keycap badge rendering, using native
+/// Apple symbols (`⌘`, `⌥`, `⌃`, `⇧`, `⌫`, `⌦`, `⏎`, `⇥`, `⎋`, arrows) on macOS.
+fn display_keycap_token(part: &str, is_macos: bool) -> &str {
+    if !is_macos {
+        return part;
+    }
+    match part {
+        "Cmd" => "⌘",
+        "Alt" | "Option" => "⌥",
+        "Ctrl" => "⌃",
+        "Shift" => "⇧",
+        "Backspace" => "⌫",
+        "Delete" => "⌦",
+        "Enter" => "⏎",
+        "Tab" => "⇥",
+        "Esc" | "Escape" => "⎋",
+        "Up" => "↑",
+        "Down" => "↓",
+        "Left" => "←",
+        "Right" => "→",
+        _ => part,
+    }
+}
+
 /// Measures the total horizontal pixel width required by [`paint_shortcut_keycaps`].
 pub(crate) fn measure_shortcut_keycaps_width(
     painter: &egui::Painter,
@@ -599,11 +623,13 @@ pub(crate) fn measure_shortcut_keycaps_width(
         return 0.0;
     }
     let font = FontId::monospace((pal.m.font_xs - 0.5).max(10.5));
+    let is_macos = cfg!(target_os = "macos");
     let gap = 4.0_f32;
     let pad_x = 6.0_f32;
     let mut total = 0.0_f32;
     for (idx, part) in parts.iter().enumerate() {
-        let g = painter.layout_no_wrap((*part).to_string(), font.clone(), pal.text_muted);
+        let label = display_keycap_token(part, is_macos);
+        let g = painter.layout_no_wrap(label.to_string(), font.clone(), pal.text_muted);
         total += (g.size().x + pad_x * 2.0).max(20.0);
         if idx + 1 < parts.len() {
             total += gap;
@@ -629,11 +655,13 @@ pub(crate) fn paint_shortcut_keycaps(
         return right_x;
     }
     let font = FontId::monospace((pal.m.font_xs - 0.5).max(10.5));
+    let is_macos = cfg!(target_os = "macos");
     let mut cursor_x = right_x;
     let gap = 4.0_f32;
     let pad_x = 6.0_f32;
     for part in parts.iter().rev() {
-        let g = painter.layout_no_wrap((*part).to_string(), font.clone(), pal.text_muted);
+        let label = display_keycap_token(part, is_macos);
+        let g = painter.layout_no_wrap(label.to_string(), font.clone(), pal.text_muted);
         let cap_w = (g.size().x + pad_x * 2.0).max(20.0);
         let cap_h = (g.size().y + 5.0).max(18.0);
         let r = Rect::from_min_size(
@@ -1099,6 +1127,13 @@ fn system_unicode_fallback_fonts() -> &'static [(String, Arc<FontData>)] {
                 )];
                 if let Some(f) = load_first_fallback_font(&kr, 1.0) {
                     out.push(("sys_cjk_kr".to_owned(), f));
+                }
+                let sym = [(
+                    std::path::PathBuf::from("/System/Library/Fonts/Apple Symbols.ttf"),
+                    0,
+                )];
+                if let Some(f) = load_first_fallback_font(&sym, 1.0) {
+                    out.push(("sys_apple_symbols".to_owned(), f));
                 }
             }
 

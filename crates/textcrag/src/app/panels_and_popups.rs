@@ -574,6 +574,7 @@ impl TextCragApp {
         if let Some(preset) = se_out.set_keymap {
             self.cfg.keymap_preset = preset;
             self.keymap = KeymapRegistry::from_preset(preset, &self.cfg.custom_shortcuts);
+            self.runtime.keymap_revision = self.runtime.keymap_revision.wrapping_add(1);
             self.save_config();
             self.runtime.status_msg = format!("Keymap switched to {}", preset.label());
         }
@@ -1327,6 +1328,7 @@ impl TextCragApp {
             self.cfg.keymap_preset = preset;
             self.cfg.keymap_onboarded = true;
             self.keymap = KeymapRegistry::from_preset(preset, &self.cfg.custom_shortcuts);
+            self.runtime.keymap_revision = self.runtime.keymap_revision.wrapping_add(1);
             self.modals.show_keymap_picker = false;
             self.save_config();
             self.runtime.status_msg = format!("Keymap configured: {}", preset.label());

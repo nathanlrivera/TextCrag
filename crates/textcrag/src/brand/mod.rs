@@ -8,7 +8,9 @@ mod icon_gen;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use icon_gen::{encode_brand_ico, rasterize_brand_icon_rgba, rasterize_icon_rgba};
+#[cfg(any(not(target_os = "macos"), test))]
+pub(crate) use icon_gen::rasterize_brand_icon_rgba;
+pub(crate) use icon_gen::{encode_brand_ico, rasterize_icon_rgba};
 
 use crate::theme::ThemePalette;
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
@@ -69,9 +71,24 @@ pub(crate) fn blend_onto(bg: Color32, fg: Color32, alpha: f32) -> Color32 {
 
 /// Generates the crisp 128×128 supersampled **Basalt Monolith** icon for `ViewportBuilder::with_icon`
 /// so Windows `WM_SETICON(ICON_BIG)` stays razor-sharp across 100%–225% 4K taskbars and Alt-Tab.
+#[cfg(any(not(target_os = "macos"), test))]
 pub(crate) fn app_window_icon() -> Arc<egui::IconData> {
     let size = 128u32;
     let rgba = rasterize_brand_icon_rgba(size);
+    Arc::new(egui::IconData {
+        rgba,
+        width: size,
+        height: size,
+    })
+}
+
+/// Generates a 256×256 macOS HIG-padded **Basalt Monolith** Dock icon for unbundled
+/// `cargo run` launches on macOS (bundled `.app` launches use `Contents/Resources/TextCrag.icns`
+/// natively without overriding `NSApplication.applicationIconImage`).
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn app_macos_dock_icon() -> Arc<egui::IconData> {
+    let size = 256u32;
+    let rgba = rasterize_icon_rgba(size, true);
     Arc::new(egui::IconData {
         rgba,
         width: size,

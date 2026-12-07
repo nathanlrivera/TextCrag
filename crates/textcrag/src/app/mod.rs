@@ -213,6 +213,16 @@ impl TextCragApp {
         self.runtime.native_hwnd = hwnd;
     }
 
+    pub(crate) fn enable_macos_native_chrome(
+        &mut self,
+        egui_ctx: egui::Context,
+        ns_window: Option<usize>,
+    ) {
+        self.runtime.native_macos_window = ns_window;
+        self.runtime.native_menu_bar_active = true;
+        self.runtime.macos_menu.activate(egui_ctx);
+    }
+
     pub(crate) fn set_cli_merge_resolved(&mut self, flag: Arc<AtomicBool>) {
         self.diff_merge.cli_merge_resolved = Some(flag);
     }

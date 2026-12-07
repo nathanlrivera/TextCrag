@@ -4,12 +4,20 @@
 mod bars;
 mod breadcrumbs;
 mod menu_bar;
+mod titlebar;
 
 #[cfg(test)]
 mod tests;
 
 pub(crate) use bars::{show_navigation_bar, show_status_bar, StatusBarAction, StatusBarContext};
-pub(crate) use menu_bar::{show_menu_bar, MenuBarContext, MenuBarOutput};
+pub(crate) use menu_bar::{
+    show_menu_bar, MenuBarContext, MenuBarOutput, MenuEntry, CONVERT_INDENTS_SUBMENU, FIND_SUBMENU,
+    FOLDING_SUBMENU, GIT_ACTIVE_MENU, JSON_SUBMENU, NAVIGATE_MENU, PANELS_SUBMENU,
+    SORT_LINES_SUBMENU, WINDOW_EDITOR_TABS_SUBMENU,
+};
+pub(crate) use titlebar::{
+    show_macos_titlebar, MacTitlebarContext, MacTitlebarOutput, MACOS_TITLEBAR_HEIGHT,
+};
 
 use crate::theme::ThemePalette;
 use crate::widgets::icons::{paint_file_icon, paint_icon, UiIcon};
