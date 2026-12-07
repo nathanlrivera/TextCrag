@@ -21,6 +21,14 @@
 </p>
 
 <p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#what-you-get-out-of-the-box">Features</a> ·
+  <a href="#cli-reference">CLI</a> ·
+  <a href="#building-from-source">Build from Source</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+<p align="center">
   <img src="docs/screenshots/hero-editor-git-log.png" alt="TextCrag in Basalt Monolith showing project tree, syntax-highlighted Rust code, and the interactive Git Commit Graph" width="960">
 </p>
 
@@ -30,29 +38,29 @@
 
 - **Review agent edits with precision:** Inspect working-tree diffs, browse an interactive Commit Graph, stage or commit individual lines and hunks, roll back gutter hunks, and resolve 3-way merge conflicts—or register it globally as `git difftool` / `git mergetool` with `textcrag --install-git-tools`.
 - **Safe alongside external edits:** External-change conflict detection and explicit save by default keep open buffers predictable while coding agents or CLI tools modify files on disk.
-- **Self-contained native binary:** A single native Rust binary (`egui`/`eframe`) with statically bundled IBM Plex + Noto symbol/emoji fallback fonts and syntax support for 42 languages & formats (25 Tree-sitter grammars plus 17 built-in pure-Rust structural highlighters)—no Electron, no Node runtime, no heavy symbol/LSP indexing (lightweight file-path indexing only), and no plugin setup required.
-- **Built for logs, JSON, and surgical tweaks:** Open multi-megabyte logs cleanly, filter log lines on the fly, format/minify/sort JSON without losing key order or numeric precision, jump straight to `file:line:col`, and run multi-cursor or AST-aware edits.
+- **Self-contained native binary:** A single Rust executable (`egui`/`eframe`) with bundled IBM Plex and Noto symbol/emoji fallback fonts plus syntax highlighting for 42 languages & formats—no Electron, no Node runtime, no heavy LSP/symbol indexing (lightweight file-path indexing only), and no plugin setup required.
+- **Built for logs, JSON, and surgical tweaks:** Open multi-megabyte logs cleanly, tail and filter log lines on the fly, format/minify/sort JSON without losing key order or numeric precision, jump straight to `file:line:col`, and run multi-cursor or AST-aware edits.
 - **Familiar and portable:** Pick a keymap preset on first launch (VS Code / Sublime Text style or Crag Classic for Windows/Linux/macOS), inherit `.editorconfig`, or drop a `textcrag.portable` file next to the binary for single-folder portability.
 
 ---
 
-## Try It in 30 Seconds
+## Quick Start
 
 ### Install
 
-- **Windows (x64):** Download the pre-built standalone ZIP from [GitHub Releases](https://github.com/nathanlrivera/TextCrag/releases) (pre-built release binaries are currently published for Windows x64).
-- **Linux, macOS, or Windows (from Git via Cargo):**
+- **Windows (x64 — pre-built binary):** Download the latest standalone ZIP from [GitHub Releases](https://github.com/nathanlrivera/TextCrag/releases), extract it, and run `textcrag.exe` (no installer or Visual C++ Redistributable required). Add the extracted folder to your `PATH` to launch `textcrag` from any terminal.
+- **macOS, Linux, or Windows (from Git via Cargo):** Pre-built binaries are currently published for Windows x64; on macOS and Linux (or to compile from source on Windows), install straight into `~/.cargo/bin`:
 
   ```sh
   cargo install --git https://github.com/nathanlrivera/TextCrag.git textcrag --locked
   ```
 
-  *(Linux users: install the GUI development headers listed under [Prerequisites](#prerequisites) before building.)*
+  *(Requires Rust 1.98+ and the platform build tools listed under [Prerequisites](#prerequisites).)*
 
 ### First Commands to Try
 
 ```sh
-textcrag .                         # Open a repo: project tree, git status, commit graph & fuzzy nav
+textcrag .                         # Open a repo: project tree, Git status, commit graph & fuzzy nav
 textcrag path/to/file.rs:42        # Jump straight to a file:line from terminal or agent output
 textcrag diff before.txt after.txt # Launch a standalone 2-way intra-line diff
 textcrag --install-git-tools       # Register globally as git difftool & mergetool
@@ -80,13 +88,13 @@ textcrag --install-git-tools       # Register globally as git difftool & mergeto
 </p>
 
 ### Fast Editing & Large Files
-- **Built for Huge Files:** Rope-backed buffers (`ropey`) with buffered streaming file reads, viewport-only syntax highlighting above `2 MB`, and encoding detection/transcoding.
+- **Built for Huge Files:** Rope-backed buffers (`ropey`) with buffered streaming file reads, viewport-only syntax highlighting above `2 MiB`, read-only hex preview for binary files, and automatic encoding detection/transcoding.
 - **42 Languages & Formats:** Syntax highlighting and code folding across 42 languages and formats (25 via Tree-sitter grammars, 17 via built-in pure-Rust structural highlighters including Plain Text / Log), plus multi-cursor editing, subword navigation, AST-aware Expand/Shrink Selection, and Smart Join Lines.
-- **Safe Alongside External Tools:** External-change conflict detection, explicit save by default (auto-save is opt-in), and automatic `.editorconfig` inheritance.
+- **Safe Alongside External Tools:** External-change conflict detection, explicit save by default (auto-save is opt-in), Hot-Exit session restore, and automatic `.editorconfig` inheritance.
 
 ### Search, Logs & JSON Wrangling
-- **Surgical Find & Replace:** In-file regex search with **Preserve Case** replacement and **lexical context filtering** (restrict matches to comments, strings, or code), plus parallel project-wide Find & Replace in Files with file masks and Search All fuzzy navigation.
-- **Dedicated Log Filter:** Filter noisy log files rapidly without mutating the source buffer.
+- **Surgical Find & Replace:** In-file regex search with **Preserve Case** replacement and **lexical context filtering** (restrict matches to comments, strings, or code), plus parallel project-wide Find & Replace in Files with file masks and **Search All** fuzzy navigation.
+- **Dedicated Log Tools:** Non-destructive live regex **Log Filter** (with context lines and export to a new tab) plus live **Follow Log Tail** streaming for active logs.
 - **Lossless JSON Tools:** Pretty-print, minify, and sort keys while preserving original key order (when formatting) and arbitrary numeric precision, plus JSON path inspection at the cursor.
 
 <p align="center">
@@ -95,8 +103,8 @@ textcrag --install-git-tools       # Register globally as git difftool & mergeto
 
 ### Themes, Keymaps & Portable Mode
 - **4 Built-In Palettes:** **Basalt Monolith** (default), **Graphite Slate**, **Limestone Light**, and **High Contrast**, paired with bundled IBM Plex Mono and IBM Plex Sans fonts (plus Noto symbol/emoji fallback fonts).
-- **3 Keymap Presets:** **Standard (VS Code / Sublime Text style)**, **Crag Classic (Windows/Linux)**, and **Crag Classic (macOS)**, all customizable via user overrides.
-- **Portable Mode:** Place a `textcrag.portable` marker file or a `portable_data/` directory next to the `textcrag` executable to keep configuration and session state beside the binary.
+- **3 Keymap Presets:** **Standard (VS Code / Sublime Text style)** (default), **Crag Classic (Windows/Linux)**, and **Crag Classic (macOS)**, all customizable via user overrides.
+- **Portable Mode:** Place a `textcrag.portable` marker file or a `portable_data/` directory next to the `textcrag` executable to keep configuration (`settings.toml`) and session state beside the binary.
 
 ---
 
@@ -114,17 +122,20 @@ textcrag --version                                 Print version (also: -V)
 textcrag --help                                    Print CLI usage help (also: -h)
 ```
 
+`diff` and `merge` open in ephemeral mode—leaving your saved settings and Hot-Exit session untouched—and `--install-git-tools` configures `mergetool.textcrag.trustExitCode = true` so `git mergetool` knows whether you saved or canceled a merge.
+
 ---
 
 ## Building from Source
 
 ### Prerequisites
 
-- **Rust toolchain:** Stable (Rust 1.98+, `edition = "2021"`).
-- **Git CLI (runtime, optional):** `git` on `PATH` for Git repository UI features (standalone file editing, 2-way diff, and 3-way merge work without `git`).
-- **Windows (MSVC):** Visual Studio Build Tools with C++ (`link.exe` and Windows SDK `rc.exe` for application resources). Standalone builds statically link the MSVC C runtime (`+crt-static` in `.cargo/config.toml`).
-- **macOS:** Xcode Command Line Tools (`xcode-select --install`).
-- **Linux:** C compiler (`cc`) and X11/Wayland/GTK development headers.
+- **Rust toolchain:** Stable Rust **1.98+** — install or update via [rustup](https://rustup.rs/) (`rustup update stable`).
+- **Git CLI (optional at runtime):** `git` on `PATH` enables Git repository UI features; standalone file editing, 2-way diff, and 3-way merge work without `git`.
+- **Platform build tools:**
+  - **Windows:** [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the **Desktop development with C++** workload (provides `link.exe` and Windows SDK `rc.exe`). Builds from a local clone statically link the MSVC C runtime (`+crt-static` in `.cargo/config.toml`), so the compiled `textcrag.exe` needs no external Visual C++ Redistributable.
+  - **macOS:** Xcode Command Line Tools (`xcode-select --install`).
+  - **Linux:** A C compiler (`cc`), `pkg-config`, and GTK 3, X11/XCB, Wayland, `libxkbcommon`, and OpenGL development headers.
 
 <details>
 <summary>Linux (Debian/Ubuntu) apt packages</summary>
@@ -132,26 +143,75 @@ textcrag --help                                    Print CLI usage help (also: -
 ```sh
 sudo apt-get update
 sudo apt-get install -y \
-  pkg-config libgtk-3-dev libxkbcommon-dev libwayland-dev \
+  build-essential pkg-config libgtk-3-dev libxkbcommon-dev libwayland-dev \
   libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
   libx11-dev libgl1-mesa-dev
 ```
 
 </details>
 
-### Build & Run
+### Build, Run & Install Locally
+
+Clone the repository:
 
 ```sh
 git clone https://github.com/nathanlrivera/TextCrag.git
 cd TextCrag
-cargo build --release --locked -p textcrag
-cargo run --release --locked -p textcrag
 ```
+
+Then choose how you want to run or install it:
+
+- **Build and launch directly:**
+
+  ```sh
+  cargo run --release --locked -p textcrag
+  ```
+
+- **Build a standalone release binary** (written to `target/release/textcrag`, or `target/release/textcrag.exe` on Windows):
+
+  ```sh
+  cargo build --release --locked -p textcrag
+  ```
+
+- **Install onto your `PATH`** (installs `textcrag` into `~/.cargo/bin`):
+
+  ```sh
+  cargo install --path crates/textcrag --locked
+  ```
+
+*(To run the workspace formatting, Clippy, and test suite, see [CONTRIBUTING.md](CONTRIBUTING.md#verification-checks).)*
 
 <details>
 <summary>Packaging release archives (maintainers &amp; redistributors)</summary>
 
-`scripts/package_release.py` builds a Git source archive (`textcrag-<version>-src.zip`), a target-specific binary ZIP (`textcrag-<version>-<target>.zip`), and `SHA256SUMS.txt`. The binary ZIP bundles:
+`scripts/package_release.py` creates a Git source archive (`textcrag-<version>-src.zip`), a platform binary ZIP (`textcrag-<version>-<target>.zip`), and `SHA256SUMS.txt` in `target/release-dist/`.
+
+**Additional packaging prerequisites:** Python 3 (`python` or `python3`), `git`, and the Cargo license-compliance tools (plus outbound HTTPS access so `cargo-about` can fetch checksum-pinned upstream license files):
+
+```sh
+cargo install --locked cargo-deny cargo-about
+```
+
+**Package for your current machine (recommended):**
+
+```sh
+cargo deny check licenses sources
+cargo build --release --locked -p textcrag
+python scripts/package_release.py
+```
+
+*(On macOS and Linux, use `python3` if `python` is not aliased. The script automatically detects your host Rust target via `rustc -vV`.)*
+
+**Package for a specific Rust target** (for example `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, or `aarch64-apple-darwin` — pass the same target to both commands):
+
+```sh
+# Example: Windows x64
+cargo deny check licenses sources
+cargo build --release --locked --target x86_64-pc-windows-msvc -p textcrag
+python scripts/package_release.py --target x86_64-pc-windows-msvc
+```
+
+**The binary ZIP bundles:**
 
 - `textcrag` / `textcrag.exe`
 - `LICENSE` (TextCrag MIT License), `THIRD-PARTY-NOTICES.md`, and `TRADEMARKS.md`
@@ -164,14 +224,6 @@ cargo run --release --locked -p textcrag
 
 Redistributors of TextCrag binaries must preserve TextCrag's MIT copyright and permission notice (`LICENSE`) and comply with all applicable third-party licenses (`THIRD-PARTY-NOTICES.md` and `licenses/`); keeping the official ZIP intact is recommended for convenience. [TRADEMARKS.md](TRADEMARKS.md) is the separate policy governing use of the TextCrag name, logo, and branding (and is not a condition of MIT redistribution).
 
-To package for a specific target `<triple>` (or omit `--target <triple>` from both `cargo build` and `package_release.py` to target the host platform):
-
-```sh
-cargo deny check licenses sources
-cargo build --release --locked --target <triple> -p textcrag
-python scripts/package_release.py --target <triple>
-```
-
 </details>
 
 ---
@@ -182,7 +234,7 @@ python scripts/package_release.py --target <triple>
 | --- | --- |
 | [`crates/crag-core`](crates/crag-core) | Rope VFS, multi-caret ops, subword navigation, undo/redo, `.editorconfig`, keymaps, config, and session state |
 | [`crates/crag-lang`](crates/crag-lang) | Lightweight 42-language registry, comment/badge metadata, and syntax snapshot types (no Tree-sitter dependency) |
-| [`crates/crag-syntax`](crates/crag-syntax) | Syntax highlighting for 42 languages & formats (25 Tree-sitter grammars, 17 built-in pure-Rust structural highlighters), AST actions, JSON formatting, fuzzy matching, lightweight file-path workspace index |
+| [`crates/crag-syntax`](crates/crag-syntax) | Syntax highlighting (25 Tree-sitter grammars + 17 pure-Rust highlighters), AST actions, JSON formatting, fuzzy matching, and file-path workspace index |
 | [`crates/crag-search`](crates/crag-search) | In-file search/replace, parallel multi-file search/replace, and log filtering |
 | [`crates/crag-vcs`](crates/crag-vcs) | System `git` CLI workspace ops, commit graph layout, 2-way intra-line diff, and 3-way merge engine |
 | [`crates/textcrag`](crates/textcrag) | Desktop `egui`/`eframe` UI, tool windows, popups, themes, branding, and CLI entry point |
