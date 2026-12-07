@@ -113,18 +113,30 @@ impl TextCragApp {
             self.save_config();
         }
 
+        let blocking_confirm = self.modals.blocking_confirm_modal_open();
+        let body_focused = focused && !blocking_confirm;
+
         match tw {
             ToolWindowId::Project => {
+                let suspended_file_op = if blocking_confirm {
+                    self.panels.project_tree.file_op_modal.take()
+                } else {
+                    None
+                };
                 let act = self.panels.project_tree.show(
                     ui,
                     &ProjectTreeContext {
-                        focused,
+                        focused: body_focused,
                         project_root: self.workspace.project_root.as_deref(),
                         vcs_statuses: &self.vcs.vcs_statuses,
                         compact_dirs: self.cfg.compact_folders,
+                        keymap: &self.keymap,
                         pal,
                     },
                 );
+                if suspended_file_op.is_some() && self.panels.project_tree.file_op_modal.is_none() {
+                    self.panels.project_tree.file_op_modal = suspended_file_op;
+                }
                 if let Some(created_p) = act.created_file {
                     self.workspace.workspace_index.update_file(&created_p);
                 }
@@ -206,7 +218,7 @@ impl TextCragApp {
             ToolWindowId::Find => {
                 let act = self.panels.find_results.show(
                     ui,
-                    focused,
+                    body_focused,
                     &mut self.workspace.vfs,
                     &self.cfg,
                     &self.keymap,
@@ -289,10 +301,14 @@ impl TextCragApp {
                 }
             }
             ToolWindowId::Commit => {
-                let act = self
-                    .panels
-                    .commit_pane
-                    .show(ui, &CommitPaneContext { focused, pal });
+                let act = self.panels.commit_pane.show(
+                    ui,
+                    &CommitPaneContext {
+                        focused: body_focused,
+                        keymap: &self.keymap,
+                        pal,
+                    },
+                );
                 if act.refresh_requested {
                     if self.auto_save_enabled() {
                         let mut map = self.collect_carets_map();
@@ -430,7 +446,25 @@ impl TextCragApp {
                 }
             }
             ToolWindowId::GitLog => {
-                let act = self.panels.git_log_pane.show(ui, focused, pal);
+                let (suspended_branch_oid, suspended_tag_oid) = if blocking_confirm {
+                    (
+                        self.panels.git_log_pane.modal_new_branch_oid.take(),
+                        self.panels.git_log_pane.modal_new_tag_oid.take(),
+                    )
+                } else {
+                    (None, None)
+                };
+                let act = self.panels.git_log_pane.show(ui, body_focused, pal);
+                if suspended_branch_oid.is_some()
+                    && self.panels.git_log_pane.modal_new_branch_oid.is_none()
+                {
+                    self.panels.git_log_pane.modal_new_branch_oid = suspended_branch_oid;
+                }
+                if suspended_tag_oid.is_some()
+                    && self.panels.git_log_pane.modal_new_tag_oid.is_none()
+                {
+                    self.panels.git_log_pane.modal_new_tag_oid = suspended_tag_oid;
+                }
                 if act.refresh_graph {
                     self.refresh_git_state();
                 } else if act.filter_changed {
@@ -557,6 +591,43 @@ impl TextCragApp {
         pal: &ThemePalette,
         dispatched: &mut Vec<ActionId>,
     ) {
+        if self.modals.blocking_confirm_modal_open() {
+            // Suspend all non-blocking modals behind blocking confirmation modals so only one
+            // scrim and one modal render and handle input. Reset `was_open` on outside-click-
+            // dismissable popups so closing the confirm modal never triggers a stray outside-click
+            // dismissal on resume, while leaving `settings_dialog.was_open` intact so `backup_cfg`
+            // is preserved if the user cancels `pending_close`.
+            self.modals.branches_popup.suspend_for_blocking_modal();
+            self.modals.find_in_files.was_open = false;
+            if self.modals.search_all.open {
+                self.modals.search_all.open = false;
+                let _ = self.modals.search_all.show(
+                    ctx,
+                    &self.workspace.workspace_index,
+                    self.workspace.vfs.recent_files(),
+                    self.workspace.project_root.as_deref(),
+                    &self.keymap,
+                    &self.cfg,
+                    pal,
+                );
+                self.modals.search_all.open = true;
+            }
+
+            // Render at most one blocking confirmation modal per frame.
+            if self.modals.pending_close.is_some() {
+                self.render_pending_close_modal(ctx, pal);
+            } else if self.modals.pending_git_confirm.is_some() {
+                self.render_git_confirm_modal(ctx, pal);
+            } else if self.modals.pending_encoding_action.is_some() {
+                self.render_encoding_action_modal(ctx, pal);
+            }
+
+            if !self.modals.blocking_confirm_modal_open() {
+                ctx.request_repaint();
+            }
+            return;
+        }
+
         // Search All (recent files, workspace files, actions, and `:line[:col]` navigation)
         let se_out = self.modals.search_all.show(
             ctx,
@@ -755,6 +826,9 @@ impl TextCragApp {
         }
         if let Some(name) = br_out.delete_branch {
             self.modals.pending_git_confirm = Some(PendingGitConfirm::DeleteBranch { name });
+            self.modals.branches_popup.suspend_for_blocking_modal();
+            ctx.request_repaint();
+            return;
         }
 
         if self.modals.push_dialog.show(ctx, pal) {
@@ -806,9 +880,10 @@ impl TextCragApp {
                     oid: entry.oid.clone(),
                     label,
                 });
-            } else {
-                self.runtime.status_msg = format!("Stash stash@{{{idx}}} is no longer available");
+                ctx.request_repaint();
+                return;
             }
+            self.runtime.status_msg = format!("Stash stash@{{{idx}}} is no longer available");
         }
 
         // Settings / Preferences (`Ctrl+Alt+S`)
@@ -828,15 +903,6 @@ impl TextCragApp {
             self.sync_clipboard_push(ClipboardPayload::plain(info));
             self.runtime.status_msg = "Copied TextCrag version info".into();
         }
-
-        // Unsaved Changes / Confirm Exit Modal (when Auto-Save is OFF or confirm_exit is enabled)
-        self.render_pending_close_modal(ctx, pal);
-
-        // Destructive Git Action Confirmation Modal (Reset --hard, Revert File, Delete Branch, Drop Stash)
-        self.render_git_confirm_modal(ctx, pal);
-
-        // Encoding Loss / Dirty Reload Confirmation Modal
-        self.render_encoding_action_modal(ctx, pal);
 
         // First-Launch Keymap Onboarding Picker (shown once when keymap_onboarded is false)
         self.render_keymap_picker_modal(ctx, pal);
@@ -1710,5 +1776,370 @@ impl TextCragApp {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod stacked_modal_tests {
+    use super::*;
+    use crate::test_support;
+    use crag_vcs::{BranchInfo, StashEntry};
+    use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2};
+
+    fn count_fullscreen_scrims(
+        out: &egui::FullOutput,
+        screen: Rect,
+        scrim_bg: egui::Color32,
+    ) -> usize {
+        fn walk(shape: &egui::Shape, screen: Rect, scrim_bg: egui::Color32, count: &mut usize) {
+            match shape {
+                egui::Shape::Rect(r) => {
+                    if r.fill == scrim_bg
+                        && (r.rect.width() - screen.width()).abs() < 2.0
+                        && (r.rect.height() - screen.height()).abs() < 2.0
+                    {
+                        *count += 1;
+                    }
+                }
+                egui::Shape::Vec(v) => {
+                    for s in v {
+                        walk(s, screen, scrim_bg, count);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut count = 0;
+        for cs in &out.shapes {
+            walk(&cs.shape, screen, scrim_bg, &mut count);
+        }
+        count
+    }
+
+    fn count_foreground_layers(ctx: &egui::Context) -> usize {
+        ctx.memory(|m| {
+            m.areas()
+                .visible_layer_ids()
+                .into_iter()
+                .filter(|lid| lid.order == egui::Order::Foreground)
+                .count()
+        })
+    }
+
+    fn click_events(pos: Pos2) -> Vec<Event> {
+        vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    }
+
+    #[test]
+    fn branches_delete_confirm_suspends_parent_and_survives_escape_and_header_close_x() {
+        let ctx = test_support::make_ctx();
+        let mut app = TextCragApp::new(None, None, None, true);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
+        let pal = ThemePalette::for_theme(app.cfg.theme, app.cfg.ui_font_size);
+
+        app.modals.branches_popup.open = true;
+        app.modals.branches_popup.branches = vec![
+            BranchInfo {
+                name: "main".into(),
+                is_remote: false,
+                is_head: true,
+                upstream: None,
+                ahead: 0,
+                behind: 0,
+            },
+            BranchInfo {
+                name: "feat/cleanup".into(),
+                is_remote: false,
+                is_head: false,
+                upstream: None,
+                ahead: 0,
+                behind: 0,
+            },
+        ];
+
+        // Settle BranchesPopup, open row submenu, and click Delete
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| {
+                app.render_frame(c);
+            },
+        );
+        let (f_open, ()) = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        let feat_rect = test_support::find_text_rect(&f_open, "feat/cleanup").expect("branch row");
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, click_events(feat_rect.center())),
+            |c| app.render_frame(c),
+        );
+        let (f_sub, ()) = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        let del_rect = test_support::find_text_rect(&f_sub, "Delete").expect("Delete menu row");
+        let (f_click_del, ()) = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, click_events(del_rect.center())),
+            |c| app.render_frame(c),
+        );
+        assert!(
+            matches!(
+                app.modals.pending_git_confirm,
+                Some(PendingGitConfirm::DeleteBranch { ref name }) if name == "feat/cleanup"
+            ),
+            "Clicking Delete must arm DeleteBranch confirmation"
+        );
+        assert_eq!(
+            count_fullscreen_scrims(&f_click_del, screen, pal.scrim_bg),
+            1,
+            "Frame clicking Delete must never double-paint scrims"
+        );
+
+        // Next frame(s): ONLY Confirm Delete Branch renders (1 scrim, 1 foreground modal, parent suspended)
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        let (f_confirm, ()) = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        assert!(test_support::find_text_rect(&f_confirm, "Confirm Delete Branch").is_some());
+        assert!(
+            test_support::find_text_rect(&f_confirm, "Git Branches").is_none(),
+            "Suspended BranchesPopup must not render behind confirmation modal"
+        );
+        assert_eq!(
+            count_fullscreen_scrims(&f_confirm, screen, pal.scrim_bg),
+            1,
+            "Exactly one scrim must render while confirmation modal is open"
+        );
+        assert_eq!(
+            count_foreground_layers(&ctx),
+            1,
+            "Exactly one Foreground modal layer must render while confirmation modal is open"
+        );
+
+        // Escape cancels ONLY the confirmation modal, keeping BranchesPopup intact on the next frame
+        let esc = Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![esc.clone()]),
+            |c| app.render_frame(c),
+        );
+        assert!(app.modals.pending_git_confirm.is_none());
+        assert!(
+            app.modals.branches_popup.open,
+            "Escape on DeleteBranch confirm must leave parent BranchesPopup open"
+        );
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        let (f_resumed, ()) = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        assert!(test_support::find_text_rect(&f_resumed, "Git Branches").is_some());
+
+        // Re-trigger DeleteBranch confirm and click its header `×` button -> must NOT dismiss BranchesPopup
+        app.modals.pending_git_confirm = Some(PendingGitConfirm::DeleteBranch {
+            name: "feat/cleanup".into(),
+        });
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        let confirm_rect = ctx
+            .memory(|m| m.area_rect(egui::Id::new("git_destructive_confirm_modal")))
+            .expect("confirm modal rect");
+        let btn_sz = (pal.m.header_h - 8.0).clamp(18.0, 26.0);
+        let close_x = Pos2::new(
+            confirm_rect.max.x - 10.0 - btn_sz * 0.5,
+            confirm_rect.min.y + pal.m.header_h * 0.5,
+        );
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, click_events(close_x)),
+            |c| app.render_frame(c),
+        );
+        assert!(app.modals.pending_git_confirm.is_none());
+        assert!(
+            app.modals.branches_popup.open,
+            "Clicking confirm modal header '×' must not close suspended BranchesPopup"
+        );
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        let (f_after_x, ()) = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        assert!(app.modals.branches_popup.open);
+        assert!(test_support::find_text_rect(&f_after_x, "Git Branches").is_some());
+    }
+
+    #[test]
+    fn stash_drop_confirm_and_settings_backup_cfg_survive_blocking_confirm_suspension() {
+        let ctx = test_support::make_ctx();
+        let mut app = TextCragApp::new(None, None, None, true);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
+        let pal = ThemePalette::for_theme(app.cfg.theme, app.cfg.ui_font_size);
+
+        // 1. StashDialog -> Drop suspends StashDialog and restores cleanly on Escape
+        app.modals.stash_dialog.open = true;
+        app.modals.stash_dialog.unstash_mode = true;
+        app.modals.stash_dialog.entries = vec![StashEntry {
+            index: 0,
+            message: "WIP refactor".into(),
+            oid: "abc123".into(),
+        }];
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        let (f_stash, ()) = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        let drop_rect = test_support::find_text_rect(&f_stash, "Drop").expect("Drop button");
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, click_events(drop_rect.center())),
+            |c| app.render_frame(c),
+        );
+        assert!(matches!(
+            app.modals.pending_git_confirm,
+            Some(PendingGitConfirm::DropStash { .. })
+        ));
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        let (f_confirm, ()) = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        assert!(test_support::find_text_rect(&f_confirm, "Confirm Drop Stash").is_some());
+        assert!(test_support::find_text_rect(&f_confirm, "Unstash Changes").is_none());
+        assert_eq!(count_fullscreen_scrims(&f_confirm, screen, pal.scrim_bg), 1);
+        assert_eq!(count_foreground_layers(&ctx), 1);
+
+        let esc = Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![esc.clone()]),
+            |c| app.render_frame(c),
+        );
+        assert!(app.modals.pending_git_confirm.is_none());
+        assert!(app.modals.stash_dialog.open);
+        app.modals.stash_dialog.open = false;
+
+        // 2. SettingsDialog open with unapplied edits + pending_close -> backup_cfg preserved!
+        let orig_soft_wrap = app.cfg.soft_wrap;
+        app.modals.settings_dialog.open = true;
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        assert!(app.modals.settings_dialog.backup_cfg.is_some());
+        app.cfg.soft_wrap = !orig_soft_wrap;
+
+        app.modals.pending_close = Some(PendingCloseAction::ExitApp {
+            dirty_buffers: Vec::new(),
+        });
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        let (f_exit, ()) = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![]),
+            |c| app.render_frame(c),
+        );
+        assert!(test_support::find_text_rect(&f_exit, "Confirm Exit").is_some());
+        assert_eq!(count_fullscreen_scrims(&f_exit, screen, pal.scrim_bg), 1);
+        assert_eq!(count_foreground_layers(&ctx), 1);
+        assert!(
+            app.modals.settings_dialog.was_open,
+            "SettingsDialog::was_open must stay true while suspended so backup_cfg is not clobbered"
+        );
+        assert_eq!(
+            app.modals
+                .settings_dialog
+                .backup_cfg
+                .as_ref()
+                .map(|b| b.soft_wrap),
+            Some(orig_soft_wrap)
+        );
+
+        // Cancel pending_close via Escape, then Escape Settings -> must restore original backup_cfg!
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![esc.clone()]),
+            |c| app.render_frame(c),
+        );
+        assert!(app.modals.pending_close.is_none());
+        assert!(app.modals.settings_dialog.open);
+        let _ = test_support::run_frame(
+            &ctx,
+            test_support::raw_input_sized(1280.0, 800.0, vec![esc]),
+            |c| app.render_frame(c),
+        );
+        assert!(!app.modals.settings_dialog.open);
+        assert_eq!(
+            app.cfg.soft_wrap, orig_soft_wrap,
+            "Cancelling Settings after pending_close must still restore pre-edit backup_cfg"
+        );
     }
 }

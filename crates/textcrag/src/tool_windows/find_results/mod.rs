@@ -14,7 +14,7 @@ use crate::theme::{compact_button, paint_list_row_bg, ThemePalette};
 use crate::widgets::find_preview::{render_find_preview, FindInFilesScopeTab, FindPreviewState};
 use crate::widgets::icons::{icon_button, paint_file_icon, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::menu_row;
-use crag_core::{AppConfig, KeymapRegistry, WorkspaceVfs};
+use crag_core::{ActionId, AppConfig, KeymapRegistry, WorkspaceVfs};
 use crag_search::{FileSearchMatch, SearchOptions};
 use crag_syntax::LanguageId;
 use egui::{Color32, FontId, Key, Pos2, Rect, Sense, Stroke, TextFormat, Ui};
@@ -119,12 +119,25 @@ impl FindResultsState {
                 .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
                     if self.skipped_oversized_files.is_empty() {
-                        ui.label(
-                            egui::RichText::new(
-                                "No pinned search results.\nUse Ctrl+Shift+F → Open in Find Window (Ctrl+Enter).",
+                        let fif_sc = keymap.shortcut_label(ActionId::FindInFiles);
+                        let pin_sc = if cfg!(target_os = "macos") {
+                            "Cmd+Enter"
+                        } else {
+                            "Ctrl+Enter"
+                        };
+                        let empty_msg = if fif_sc.is_empty() {
+                            format!(
+                                "No pinned search results.\nUse Find in Files → Open in Find Window ({pin_sc})."
                             )
-                            .size(pal.m.font_md)
-                            .color(pal.text_muted),
+                        } else {
+                            format!(
+                                "No pinned search results.\nUse {fif_sc} → Open in Find Window ({pin_sc})."
+                            )
+                        };
+                        ui.label(
+                            egui::RichText::new(empty_msg)
+                                .size(pal.m.font_md)
+                                .color(pal.text_muted),
                         );
                     } else {
                         let limit_mib = crag_search::MAX_SEARCHABLE_FILE_BYTES / (1024 * 1024);

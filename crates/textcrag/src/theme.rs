@@ -200,7 +200,7 @@ impl ThemePalette {
                 indent_guide_active: Color32::from_rgb(0x44, 0x4A, 0x54),
                 text_primary: Color32::from_rgb(0xCA, 0xCD, 0xD1),
                 text_bright: Color32::from_rgb(0xF3, 0xF5, 0xF7),
-                text_muted: Color32::from_rgb(0x8C, 0x90, 0x96),
+                text_muted: Color32::from_rgb(0x98, 0x9C, 0xA3),
                 text_accent: Color32::from_rgb(0x62, 0xB6, 0xB4),
                 vcs_added: Color32::from_rgb(0x5B, 0xA8, 0x70),
                 vcs_modified: Color32::from_rgb(0x74, 0xA9, 0xCF),
@@ -213,7 +213,7 @@ impl ThemePalette {
                 diff_conflict_bg: Color32::from_rgba_unmultiplied(0x5E, 0x2B, 0x2B, 190),
                 diff_inline_add: Color32::from_rgba_unmultiplied(0x44, 0x71, 0x52, 220),
                 diff_inline_mod: Color32::from_rgba_unmultiplied(0x38, 0x55, 0x70, 220),
-                error_color: Color32::from_rgb(0xD4, 0x4E, 0x4E),
+                error_color: Color32::from_rgb(0xEF, 0x6B, 0x6B),
                 warn_color: Color32::from_rgb(0xCE, 0x9B, 0x2C),
                 ok_green: Color32::from_rgb(0x52, 0xAD, 0x6E),
                 folder_color: Color32::from_rgb(0x8F, 0x94, 0x9B),
@@ -274,11 +274,11 @@ impl ThemePalette {
                 indent_guide_active: Color32::from_rgb(0x2E, 0x32, 0x3C),
                 text_primary: Color32::from_rgb(0xD4, 0xD6, 0xDC),
                 text_bright: Color32::from_rgb(0xF4, 0xF5, 0xF7),
-                text_muted: Color32::from_rgb(0x7C, 0x80, 0x8B),
+                text_muted: Color32::from_rgb(0x87, 0x8B, 0x96),
                 text_accent: Color32::from_rgb(0x5B, 0x9C, 0xF6),
                 vcs_added: Color32::from_rgb(0x56, 0xB8, 0x70),
                 vcs_modified: Color32::from_rgb(0x5B, 0x9C, 0xF6),
-                vcs_deleted: Color32::from_rgb(0x7C, 0x80, 0x8B),
+                vcs_deleted: Color32::from_rgb(0x87, 0x8B, 0x96),
                 vcs_conflict: Color32::from_rgb(0xFF, 0x6E, 0x6B),
                 vcs_ignored: Color32::from_rgb(0x5B, 0x5F, 0x69),
                 diff_add_bg: Color32::from_rgba_unmultiplied(0x1A, 0x39, 0x27, 185),
@@ -348,9 +348,9 @@ impl ThemePalette {
                 indent_guide_active: Color32::from_rgb(0xCB, 0xD0, 0xD9),
                 text_primary: Color32::from_rgb(0x26, 0x29, 0x32),
                 text_bright: Color32::from_rgb(0x11, 0x13, 0x18),
-                text_muted: Color32::from_rgb(0x66, 0x6C, 0x7A),
+                text_muted: Color32::from_rgb(0x5E, 0x64, 0x72),
                 text_accent: Color32::from_rgb(0x25, 0x63, 0xEB),
-                vcs_added: Color32::from_rgb(0x15, 0x80, 0x3D),
+                vcs_added: Color32::from_rgb(0x14, 0x72, 0x36),
                 vcs_modified: Color32::from_rgb(0x1D, 0x4E, 0xD8),
                 vcs_deleted: Color32::from_rgb(0x6B, 0x72, 0x80),
                 vcs_conflict: Color32::from_rgb(0xDC, 0x26, 0x26),
@@ -363,7 +363,7 @@ impl ThemePalette {
                 diff_inline_mod: Color32::from_rgba_unmultiplied(0x9C, 0xC2, 0xEC, 210),
                 error_color: Color32::from_rgb(0xDC, 0x26, 0x26),
                 warn_color: Color32::from_rgb(0xB4, 0x53, 0x09),
-                ok_green: Color32::from_rgb(0x15, 0x80, 0x3D),
+                ok_green: Color32::from_rgb(0x14, 0x72, 0x36),
                 folder_color: Color32::from_rgb(0x6B, 0x72, 0x80),
                 button_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
                 button_primary_bg: Color32::from_rgb(0x25, 0x63, 0xEB),
@@ -411,7 +411,7 @@ impl ThemePalette {
                 line_num: Color32::from_rgb(0xB0, 0xB0, 0xB0),
                 line_num_active: Color32::from_rgb(0xFF, 0xFF, 0x00),
                 selection_bg: Color32::from_rgb(0x00, 0x55, 0xAA),
-                tree_sel_focused: Color32::from_rgb(0x00, 0x55, 0xCC),
+                tree_sel_focused: Color32::from_rgb(0x00, 0x44, 0x8E),
                 tree_sel_unfocused: Color32::from_rgb(0x33, 0x33, 0x33),
                 caret_color: Color32::from_rgb(0xFF, 0xFF, 0xFF),
                 match_brace_bg: Color32::from_rgb(0x00, 0x66, 0x44),
@@ -422,12 +422,12 @@ impl ThemePalette {
                 indent_guide_active: Color32::from_rgb(0xAA, 0xAA, 0xAA),
                 text_primary: Color32::from_rgb(0xFF, 0xFF, 0xFF),
                 text_bright: Color32::WHITE,
-                text_muted: Color32::from_rgb(0xC0, 0xC0, 0xC0),
+                text_muted: Color32::from_rgb(0xC8, 0xC8, 0xC8),
                 text_accent: Color32::from_rgb(0x1A, 0xEB, 0xFF),
                 vcs_added: Color32::from_rgb(0x54, 0xFF, 0x78),
                 vcs_modified: Color32::from_rgb(0x55, 0xCC, 0xFF),
-                vcs_deleted: Color32::from_rgb(0xC0, 0xC0, 0xC0),
-                vcs_conflict: Color32::from_rgb(0xFF, 0x55, 0x55),
+                vcs_deleted: Color32::from_rgb(0xC8, 0xC8, 0xC8),
+                vcs_conflict: Color32::from_rgb(0xFF, 0x6B, 0x6B),
                 vcs_ignored: Color32::from_rgb(0x88, 0x88, 0x88),
                 diff_add_bg: Color32::from_rgba_unmultiplied(0x00, 0x66, 0x22, 180),
                 diff_mod_bg: Color32::from_rgba_unmultiplied(0x00, 0x44, 0x88, 180),
@@ -435,7 +435,7 @@ impl ThemePalette {
                 diff_conflict_bg: Color32::from_rgba_unmultiplied(0x88, 0x00, 0x00, 200),
                 diff_inline_add: Color32::from_rgba_unmultiplied(0x00, 0x99, 0x33, 220),
                 diff_inline_mod: Color32::from_rgba_unmultiplied(0x00, 0x66, 0xCC, 220),
-                error_color: Color32::from_rgb(0xFF, 0x44, 0x44),
+                error_color: Color32::from_rgb(0xFF, 0x6B, 0x6B),
                 warn_color: Color32::from_rgb(0xFF, 0xEE, 0x33),
                 ok_green: Color32::from_rgb(0x44, 0xFF, 0x66),
                 folder_color: Color32::from_rgb(0xFF, 0xCC, 0x44),
@@ -630,6 +630,7 @@ pub(crate) fn paint_modal_scrim(ctx: &egui::Context, id_salt: &str, pal: &ThemeP
     let screen = ctx.screen_rect();
     let resp = egui::Area::new(egui::Id::new(("textcrag_scrim", id_salt)))
         .order(egui::Order::Middle)
+        .fade_in(false)
         .fixed_pos(screen.min)
         .movable(false)
         .interactable(true)
@@ -640,15 +641,20 @@ pub(crate) fn paint_modal_scrim(ctx: &egui::Context, id_salt: &str, pal: &ThemeP
     ctx.move_to_top(resp.response.layer_id);
 }
 
-/// Raises any visible `Order::Foreground` dropdown/menu popup above a foreground modal `Window`
-/// so re-opened `ComboBox`es and `menu_button` submenus are never occluded when clicking inside
-/// the modal triggers `Window::move_to_top`.
+/// Pins a modal's own open `ComboBox` popups and optional explicit child submenu layer directly
+/// above `modal_layer` via `egui::Context::set_sublayer`, preventing same-frame `move_to_top`
+/// ties from occluding dropdowns without disturbing unrelated `Order::Foreground` layers.
 pub(crate) fn keep_popups_above_modal(
     ctx: &egui::Context,
     modal_layer: egui::LayerId,
-    force_raise_siblings: bool,
+    explicit_child_layer: Option<egui::LayerId>,
 ) {
-    if !force_raise_siblings && !ctx.memory(egui::Memory::any_popup_open) {
+    if let Some(child) = explicit_child_layer {
+        if child.order == modal_layer.order && child != modal_layer {
+            ctx.set_sublayer(modal_layer, child);
+        }
+    }
+    if !ctx.memory(egui::Memory::any_popup_open) {
         return;
     }
     let popup_layers: Vec<egui::LayerId> = ctx.memory(|m| {
@@ -656,14 +662,12 @@ pub(crate) fn keep_popups_above_modal(
             .visible_layer_ids()
             .into_iter()
             .filter(|lid| {
-                lid.order == egui::Order::Foreground
-                    && *lid != modal_layer
-                    && (force_raise_siblings || m.is_popup_open(lid.id))
+                lid.order == modal_layer.order && *lid != modal_layer && m.is_popup_open(lid.id)
             })
             .collect()
     });
     for lid in popup_layers {
-        ctx.move_to_top(lid);
+        ctx.set_sublayer(modal_layer, lid);
     }
 }
 
@@ -1860,6 +1864,207 @@ mod tests {
         assert!(
             disabled_color.is_some_and(|c| c.r() < 200 && c.g() < 200 && c.b() < 200),
             "Disabled dialog_button must render muted text, got {disabled_color:?}"
+        );
+    }
+
+    #[test]
+    fn exhaustive_wcag_aa_and_high_contrast_aaa_token_pairs() {
+        for &theme in ThemeKind::all() {
+            let pal = ThemePalette::for_theme(theme, 14.0);
+            let min_req = if pal.is_high_contrast { 7.0 } else { 4.5 };
+
+            let surface_pairs: [(&str, Color32, &str, Color32); 20] = [
+                ("error_color", pal.error_color, "editor_bg", pal.editor_bg),
+                ("error_color", pal.error_color, "popup_bg", pal.popup_bg),
+                ("vcs_conflict", pal.vcs_conflict, "editor_bg", pal.editor_bg),
+                ("vcs_conflict", pal.vcs_conflict, "popup_bg", pal.popup_bg),
+                ("vcs_added", pal.vcs_added, "chip_bg", pal.chip_bg),
+                ("vcs_added", pal.vcs_added, "panel_bg", pal.panel_bg),
+                ("vcs_added", pal.vcs_added, "editor_bg", pal.editor_bg),
+                ("ok_green", pal.ok_green, "chip_bg", pal.chip_bg),
+                ("ok_green", pal.ok_green, "panel_bg", pal.panel_bg),
+                ("ok_green", pal.ok_green, "editor_bg", pal.editor_bg),
+                ("ok_green", pal.ok_green, "popup_bg", pal.popup_bg),
+                ("text_muted", pal.text_muted, "chip_bg", pal.chip_bg),
+                (
+                    "text_muted",
+                    pal.text_muted,
+                    "stripe_hover",
+                    pal.stripe_hover,
+                ),
+                (
+                    "text_muted",
+                    pal.text_muted,
+                    "tree_sel_unfocused",
+                    pal.tree_sel_unfocused,
+                ),
+                ("text_primary", pal.text_primary, "editor_bg", pal.editor_bg),
+                ("text_primary", pal.text_primary, "popup_bg", pal.popup_bg),
+                ("text_primary", pal.text_primary, "panel_bg", pal.panel_bg),
+                ("text_accent", pal.text_accent, "editor_bg", pal.editor_bg),
+                ("text_accent", pal.text_accent, "popup_bg", pal.popup_bg),
+                ("warn_color", pal.warn_color, "editor_bg", pal.editor_bg),
+            ];
+            for (fg_name, fg, bg_name, bg) in surface_pairs {
+                let cr = ThemePalette::contrast_ratio(fg, bg);
+                assert!(
+                    cr >= min_req,
+                    "{theme:?}: {fg_name} on {bg_name} contrast {cr:.2} < {min_req:.1}"
+                );
+            }
+
+            let contrast_bg_tokens: [(&str, Color32); 6] = [
+                ("tree_sel_focused", pal.tree_sel_focused),
+                ("button_primary_bg", pal.button_primary_bg),
+                ("button_primary_hover_bg", pal.button_primary_hover_bg()),
+                ("ok_green", pal.ok_green),
+                ("vcs_added", pal.vcs_added),
+                ("error_color", pal.error_color),
+            ];
+            for (bg_name, bg) in contrast_bg_tokens {
+                let fg = ThemePalette::contrast_fg_on(bg);
+                let cr = ThemePalette::contrast_ratio(fg, bg);
+                assert!(
+                    cr >= min_req,
+                    "{theme:?}: contrast_fg_on({bg_name}) contrast {cr:.2} < {min_req:.1}"
+                );
+            }
+
+            let muted_on_sel =
+                ThemePalette::contrast_ratio(pal.row_muted_fg(true, true), pal.tree_sel_focused);
+            assert!(
+                muted_on_sel >= min_req,
+                "{theme:?}: row_muted_fg on tree_sel_focused contrast {muted_on_sel:.2} < {min_req:.1}"
+            );
+        }
+    }
+
+    #[test]
+    fn keep_popups_above_modal_breaks_same_frame_move_to_top_ties_without_raising_unrelated() {
+        let ctx = test_egui_ctx();
+        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let modal_id = egui::Id::new("test_z_modal");
+        let popup_id = egui::Id::new("test_z_combo_popup");
+        let submenu_id = egui::Id::new("test_z_explicit_submenu");
+        let unrelated_id = egui::Id::new("test_z_unrelated_fg");
+
+        let mut modal_layer = egui::LayerId::new(egui::Order::Foreground, modal_id);
+        let mut popup_layer = egui::LayerId::new(egui::Order::Foreground, popup_id);
+        let mut submenu_layer = egui::LayerId::new(egui::Order::Foreground, submenu_id);
+        let mut unrelated_layer = egui::LayerId::new(egui::Order::Foreground, unrelated_id);
+
+        // Frame 1: register all four Foreground layers and force modal_layer onto the top
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.memory_mut(|m| m.open_popup(popup_id));
+                unrelated_layer = egui::Area::new(unrelated_id)
+                    .order(egui::Order::Foreground)
+                    .fade_in(false)
+                    .fixed_pos(Pos2::new(10.0, 10.0))
+                    .show(ctx, |ui| ui.label("unrelated"))
+                    .response
+                    .layer_id;
+                popup_layer = egui::Area::new(popup_id)
+                    .order(egui::Order::Foreground)
+                    .fade_in(false)
+                    .fixed_pos(Pos2::new(60.0, 60.0))
+                    .show(ctx, |ui| ui.label("combo popup"))
+                    .response
+                    .layer_id;
+                submenu_layer = egui::Area::new(submenu_id)
+                    .order(egui::Order::Foreground)
+                    .fade_in(false)
+                    .fixed_pos(Pos2::new(90.0, 90.0))
+                    .show(ctx, |ui| ui.label("submenu"))
+                    .response
+                    .layer_id;
+                modal_layer = egui::Area::new(modal_id)
+                    .order(egui::Order::Foreground)
+                    .fade_in(false)
+                    .fixed_pos(Pos2::new(40.0, 40.0))
+                    .show(ctx, |ui| ui.label("modal"))
+                    .response
+                    .layer_id;
+                ctx.move_to_top(modal_layer);
+            },
+        );
+
+        // Frame 2: simulate same-frame move_to_top tie (modal was already on top, and both
+        // modal and popup call move_to_top on the same frame). set_sublayer must still place
+        // both the open ComboBox popup and explicit submenu strictly above modal_layer while
+        // leaving unrelated_layer strictly below modal_layer.
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.memory_mut(|m| m.open_popup(popup_id));
+                let _ = egui::Area::new(unrelated_id)
+                    .order(egui::Order::Foreground)
+                    .fade_in(false)
+                    .fixed_pos(Pos2::new(40.0, 40.0))
+                    .show(ctx, |ui| ui.label("unrelated"));
+                let _ = egui::Area::new(popup_id)
+                    .order(egui::Order::Foreground)
+                    .fade_in(false)
+                    .fixed_pos(Pos2::new(40.0, 40.0))
+                    .show(ctx, |ui| ui.label("combo popup"));
+                let _ = egui::Area::new(submenu_id)
+                    .order(egui::Order::Foreground)
+                    .fade_in(false)
+                    .fixed_pos(Pos2::new(40.0, 40.0))
+                    .show(ctx, |ui| ui.label("submenu"));
+                let _ = egui::Area::new(modal_id)
+                    .order(egui::Order::Foreground)
+                    .fade_in(false)
+                    .fixed_pos(Pos2::new(40.0, 40.0))
+                    .show(ctx, |ui| ui.label("modal"));
+
+                ctx.move_to_top(modal_layer);
+                ctx.move_to_top(popup_layer);
+                keep_popups_above_modal(ctx, modal_layer, Some(submenu_layer));
+            },
+        );
+
+        let shape_index_of = |needle: &str| -> usize {
+            fn contains_text(shape: &egui::Shape, needle: &str) -> bool {
+                match shape {
+                    egui::Shape::Text(ts) => ts.galley.text() == needle,
+                    egui::Shape::Vec(v) => v.iter().any(|c| contains_text(c, needle)),
+                    _ => false,
+                }
+            }
+            out.shapes
+                .iter()
+                .position(|cs| contains_text(&cs.shape, needle))
+                .unwrap_or_else(|| panic!("label '{needle}' missing from rendered shapes"))
+        };
+        let modal_idx = shape_index_of("modal");
+        let popup_idx = shape_index_of("combo popup");
+        let submenu_idx = shape_index_of("submenu");
+        let unrelated_idx = shape_index_of("unrelated");
+
+        assert!(
+            popup_idx > modal_idx,
+            "open ComboBox popup ({popup_idx}) must paint strictly above modal ({modal_idx}) despite same-frame move_to_top tie"
+        );
+        assert!(
+            submenu_idx > modal_idx,
+            "explicit submenu ({submenu_idx}) must paint strictly above modal ({modal_idx})"
+        );
+        assert!(
+            unrelated_idx < modal_idx,
+            "unrelated Foreground layer ({unrelated_idx}) must NOT be raised above modal ({modal_idx})"
+        );
+        let top_hit = ctx.layer_id_at(Pos2::new(48.0, 48.0));
+        assert!(
+            top_hit == Some(popup_layer) || top_hit == Some(submenu_layer),
+            "hit-testing overlapping point must land on popup/submenu above modal, got {top_hit:?}"
         );
     }
 }

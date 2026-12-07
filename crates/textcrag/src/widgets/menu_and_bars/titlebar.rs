@@ -1,15 +1,15 @@
-//! Unified macOS window titlebar (`38pt` minimum matching `NSWindowToolbarStyle::UnifiedCompact`
-//! traffic-light vertical centering, expanding smoothly at high UI scale), replacing the
-//! in-window Windows/Linux menu bar when `NSApp.mainMenu` is active.
+//! Unified macOS window titlebar (`34pt` minimum matching standard `menu_bar_h`,
+//! expanding smoothly at high UI scale), replacing the in-window Windows/Linux menu bar
+//! when `NSApp.mainMenu` is active.
 
 use super::{measure_search_all_chip, paint_search_all_chip};
 use crate::theme::{font_ui_medium, ThemePalette};
 use crag_core::KeymapRegistry;
 use egui::{Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
-/// Minimum macOS unified titlebar height (`38pt` matches `NSWindowToolbarStyle::UnifiedCompact`
-/// so native red/yellow/green traffic lights sit vertically centered).
-pub(crate) const MACOS_TITLEBAR_HEIGHT: f32 = 38.0;
+/// Minimum macOS unified titlebar height (`34pt`, matching standard `menu_bar_h` without a
+/// dummy `NSToolbar`).
+pub(crate) const MACOS_TITLEBAR_HEIGHT: f32 = 34.0;
 
 /// Horizontal inset reserved on the left for macOS traffic light buttons when windowed.
 const TRAFFIC_LIGHT_INSET_X: f32 = 78.0;
@@ -17,7 +17,7 @@ const TRAFFIC_LIGHT_INSET_X: f32 = 78.0;
 /// Returns the effective macOS unified titlebar height for the active UI scale,
 /// keeping at least [`MACOS_TITLEBAR_HEIGHT`] while expanding cleanly at large `ui_font_size`.
 pub(crate) fn macos_titlebar_height(pal: &ThemePalette) -> f32 {
-    MACOS_TITLEBAR_HEIGHT.max((pal.m.menu_bar_h + 4.0).round())
+    MACOS_TITLEBAR_HEIGHT.max(pal.m.menu_bar_h)
 }
 
 /// Borrowed inputs for rendering the unified macOS titlebar.
@@ -34,6 +34,7 @@ pub(crate) struct MacTitlebarContext<'a> {
 pub(crate) struct MacTitlebarOutput {
     pub(crate) open_search_all: bool,
     pub(crate) double_clicked: bool,
+    pub(crate) start_drag: bool,
 }
 
 /// Renders the unified macOS titlebar with traffic-light clearance on the left,
@@ -82,18 +83,27 @@ pub(crate) fn show_macos_titlebar(ui: &mut Ui, ctx: &MacTitlebarContext<'_>) -> 
             ui.id().with("macos_titlebar_drag"),
             Sense::click_and_drag(),
         );
-        if !ctx.is_fullscreen && drag_resp.drag_started_by(egui::PointerButton::Primary) {
-            // Guard against timer-driven long-press drag starts without actual pointer motion:
-            // AppKit's `performWindowDragWithEvent:` throws an exception unless backed by a real
-            // mouse drag/down event.
-            let pointer_moved = ui.input(|i| {
-                i.pointer.delta().length_sq() > 0.0
-                    || i.events
-                        .iter()
-                        .any(|e| matches!(e, egui::Event::PointerMoved(_)))
-            });
-            if pointer_moved {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        // Track per-press drag initiation so a stationary long-press (where egui fires
+        // `drag_started_by` without pointer motion) never triggers a spurious drag, while
+        // moving the pointer afterward during the same press still initiates a single drag.
+        let drag_init_id = drag_resp.id.with("drag_initiated");
+        if !drag_resp.dragged_by(egui::PointerButton::Primary) {
+            ui.ctx().data_mut(|d| d.insert_temp(drag_init_id, false));
+        } else if !ctx.is_fullscreen {
+            let drag_initiated = ui
+                .ctx()
+                .data(|d| d.get_temp::<bool>(drag_init_id).unwrap_or(false));
+            if !drag_initiated {
+                let pointer_moved = ui.input(|i| {
+                    i.pointer.delta().length_sq() > 0.0
+                        || i.events
+                            .iter()
+                            .any(|e| matches!(e, egui::Event::PointerMoved(_)))
+                });
+                if pointer_moved {
+                    ui.ctx().data_mut(|d| d.insert_temp(drag_init_id, true));
+                    out.start_drag = true;
+                }
             }
         }
         if !ctx.is_fullscreen && drag_resp.double_clicked_by(egui::PointerButton::Primary) {
@@ -219,62 +229,14 @@ mod tests {
     }
 
     #[test]
-    fn macos_titlebar_drag_requires_pointer_movement_and_double_click_reports_output() {
+    fn macos_titlebar_drag_and_long_press_and_double_click() {
         let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
         let keymap =
             KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &HashMap::new());
         let drag_pos = Pos2::new(400.0, 18.0);
 
-        // 1. Timer-driven long-press without pointer movement must NOT emit StartDrag
-        let ctx_lp = make_ctx();
-        let _ = render_titlebar(
-            &ctx_lp,
-            raw_input_sized(1200.0, 600.0, vec![]),
-            "main.rs — TextCrag",
-            &keymap,
-            false,
-            &pal,
-        );
-        let mut press_inp = raw_input_sized(
-            1200.0,
-            600.0,
-            vec![
-                egui::Event::PointerMoved(drag_pos),
-                egui::Event::PointerButton {
-                    pos: drag_pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-        );
-        press_inp.time = Some(1.0);
-        let (out_press, _) = render_titlebar(
-            &ctx_lp,
-            press_inp,
-            "main.rs — TextCrag",
-            &keymap,
-            false,
-            &pal,
-        );
-        assert!(!root_commands(&out_press).contains(&egui::ViewportCommand::StartDrag));
-
-        let mut hold_inp = raw_input_sized(1200.0, 600.0, vec![]);
-        hold_inp.time = Some(2.5);
-        let (out_hold, _) = render_titlebar(
-            &ctx_lp,
-            hold_inp,
-            "main.rs — TextCrag",
-            &keymap,
-            false,
-            &pal,
-        );
-        assert!(
-            !root_commands(&out_hold).contains(&egui::ViewportCommand::StartDrag),
-            "stationary long-press must not emit ViewportCommand::StartDrag"
-        );
-
-        // 2. Real click + pointer movement DOES emit StartDrag
+        // 1. Immediate click + pointer movement emits `start_drag == true` ONCE
+        //    (not on subsequent drag frames, and never directly emits ViewportCommand::StartDrag).
         let ctx_drag = make_ctx();
         let _ = render_titlebar(
             &ctx_drag,
@@ -298,7 +260,11 @@ mod tests {
             ],
         );
         p1.time = Some(1.0);
-        let _ = render_titlebar(&ctx_drag, p1, "main.rs — TextCrag", &keymap, false, &pal);
+        let (out_p1, res_p1) =
+            render_titlebar(&ctx_drag, p1, "main.rs — TextCrag", &keymap, false, &pal);
+        assert!(!res_p1.start_drag);
+        assert!(!root_commands(&out_p1).contains(&egui::ViewportCommand::StartDrag));
+
         let mut p2 = raw_input_sized(
             1200.0,
             600.0,
@@ -308,11 +274,145 @@ mod tests {
             ))],
         );
         p2.time = Some(1.05);
-        let (out_drag, _) =
+        let (out_drag, res_drag) =
             render_titlebar(&ctx_drag, p2, "main.rs — TextCrag", &keymap, false, &pal);
         assert!(
-            root_commands(&out_drag).contains(&egui::ViewportCommand::StartDrag),
-            "pointer drag with motion should emit ViewportCommand::StartDrag"
+            res_drag.start_drag,
+            "pointer drag with motion should emit start_drag == true"
+        );
+        assert!(
+            !root_commands(&out_drag).contains(&egui::ViewportCommand::StartDrag),
+            "titlebar must delegate StartDrag through MacTitlebarOutput rather than sending directly"
+        );
+
+        // Subsequent drag frame while still held must NOT re-emit start_drag.
+        let mut p3 = raw_input_sized(
+            1200.0,
+            600.0,
+            vec![egui::Event::PointerMoved(Pos2::new(
+                drag_pos.x + 32.0,
+                drag_pos.y,
+            ))],
+        );
+        p3.time = Some(1.10);
+        let (_, res_drag_cont) =
+            render_titlebar(&ctx_drag, p3, "main.rs — TextCrag", &keymap, false, &pal);
+        assert!(
+            !res_drag_cont.start_drag,
+            "subsequent drag frames within the same press must not re-emit start_drag"
+        );
+
+        // Releasing resets drag_initiated so a fresh click+drag emits start_drag again.
+        let mut p_rel = raw_input_sized(
+            1200.0,
+            600.0,
+            vec![egui::Event::PointerButton {
+                pos: Pos2::new(drag_pos.x + 32.0, drag_pos.y),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        p_rel.time = Some(1.15);
+        let (_, res_rel) =
+            render_titlebar(&ctx_drag, p_rel, "main.rs — TextCrag", &keymap, false, &pal);
+        assert!(!res_rel.start_drag);
+
+        // 2. Stationary hold >0.8s (where egui fires drag_started_by with zero pointer motion)
+        //    must NOT emit start_drag, and THEN moving the pointer while still held DOES emit
+        //    start_drag == true once.
+        let ctx_lp = make_ctx();
+        let _ = render_titlebar(
+            &ctx_lp,
+            raw_input_sized(1200.0, 600.0, vec![]),
+            "main.rs — TextCrag",
+            &keymap,
+            false,
+            &pal,
+        );
+        let mut press_inp = raw_input_sized(
+            1200.0,
+            600.0,
+            vec![
+                egui::Event::PointerMoved(drag_pos),
+                egui::Event::PointerButton {
+                    pos: drag_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        press_inp.time = Some(1.0);
+        let (out_press, res_press) = render_titlebar(
+            &ctx_lp,
+            press_inp,
+            "main.rs — TextCrag",
+            &keymap,
+            false,
+            &pal,
+        );
+        assert!(!res_press.start_drag);
+        assert!(!root_commands(&out_press).contains(&egui::ViewportCommand::StartDrag));
+
+        let mut hold_inp = raw_input_sized(1200.0, 600.0, vec![]);
+        hold_inp.time = Some(2.5);
+        let (out_hold, res_hold) = render_titlebar(
+            &ctx_lp,
+            hold_inp,
+            "main.rs — TextCrag",
+            &keymap,
+            false,
+            &pal,
+        );
+        assert!(
+            !res_hold.start_drag,
+            "stationary long-press (>0.8s) must not emit start_drag"
+        );
+        assert!(!root_commands(&out_hold).contains(&egui::ViewportCommand::StartDrag));
+
+        let mut move_after_hold = raw_input_sized(
+            1200.0,
+            600.0,
+            vec![egui::Event::PointerMoved(Pos2::new(
+                drag_pos.x + 14.0,
+                drag_pos.y,
+            ))],
+        );
+        move_after_hold.time = Some(2.55);
+        let (_, res_move_after_hold) = render_titlebar(
+            &ctx_lp,
+            move_after_hold,
+            "main.rs — TextCrag",
+            &keymap,
+            false,
+            &pal,
+        );
+        assert!(
+            res_move_after_hold.start_drag,
+            "moving the pointer after a stationary long-press while still held must emit start_drag"
+        );
+
+        let mut move_again = raw_input_sized(
+            1200.0,
+            600.0,
+            vec![egui::Event::PointerMoved(Pos2::new(
+                drag_pos.x + 28.0,
+                drag_pos.y,
+            ))],
+        );
+        move_again.time = Some(2.60);
+        let (_, res_move_again) = render_titlebar(
+            &ctx_lp,
+            move_again,
+            "main.rs — TextCrag",
+            &keymap,
+            false,
+            &pal,
+        );
+        assert!(
+            !res_move_again.start_drag,
+            "further pointer movement after drag initiation must not re-emit start_drag"
         );
 
         // 3. Double-click in windowed mode sets double_clicked = true
@@ -372,7 +472,9 @@ mod tests {
             vec![egui::Event::PointerMoved(Pos2::new(pos.x + 20.0, pos.y))],
         );
         p2.time = Some(1.05);
-        let (out_drag, _) = render_titlebar(&ctx, p2, "main.rs — TextCrag", &keymap, true, &pal);
+        let (out_drag, res_drag) =
+            render_titlebar(&ctx, p2, "main.rs — TextCrag", &keymap, true, &pal);
+        assert!(!res_drag.start_drag);
         assert!(!root_commands(&out_drag).contains(&egui::ViewportCommand::StartDrag));
 
         let ctx_dbl = make_ctx();
@@ -440,11 +542,18 @@ mod tests {
             "Overlong title should elide with '…' and fit inside narrow safe width"
         );
 
-        // 2. High UI scale expands titlebar height and keeps Search All chip inside bar_rect
+        // 2. Small/default UI scales clamp to 34pt while larger scales match `menu_bar_h`
+        assert_eq!(MACOS_TITLEBAR_HEIGHT, 34.0);
+        let pal_small = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 12.0);
+        let pal_default = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 14.0);
+        assert_eq!(macos_titlebar_height(&pal_small), MACOS_TITLEBAR_HEIGHT);
+        assert_eq!(macos_titlebar_height(&pal_default), MACOS_TITLEBAR_HEIGHT);
+        assert_eq!(macos_titlebar_height(&pal_std), pal_std.m.menu_bar_h);
         let pal_big = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 24.0);
+        assert_eq!(macos_titlebar_height(&pal_big), pal_big.m.menu_bar_h);
         assert!(
             macos_titlebar_height(&pal_big) > MACOS_TITLEBAR_HEIGHT,
-            "Titlebar height should scale above 38px at ui_font_size = 24.0"
+            "Titlebar height should scale above 34px at ui_font_size = 24.0"
         );
         let ctx_big = make_ctx();
         let (out_big, _) = render_titlebar(

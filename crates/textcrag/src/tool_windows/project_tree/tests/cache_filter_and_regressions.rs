@@ -23,6 +23,7 @@ fn project_tree_dir_cache_hits_and_invalidates_on_sort_and_mutations() {
         project_root: Some(root),
         vcs_statuses: &vcs,
         compact_dirs: true,
+        keymap: test_keymap(),
         pal: &pal,
     };
 
@@ -114,6 +115,7 @@ fn project_tree_sort_tiebreak_deep_filter_unfocused_dir_ctrl_clicks_and_root_men
             project_root: Some(&missing_root),
             vcs_statuses: &vcs,
             compact_dirs: false,
+            keymap: test_keymap(),
             pal: &pal,
         },
     );
@@ -126,6 +128,7 @@ fn project_tree_sort_tiebreak_deep_filter_unfocused_dir_ctrl_clicks_and_root_men
             project_root: Some(Path::new("")),
             vcs_statuses: &vcs,
             compact_dirs: false,
+            keymap: test_keymap(),
             pal: &pal,
         },
     );
@@ -135,6 +138,7 @@ fn project_tree_sort_tiebreak_deep_filter_unfocused_dir_ctrl_clicks_and_root_men
         project_root: Some(root),
         vcs_statuses: &vcs,
         compact_dirs: false,
+        keymap: test_keymap(),
         pal: &pal,
     };
 
@@ -273,6 +277,7 @@ fn arrow_right_expands_and_descends_with_explicit_case_alias_project_root() {
             project_root: Some(&alias_root),
             vcs_statuses: &vcs,
             compact_dirs: false,
+            keymap: test_keymap(),
             pal: &pal,
         };
 
@@ -407,4 +412,146 @@ fn tree_model_pure_compact_collapse_filter_memo_and_keyboard_nav() {
     );
     assert_eq!(open_out.open_file, Some(canon_leaf));
     assert!(open_out.focus_editor);
+}
+
+#[test]
+fn right_click_unselected_file_shows_single_file_context_menu_on_frame_one_and_uses_live_shortcuts()
+{
+    let tmp = TestTempDir::new("rc_frame1");
+    let root = tmp.path();
+    let f_a = root.join("alpha.rs");
+    let f_b = root.join("beta.rs");
+    let f_c = root.join("gamma.rs");
+    fs::write(&f_a, "fn a() {}\n").unwrap();
+    fs::write(&f_b, "fn b() {}\n").unwrap();
+    fs::write(&f_c, "fn c() {}\n").unwrap();
+
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 14.0);
+    let vcs = HashMap::new();
+    let mut overrides = HashMap::new();
+    overrides.insert("NewFile".into(), "Ctrl+Alt+N".into());
+    overrides.insert("CompareFiles".into(), "Ctrl+Alt+D".into());
+    let custom_km = KeymapRegistry::from_preset(KeymapPreset::Standard, &overrides);
+
+    let mut st = ProjectTreeState::default();
+    let canon_a = crag_core::canonicalize_loose(&f_a);
+    let canon_b = crag_core::canonicalize_loose(&f_b);
+    let canon_c = crag_core::canonicalize_loose(&f_c);
+    st.selected = vec![canon_a.clone(), canon_b.clone()];
+
+    let tctx = ProjectTreeContext {
+        focused: true,
+        project_root: Some(root),
+        vcs_statuses: &vcs,
+        compact_dirs: false,
+        keymap: &custom_km,
+        pal: &pal,
+    };
+
+    // Prime layout so we have exact row coordinates for alpha.rs, gamma.rs, and root folder
+    let (f0, _) = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &tctx);
+    let gamma_pos = find_text_pos(&f0, "gamma.rs").expect("gamma.rs row");
+    let alpha_pos = find_text_pos(&f0, "alpha.rs").expect("alpha.rs row");
+
+    // Warm gamma.rs's context-menu Area once and close it so egui caches its geometry (skipping
+    // the initial sizing pass on the next right-click, which exposes any Frame-1 stale selection).
+    let _ = run_tree_frame(
+        &ctx,
+        raw_with(click_at(
+            gamma_pos,
+            egui::PointerButton::Secondary,
+            egui::Modifiers::NONE,
+        )),
+        &mut st,
+        &tctx,
+    );
+    let _ = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &tctx);
+    let _ = run_tree_frame(
+        &ctx,
+        raw_with(key_event(Key::Escape, egui::Modifiers::NONE)),
+        &mut st,
+        &tctx,
+    );
+
+    // 1. Frame 1 right-click on unselected `gamma.rs` while `[alpha.rs, beta.rs]` are selected:
+    //    must IMMEDIATELY render "Compare File with Editor" (NOT "Compare Selected Files")!
+    st.selected = vec![canon_a.clone(), canon_b.clone()];
+    let _ = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &tctx);
+    let (f_rc_c, _) = run_tree_frame(
+        &ctx,
+        raw_with(click_at(
+            gamma_pos,
+            egui::PointerButton::Secondary,
+            egui::Modifiers::NONE,
+        )),
+        &mut st,
+        &tctx,
+    );
+    assert!(
+        find_text_pos(&f_rc_c, "Compare File with Editor").is_some(),
+        "Frame 1 right-clicking unselected file C must show 'Compare File with Editor'"
+    );
+    assert!(
+        find_text_pos(&f_rc_c, "Compare Selected Files").is_none(),
+        "Frame 1 right-clicking unselected file C must NOT show stale 'Compare Selected Files'"
+    );
+    assert_eq!(st.selected, vec![canon_c]);
+    let _ = run_tree_frame(
+        &ctx,
+        raw_with(key_event(Key::Escape, egui::Modifiers::NONE)),
+        &mut st,
+        &tctx,
+    );
+
+    // 2. Right-click selected `alpha.rs` while `[alpha.rs, beta.rs]` are selected:
+    //    must show "Compare Selected Files" with live custom shortcut `Ctrl+Alt+D` (not hardcoded Ctrl+D)
+    st.selected = vec![canon_a, canon_b];
+    let _ = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &tctx);
+    let _ = run_tree_frame(
+        &ctx,
+        raw_with(click_at(
+            alpha_pos,
+            egui::PointerButton::Secondary,
+            egui::Modifiers::NONE,
+        )),
+        &mut st,
+        &tctx,
+    );
+    let (f_rc_a, _) = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &tctx);
+    assert!(find_text_pos(&f_rc_a, "Compare Selected Files").is_some());
+    assert!(
+        find_text_pos(&f_rc_a, "Ctrl+Alt+D").is_some(),
+        "Compare Selected Files must render live shortcut from KeymapRegistry"
+    );
+    let _ = run_tree_frame(
+        &ctx,
+        raw_with(key_event(Key::Escape, egui::Modifiers::NONE)),
+        &mut st,
+        &tctx,
+    );
+
+    // 3. Right-click root directory -> "New File..." shows live custom shortcut `Ctrl+Alt+N` (never hardcoded Alt+Insert)
+    let root_name = root.file_name().unwrap().to_string_lossy().into_owned();
+    let root_pos = find_text_pos(&f0, &root_name).expect("root dir row");
+    let _ = run_tree_frame(
+        &ctx,
+        raw_with(click_at(
+            root_pos,
+            egui::PointerButton::Secondary,
+            egui::Modifiers::NONE,
+        )),
+        &mut st,
+        &tctx,
+    );
+    let (f_rc_dir, _) = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &tctx);
+    assert!(find_text_pos(&f_rc_dir, "New File...").is_some());
+    assert!(
+        find_text_pos(&f_rc_dir, "Ctrl+Alt+N").is_some(),
+        "New File... must render live shortcut from KeymapRegistry"
+    );
+    assert!(
+        find_text_pos(&f_rc_dir, "Alt+Insert").is_none(),
+        "New File... must never hardcode Alt+Insert"
+    );
 }

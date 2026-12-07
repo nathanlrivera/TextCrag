@@ -531,7 +531,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
     );
 
     // Verify symbol & emoji glyph coverage on embedded Proportional and Monospace fonts.
-    let prop_font = egui::FontId::proportional(15.0);
+    let prop_font = egui::FontId::proportional(crag_core::AppConfig::default().ui_font_size);
     let mono_font = egui::FontId::monospace(14.0);
     let mut missing_glyph: Option<String> = None;
     let _ = ctx.run(raw_input, |ctx| {

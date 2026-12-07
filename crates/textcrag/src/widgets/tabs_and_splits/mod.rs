@@ -537,6 +537,44 @@ pub(crate) fn close_tab_shortcut_label(keymap: Option<&crag_core::KeymapRegistry
     keymap.map_or_default(|km| km.shortcut_label(crag_core::ActionId::CloseTab))
 }
 
+/// Platform-appropriate modifier-click hint for closing all other tabs from a tab's `×` button.
+pub(crate) fn close_others_click_hint(is_macos: bool) -> &'static str {
+    if is_macos {
+        "Option+Click ×"
+    } else {
+        "Alt+Click ×"
+    }
+}
+
+/// Computes top-corner rounding for an individual tab cell so only tabs flush with the outer
+/// top-left or top-right corner of the tab strip inherit the inset card radius.
+pub(crate) fn compute_tab_corner_radius(
+    tab_rect: Rect,
+    strip_rect: Rect,
+    is_top_left: bool,
+    is_top_right: bool,
+    inset_radius: f32,
+) -> egui::CornerRadius {
+    if inset_radius <= 0.0 {
+        return egui::CornerRadius::ZERO;
+    }
+    let rad = (inset_radius as u8).saturating_sub(1);
+    egui::CornerRadius {
+        nw: if is_top_left && tab_rect.min.x <= strip_rect.min.x + 1.0 {
+            rad
+        } else {
+            0
+        },
+        ne: if is_top_right && tab_rect.max.x >= strip_rect.max.x - 1.0 {
+            rad
+        } else {
+            0
+        },
+        sw: 0,
+        se: 0,
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct TabBarAction {
     pub(crate) activate_tab: Option<usize>,
@@ -563,6 +601,7 @@ pub(crate) struct TabBarContext<'a> {
     pub(crate) diff_tabs: &'a HashMap<DiffTabId, DiffTabState>,
     pub(crate) merge_tabs: &'a HashMap<MergeTabId, MergeTabState>,
     pub(crate) vcs_statuses: &'a HashMap<PathBuf, FileVcsStatus>,
+    pub(crate) keymap: Option<&'a crag_core::KeymapRegistry>,
     pub(crate) pal: &'a ThemePalette,
 }
 
@@ -838,16 +877,13 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                         } else {
                             egui::Color32::TRANSPARENT
                         };
-                        let tab_corner = if idx == 0 && ctx.is_top_left && pal.inset_radius > 0.0 {
-                            egui::CornerRadius {
-                                nw: (pal.inset_radius as u8).saturating_sub(1),
-                                ne: 0,
-                                sw: 0,
-                                se: 0,
-                            }
-                        } else {
-                            egui::CornerRadius::ZERO
-                        };
+                        let tab_corner = compute_tab_corner_radius(
+                            rect,
+                            strip_r,
+                            ctx.is_top_left,
+                            ctx.is_top_right,
+                            pal.inset_radius,
+                        );
                         if bg != egui::Color32::TRANSPARENT {
                             ui.painter().rect_filled(rect, tab_corner, bg);
                         }
@@ -994,12 +1030,18 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
 
                         // Right-Click Tab Context Menu
                         resp.context_menu(|ui| {
-                            let close_sc = close_tab_shortcut_label(None);
+                            let close_sc = close_tab_shortcut_label(ctx.keymap);
                             if menu_row(ui, None, "Close", &close_sc, pal) {
                                 act.close_tab = Some(idx);
                                 ui.close_menu();
                             }
-                            if menu_row(ui, None, "Close Other Tabs", "Alt+Click ×", pal) {
+                            if menu_row(
+                                ui,
+                                None,
+                                "Close Other Tabs",
+                                close_others_click_hint(cfg!(target_os = "macos")),
+                                pal,
+                            ) {
                                 act.close_others = Some(idx);
                                 ui.close_menu();
                             }

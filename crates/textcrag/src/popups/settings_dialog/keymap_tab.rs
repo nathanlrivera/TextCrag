@@ -188,7 +188,7 @@ impl SettingsDialog {
                                     lbl.to_string(),
                                     FontId::proportional(pal.m.font_xs),
                                     if highlight {
-                                        Color32::WHITE
+                                        ThemePalette::contrast_fg_on(pal.tree_sel_focused)
                                     } else {
                                         pal.text_primary
                                     },

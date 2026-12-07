@@ -1,6 +1,13 @@
 use super::*;
-use crag_core::ThemeKind;
+use crag_core::{KeymapPreset, KeymapRegistry, ThemeKind};
 use crag_vcs::{DiffHunk, HunkKind};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+fn test_keymap() -> &'static KeymapRegistry {
+    static KEYMAP: OnceLock<KeymapRegistry> = OnceLock::new();
+    KEYMAP.get_or_init(|| KeymapRegistry::from_preset(KeymapPreset::Standard, &HashMap::new()))
+}
 
 fn find_text_pos_exact(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Pos2> {
     fn walk(shape: &egui::Shape, needle: &str) -> Option<Pos2> {
@@ -136,7 +143,14 @@ fn run_commit_frame(
     let mut outcome = CommitPaneOutcome::default();
     let out = egui_ctx.run(raw, |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            outcome = st.show(ui, &CommitPaneContext { focused, pal });
+            outcome = st.show(
+                ui,
+                &CommitPaneContext {
+                    focused,
+                    keymap: test_keymap(),
+                    pal,
+                },
+            );
         });
     });
     (out, outcome)
@@ -925,6 +939,7 @@ fn commit_pane_toolbar_fits_select_all_refresh_and_diff_within_280px() {
                         ui,
                         &CommitPaneContext {
                             focused: true,
+                            keymap: test_keymap(),
                             pal: &pal,
                         },
                     );
@@ -964,5 +979,141 @@ fn commit_pane_toolbar_fits_select_all_refresh_and_diff_within_280px() {
         diff_r.max.x <= panel_w - 6.0,
         "Diff button text (max.x={:.1}) must fit inside default 280px sidebar with padding",
         diff_r.max.x
+    );
+}
+
+#[test]
+fn commit_pane_narrow_160px_toolbar_uses_compact_icons_without_clipping_and_live_diff_shortcut() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 14.0);
+    let mut overrides = HashMap::new();
+    overrides.insert("CompareFiles".into(), "Ctrl+Alt+D".into());
+    let custom_km = KeymapRegistry::from_preset(KeymapPreset::Standard, &overrides);
+
+    let mut st = pane_with(|m| {
+        m.sync_files(sample_entries());
+        m.selected_rel = Some("src/app.rs".into());
+    });
+
+    let panel_w = 160.0_f32;
+    let run_narrow = |events: Vec<egui::Event>,
+                      st: &mut CommitPaneState|
+     -> (egui::FullOutput, CommitPaneOutcome) {
+        let mut outcome = CommitPaneOutcome::default();
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(panel_w, 600.0))),
+                focused: true,
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        outcome = st.show(
+                            ui,
+                            &CommitPaneContext {
+                                focused: true,
+                                keymap: &custom_km,
+                                pal: &pal,
+                            },
+                        );
+                    });
+            },
+        );
+        (out, outcome)
+    };
+
+    let (out, _) = run_narrow(vec![], &mut st);
+    // Compact mode omits full text labels so all 3 buttons fit inside 160px without clipping
+    assert!(
+        find_text_pos_exact(&out.shapes, "Select All").is_none(),
+        "160px compact toolbar must hide 'Select All' text label"
+    );
+    assert!(
+        find_text_pos_exact(&out.shapes, "Refresh").is_none(),
+        "160px compact toolbar must hide 'Refresh' text label"
+    );
+    assert!(
+        find_text_pos_exact(&out.shapes, "Diff").is_none(),
+        "160px compact toolbar must hide 'Diff' text label"
+    );
+
+    // Measure every toolbar stroke/shape in the top toolbar band (y < 36) and verify all sit <= 160px
+    // AND locate the 3 interactive icon centers (Select All checkbox, Refresh, Diff).
+    let mut toolbar_max_x = 0.0_f32;
+    let mut diff_icon_xs = Vec::new();
+    fn scan_toolbar(
+        shape: &egui::Shape,
+        accent: Color32,
+        max_x: &mut f32,
+        diff_xs: &mut Vec<(f32, f32)>,
+    ) {
+        match shape {
+            egui::Shape::LineSegment { points, stroke } => {
+                if points[0].y < 34.0 && points[1].y < 34.0 {
+                    // Skip the full-width bottom divider line at y ~ 36
+                    if (points[1].x - points[0].x).abs() < 120.0 {
+                        *max_x = max_x.max(points[0].x.max(points[1].x));
+                    }
+                    if stroke.color == accent {
+                        diff_xs.push((
+                            f32::midpoint(points[0].x, points[1].x),
+                            f32::midpoint(points[0].y, points[1].y),
+                        ));
+                    }
+                }
+            }
+            egui::Shape::Rect(r) => {
+                if r.rect.max.y < 36.0 && r.rect.width() < 60.0 {
+                    *max_x = max_x.max(r.rect.max.x);
+                }
+            }
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    scan_toolbar(s, accent, max_x, diff_xs);
+                }
+            }
+            _ => {}
+        }
+    }
+    for cs in &out.shapes {
+        scan_toolbar(
+            &cs.shape,
+            pal.text_accent,
+            &mut toolbar_max_x,
+            &mut diff_icon_xs,
+        );
+    }
+    assert!(
+        !diff_icon_xs.is_empty(),
+        "Diff icon button must paint in 160px compact toolbar"
+    );
+    assert!(
+        toolbar_max_x <= panel_w - 4.0,
+        "All 3 compact toolbar buttons must fit inside 160px without clipping (max_x={toolbar_max_x:.1})"
+    );
+
+    // Click the Diff icon directly (inside 0..160px) -> emits open_diff!
+    let diff_center = Pos2::new(
+        diff_icon_xs.iter().map(|(x, _)| *x).sum::<f32>() / diff_icon_xs.len() as f32,
+        diff_icon_xs.iter().map(|(_, y)| *y).sum::<f32>() / diff_icon_xs.len() as f32,
+    );
+    assert!(diff_center.x < panel_w);
+    let (_, diff_out) = run_narrow(click_at(diff_center, egui::PointerButton::Primary), &mut st);
+    assert!(
+        diff_out.open_diff.is_some(),
+        "Clicking compact Diff icon inside 160px toolbar must emit open_diff"
+    );
+
+    // Right-click a file row -> "Show Diff" displays live keymap shortcut `Ctrl+Alt+D`
+    let app_pos = find_text_pos(&out.shapes, "app.rs").expect("app.rs row");
+    let _ = run_narrow(click_at(app_pos, egui::PointerButton::Secondary), &mut st);
+    let (out_rc, _) = run_narrow(vec![], &mut st);
+    assert!(find_text_pos(&out_rc.shapes, "Show Diff").is_some());
+    assert!(
+        find_text_pos(&out_rc.shapes, "Ctrl+Alt+D").is_some(),
+        "Commit pane 'Show Diff' context menu must display live shortcut from KeymapRegistry"
     );
 }

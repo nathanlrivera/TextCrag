@@ -7,7 +7,7 @@ use super::{
 use crate::theme::compact_button;
 use crate::widgets::icons::{icon_button, UiIcon};
 use crate::widgets::menu_and_bars::menu_row;
-use crag_core::TextBuffer;
+use crag_core::{ActionId, KeymapRegistry, TextBuffer};
 use crag_search::{
     find_all_in_buffer, replace_all_in_buffer, replace_single_in_buffer, LexicalContextFilter,
     MatchSpan, SearchOptions,
@@ -187,6 +187,15 @@ fn compute_find_bar_layout(text_rect_w: f32, scale: f32) -> FindBarLayout {
     }
 }
 
+fn tooltip_with_shortcut(base: &str, keymap: &KeymapRegistry, action: ActionId) -> String {
+    let sc = keymap.shortcut_label(action);
+    if sc.is_empty() {
+        base.to_owned()
+    } else {
+        format!("{base} ({sc})")
+    }
+}
+
 pub(super) fn render_find_replace_overlay(
     ui: &mut Ui,
     id_salt: &impl std::hash::Hash,
@@ -237,14 +246,12 @@ pub(super) fn render_find_replace_overlay(
                         } else {
                             UiIcon::ChevronRight
                         };
-                        if icon_button(
-                            ui,
-                            chev,
-                            pal.text_muted,
-                            None,
-                            "Toggle Replace (Ctrl+R)",
-                            pal,
-                        ) {
+                        let replace_tip = tooltip_with_shortcut(
+                            "Toggle Replace",
+                            ctx_data.keymap,
+                            ActionId::ReplaceInFile,
+                        );
+                        if icon_button(ui, chev, pal.text_muted, None, &replace_tip, pal) {
                             view.find_bar.replace_mode = !view.find_bar.replace_mode;
                         }
                         let q_resp = ui.add(
@@ -395,25 +402,22 @@ pub(super) fn render_find_replace_overlay(
                                 egui::Color32::TRANSPARENT,
                             );
 
-                        if icon_button(
-                            ui,
-                            UiIcon::PushUp,
-                            pal.text_primary,
-                            None,
-                            "Previous Match (Shift+F3)",
-                            pal,
-                        ) {
+                        let prev_tip = tooltip_with_shortcut(
+                            "Previous Match",
+                            ctx_data.keymap,
+                            ActionId::FindPrev,
+                        );
+                        if icon_button(ui, UiIcon::PushUp, pal.text_primary, None, &prev_tip, pal) {
                             jump_find_match(buf, view, false, lh);
                             outcome.caret_moved = true;
                         }
-                        if icon_button(
-                            ui,
-                            UiIcon::PullDown,
-                            pal.text_primary,
-                            None,
-                            "Next Match (F3)",
-                            pal,
-                        ) {
+                        let next_tip = tooltip_with_shortcut(
+                            "Next Match",
+                            ctx_data.keymap,
+                            ActionId::FindNext,
+                        );
+                        if icon_button(ui, UiIcon::PullDown, pal.text_primary, None, &next_tip, pal)
+                        {
                             jump_find_match(buf, view, true, lh);
                             outcome.caret_moved = true;
                         }
@@ -602,6 +606,54 @@ mod tests {
             "no compact cliff near 620px: {} vs {}",
             l619.input_w,
             l620.input_w
+        );
+    }
+
+    #[test]
+    fn find_bar_tooltips_query_live_keymap_across_platforms_and_unbound_actions() {
+        let mut overrides = std::collections::HashMap::new();
+        let mac_std = KeymapRegistry::from_preset_for_platform(
+            crag_core::KeymapPreset::Standard,
+            true,
+            &overrides,
+        );
+        let win_std = KeymapRegistry::from_preset_for_platform(
+            crag_core::KeymapPreset::Standard,
+            false,
+            &overrides,
+        );
+
+        assert_eq!(
+            tooltip_with_shortcut("Toggle Replace", &mac_std, ActionId::ReplaceInFile),
+            format!(
+                "Toggle Replace ({})",
+                mac_std.shortcut_label(ActionId::ReplaceInFile)
+            )
+        );
+        assert_eq!(
+            tooltip_with_shortcut("Previous Match", &mac_std, ActionId::FindPrev),
+            format!(
+                "Previous Match ({})",
+                mac_std.shortcut_label(ActionId::FindPrev)
+            )
+        );
+        assert_eq!(
+            tooltip_with_shortcut("Next Match", &win_std, ActionId::FindNext),
+            format!(
+                "Next Match ({})",
+                win_std.shortcut_label(ActionId::FindNext)
+            )
+        );
+
+        overrides.insert("ReplaceInFile".into(), "none".into());
+        let unbound = KeymapRegistry::from_preset_for_platform(
+            crag_core::KeymapPreset::Standard,
+            false,
+            &overrides,
+        );
+        assert_eq!(
+            tooltip_with_shortcut("Toggle Replace", &unbound, ActionId::ReplaceInFile),
+            "Toggle Replace"
         );
     }
 }

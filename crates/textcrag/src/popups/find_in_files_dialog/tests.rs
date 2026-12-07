@@ -757,3 +757,102 @@ fn find_in_files_dialog_surfaces_oversized_closed_file_omission_and_searches_whe
     assert_eq!(dlg.matches.len(), 1);
     assert!(dlg.skipped_oversized_files.is_empty());
 }
+
+#[test]
+fn escape_and_navigation_keys_do_not_act_behind_open_context_filter_combobox() {
+    let dir = TempTestDir::new("fif_combo_esc");
+    let root = dir.path();
+    let f1 = root.join("sample.rs");
+    std::fs::write(&f1, "let needle = 1;\nlet needle = 2;\n").unwrap();
+
+    let mut vfs = WorkspaceVfs::default();
+    let vcs_changed = HashSet::new();
+    let cfg = AppConfig::default();
+    let pal = test_pal();
+    let view = FindInFilesContext {
+        project_root: Some(root),
+        vcs_changed: &vcs_changed,
+        open_buffer_ids: None,
+        cfg: &cfg,
+        keymap: test_keymap(),
+        pal: &pal,
+        async_search: false,
+    };
+    let ctx = crate::theme::test_egui_ctx();
+    let mut dlg = FindInFilesDialog::default();
+    dlg.trigger(false, Some("needle".into()), Some(root));
+    dlg.recompute(Some(root), &vfs, &vcs_changed);
+    assert_eq!(dlg.matches.len(), 2);
+    assert_eq!(dlg.selected, 0);
+
+    let mut t = 1.0;
+    let _ = ctx.run(raw(vec![], t), |ctx| {
+        let _ = dlg.show(ctx, &mut vfs, &view);
+    });
+    t += 0.2;
+    let f_open = ctx.run(raw(vec![], t), |ctx| {
+        let _ = dlg.show(ctx, &mut vfs, &view);
+    });
+
+    // Click the fif_ctx ComboBox ("Anywhere") to open its popup
+    let combo_pos =
+        find_exact(&f_open, LexicalContextFilter::Anywhere.label()).expect("fif_ctx combo");
+    t += 0.2;
+    let _ = ctx.run(raw(click_evs(combo_pos), t), |ctx| {
+        let _ = dlg.show(ctx, &mut vfs, &view);
+    });
+    t += 0.2;
+    let _ = ctx.run(raw(vec![], t), |ctx| {
+        let _ = dlg.show(ctx, &mut vfs, &view);
+    });
+    assert!(
+        ctx.memory(egui::Memory::any_popup_open),
+        "fif_ctx ComboBox popup should be open"
+    );
+
+    // ArrowDown & Enter must NOT move selection or open match while ComboBox popup is open
+    t += 0.2;
+    let mut out = FindInFilesOutcome::default();
+    let _ = ctx.run(
+        raw(vec![key_ev(Key::ArrowDown, Modifiers::NONE)], t),
+        |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        },
+    );
+    assert_eq!(
+        dlg.selected, 0,
+        "ArrowDown must not move match selection behind open ComboBox"
+    );
+    assert!(dlg.open);
+
+    t += 0.2;
+    let _ = ctx.run(raw(vec![key_ev(Key::Enter, Modifiers::NONE)], t), |ctx| {
+        out = dlg.show(ctx, &mut vfs, &view);
+    });
+    assert!(
+        out.open_in_editor.is_none(),
+        "Enter must not open match behind open ComboBox"
+    );
+    assert!(dlg.open);
+
+    // First Escape closes only the ComboBox, NOT FindInFilesDialog
+    t += 0.2;
+    let _ = ctx.run(raw(vec![key_ev(Key::Escape, Modifiers::NONE)], t), |ctx| {
+        out = dlg.show(ctx, &mut vfs, &view);
+    });
+    assert!(
+        dlg.open,
+        "Escape while fif_ctx ComboBox is open must not close FindInFilesDialog"
+    );
+    assert!(
+        !ctx.memory(egui::Memory::any_popup_open),
+        "fif_ctx ComboBox popup should close on Escape"
+    );
+
+    // Second Escape closes FindInFilesDialog
+    t += 0.2;
+    let _ = ctx.run(raw(vec![key_ev(Key::Escape, Modifiers::NONE)], t), |ctx| {
+        out = dlg.show(ctx, &mut vfs, &view);
+    });
+    assert!(!dlg.open, "Second Escape must close FindInFilesDialog");
+}

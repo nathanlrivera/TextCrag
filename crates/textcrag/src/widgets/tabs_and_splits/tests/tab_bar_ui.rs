@@ -76,6 +76,7 @@ fn show_tab_bar_interactions_and_context_menu() {
                             diff_tabs: &diffs,
                             merge_tabs: &merges,
                             vcs_statuses: &vcs,
+                            keymap: None,
                             pal: &pal,
                         },
                     );
@@ -92,6 +93,7 @@ fn show_tab_bar_interactions_and_context_menu() {
                             diff_tabs: &diffs,
                             merge_tabs: &merges,
                             vcs_statuses: &vcs,
+                            keymap: None,
                             pal: &pal,
                         },
                     );
@@ -125,6 +127,7 @@ fn show_tab_bar_interactions_and_context_menu() {
                                 diff_tabs: &diffs,
                                 merge_tabs: &merges,
                                 vcs_statuses: &vcs,
+                                keymap: None,
                                 pal: &pal,
                             },
                         );
@@ -314,6 +317,7 @@ fn show_tab_bar_clean_merge_stale_merge_and_drag_reorder_lifecycle() {
                             diff_tabs: &diffs,
                             merge_tabs: &merges,
                             vcs_statuses: &vcs,
+                            keymap: None,
                             pal: &pal,
                         },
                     );
@@ -359,6 +363,7 @@ fn show_tab_bar_clean_merge_stale_merge_and_drag_reorder_lifecycle() {
                             diff_tabs: &diffs,
                             merge_tabs: &merges,
                             vcs_statuses: &vcs,
+                            keymap: None,
                             pal: &pal,
                         },
                     );
@@ -524,6 +529,7 @@ fn tab_strip_scrolls_newly_activated_tab_into_view() {
                             diff_tabs: &diffs,
                             merge_tabs: &merges,
                             vcs_statuses: &vcs,
+                            keymap: None,
                             pal: &pal,
                         },
                     );
@@ -586,6 +592,7 @@ fn tab_context_menu_omits_hardcoded_ctrl_f4() {
                         diff_tabs: &diffs,
                         merge_tabs: &merges,
                         vcs_statuses: &vcs,
+                        keymap: None,
                         pal: &pal,
                     },
                 );
@@ -647,6 +654,7 @@ fn tab_bar_high_contrast_keeps_close_visible_hover_no_flicker_and_non_top_left_c
                         diff_tabs: &diffs,
                         merge_tabs: &merges,
                         vcs_statuses: &vcs,
+                        keymap: None,
                         pal: &hc_pal,
                     },
                 );
@@ -729,6 +737,7 @@ fn tab_bar_high_contrast_keeps_close_visible_hover_no_flicker_and_non_top_left_c
                         diff_tabs: &diffs,
                         merge_tabs: &merges,
                         vcs_statuses: &vcs,
+                        keymap: None,
                         pal: &dark_pal,
                     },
                 );
@@ -766,6 +775,7 @@ fn tab_bar_high_contrast_keeps_close_visible_hover_no_flicker_and_non_top_left_c
                         diff_tabs: &diffs,
                         merge_tabs: &merges,
                         vcs_statuses: &vcs,
+                        keymap: None,
                         pal: &dark_pal,
                     },
                 );
@@ -827,5 +837,105 @@ fn tab_bar_high_contrast_keeps_close_visible_hover_no_flicker_and_non_top_left_c
     assert!(
         !tab0_has_nw_radius,
         "non-top-left split tab 0 must not round its nw corner"
+    );
+}
+
+#[test]
+fn tab_context_menu_displays_live_keymap_shortcut_platform_close_others_and_corner_rounding() {
+    assert_eq!(close_others_click_hint(true), "Option+Click ×");
+    assert_eq!(close_others_click_hint(false), "Alt+Click ×");
+
+    let strip = Rect::from_min_max(Pos2::new(100.0, 0.0), Pos2::new(500.0, 36.0));
+    let first_tab = Rect::from_min_max(Pos2::new(100.0, 0.0), Pos2::new(240.0, 36.0));
+    let mid_tab = Rect::from_min_max(Pos2::new(240.0, 0.0), Pos2::new(380.0, 36.0));
+    let right_flush_tab = Rect::from_min_max(Pos2::new(380.0, 0.0), Pos2::new(500.0, 36.0));
+    assert_eq!(
+        compute_tab_corner_radius(first_tab, strip, true, true, 8.0),
+        egui::CornerRadius {
+            nw: 7,
+            ne: 0,
+            sw: 0,
+            se: 0
+        }
+    );
+    assert_eq!(
+        compute_tab_corner_radius(mid_tab, strip, true, true, 8.0),
+        egui::CornerRadius::ZERO
+    );
+    assert_eq!(
+        compute_tab_corner_radius(right_flush_tab, strip, true, true, 8.0),
+        egui::CornerRadius {
+            nw: 0,
+            ne: 7,
+            sw: 0,
+            se: 0
+        }
+    );
+    // When at_top is false (is_top_left = false, is_top_right = false) or HighContrast (radius 0)
+    assert_eq!(
+        compute_tab_corner_radius(first_tab, strip, false, false, 8.0),
+        egui::CornerRadius::ZERO
+    );
+    assert_eq!(
+        compute_tab_corner_radius(right_flush_tab, strip, true, true, 0.0),
+        egui::CornerRadius::ZERO
+    );
+
+    // Live keymap shortcut wired into TabBar right-click context menu
+    let ctx = crate::test_support::make_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
+    let km =
+        crag_core::KeymapRegistry::from_preset(crag_core::KeymapPreset::Standard, &HashMap::new());
+    let expected_close_sc = km.shortcut_label(crag_core::ActionId::CloseTab);
+    assert!(!expected_close_sc.is_empty());
+    let expected_others = close_others_click_hint(cfg!(target_os = "macos"));
+
+    let mut vfs = WorkspaceVfs::default();
+    let b1 = vfs.new_untitled("main.rs", "fn main() {}\n");
+    let diffs = HashMap::new();
+    let merges = HashMap::new();
+    let vcs = HashMap::new();
+    let cached_langs = HashMap::new();
+    let mut group = TabGroup::new(43);
+    group.open_or_focus(b1, 1, 10, &vfs, &diffs, &merges);
+
+    let run = |events: Vec<Event>| {
+        crate::test_support::run_frame(&ctx, crate::test_support::raw_input(events), |ctx| {
+            egui::TopBottomPanel::top("tab_ctx_live_sc").show(ctx, |ui| {
+                let _ = show_tab_bar(
+                    ui,
+                    &TabBarContext {
+                        group: &group,
+                        is_active_group: true,
+                        is_top_left: true,
+                        is_top_right: true,
+                        show_dirty_asterisk: true,
+                        vfs: &vfs,
+                        cached_languages: &cached_langs,
+                        diff_tabs: &diffs,
+                        merge_tabs: &merges,
+                        vcs_statuses: &vcs,
+                        keymap: Some(&km),
+                        pal: &pal,
+                    },
+                );
+            });
+        })
+        .0
+    };
+
+    let f0 = run(vec![]);
+    let tab_pos = find_text_rect(&f0.shapes, "main.rs")
+        .expect("tab rect")
+        .center();
+    let _ = run(crate::test_support::right_click_at(tab_pos));
+    let f_menu = run(vec![]);
+    assert!(
+        find_text_rect(&f_menu.shapes, &expected_close_sc).is_some(),
+        "Tab context menu Close row must show live keymap shortcut '{expected_close_sc}'"
+    );
+    assert!(
+        find_text_rect(&f_menu.shapes, expected_others).is_some(),
+        "Tab context menu Close Other Tabs row must show '{expected_others}'"
     );
 }

@@ -165,10 +165,15 @@ fn paint_unified_visual_row(
                 ),
                 Vec2::splat(b_sz),
             );
-            let tip = if left_to_right {
-                "Apply Left -> Right (Ctrl+Click to append)"
+            let append_mod_lbl = if cfg!(target_os = "macos") {
+                "Cmd"
             } else {
-                "Apply Right -> Left (Ctrl+Click to append)"
+                "Ctrl"
+            };
+            let tip = if left_to_right {
+                format!("Apply Left -> Right ({append_mod_lbl}+Click to append)")
+            } else {
+                format!("Apply Right -> Left ({append_mod_lbl}+Click to append)")
             };
             let b_resp = ui
                 .interact(
@@ -184,7 +189,7 @@ fn paint_unified_visual_row(
                 )
                 .on_hover_text(tip);
             let b_bg = if b_resp.hovered() {
-                pal.tree_sel_focused
+                pal.button_primary_hover_bg()
             } else {
                 pal.button_primary_bg
             };
@@ -194,7 +199,7 @@ fn paint_unified_visual_row(
                 br.center(),
                 b_sz * 0.85,
                 left_to_right,
-                Color32::WHITE,
+                ThemePalette::contrast_fg_on(b_bg),
             );
             if b_resp.clicked() {
                 *ev.apply_action = Some((h_idx, left_to_right));
@@ -490,7 +495,8 @@ impl DiffTabState {
             Some((vis_row as f32 * view.line_height - scroll_rect.height() * 0.4).max(0.0))
         });
 
-        let append_mod = ui.input(|i| i.modifiers.ctrl);
+        let append_mod =
+            ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd);
         let mut apply_action: Option<(usize, bool)> = None;
         let mut expand_hunk: Option<usize> = None;
         let mut start_edit_line: Option<(usize, String)> = None;

@@ -83,6 +83,16 @@ impl TextCragApp {
             self.execute_action(ctx, act);
         }
 
+        #[cfg(any(target_os = "macos", test))]
+        {
+            let recording_shortcut = self.modals.settings_dialog.open
+                && (self.modals.settings_dialog.listening_find_shortcut
+                    || self.modals.settings_dialog.rebinding_action.is_some());
+            self.runtime
+                .macos_menu
+                .set_shortcut_recording(recording_shortcut);
+        }
+
         if self.diff_merge.pending_cli_close {
             self.diff_merge.pending_cli_close = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -149,6 +159,14 @@ impl TextCragApp {
                 // Only re-assert `Maximized(true)` if the platform reported `maximized == Some(false)`
                 // during startup settle; avoids redundant `ShowWindow(SW_MAXIMIZE)` calls on Windows
                 // when the window is already maximized.
+                #[cfg(target_os = "macos")]
+                let reported_unmaximized =
+                    if let Some(ref ns_win) = self.runtime.native_macos_window {
+                        !ns_win.is_zoomed()
+                    } else {
+                        ctx.input(|i| i.viewport().maximized == Some(false))
+                    };
+                #[cfg(not(target_os = "macos"))]
                 let reported_unmaximized = ctx.input(|i| i.viewport().maximized == Some(false));
                 if reported_unmaximized {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
@@ -162,7 +180,7 @@ impl TextCragApp {
                 ctx.request_repaint();
             }
         } else if !in_dpi_transition {
-            let (minimized, maximized, fullscreen, inner_size) = ctx.input(|i| {
+            let (vp_minimized, vp_maximized, fullscreen, inner_size) = ctx.input(|i| {
                 let vp = i.viewport();
                 (
                     vp.minimized.unwrap_or(false),
@@ -172,14 +190,15 @@ impl TextCragApp {
                 )
             });
             #[cfg(target_os = "macos")]
-            let macos_zoomed = self
-                .runtime
-                .native_macos_window
-                .as_ref()
-                .is_some_and(crate::macos_native::MacWindowHandle::is_zoomed);
+            let (minimized, maximized) = if let Some(ref ns_win) = self.runtime.native_macos_window
+            {
+                (ns_win.is_miniaturized(), Some(ns_win.is_zoomed()))
+            } else {
+                (vp_minimized, vp_maximized)
+            };
             #[cfg(not(target_os = "macos"))]
-            let macos_zoomed = false;
-            if !fullscreen && !macos_zoomed {
+            let (minimized, maximized) = (vp_minimized, vp_maximized);
+            if !fullscreen {
                 let geom = update_window_geometry_state(
                     &mut self.cfg,
                     &mut self.runtime.restore_saved_size_on_unmaximize,
@@ -560,6 +579,16 @@ impl TextCragApp {
                 });
             if title_out.open_search_all && !any_modal_open {
                 menu_out.dispatched.push(ActionId::SearchAll);
+            }
+            if title_out.start_drag && !any_modal_open {
+                #[cfg(target_os = "macos")]
+                if let Some(ref ns_win) = self.runtime.native_macos_window {
+                    ns_win.start_window_drag();
+                } else {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                #[cfg(not(target_os = "macos"))]
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
             #[cfg(target_os = "macos")]
             if title_out.double_clicked && !any_modal_open {
@@ -953,213 +982,232 @@ impl TextCragApp {
                 {
                     let ui = &mut canvas_ui;
                     // External disk conflict banner (theme-safe contrast + right-aligned action buttons)
-                if let Some(conflict) = self.workspace.vfs.conflicts().first().cloned() {
-                    let conf_resp = egui::Frame::NONE
-                        .fill(pal.diff_conflict_bg)
-                        .inner_margin(egui::Margin::symmetric(14, 8))
-                        .show(ui, |ui| {
-                            let avail_w = ui.available_width().max(120.0);
-                            let row_h = pal.m.row_h.max(28.0);
-                            let (_, row_rect) = ui.allocate_space(egui::vec2(avail_w, row_h));
-                            let mut btns_left_x = row_rect.max.x;
+                    let mut has_conflict_banner = false;
+                    if let Some(conflict) = self.workspace.vfs.conflicts().first().cloned() {
+                        has_conflict_banner = true;
+                        let conf_resp = egui::Frame::NONE
+                            .fill(pal.diff_conflict_bg)
+                            .inner_margin(egui::Margin::symmetric(14, 8))
+                            .show(ui, |ui| {
+                                let avail_w = ui.available_width().max(120.0);
+                                let row_h = pal.m.row_h.max(28.0);
+                                let (_, row_rect) = ui.allocate_space(egui::vec2(avail_w, row_h));
+                                let mut btns_left_x = row_rect.max.x;
 
-                            // Lay out right-aligned action buttons first so long file paths
-                            // never push buttons outside the panel's right clip boundary.
-                            let mut btn_ui = ui.new_child(
-                                egui::UiBuilder::new()
-                                    .max_rect(row_rect)
-                                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
-                            );
-                            btn_ui.set_clip_rect(row_rect.intersect(ui.clip_rect()));
-                            btn_ui.spacing_mut().item_spacing.x = 8.0;
-                            let diff_btn = compact_button(&mut btn_ui, "View Diff", false, pal);
-                            btns_left_x = btns_left_x.min(diff_btn.rect.min.x);
-                            if diff_btn.clicked() {
-                                let mem = self
-                                    .workspace
-                                    .vfs
-                                    .get(conflict.buffer_id)
-                                    .map_or_default(TextBuffer::text);
-                                let fname = conflict.path.file_name().map_or_else(
-                                    || conflict.path.display().to_string(),
-                                    |s| s.to_string_lossy().into_owned(),
+                                // Lay out right-aligned action buttons first so long file paths
+                                // never push buttons outside the panel's right clip boundary.
+                                let mut btn_ui = ui.new_child(
+                                    egui::UiBuilder::new()
+                                        .max_rect(row_rect)
+                                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
                                 );
-                                let dedup_key =
-                                    format!("disk_conflict:{}", conflict.path.display());
-                                let existing_dirty = self.diff_merge.diff_tabs.values().any(|d| {
-                                    d.dedup_key.as_deref() == Some(dedup_key.as_str())
-                                        && d.is_dirty()
-                                });
-                                let did = self.open_diff_tab(DiffTabSpec {
-                                    dedup_key: Some(dedup_key),
-                                    tab_title: format!("Disk Diff: {fname}"),
-                                    tooltip: format!(
-                                        "Disk Conflict Diff — {}",
-                                        conflict.path.display()
-                                    ),
-                                    left: DiffPaneSpec {
-                                        label: "On Disk".to_string(),
-                                        text: &conflict.disk_text,
-                                        editable: false,
-                                    },
-                                    right: DiffPaneSpec {
-                                        label: "In Memory".to_string(),
-                                        text: &mem,
-                                        editable: true,
-                                    },
-                                    target_right_path: Some(conflict.path.clone()),
-                                });
-                                if existing_dirty {
-                                    self.runtime.status_msg = format!(
-                                        "Diff tab for {fname} has unsaved edits; still comparing against earlier disk version"
+                                btn_ui.set_clip_rect(row_rect.intersect(ui.clip_rect()));
+                                btn_ui.spacing_mut().item_spacing.x = 8.0;
+                                let diff_btn = compact_button(&mut btn_ui, "View Diff", false, pal);
+                                btns_left_x = btns_left_x.min(diff_btn.rect.min.x);
+                                if diff_btn.clicked() {
+                                    let mem = self
+                                        .workspace
+                                        .vfs
+                                        .get(conflict.buffer_id)
+                                        .map_or_default(TextBuffer::text);
+                                    let fname = conflict.path.file_name().map_or_else(
+                                        || conflict.path.display().to_string(),
+                                        |s| s.to_string_lossy().into_owned(),
                                     );
-                                } else if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
-                                    d.target_right_disk_snapshot =
-                                        Some(conflict.disk_snapshot.clone());
+                                    let dedup_key =
+                                        format!("disk_conflict:{}", conflict.path.display());
+                                    let existing_dirty =
+                                        self.diff_merge.diff_tabs.values().any(|d| {
+                                            d.dedup_key.as_deref() == Some(dedup_key.as_str())
+                                                && d.is_dirty()
+                                        });
+                                    let did = self.open_diff_tab(DiffTabSpec {
+                                        dedup_key: Some(dedup_key),
+                                        tab_title: format!("Disk Diff: {fname}"),
+                                        tooltip: format!(
+                                            "Disk Conflict Diff — {}",
+                                            conflict.path.display()
+                                        ),
+                                        left: DiffPaneSpec {
+                                            label: "On Disk".to_string(),
+                                            text: &conflict.disk_text,
+                                            editable: false,
+                                        },
+                                        right: DiffPaneSpec {
+                                            label: "In Memory".to_string(),
+                                            text: &mem,
+                                            editable: true,
+                                        },
+                                        target_right_path: Some(conflict.path.clone()),
+                                    });
+                                    if existing_dirty {
+                                        self.runtime.status_msg = format!(
+                                            "Diff tab for {fname} has unsaved edits; \
+                                             still comparing against earlier disk version"
+                                        );
+                                    } else if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did)
+                                    {
+                                        d.target_right_disk_snapshot =
+                                            Some(conflict.disk_snapshot.clone());
+                                    }
                                 }
-                            }
-                            let overwrite_btn =
-                                compact_button(&mut btn_ui, "Overwrite Disk", false, pal);
-                            btns_left_x = btns_left_x.min(overwrite_btn.rect.min.x);
-                            if overwrite_btn.clicked() {
-                                self.resolve_conflict_overwrite(
-                                    conflict.buffer_id,
-                                    &conflict.disk_snapshot,
+                                let overwrite_btn =
+                                    compact_button(&mut btn_ui, "Overwrite Disk", false, pal);
+                                btns_left_x = btns_left_x.min(overwrite_btn.rect.min.x);
+                                if overwrite_btn.clicked() {
+                                    self.resolve_conflict_overwrite(
+                                        conflict.buffer_id,
+                                        &conflict.disk_snapshot,
+                                    );
+                                }
+                                let keep_btn =
+                                    compact_button(&mut btn_ui, "Keep Memory", false, pal);
+                                btns_left_x = btns_left_x.min(keep_btn.rect.min.x);
+                                if keep_btn.clicked() {
+                                    self.workspace.vfs.dismiss_conflict(conflict.buffer_id);
+                                }
+                                let load_btn =
+                                    compact_button(&mut btn_ui, "Load Disk Changes", true, pal);
+                                btns_left_x = btns_left_x.min(load_btn.rect.min.x);
+                                if load_btn.clicked() {
+                                    let mut map = self.collect_carets_map();
+                                    let mut dummy = CaretSet::single(0);
+                                    let carets =
+                                        map.get_mut(&conflict.buffer_id).unwrap_or(&mut dummy);
+                                    let reload_res = self
+                                        .workspace
+                                        .vfs
+                                        .get_mut(conflict.buffer_id)
+                                        .map(|b| b.reload_from_disk(carets));
+                                    self.apply_carets_map(&map);
+                                    match reload_res {
+                                        Some(Ok(())) => {
+                                            self.workspace.vfs.clear_conflict(conflict.buffer_id);
+                                            self.clamp_open_carets_and_invalidate(
+                                                conflict.buffer_id,
+                                            );
+                                            self.runtime.status_msg = format!(
+                                                "Loaded disk changes for {}",
+                                                conflict.path.display()
+                                            );
+                                        }
+                                        Some(Err(err)) => {
+                                            self.runtime.status_msg = format!(
+                                                "Failed to load disk changes for {}: {err}",
+                                                conflict.path.display()
+                                            );
+                                        }
+                                        None => {}
+                                    }
+                                }
+
+                                let left_rect = Rect::from_min_max(
+                                    row_rect.min,
+                                    Pos2::new(
+                                        (btns_left_x - 8.0).max(row_rect.min.x + 40.0),
+                                        row_rect.max.y,
+                                    ),
                                 );
-                            }
-                            let keep_btn = compact_button(&mut btn_ui, "Keep Memory", false, pal);
-                            btns_left_x = btns_left_x.min(keep_btn.rect.min.x);
-                            if keep_btn.clicked() {
-                                self.workspace.vfs.dismiss_conflict(conflict.buffer_id);
-                            }
-                            let load_btn =
-                                compact_button(&mut btn_ui, "Load Disk Changes", true, pal);
-                            btns_left_x = btns_left_x.min(load_btn.rect.min.x);
-                            if load_btn.clicked() {
-                                let mut map = self.collect_carets_map();
-                                let mut dummy = CaretSet::single(0);
-                                let carets = map.get_mut(&conflict.buffer_id).unwrap_or(&mut dummy);
-                                let reload_res = self
-                                    .workspace
-                                    .vfs
-                                    .get_mut(conflict.buffer_id)
-                                    .map(|b| b.reload_from_disk(carets));
-                                self.apply_carets_map(&map);
-                                match reload_res {
-                                    Some(Ok(())) => {
-                                        self.workspace.vfs.clear_conflict(conflict.buffer_id);
-                                        self.clamp_open_carets_and_invalidate(conflict.buffer_id);
-                                        self.runtime.status_msg = format!(
-                                            "Loaded disk changes for {}",
-                                            conflict.path.display()
-                                        );
-                                    }
-                                    Some(Err(err)) => {
-                                        self.runtime.status_msg = format!(
-                                            "Failed to load disk changes for {}: {err}",
-                                            conflict.path.display()
-                                        );
-                                    }
-                                    None => {}
-                                }
-                            }
-
-                            let left_rect = Rect::from_min_max(
-                                row_rect.min,
-                                Pos2::new(
-                                    (btns_left_x - 8.0).max(row_rect.min.x + 40.0),
-                                    row_rect.max.y,
-                                ),
-                            );
-                            let mut left_ui = ui.new_child(
-                                egui::UiBuilder::new()
-                                    .max_rect(left_rect)
-                                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                            );
-                            left_ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
-                            left_ui.spacing_mut().item_spacing.x = 6.0;
-                            let (ic_r, _) = left_ui.allocate_exact_size(
-                                egui::vec2(pal.m.icon_sz, pal.m.icon_sz),
-                                egui::Sense::hover(),
-                            );
-                            paint_icon(
-                                left_ui.painter(),
-                                ic_r.center(),
-                                (pal.m.icon_sz - 2.0).max(13.0),
-                                UiIcon::WarningTriangle,
-                                pal.error_color,
-                            );
-                            let full_path = conflict.path.display().to_string();
-                            left_ui
-                                .add(
-                                    egui::Label::new(
-                                        egui::RichText::new(format!(
-                                            "File changed on disk: {full_path}"
-                                        ))
-                                        .size(pal.m.font_sm)
-                                        .strong()
-                                        .color(pal.text_primary),
+                                let mut left_ui = ui.new_child(
+                                    egui::UiBuilder::new()
+                                        .max_rect(left_rect)
+                                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                                );
+                                left_ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+                                left_ui.spacing_mut().item_spacing.x = 6.0;
+                                let (ic_r, _) = left_ui.allocate_exact_size(
+                                    egui::vec2(pal.m.icon_sz, pal.m.icon_sz),
+                                    egui::Sense::hover(),
+                                );
+                                paint_icon(
+                                    left_ui.painter(),
+                                    ic_r.center(),
+                                    (pal.m.icon_sz - 2.0).max(13.0),
+                                    UiIcon::WarningTriangle,
+                                    pal.error_color,
+                                );
+                                let full_path = conflict.path.display().to_string();
+                                left_ui
+                                    .add(
+                                        egui::Label::new(
+                                            egui::RichText::new(format!(
+                                                "File changed on disk: {full_path}"
+                                            ))
+                                            .size(pal.m.font_sm)
+                                            .strong()
+                                            .color(pal.text_primary),
+                                        )
+                                        .truncate(),
                                     )
-                                    .truncate(),
-                                )
-                                .on_hover_text(full_path);
-                        });
-                    let br = conf_resp.response.rect;
-                    ui.painter().line_segment(
-                        [
-                            Pos2::new(br.min.x, br.max.y - 0.5),
-                            Pos2::new(br.max.x, br.max.y - 0.5),
-                        ],
-                        Stroke::new(1.0_f32, pal.border_dark),
-                    );
-                }
-
-                // Pre-pass: schedule syntax, gutter hunks, and blame refreshes for active buffer tabs
-                // before mutably borrowing `workspace.splits` (eliminates per-frame SplitNode/view clones).
-                let mut active_buf_tabs = Vec::new();
-                collect_active_buffer_tabs(&self.workspace.splits, &mut active_buf_tabs);
-                for (bid, needs_fresh_syntax, show_blame) in active_buf_tabs {
-                    self.request_syntax_refresh(bid);
-                    if needs_fresh_syntax
-                        && self
-                            .workspace
-                            .vfs
-                            .get(bid)
-                            .is_some_and(|b| !b.is_large_file)
-                    {
-                        self.ensure_syntax_fresh(bid);
+                                    .on_hover_text(full_path);
+                            });
+                        let br = conf_resp.response.rect;
+                        ui.painter().line_segment(
+                            [
+                                Pos2::new(br.min.x, br.max.y - 0.5),
+                                Pos2::new(br.max.x, br.max.y - 0.5),
+                            ],
+                            Stroke::new(1.0_f32, pal.border_dark),
+                        );
                     }
-                    self.request_gutter_hunks_refresh(bid);
-                    if show_blame {
-                        if let Some(p) = self.workspace.vfs.get(bid).and_then(|b| b.path.clone()) {
-                            self.request_blame_file(p);
+
+                    // Pre-pass: schedule syntax, gutter hunks, and blame refreshes for active
+                    // buffer tabs before mutably borrowing `workspace.splits` (eliminates
+                    // per-frame SplitNode/view clones).
+                    let mut active_buf_tabs = Vec::new();
+                    collect_active_buffer_tabs(&self.workspace.splits, &mut active_buf_tabs);
+                    for (bid, needs_fresh_syntax, show_blame) in active_buf_tabs {
+                        self.request_syntax_refresh(bid);
+                        if needs_fresh_syntax
+                            && self
+                                .workspace
+                                .vfs
+                                .get(bid)
+                                .is_some_and(|b| !b.is_large_file)
+                        {
+                            self.ensure_syntax_fresh(bid);
+                        }
+                        self.request_gutter_hunks_refresh(bid);
+                        if show_blame {
+                            if let Some(p) =
+                                self.workspace.vfs.get(bid).and_then(|b| b.path.clone())
+                            {
+                                self.request_blame_file(p);
+                            }
                         }
                     }
-                }
 
-                let avail = ui.available_rect_before_wrap();
-                let any_modal_open = self.any_modal_open();
-                let mut sctx = SplitRenderCtx {
-                    branch_path: Vec::new(),
-                    pal,
-                    actions: Vec::new(),
-                };
-                {
-                    let mut deps = SplitCanvasDeps {
-                        cfg: &self.cfg,
-                        keymap: &self.keymap,
-                        vfs: &mut self.workspace.vfs,
-                        active_group_id: &mut self.workspace.active_group_id,
-                        nav_history: &mut self.workspace.nav_history,
-                        syntax: &self.syntax,
-                        vcs: &self.vcs,
-                        diff_merge: &mut self.diff_merge,
-                        focus: &mut self.panels.focus,
-                        any_modal_open,
-                        in_memory_mode: self.runtime.in_memory_mode,
+                    let avail = ui.available_rect_before_wrap();
+                    let any_modal_open = self.any_modal_open();
+                    let mut sctx = SplitRenderCtx {
+                        branch_path: Vec::new(),
+                        pal,
+                        actions: Vec::new(),
                     };
-                    render_split_node(ui, avail, &mut self.workspace.splits, &mut deps, &mut sctx);
-                }
+                    {
+                        let mut deps = SplitCanvasDeps {
+                            cfg: &self.cfg,
+                            keymap: &self.keymap,
+                            vfs: &mut self.workspace.vfs,
+                            active_group_id: &mut self.workspace.active_group_id,
+                            nav_history: &mut self.workspace.nav_history,
+                            syntax: &self.syntax,
+                            vcs: &self.vcs,
+                            diff_merge: &mut self.diff_merge,
+                            focus: &mut self.panels.focus,
+                            any_modal_open,
+                            in_memory_mode: self.runtime.in_memory_mode,
+                        };
+                        render_split_node(
+                            ui,
+                            avail,
+                            &mut self.workspace.splits,
+                            &mut deps,
+                            &mut sctx,
+                            !has_conflict_banner,
+                        );
+                    }
                     for act in sctx.actions {
                         self.apply_split_ui_action(act, dispatched);
                     }

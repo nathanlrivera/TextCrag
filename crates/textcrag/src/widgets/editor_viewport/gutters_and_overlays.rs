@@ -572,7 +572,8 @@ pub(super) fn paint_vcs_popup(
             ),
         );
         egui::Area::new(ui.id().with((id_salt, "vcs_popup")))
-            .order(egui::Order::Foreground)
+            .order(egui::Order::Middle)
+            .fade_in(false)
             .fixed_pos(popup_pos)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style())
@@ -594,12 +595,21 @@ pub(super) fn paint_vcs_popup(
                                     .strong(),
                             );
                             ui.separator();
+                            let revert_sc = pctx
+                                .ctx_data
+                                .keymap
+                                .shortcut_label(crag_core::ActionId::GitRevertLines);
+                            let revert_tip = if revert_sc.is_empty() {
+                                "Revert Lines".to_string()
+                            } else {
+                                format!("Revert Lines ({revert_sc})")
+                            };
                             if icon_button(
                                 ui,
                                 UiIcon::Rollback,
                                 pal.text_primary,
                                 Some("Revert"),
-                                "Revert Lines (Ctrl+Alt+Z)",
+                                &revert_tip,
                                 pal,
                             ) {
                                 outcome.rollback_hunk = Some(hunk.selection.clone());

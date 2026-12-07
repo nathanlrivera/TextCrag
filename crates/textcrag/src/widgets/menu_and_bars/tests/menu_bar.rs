@@ -376,3 +376,60 @@ fn menu_bar_opens_all_7_menus_submenus_and_dispatches_actions() {
         "Search All chip must hide cleanly when available width is smaller than measured chip width"
     );
 }
+
+#[test]
+fn menu_row_hover_uses_full_bleed_sharp_rect_in_high_contrast() {
+    let ctx = crate::theme::test_egui_ctx();
+    let hc_pal = ThemePalette::for_theme(ThemeKind::HighContrast, 14.0);
+    let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 200.0));
+
+    let f0 = ctx.run(
+        RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    let _ = menu_row(ui, None, "High Contrast Item", "", &hc_pal);
+                });
+        },
+    );
+    let pos = find_text_center(&f0.shapes, "High Contrast Item").expect("menu row text");
+    let f_hover = ctx.run(
+        RawInput {
+            screen_rect: Some(screen),
+            events: vec![Event::PointerMoved(pos)],
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    let _ = menu_row(ui, None, "High Contrast Item", "", &hc_pal);
+                });
+        },
+    );
+
+    let hover_rect = f_hover.shapes.iter().find_map(|cs| {
+        fn walk(shape: &egui::Shape, fill: Color32) -> Option<(Rect, CornerRadius)> {
+            match shape {
+                egui::Shape::Rect(r) if r.fill == fill => Some((r.rect, r.corner_radius)),
+                egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, fill)),
+                _ => None,
+            }
+        }
+        walk(&cs.shape, hc_pal.tree_sel_focused)
+    });
+    let (rect, radius) = hover_rect.expect("High Contrast menu_row hover background rect");
+    assert_eq!(
+        radius,
+        CornerRadius::ZERO,
+        "High Contrast menu row hover must use sharp CornerRadius::ZERO"
+    );
+    assert!(
+        rect.min.x <= 1.0 && rect.max.x >= screen.max.x - 1.0,
+        "High Contrast menu row hover must be full-bleed (no horizontal inset), got {rect:?}"
+    );
+}

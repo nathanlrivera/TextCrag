@@ -12,7 +12,8 @@ use crate::widgets::menu_and_bars::{
 };
 #[cfg(any(target_os = "macos", test))]
 use crag_core::{
-    ActionId, AppConfig, FileEncoding, KeyChord, KeyCode, KeymapRegistry, LineEnding, TextBuffer,
+    ActionId, AppConfig, FileEncoding, KeyChord, KeyCode, KeymapRegistry, LineEnding, Modifiers,
+    TextBuffer,
 };
 use std::path::Path;
 #[cfg(any(target_os = "macos", test))]
@@ -117,6 +118,7 @@ pub(crate) struct MacMenuSyncView<'a> {
     pub(crate) subword_navigation: bool,
     pub(crate) follow_tail: bool,
     pub(crate) is_fullscreen: bool,
+    pub(crate) exit_app_unbound: bool,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -147,6 +149,7 @@ impl<'a> MacMenuSyncView<'a> {
             subword_navigation: cfg.subword_navigation,
             follow_tail: active_buf.is_some_and(|b| b.follow_tail),
             is_fullscreen,
+            exit_app_unbound: is_exit_app_explicitly_unbound(cfg),
         }
     }
 }
@@ -174,6 +177,7 @@ pub(crate) struct MacMenuSyncKey {
     pub(crate) subword_navigation: bool,
     pub(crate) follow_tail: bool,
     pub(crate) is_fullscreen: bool,
+    pub(crate) exit_app_unbound: bool,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -195,6 +199,7 @@ impl MacMenuSyncKey {
             && self.subword_navigation == view.subword_navigation
             && self.follow_tail == view.follow_tail
             && self.is_fullscreen == view.is_fullscreen
+            && self.exit_app_unbound == view.exit_app_unbound
             && self.recent_projects.as_slice() == view.recent_projects
     }
 
@@ -217,6 +222,7 @@ impl MacMenuSyncKey {
             subword_navigation: view.subword_navigation,
             follow_tail: view.follow_tail,
             is_fullscreen: view.is_fullscreen,
+            exit_app_unbound: view.exit_app_unbound,
         }
     }
 
@@ -324,6 +330,167 @@ pub(crate) fn resolve_macos_system_chord_key(
         3 => Some('f'),
         _ => None,
     }
+}
+
+/// Resolves the character for a macOS `NSEvent` key-equivalent match.
+///
+/// Accepts any single ASCII or `AppKit` function-key scalar from `charactersIgnoringModifiers`
+/// first (preserving Dvorak/AZERTY/Colemak letters as well as digits, punctuation, and function
+/// keys for remapped `ExitApp` shortcuts), and falls back to [`resolve_macos_system_chord_key`]
+/// for non-Latin layouts such as Russian, Greek, Hebrew, or Arabic.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn resolve_macos_menu_event_key(
+    chars_ignoring_mods: Option<&str>,
+    hardware_key_code: u16,
+) -> Option<char> {
+    if let Some(s) = chars_ignoring_mods {
+        let mut iter = s.chars();
+        if let (Some(ch), None) = (iter.next(), iter.next()) {
+            if ch.is_ascii() || ('\u{F700}'..='\u{F747}').contains(&ch) {
+                let normalized = if ch == '\u{007F}' {
+                    '\u{0008}'
+                } else {
+                    ch.to_ascii_lowercase()
+                };
+                return Some(normalized);
+            }
+        }
+    }
+    resolve_macos_system_chord_key(chars_ignoring_mods, hardware_key_code)
+}
+
+/// Returns `true` when an `NSEvent` key + modifier combination matches `ke`.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn matches_macos_key_equivalent(
+    ke: &MacKeyEquivalent,
+    key: char,
+    cmd: bool,
+    shift: bool,
+    option: bool,
+    control: bool,
+) -> bool {
+    if ke.cmd != cmd || ke.shift != shift || ke.option != option || ke.control != control {
+        return false;
+    }
+    let mut chars = ke.key.chars();
+    let (Some(expected), None) = (chars.next(), chars.next()) else {
+        return false;
+    };
+    let expected_norm = expected.to_ascii_lowercase();
+    let actual_norm = key.to_ascii_lowercase();
+    if expected_norm == actual_norm {
+        return true;
+    }
+    // AppKit's `charactersIgnoringModifiers` still applies Shift to digits and punctuation
+    // (e.g., Shift+'=' -> '+', Shift+'1' -> '!', Shift+'/' -> '?').
+    if shift {
+        let unshifted = match actual_norm {
+            '!' => Some('1'),
+            '@' => Some('2'),
+            '#' => Some('3'),
+            '$' => Some('4'),
+            '%' => Some('5'),
+            '^' => Some('6'),
+            '&' => Some('7'),
+            '*' => Some('8'),
+            '(' => Some('9'),
+            ')' => Some('0'),
+            '+' => Some('='),
+            '_' => Some('-'),
+            '{' => Some('['),
+            '}' => Some(']'),
+            '<' => Some(','),
+            '>' => Some('.'),
+            '?' => Some('/'),
+            '"' => Some('\''),
+            '~' => Some('`'),
+            _ => None,
+        };
+        if unshifted == Some(expected_norm) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` when `cfg.custom_shortcuts` explicitly unbinds `ActionId::ExitApp`
+/// (empty override or `"none"`).
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn is_exit_app_explicitly_unbound(cfg: &AppConfig) -> bool {
+    cfg.custom_shortcuts.get("ExitApp").is_some_and(|raw| {
+        let trimmed = raw.trim();
+        trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none")
+    })
+}
+
+/// Resolves the macOS key equivalent for `Quit TextCrag` (`ActionId::ExitApp`).
+///
+/// - Uses the active binding in `keymap` when `ExitApp` is bound (including custom remaps).
+/// - Returns `None` when `ExitApp` was explicitly unbound in config, or when another action
+///   has claimed `Cmd+Q`.
+/// - Otherwise defaults to the standard macOS `Cmd+Q` quit chord (since `crag-core` presets
+///   leave `ExitApp` unbound across platforms).
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn resolve_exit_app_key_equivalent(
+    keymap: &KeymapRegistry,
+    explicitly_unbound: bool,
+) -> Option<MacKeyEquivalent> {
+    if let Some(chord) = primary_chord_for_action(keymap, ActionId::ExitApp) {
+        return chord_to_macos_key_equivalent(chord);
+    }
+    if explicitly_unbound {
+        return None;
+    }
+    let default_cmd_q = KeyChord::new(Modifiers::CMD, KeyCode::Q);
+    if !keymap.find_by_chord(default_cmd_q).is_empty() {
+        return None;
+    }
+    Some(MacKeyEquivalent {
+        key: "q".to_owned(),
+        cmd: true,
+        shift: false,
+        option: false,
+        control: false,
+    })
+}
+
+/// Maximum number of `Open Recent` menu entries rendered in the native macOS menu bar so
+/// malformed configs cannot bloat `NSMenu` or overflow menu-item tag indices.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const MAX_RECENT_PROJECT_MENU_ITEMS: usize = 64;
+
+/// Maximum top-level menu index encodable in an `NSMenuItem` tag (`15`-bit unsigned).
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const MAX_MENU_TAG_MENU_IDX: usize = 0x7FFF;
+
+/// Maximum per-menu command index encodable in an `NSMenuItem` tag (`16`-bit unsigned).
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const MAX_MENU_TAG_CMD_IDX: usize = 0xFFFF;
+
+/// Encodes `(menu_idx, cmd_idx)` into a non-negative `NSMenuItem` tag, returning `None`
+/// if either index exceeds its bit field instead of corrupting `menu_idx`.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn encode_menu_tag(menu_idx: usize, cmd_idx: usize) -> Option<isize> {
+    if menu_idx > MAX_MENU_TAG_MENU_IDX || cmd_idx > MAX_MENU_TAG_CMD_IDX {
+        return None;
+    }
+    let m = isize::try_from(menu_idx).ok()?;
+    let c = isize::try_from(cmd_idx).ok()?;
+    Some((m << 16) | c)
+}
+
+/// Decodes a tag produced by [`encode_menu_tag`] back into `(menu_idx, cmd_idx)`.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn decode_menu_tag(tag: isize) -> Option<(usize, usize)> {
+    if tag < 0 {
+        return None;
+    }
+    let menu_idx = usize::try_from(tag >> 16).ok()?;
+    let cmd_idx = usize::try_from(tag & 0xFFFF).ok()?;
+    if menu_idx > MAX_MENU_TAG_MENU_IDX {
+        return None;
+    }
+    Some((menu_idx, cmd_idx))
 }
 
 /// Maps a [`KeyChord`] into a macOS `NSMenuItem` key equivalent string and modifier mask.
@@ -470,17 +637,7 @@ pub(crate) fn build_macos_menu_bar_spec(
     key: &MacMenuSyncKey,
     keymap: &KeymapRegistry,
 ) -> Vec<MacMenuSpec> {
-    let quit_key_equivalent = primary_chord_for_action(keymap, ActionId::ExitApp)
-        .and_then(chord_to_macos_key_equivalent)
-        .or_else(|| {
-            Some(MacKeyEquivalent {
-                key: "q".to_owned(),
-                cmd: true,
-                shift: false,
-                option: false,
-                control: false,
-            })
-        });
+    let quit_key_equivalent = resolve_exit_app_key_equivalent(keymap, key.exit_app_unbound);
 
     let app_menu = MacMenuSpec {
         title: brand::APP_NAME.to_owned(),
@@ -542,7 +699,11 @@ pub(crate) fn build_macos_menu_bar_spec(
             "No Recent Projects".to_owned(),
         ));
     } else {
-        for path in &key.recent_projects {
+        for path in key
+            .recent_projects
+            .iter()
+            .take(MAX_RECENT_PROJECT_MENU_ITEMS)
+        {
             let name = path.file_name().map_or_else(
                 || path.display().to_string(),
                 |s| s.to_string_lossy().into_owned(),
@@ -794,13 +955,15 @@ pub(crate) fn build_macos_menu_bar_spec(
                     option: false,
                     control: false,
                 }),
-                enabled: !key.is_fullscreen,
+                // AppKit validates `performMiniaturize:` under `autoenablesItems = true`
+                // (automatically disabling it in fullscreen without rebuilding `Window`).
+                enabled: true,
             },
             MacMenuItemSpec::SystemAction {
                 title: "Zoom".to_owned(),
                 selector: NativeSystemSelector::Zoom,
                 key_equivalent: None,
-                enabled: !key.is_fullscreen,
+                enabled: true,
             },
             MacMenuItemSpec::Separator,
             MacMenuItemSpec::Submenu(MacMenuSpec {

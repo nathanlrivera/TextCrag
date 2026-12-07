@@ -14,6 +14,7 @@ use crate::theme::{font_ui_medium, paint_list_row_bg, ThemePalette};
 use crate::widgets::icons::{paint_file_icon, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator};
 use crate::widgets::quick_filter::QuickFilterState;
+use crag_core::{ActionId, KeymapRegistry};
 use crag_vcs::FileVcsStatus;
 use egui::{FontId, Key, Pos2, Rect, Ui};
 use std::collections::{HashMap, HashSet};
@@ -53,6 +54,7 @@ pub(crate) struct ProjectTreeContext<'a> {
     pub(crate) project_root: Option<&'a Path>,
     pub(crate) vcs_statuses: &'a HashMap<PathBuf, FileVcsStatus>,
     pub(crate) compact_dirs: bool,
+    pub(crate) keymap: &'a KeymapRegistry,
     pub(crate) pal: &'a ThemePalette,
 }
 
@@ -448,14 +450,16 @@ impl ProjectTreeState {
             action = RowAction::RightClickSelect(row.path.clone());
         }
         resp.context_menu(|ui| {
-            if menu_row(ui, None, "New File...", "Alt+Insert", pal) {
+            let new_file_sc = ctx.keymap.shortcut_label(ActionId::NewFile);
+            let new_dir_sc = ctx.keymap.shortcut_label(ActionId::NewDirectory);
+            if menu_row(ui, None, "New File...", &new_file_sc, pal) {
                 action = RowAction::OpenModal(FileOpModal::NewFile {
                     parent_dir: row.path.clone(),
                     name: String::new(),
                 });
                 ui.close_menu();
             }
-            if menu_row(ui, None, "New Directory...", "", pal) {
+            if menu_row(ui, None, "New Directory...", &new_dir_sc, pal) {
                 action = RowAction::OpenModal(FileOpModal::NewDir {
                     parent_dir: row.path.clone(),
                     name: String::new(),
@@ -472,7 +476,7 @@ impl ProjectTreeState {
                     });
                     ui.close_menu();
                 }
-                if menu_row(ui, None, "Delete...", "Del", pal) {
+                if menu_row(ui, None, "Delete...", "Delete", pal) {
                     action = RowAction::OpenModal(FileOpModal::ConfirmDelete {
                         target: row.path.clone(),
                     });
@@ -560,17 +564,29 @@ impl ProjectTreeState {
             action = RowAction::RightClickSelect(row.path.clone());
         }
 
+        let right_clicked_unselected = resp.secondary_clicked() && !is_sel;
+        let single_target = [row.path.clone()];
+        let menu_selected: &[PathBuf] = if right_clicked_unselected {
+            &single_target
+        } else {
+            selected
+        };
+
         resp.context_menu(|ui| {
+            let compare_sc = ctx.keymap.shortcut_label(ActionId::CompareFiles);
+            let compare_ed_sc = ctx.keymap.shortcut_label(ActionId::CompareFileWithEditor);
             if menu_row(ui, None, "Open", "", pal) {
                 outcome.open_file = Some(row.path.clone());
                 ui.close_menu();
             }
-            if selected.len() == 2 && menu_row(ui, None, "Compare Selected Files", "Ctrl+D", pal) {
-                outcome.compare_files = Some((selected[0].clone(), selected[1].clone()));
+            if menu_selected.len() == 2
+                && menu_row(ui, None, "Compare Selected Files", &compare_sc, pal)
+            {
+                outcome.compare_files = Some((menu_selected[0].clone(), menu_selected[1].clone()));
                 ui.close_menu();
             }
-            if selected.len() <= 1 && row.path.is_file() {
-                if menu_row(ui, None, "Compare File with Editor", "", pal) {
+            if menu_selected.len() <= 1 && row.path.is_file() {
+                if menu_row(ui, None, "Compare File with Editor", &compare_ed_sc, pal) {
                     outcome.compare_with_editor = Some(row.path.clone());
                     ui.close_menu();
                 }
@@ -605,7 +621,7 @@ impl ProjectTreeState {
                 ui.close_menu();
             }
             menu_separator(ui, pal);
-            if menu_row(ui, None, "Delete...", "Del", pal) {
+            if menu_row(ui, None, "Delete...", "Delete", pal) {
                 action = RowAction::OpenModal(FileOpModal::ConfirmDelete {
                     target: row.path.clone(),
                 });

@@ -12,6 +12,7 @@ pub(crate) use model::{CommitStagingModel, TriState};
 use crate::theme::{compact_button, font_ui_medium, paint_list_row_bg, ThemePalette};
 use crate::widgets::icons::{icon_button, paint_file_icon, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator};
+use crag_core::{ActionId, KeymapRegistry};
 use crag_syntax::LanguageId;
 use crag_vcs::{ChangedFileEntry, FileVcsStatus, PartialCommitFile};
 use egui::{Color32, CornerRadius, FontId, Key, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -58,6 +59,7 @@ pub(crate) struct CommitPaneOutcome {
 /// Read-only inputs required to render one frame of the `Commit` panel.
 pub(crate) struct CommitPaneContext<'a> {
     pub(crate) focused: bool,
+    pub(crate) keymap: &'a KeymapRegistry,
     pub(crate) pal: &'a ThemePalette,
 }
 
@@ -126,7 +128,7 @@ impl CommitPaneState {
             });
         }
 
-        self.render_toolbar(ui, pal, &mut outcome);
+        self.render_toolbar(ui, ctx, &mut outcome);
         self.render_file_groups(ui, ctx, &mut outcome);
         self.nav_scroll_needed = false;
         self.render_commit_footer(ui, ctx.focused, pal, &mut outcome);
@@ -134,11 +136,24 @@ impl CommitPaneState {
         outcome
     }
 
-    fn render_toolbar(&mut self, ui: &mut Ui, pal: &ThemePalette, outcome: &mut CommitPaneOutcome) {
+    fn render_toolbar(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &CommitPaneContext<'_>,
+        outcome: &mut CommitPaneOutcome,
+    ) {
+        let pal = ctx.pal;
+        let diff_sc = ctx.keymap.shortcut_label(ActionId::CompareFiles);
+        let diff_tip = if diff_sc.is_empty() {
+            "Show Diff".to_string()
+        } else {
+            format!("Show Diff ({diff_sc})")
+        };
         let tb_resp = egui::Frame::NONE
             .fill(Color32::TRANSPARENT)
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
+                let compact = ui.available_width() < (255.0 * pal.m.scale);
                 let paint_vsep = |ui: &mut Ui| {
                     let (sr, _) = ui.allocate_exact_size(
                         Vec2::new(1.0, (pal.m.icon_sz + 2.0).round()),
@@ -168,15 +183,15 @@ impl CommitPaneState {
                     } else if !has_files {
                         "No changed or untracked files"
                     } else if all_state == TriState::Checked {
-                        "Uncheck all files"
+                        "Select All: uncheck all files"
                     } else {
-                        "Check all changed and untracked files"
+                        "Select All: check all changed and untracked files"
                     };
                     if Self::interactive_checkbox_label(
                         ui,
                         &CheckboxLabelSpec {
                             state: all_state,
-                            label: "Select All",
+                            label: if compact { "" } else { "Select All" },
                             badge: None,
                             enabled: has_files && whole_index_op.is_none(),
                             tooltip: tip,
@@ -190,7 +205,7 @@ impl CommitPaneState {
                         ui,
                         UiIcon::Refresh,
                         pal.text_primary,
-                        Some("Refresh"),
+                        (!compact).then_some("Refresh"),
                         "Refresh Git status",
                         pal,
                     ) {
@@ -202,8 +217,8 @@ impl CommitPaneState {
                             ui,
                             UiIcon::DiffArrows,
                             pal.text_accent,
-                            Some("Diff"),
-                            "Show Diff",
+                            (!compact).then_some("Diff"),
+                            &diff_tip,
                             pal,
                         ) {
                             outcome.open_diff = Some(self.model.files[sel_idx].clone());
@@ -408,10 +423,15 @@ impl CommitPaneState {
                     }
                 });
 
-                let hint = if self.model.amend {
-                    "Amend commit message... (Ctrl+Enter to commit)"
+                let commit_sc = if cfg!(target_os = "macos") {
+                    "Cmd+Enter"
                 } else {
-                    "Commit Message... (Ctrl+Enter to commit)"
+                    "Ctrl+Enter"
+                };
+                let hint = if self.model.amend {
+                    format!("Amend commit message... ({commit_sc} to commit)")
+                } else {
+                    format!("Commit Message... ({commit_sc} to commit)")
                 };
                 let msg_id = ui.id().with("commit_msg_edit");
                 let msg_has_focus = ui.ctx().memory(|m| m.has_focus(msg_id));
@@ -489,9 +509,9 @@ impl CommitPaneState {
                     let primary_lbl = "Commit";
                     let push_lbl = "Commit & Push...";
                     let commit_tip = if self.model.amend {
-                        "Amend the last commit with the selected changes (Ctrl+Enter)"
+                        format!("Amend the last commit with the selected changes ({commit_sc})")
                     } else {
-                        "Commit selected changes (Ctrl+Enter)"
+                        format!("Commit selected changes ({commit_sc})")
                     };
                     ui.add_enabled_ui(can_commit, |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -541,7 +561,8 @@ impl CommitPaneState {
             )
         });
         let badge_w = badge_g.as_ref().map_or(0.0, |g| g.size().x + 6.0);
-        let total_w = (pad_x + cb_sz + 6.0 + lbl_g.size().x + badge_w + pad_x).round();
+        let label_gap = if spec.label.is_empty() { 0.0 } else { 6.0 };
+        let total_w = (pad_x + cb_sz + label_gap + lbl_g.size().x + badge_w + pad_x).round();
         let (rect, resp) = ui.allocate_exact_size(
             Vec2::new(total_w, h),
             if spec.enabled {
@@ -884,7 +905,8 @@ impl CommitPaneState {
             }
 
             row_resp.context_menu(|ui| {
-                if menu_row(ui, None, "Show Diff", "Ctrl+D", pal) {
+                let diff_sc = ctx.keymap.shortcut_label(ActionId::CompareFiles);
+                if menu_row(ui, None, "Show Diff", &diff_sc, pal) {
                     outcome.open_diff = Some(f.clone());
                     ui.close_menu();
                 }

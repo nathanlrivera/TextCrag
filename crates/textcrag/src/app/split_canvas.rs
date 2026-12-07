@@ -104,6 +104,7 @@ pub(super) fn render_split_node(
     node: &mut SplitNode,
     deps: &mut SplitCanvasDeps<'_>,
     sctx: &mut SplitRenderCtx<'_>,
+    at_top: bool,
 ) {
     render_split_node_inner(
         ui,
@@ -112,7 +113,7 @@ pub(super) fn render_split_node(
         deps,
         sctx,
         SplitEdgeFlags {
-            at_top: true,
+            at_top,
             at_left: true,
             at_right: true,
         },
@@ -350,6 +351,7 @@ fn render_leaf_group(
                     diff_tabs: &deps.diff_merge.diff_tabs,
                     merge_tabs: &deps.diff_merge.merge_tabs,
                     vcs_statuses: &deps.vcs.vcs_statuses,
+                    keymap: Some(deps.keymap),
                     pal,
                 },
             );

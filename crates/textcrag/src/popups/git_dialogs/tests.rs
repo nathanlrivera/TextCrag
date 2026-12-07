@@ -664,3 +664,137 @@ fn branch_tree_model_filtering_and_git_dialog_titles_omit_hardcoded_shortcuts() 
         "UpdateProjectDialog must not hardcode Ctrl+T"
     );
 }
+
+#[test]
+fn branches_popup_open_submenu_guards_escape_arrows_enter_and_uses_contrast_fg() {
+    let ctx = crate::theme::test_egui_ctx();
+    let light_pal = ThemePalette::for_theme(ThemeKind::LimestoneLight, 15.0);
+    let mut popup = BranchesPopup::default();
+    popup.open = true;
+    popup.branches = vec![
+        BranchInfo {
+            name: "main".into(),
+            is_remote: false,
+            is_head: true,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+        },
+        BranchInfo {
+            name: "feature/one".into(),
+            is_remote: false,
+            is_head: false,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+        },
+        BranchInfo {
+            name: "feature/two".into(),
+            is_remote: false,
+            is_head: false,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+        },
+    ];
+    popup.selected_idx = 1;
+
+    let (f_open, _) = settle(&ctx, |ctx| popup.show(ctx, &light_pal));
+    // Verify highlighted branch row in LimestoneLight paints dark icon strokes, not Color32::WHITE
+    let feat_pos = find_text(&f_open, "feature/one").expect("feature/one row");
+    let row_icon_colors = |shapes: &[egui::epaint::ClippedShape]| -> Vec<Color32> {
+        let mut out = Vec::new();
+        fn walk(shape: &egui::Shape, feat_pos: Pos2, out: &mut Vec<Color32>) {
+            match shape {
+                egui::Shape::LineSegment { points, stroke } => {
+                    if points[0].x < feat_pos.x
+                        && (points[0].y - feat_pos.y).abs() < 12.0
+                        && (points[1].y - feat_pos.y).abs() < 12.0
+                    {
+                        out.push(stroke.color);
+                    }
+                }
+                egui::Shape::Circle(c) => {
+                    if c.center.x < feat_pos.x && (c.center.y - feat_pos.y).abs() < 12.0 {
+                        out.push(c.stroke.color);
+                    }
+                }
+                egui::Shape::Vec(v) => {
+                    for s in v {
+                        walk(s, feat_pos, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for cs in shapes {
+            walk(&cs.shape, feat_pos, &mut out);
+        }
+        out
+    };
+    let icon_cols = row_icon_colors(&f_open.shapes);
+    assert!(
+        !icon_cols.is_empty(),
+        "expected vector branch icon strokes on highlighted row"
+    );
+    assert!(
+        icon_cols.iter().all(|&c| c != Color32::WHITE),
+        "Highlighted branch row in LimestoneLight must not paint Color32::WHITE icon strokes: {icon_cols:?}"
+    );
+    assert!(
+        icon_cols.contains(&ThemePalette::contrast_fg_on(light_pal.tree_sel_focused)),
+        "Highlighted branch row icon must use contrast_fg_on(tree_sel_focused): {icon_cols:?}"
+    );
+
+    // Click feature/one row to open its branch action submenu
+    let _ = ctx.run(raw(click_evs(feat_pos)), |ctx| {
+        let _ = popup.show(ctx, &light_pal);
+    });
+    let f_sub = ctx.run(raw(vec![]), |ctx| {
+        let _ = popup.show(ctx, &light_pal);
+    });
+    assert!(
+        find_exact_text(&f_sub, "Checkout").is_some(),
+        "Branch submenu should be open"
+    );
+
+    // ArrowDown and Enter while submenu is open must NOT move selection or checkout behind it
+    let mut out = BranchesOutcome::default();
+    let _ = ctx.run(raw(vec![key_ev(Key::ArrowDown)]), |ctx| {
+        out = popup.show(ctx, &light_pal);
+    });
+    assert_eq!(
+        popup.selected_idx, 1,
+        "ArrowDown must not move selection while branch submenu is open"
+    );
+    let _ = ctx.run(raw(vec![key_ev(Key::Enter)]), |ctx| {
+        out = popup.show(ctx, &light_pal);
+    });
+    assert!(
+        out.checkout.is_none(),
+        "Enter must not check out a branch behind an open submenu"
+    );
+    assert!(popup.open);
+
+    // First Escape closes only the submenu, NOT BranchesPopup
+    let _ = ctx.run(raw(vec![key_ev(Key::Escape)]), |ctx| {
+        out = popup.show(ctx, &light_pal);
+    });
+    assert!(
+        popup.open,
+        "Escape while branch submenu is open must close only the submenu"
+    );
+    let f_after_esc = ctx.run(raw(vec![]), |ctx| {
+        let _ = popup.show(ctx, &light_pal);
+    });
+    assert!(
+        find_exact_text(&f_after_esc, "Checkout").is_none(),
+        "Submenu should be closed after first Escape"
+    );
+
+    // Second Escape now closes BranchesPopup
+    let _ = ctx.run(raw(vec![key_ev(Key::Escape)]), |ctx| {
+        out = popup.show(ctx, &light_pal);
+    });
+    assert!(!popup.open, "Second Escape must close BranchesPopup");
+}

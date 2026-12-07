@@ -924,7 +924,13 @@ impl DiffTabState {
         // Sync paired unchanged fold expand/collapse toggles across both panes (zero per-frame HashSet clones)
         self.sync_paired_unchanged_folds_from_snapshot();
 
-        let append_mod = ui.input(|i| i.modifiers.ctrl);
+        let append_mod =
+            ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd);
+        let append_mod_lbl = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
         let mut apply_action: Option<(usize, bool)> = None;
         let mut cur_ly = self.left_view.scroll_y;
         let mut cur_ry = self.right_view.scroll_y;
@@ -1036,9 +1042,9 @@ impl DiffTabState {
                     };
                     let br = Rect::from_min_size(Pos2::new(bx, btn_y), Vec2::splat(btn_sz));
                     let tip = if show_git_stage_btn {
-                        "Revert Hunk to HEAD (Apply Left -> Right)"
+                        "Revert Hunk to HEAD (Apply Left -> Right)".to_string()
                     } else {
-                        "Apply Left -> Right (Ctrl+Click to append)"
+                        format!("Apply Left -> Right ({append_mod_lbl}+Click to append)")
                     };
                     let resp = ui
                         .interact(
@@ -1048,7 +1054,7 @@ impl DiffTabState {
                         )
                         .on_hover_text(tip);
                     let bg = if resp.hovered() {
-                        pal.tree_sel_focused
+                        pal.button_primary_hover_bg()
                     } else {
                         pal.button_primary_bg
                     };
@@ -1058,7 +1064,7 @@ impl DiffTabState {
                         br.center(),
                         btn_sz * 0.85,
                         true,
-                        Color32::WHITE,
+                        ThemePalette::contrast_fg_on(bg),
                     );
                     if resp.clicked() {
                         apply_action = Some((h_idx, true));
@@ -1093,10 +1099,11 @@ impl DiffTabState {
                             pal.vcs_added
                         };
                         ch_painter.rect_filled(br, 2.0, bg);
+                        let stage_fg = ThemePalette::contrast_fg_on(bg);
                         if is_staged {
-                            paint_minus_icon(&ch_painter, br.center(), btn_sz, Color32::WHITE);
+                            paint_minus_icon(&ch_painter, br.center(), btn_sz, stage_fg);
                         } else {
-                            paint_plus_icon(&ch_painter, br.center(), btn_sz, Color32::WHITE);
+                            paint_plus_icon(&ch_painter, br.center(), btn_sz, stage_fg);
                         }
                         if resp.clicked() {
                             let sel = crag_vcs::HunkSelection::from_diff_hunk(
@@ -1126,9 +1133,11 @@ impl DiffTabState {
                             ui.id().with(("diff_r2l", group_id, tab_id, h.id)),
                             Sense::click(),
                         )
-                        .on_hover_text("Apply Right -> Left (Ctrl+Click to append)");
+                        .on_hover_text(format!(
+                            "Apply Right -> Left ({append_mod_lbl}+Click to append)"
+                        ));
                     let bg = if resp.hovered() {
-                        pal.tree_sel_focused
+                        pal.button_primary_hover_bg()
                     } else {
                         pal.button_primary_bg
                     };
@@ -1138,7 +1147,7 @@ impl DiffTabState {
                         br.center(),
                         btn_sz * 0.85,
                         false,
-                        Color32::WHITE,
+                        ThemePalette::contrast_fg_on(bg),
                     );
                     if resp.clicked() {
                         apply_action = Some((h_idx, false));

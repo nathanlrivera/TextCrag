@@ -344,29 +344,34 @@ impl FindInFilesDialog {
 
         self.selected = FindInFilesModel::clamp_selection(self.selected, self.matches.len());
 
-        ctx.input(|i| {
-            if i.key_pressed(Key::Escape) {
-                close = true;
-            } else if i.modifiers.ctrl && i.key_pressed(Key::Enter) && !self.matches.is_empty() {
-                out.pin_to_find_window = true;
-                close = true;
-            } else if i.key_pressed(Key::Enter) && !self.matches.is_empty() {
-                if let Some(m) = self.matches.get(self.selected) {
-                    out.open_in_editor = Some((m.path.clone(), m.line, m.col_start));
+        if !ctx.memory(egui::Memory::any_popup_open) {
+            ctx.input(|i| {
+                if i.key_pressed(Key::Escape) {
                     close = true;
+                } else if (i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd)
+                    && i.key_pressed(Key::Enter)
+                    && !self.matches.is_empty()
+                {
+                    out.pin_to_find_window = true;
+                    close = true;
+                } else if i.key_pressed(Key::Enter) && !self.matches.is_empty() {
+                    if let Some(m) = self.matches.get(self.selected) {
+                        out.open_in_editor = Some((m.path.clone(), m.line, m.col_start));
+                        close = true;
+                    }
+                } else if !self.matches.is_empty() && i.key_pressed(Key::ArrowDown) {
+                    self.selected =
+                        FindInFilesModel::step_selection_down(self.selected, self.matches.len());
+                    self.preview.invalidate();
+                    nav_scroll = true;
+                } else if !self.matches.is_empty() && i.key_pressed(Key::ArrowUp) {
+                    self.selected =
+                        FindInFilesModel::step_selection_up(self.selected, self.matches.len());
+                    self.preview.invalidate();
+                    nav_scroll = true;
                 }
-            } else if !self.matches.is_empty() && i.key_pressed(Key::ArrowDown) {
-                self.selected =
-                    FindInFilesModel::step_selection_down(self.selected, self.matches.len());
-                self.preview.invalidate();
-                nav_scroll = true;
-            } else if !self.matches.is_empty() && i.key_pressed(Key::ArrowUp) {
-                self.selected =
-                    FindInFilesModel::step_selection_up(self.selected, self.matches.len());
-                self.preview.invalidate();
-                nav_scroll = true;
-            }
-        });
+            });
+        }
 
         let title = if self.replace_mode {
             "Replace in Files"
@@ -671,9 +676,14 @@ impl FindInFilesDialog {
                     if dialog_button(ui, "Close", false, pal).clicked() {
                         close = true;
                     }
+                    let pin_shortcut = if cfg!(target_os = "macos") {
+                        "Cmd+Enter"
+                    } else {
+                        "Ctrl+Enter"
+                    };
                     ui.add_enabled_ui(!self.matches.is_empty(), |ui| {
                         if dialog_button(ui, "Open in Find Window", false, pal)
-                            .on_hover_text("Pin results to Find panel (Ctrl+Enter)")
+                            .on_hover_text(format!("Pin results to Find panel ({pin_shortcut})"))
                             .clicked()
                         {
                             out.pin_to_find_window = true;
@@ -888,7 +898,7 @@ impl FindInFilesDialog {
         });
 
         if let Some(ref wr) = win_resp {
-            keep_popups_above_modal(ctx, wr.response.layer_id, false);
+            keep_popups_above_modal(ctx, wr.response.layer_id, None);
         }
         self.last_window_rect = win_resp.map(|r| r.response.rect);
 

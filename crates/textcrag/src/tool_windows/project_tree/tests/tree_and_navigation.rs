@@ -19,6 +19,7 @@ fn project_tree_empty_state_when_no_folder_open() {
             project_root: None,
             vcs_statuses: &vcs,
             compact_dirs: true,
+            keymap: test_keymap(),
             pal: &pal,
         },
     );
@@ -57,6 +58,7 @@ fn project_tree_compact_dirs_reveal_selection_compare_context_menus_and_shortcut
         project_root: Some(root),
         vcs_statuses: &vcs,
         compact_dirs: true,
+        keymap: test_keymap(),
         pal: &pal,
     };
 
@@ -378,6 +380,7 @@ fn toolbar_icon_buttons_and_active_target_dir_paths() {
         project_root: Some(root),
         vcs_statuses: &vcs,
         compact_dirs: true,
+        keymap: test_keymap(),
         pal: &pal,
     };
 
@@ -411,6 +414,7 @@ fn project_tree_keyboard_navigation_arrows_enter_and_empty_selection_guards() {
         project_root: None,
         vcs_statuses: &vcs,
         compact_dirs: false,
+        keymap: test_keymap(),
         pal: &pal,
     };
     let (out_empty, _) = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &no_root_ctx);
@@ -456,6 +460,7 @@ fn project_tree_keyboard_navigation_arrows_enter_and_empty_selection_guards() {
         project_root: Some(root),
         vcs_statuses: &vcs,
         compact_dirs: false,
+        keymap: test_keymap(),
         pal: &pal,
     };
 

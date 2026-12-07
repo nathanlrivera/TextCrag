@@ -17,6 +17,7 @@ fn file_op_modals_confirm_and_cancel_all_variants() {
         project_root: Some(root),
         vcs_statuses: &vcs,
         compact_dirs: true,
+        keymap: test_keymap(),
         pal: &pal,
     };
 
@@ -257,6 +258,7 @@ fn project_tree_file_op_refuses_overwrite_and_keyboard_navigation() {
         project_root: Some(root),
         vcs_statuses: &vcs,
         compact_dirs: true,
+        keymap: test_keymap(),
         pal: &pal,
     };
 
@@ -362,6 +364,7 @@ fn project_tree_modals_error_display_clear_noop_and_fs_failure_paths() {
         project_root: Some(root),
         vcs_statuses: &vcs,
         compact_dirs: false,
+        keymap: test_keymap(),
         pal: &pal,
     };
 
@@ -558,6 +561,7 @@ fn rename_and_move_update_selection_for_f5_copy() {
         project_root: Some(root),
         vcs_statuses: &vcs,
         compact_dirs: false,
+        keymap: test_keymap(),
         pal: &pal,
     };
 
@@ -682,6 +686,7 @@ fn confirm_delete_skips_file_read_and_prunes_deleted_subtree_and_toolbar_clears_
         project_root: Some(root),
         vcs_statuses: &vcs,
         compact_dirs: false,
+        keymap: test_keymap(),
         pal: &pal,
     };
 

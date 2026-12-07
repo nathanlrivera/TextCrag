@@ -152,7 +152,9 @@ impl SettingsDialog {
                 changed = true;
                 keymap_changed = true;
             }
-        } else if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        } else if !ctx.memory(egui::Memory::any_popup_open)
+            && ctx.input(|i| i.key_pressed(Key::Escape))
+        {
             cancel = true;
             close = true;
         }
@@ -437,7 +439,7 @@ impl SettingsDialog {
         });
 
         if let Some(ref wr) = win_resp {
-            keep_popups_above_modal(ctx, wr.response.layer_id, false);
+            keep_popups_above_modal(ctx, wr.response.layer_id, None);
         }
         self.last_window_rect = win_resp.map(|r| r.response.rect);
 

@@ -37,9 +37,9 @@ objc2-app-kit = { workspace = true, features = [
     "NSMenu",
     "NSMenuItem",
     "NSResponder",
-    "NSToolbar",
     "NSView",
     "NSWindow",
+    "objc2-core-foundation",
 ] }
 
 [dev-dependencies]

@@ -22,6 +22,7 @@ pub(crate) struct BranchesPopup {
     pub(crate) focus_input: bool,
     pub(crate) selected_idx: usize,
     was_open: bool,
+    submenu_open: bool,
 }
 
 #[derive(Debug, Default)]
@@ -33,10 +34,18 @@ pub(crate) struct BranchesOutcome {
 }
 
 impl BranchesPopup {
+    /// Resets transient open/submenu latches while suspended behind a blocking confirmation modal
+    /// so resuming does not misinterpret stale pointer events as an outside-click dismissal.
+    pub(crate) fn suspend_for_blocking_modal(&mut self) {
+        self.was_open = false;
+        self.submenu_open = false;
+    }
+
     pub(crate) fn show(&mut self, ctx: &egui::Context, pal: &ThemePalette) -> BranchesOutcome {
         let mut out = BranchesOutcome::default();
         if !self.open {
             self.was_open = false;
+            self.submenu_open = false;
             self.focus_input = true;
             self.creating_new = false;
             self.selected_idx = 0;
@@ -44,8 +53,10 @@ impl BranchesPopup {
         }
         let just_opened = !self.was_open;
         self.was_open = true;
+        let popup_open = self.submenu_open || ctx.memory(egui::Memory::any_popup_open);
+        let esc_pressed = ctx.input(|i| i.key_pressed(Key::Escape));
         let mut close = false;
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if !popup_open && esc_pressed {
             if self.creating_new {
                 self.creating_new = false;
                 self.focus_input = true;
@@ -59,7 +70,7 @@ impl BranchesPopup {
         self.selected_idx = model.clamp_selection(self.selected_idx);
 
         let mut nav_scroll = false;
-        if !self.creating_new && !ctx.memory(egui::Memory::any_popup_open) && visible_len > 0 {
+        if !self.creating_new && !popup_open && visible_len > 0 {
             if ctx.input(|i| i.key_pressed(Key::ArrowDown)) {
                 self.selected_idx = model.move_down(self.selected_idx);
                 nav_scroll = true;
@@ -81,7 +92,8 @@ impl BranchesPopup {
         paint_modal_scrim(ctx, "git_branches", pal);
         let safe_screen = ctx.screen_rect().shrink(12.0);
         let max_w = (safe_screen.width() - 20.0).max(260.0);
-        let mut any_submenu_open = false;
+        let mut open_submenu_layer: Option<egui::LayerId> = None;
+        let mut submenu_closed_this_frame = false;
         let win_resp = egui::Window::new("Git Branches")
             .order(egui::Order::Foreground)
             .title_bar(false)
@@ -251,7 +263,8 @@ impl BranchesPopup {
                                                                 let inner =
                                                                     ui.menu_button(&b.name, |ui| {
                                                                         row_menu_open = true;
-                                                                        any_submenu_open = true;
+                                                                        open_submenu_layer =
+                                                                            Some(ui.layer_id());
                                                                         ui.style_mut().wrap_mode =
                                                                             None;
                                                                         ui.style_mut()
@@ -289,6 +302,8 @@ impl BranchesPopup {
                                                                         ) {
                                                                             out.delete_branch =
                                                                                 Some(b.name.clone());
+                                                                            submenu_closed_this_frame =
+                                                                                true;
                                                                             ui.close_menu();
                                                                         }
                                                                     });
@@ -305,9 +320,6 @@ impl BranchesPopup {
 
                                                 if is_sel && nav_scroll {
                                                     resp.scroll_to_me(Some(egui::Align::Center));
-                                                }
-                                                if is_open {
-                                                    any_submenu_open = true;
                                                 }
                                                 let highlighted =
                                                     is_sel || resp.hovered() || is_open;
@@ -378,16 +390,19 @@ impl BranchesPopup {
                     });
             });
 
+        let any_submenu_open = open_submenu_layer.is_some();
         if let Some(wr) = win_resp {
-            keep_popups_above_modal(ctx, wr.response.layer_id, any_submenu_open);
+            keep_popups_above_modal(ctx, wr.response.layer_id, open_submenu_layer);
             if clicked_outside_window(ctx, wr.response.rect, just_opened || any_submenu_open) {
                 close = true;
             }
         }
+        self.submenu_open = any_submenu_open && !esc_pressed && !submenu_closed_this_frame;
 
         if close {
             self.open = false;
             self.was_open = false;
+            self.submenu_open = false;
         }
         out
     }
@@ -432,23 +447,20 @@ fn paint_branch_row_contents(
     let ic_sz = (pal.m.icon_sz - 2.0).max(13.0);
     let mut x = rect.min.x + 16.0;
 
+    let sel_fg = ThemePalette::contrast_fg_on(pal.tree_sel_focused);
     if b.is_head {
         paint_icon(
             ui.painter(),
             Pos2::new(x, rect.center().y),
             ic_sz * 0.85,
             UiIcon::CommitCheck,
-            if highlighted {
-                Color32::WHITE
-            } else {
-                pal.ok_green
-            },
+            if highlighted { sel_fg } else { pal.ok_green },
         );
         x += (16.0 * pal.m.scale).round();
     }
 
     let branch_ic_col = if highlighted {
-        Color32::WHITE
+        sel_fg
     } else if b.is_head {
         pal.ok_green
     } else if b.is_remote {

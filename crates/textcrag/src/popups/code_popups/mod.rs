@@ -154,7 +154,8 @@ impl<'a> ModalDialog<'a> {
         content: impl FnOnce(&mut Ui) -> R,
     ) -> ModalOutcome<R> {
         paint_modal_scrim(ctx, self.title, pal);
-        let mut dismissed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut dismissed = !ctx.memory(egui::Memory::any_popup_open)
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let safe_screen = ctx.screen_rect().shrink(12.0);
         let max_w = (safe_screen.width() - 4.0).max(260.0);
         let target_w = (self.base_width * pal.m.scale).round().min(max_w);
@@ -186,7 +187,7 @@ impl<'a> ModalDialog<'a> {
             });
 
         if let Some(ref wr) = win_resp {
-            keep_popups_above_modal(ctx, wr.response.layer_id, false);
+            keep_popups_above_modal(ctx, wr.response.layer_id, None);
         }
         ModalOutcome {
             dismissed,

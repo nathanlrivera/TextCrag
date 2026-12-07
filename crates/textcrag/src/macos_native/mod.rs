@@ -31,6 +31,8 @@ pub(crate) struct MacMenuHost {
     bridge: Option<bridge::MacMenuBridge>,
     last_key: Option<MacMenuSyncKey>,
     #[cfg(test)]
+    shortcut_recording_state: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
     queued_test_commands: Vec<MacMenuCommand>,
     #[cfg(test)]
     sync_apply_count: usize,
@@ -80,6 +82,19 @@ impl MacMenuHost {
         true
     }
 
+    /// Toggles whether `SettingsDialog` is currently recording a shortcut chord so reserved
+    /// macOS menu chords (`Cmd+Q`, `Cmd+H`, `Opt+Cmd+H`, `Cmd+M`, `Ctrl+Cmd+F`) pass through
+    /// to `egui` without rebuilding `NSMenu`.
+    pub(crate) fn set_shortcut_recording(&self, recording: bool) {
+        #[cfg(test)]
+        self.shortcut_recording_state
+            .store(recording, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(target_os = "macos")]
+        if let Some(ref br) = self.bridge {
+            br.set_shortcut_recording(recording);
+        }
+    }
+
     /// Drains any pending commands clicked in the native macOS menu bar.
     pub(crate) fn drain_commands(&mut self, out: &mut Vec<MacMenuCommand>) {
         #[cfg(test)]
@@ -88,6 +103,12 @@ impl MacMenuHost {
         if let Some(ref br) = self.bridge {
             br.drain_commands(out);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_shortcut_recording(&self) -> bool {
+        self.shortcut_recording_state
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     #[cfg(test)]

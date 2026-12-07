@@ -528,32 +528,32 @@ impl MergeTabState {
                 )
                 .on_hover_text("Ignore");
 
-            p1.rect_filled(
-                b_acc_l,
-                2.0,
-                if resp_al.hovered() {
-                    pal.tree_sel_focused
-                } else {
-                    pal.button_primary_bg
-                },
+            let al_bg = if resp_al.hovered() {
+                pal.button_primary_hover_bg()
+            } else {
+                pal.button_primary_bg
+            };
+            p1.rect_filled(b_acc_l, 2.0, al_bg);
+            paint_apply_arrow(
+                &p1,
+                b_acc_l.center(),
+                btn_sz * 0.85,
+                true,
+                ThemePalette::contrast_fg_on(al_bg),
             );
-            paint_apply_arrow(&p1, b_acc_l.center(), btn_sz * 0.85, true, Color32::WHITE);
 
-            p1.rect_filled(
-                b_ign_l,
-                2.0,
-                if resp_il.hovered() {
-                    pal.error_color
-                } else {
-                    Color32::from_rgb(0x66, 0x6A, 0x6E)
-                },
-            );
+            let il_bg = if resp_il.hovered() {
+                pal.error_color
+            } else {
+                Color32::from_rgb(0x66, 0x6A, 0x6E)
+            };
+            p1.rect_filled(b_ign_l, 2.0, il_bg);
             paint_icon(
                 &p1,
                 b_ign_l.center(),
                 (btn_sz * 0.72).max(12.0),
                 UiIcon::Close,
-                Color32::WHITE,
+                ThemePalette::contrast_fg_on(il_bg),
             );
 
             if resp_al.clicked() {
@@ -587,27 +587,32 @@ impl MergeTabState {
                 )
                 .on_hover_text("Accept Both");
 
-            p2.rect_filled(
-                b_acc_r,
-                2.0,
-                if resp_ar.hovered() {
-                    pal.tree_sel_focused
-                } else {
-                    pal.button_primary_bg
-                },
+            let ar_bg = if resp_ar.hovered() {
+                pal.button_primary_hover_bg()
+            } else {
+                pal.button_primary_bg
+            };
+            p2.rect_filled(b_acc_r, 2.0, ar_bg);
+            paint_apply_arrow(
+                &p2,
+                b_acc_r.center(),
+                btn_sz * 0.85,
+                false,
+                ThemePalette::contrast_fg_on(ar_bg),
             );
-            paint_apply_arrow(&p2, b_acc_r.center(), btn_sz * 0.85, false, Color32::WHITE);
 
-            p2.rect_filled(
-                b_both,
-                2.0,
-                if resp_ab.hovered() {
-                    pal.ok_green
-                } else {
-                    pal.vcs_added
-                },
+            let ab_bg = if resp_ab.hovered() {
+                pal.ok_green
+            } else {
+                pal.vcs_added
+            };
+            p2.rect_filled(b_both, 2.0, ab_bg);
+            paint_plus_icon(
+                &p2,
+                b_both.center(),
+                btn_sz,
+                ThemePalette::contrast_fg_on(ab_bg),
             );
-            paint_plus_icon(&p2, b_both.center(), btn_sz, Color32::WHITE);
 
             if resp_ar.clicked() {
                 resolve_req = Some((r.id, MergeResolution::AcceptedRight));

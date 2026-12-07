@@ -188,3 +188,141 @@ pub(super) fn is_last_dirty_buffer_reference(
 ) -> bool {
     total_open_tabs <= closing_count && buf.is_some_and(buffer_is_dirty_for_close)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unmaximized_to_zoomed_persists_maximized_and_preserves_normal_dimensions() {
+        let mut cfg = AppConfig {
+            window_maximized: false,
+            window_width: 1280.0,
+            window_height: 760.0,
+            ..AppConfig::default()
+        };
+        let mut restore_flag = false;
+
+        // Transitioning into macOS zoom (`maximized == Some(true)`) records `window_maximized = true`
+        // and requests a config save without overwriting the normal unmaximized dimensions.
+        let zoomed = update_window_geometry_state(
+            &mut cfg,
+            &mut restore_flag,
+            false,
+            Some(true),
+            Some((2560.0, 1415.0)),
+        );
+        assert_eq!(
+            zoomed,
+            WindowGeometryUpdate {
+                save_config: true,
+                restore_inner_size: None,
+            }
+        );
+        assert!(cfg.window_maximized);
+        assert_eq!((cfg.window_width, cfg.window_height), (1280.0, 760.0));
+
+        // Subsequent zoomed frames stay no-ops and preserve saved normal dimensions.
+        let steady_zoomed = update_window_geometry_state(
+            &mut cfg,
+            &mut restore_flag,
+            false,
+            Some(true),
+            Some((2560.0, 1415.0)),
+        );
+        assert_eq!(
+            steady_zoomed,
+            WindowGeometryUpdate {
+                save_config: false,
+                restore_inner_size: None,
+            }
+        );
+        assert_eq!((cfg.window_width, cfg.window_height), (1280.0, 760.0));
+
+        // Un-zooming clears `window_maximized`, persists config, and records normal unmaximized size.
+        let unzoomed = update_window_geometry_state(
+            &mut cfg,
+            &mut restore_flag,
+            false,
+            Some(false),
+            Some((1320.0, 810.0)),
+        );
+        assert_eq!(
+            unzoomed,
+            WindowGeometryUpdate {
+                save_config: true,
+                restore_inner_size: None,
+            }
+        );
+        assert!(!cfg.window_maximized);
+        assert_eq!((cfg.window_width, cfg.window_height), (1320.0, 810.0));
+    }
+
+    #[test]
+    fn launched_maximized_to_unzoomed_restores_saved_dimensions_and_ignores_minimized() {
+        let mut cfg = AppConfig {
+            window_maximized: true,
+            window_width: 1360.0,
+            window_height: 820.0,
+            ..AppConfig::default()
+        };
+        let mut restore_flag = true;
+
+        // Staying zoomed after launch preserves the pending restore flag and saved dimensions.
+        let still_zoomed = update_window_geometry_state(
+            &mut cfg,
+            &mut restore_flag,
+            false,
+            Some(true),
+            Some((2560.0, 1415.0)),
+        );
+        assert_eq!(
+            still_zoomed,
+            WindowGeometryUpdate {
+                save_config: false,
+                restore_inner_size: None,
+            }
+        );
+        assert!(cfg.window_maximized);
+        assert!(restore_flag);
+        assert_eq!((cfg.window_width, cfg.window_height), (1360.0, 820.0));
+
+        // Miniaturizing while launched-maximized must not clear maximized state or restore flag.
+        let miniaturized = update_window_geometry_state(
+            &mut cfg,
+            &mut restore_flag,
+            true,
+            Some(false),
+            Some((2560.0, 1415.0)),
+        );
+        assert_eq!(
+            miniaturized,
+            WindowGeometryUpdate {
+                save_config: false,
+                restore_inner_size: None,
+            }
+        );
+        assert!(cfg.window_maximized);
+        assert!(restore_flag);
+
+        // Un-zooming clears `window_maximized`, requests config save, restores the saved normal
+        // size instead of overwriting with the transient un-zoomed inner size, and clears the flag.
+        let unzoomed = update_window_geometry_state(
+            &mut cfg,
+            &mut restore_flag,
+            false,
+            Some(false),
+            Some((2400.0, 1300.0)),
+        );
+        assert_eq!(
+            unzoomed,
+            WindowGeometryUpdate {
+                save_config: true,
+                restore_inner_size: Some((1360.0, 820.0)),
+            }
+        );
+        assert!(!cfg.window_maximized);
+        assert!(!restore_flag);
+        assert_eq!((cfg.window_width, cfg.window_height), (1360.0, 820.0));
+    }
+}

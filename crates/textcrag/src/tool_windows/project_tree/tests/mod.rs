@@ -4,8 +4,15 @@ mod tree_and_navigation;
 
 use super::*;
 use crate::test_support;
+use crag_core::{KeymapPreset, KeymapRegistry};
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+
+pub(super) fn test_keymap() -> &'static KeymapRegistry {
+    static KEYMAP: OnceLock<KeymapRegistry> = OnceLock::new();
+    KEYMAP.get_or_init(|| KeymapRegistry::from_preset(KeymapPreset::Standard, &HashMap::new()))
+}
 
 pub(super) struct TestTempDir(PathBuf);
 

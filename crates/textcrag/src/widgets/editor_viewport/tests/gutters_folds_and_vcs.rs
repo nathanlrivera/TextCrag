@@ -1156,3 +1156,101 @@ fn bookmark_left_gutter_paints_and_toggles_on_click() {
     assert!(!buf.bookmarks.contains(&0));
     assert!(buf.bookmarks.contains(&2));
 }
+
+#[test]
+fn vcs_popup_uses_middle_order_and_sits_below_modal_scrim() {
+    let ctx = crate::theme::test_egui_ctx();
+    let cfg = AppConfig::default();
+    let pal = test_pal(false);
+    let mut buf = TextBuffer::from_str(BufferId(307), "vcs.rs", "fn main() {\n    let x = 2;\n}\n");
+    let snap = analyze_document(LanguageId::Rust, &buf.text(), buf.version);
+    let hunks = crag_vcs::compute_gutter_hunks("fn main() {\n    let x = 1;\n}\n", &buf.text());
+    assert!(!hunks.is_empty());
+    let mut view = EditorViewState {
+        active_vcs_popup_hunk: Some(hunks[0].id),
+        ..Default::default()
+    };
+
+    let mut run_with_scrim = |t: f64| -> egui::FullOutput {
+        ctx.run(raw(vec![], t), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let vp = EditorViewportContext {
+                    cfg: &cfg,
+                    keymap: test_keymap(),
+                    pal: &pal,
+                    snap: &snap,
+                    gutter_hunks: &hunks,
+                    blame_lines: &[],
+                    diff_overlay: None,
+                    is_focused: true,
+                    allow_input: true,
+                    compact_embed: false,
+                };
+                let _ = show_editor_viewport(ui, "vcs_z_vp", &mut buf, &mut view, &vp);
+            });
+            crate::theme::paint_modal_scrim(ctx, "vcs_z_test_scrim", &pal);
+        })
+    };
+
+    let _ = run_with_scrim(1.0);
+    let out = run_with_scrim(1.1);
+
+    // Zero Foreground layers should exist (vcs_popup moved off Order::Foreground to Order::Middle)
+    let fg_count = ctx.memory(|m| {
+        m.areas()
+            .visible_layer_ids()
+            .into_iter()
+            .filter(|lid| lid.order == egui::Order::Foreground)
+            .count()
+    });
+    assert_eq!(
+        fg_count, 0,
+        "vcs_popup must render on Order::Middle, not Order::Foreground"
+    );
+
+    // Find paint indices of VCS popup text vs modal scrim full-screen fill
+    let vcs_idx = out
+        .shapes
+        .iter()
+        .position(|cs| {
+            fn has_vcs(shape: &egui::Shape) -> bool {
+                match shape {
+                    egui::Shape::Text(ts) => ts.galley.text().contains("Git Change"),
+                    egui::Shape::Vec(v) => v.iter().any(has_vcs),
+                    _ => false,
+                }
+            }
+            has_vcs(&cs.shape)
+        })
+        .expect("VCS popup should render");
+    let scrim_idx = out
+        .shapes
+        .iter()
+        .position(|cs| {
+            fn has_scrim(shape: &egui::Shape, scrim_bg: Color32) -> bool {
+                match shape {
+                    egui::Shape::Rect(r) => r.fill == scrim_bg && r.rect.width() > 1200.0,
+                    egui::Shape::Vec(v) => v.iter().any(|s| has_scrim(s, scrim_bg)),
+                    _ => false,
+                }
+            }
+            has_scrim(&cs.shape, pal.scrim_bg)
+        })
+        .expect("Modal scrim should render");
+    assert!(
+        vcs_idx < scrim_idx,
+        "vcs_popup ({vcs_idx}) must paint strictly below paint_modal_scrim ({scrim_idx})"
+    );
+    let vcs_pos = find_text(&out, "Git Change").expect("Git Change text pos");
+    let top_layer = ctx
+        .layer_id_at(vcs_pos)
+        .expect("top layer at vcs_popup position");
+    assert_eq!(
+        top_layer,
+        egui::LayerId::new(
+            egui::Order::Middle,
+            egui::Id::new(("textcrag_scrim", "vcs_z_test_scrim"))
+        ),
+        "modal scrim must sit on top of vcs_popup for hit-testing"
+    );
+}

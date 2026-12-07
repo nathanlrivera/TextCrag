@@ -454,3 +454,46 @@ fn find_results_virtualizes_large_match_list_to_viewport_window() {
         "off-screen match 1199 must be virtualized away instead of painted"
     );
 }
+
+#[test]
+fn empty_state_renders_live_find_in_files_shortcut_and_handles_unbound() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
+    let cfg = AppConfig::default();
+    let mut vfs = WorkspaceVfs::default();
+    let mut st = FindResultsState::default();
+
+    let mut custom_ov = HashMap::new();
+    custom_ov.insert("FindInFiles".into(), "Alt+Shift+F".into());
+    let custom_km = KeymapRegistry::from_preset(KeymapPreset::Standard, &custom_ov);
+    let out_custom = ctx.run(raw_with(vec![]), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = st.show(ui, true, &mut vfs, &cfg, &custom_km, &pal);
+        });
+    });
+    assert!(
+        find_text_pos(&out_custom.shapes, "Alt+Shift+F").is_some(),
+        "Find Results empty state must query live FindInFiles shortcut"
+    );
+    assert!(
+        find_text_pos(&out_custom.shapes, "Ctrl+Shift+F").is_none(),
+        "Find Results empty state must not hardcode Ctrl+Shift+F"
+    );
+
+    let mut unbound_ov = HashMap::new();
+    unbound_ov.insert("FindInFiles".into(), "none".into());
+    let unbound_km = KeymapRegistry::from_preset(KeymapPreset::Standard, &unbound_ov);
+    let out_unbound = ctx.run(raw_with(vec![]), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = st.show(ui, true, &mut vfs, &cfg, &unbound_km, &pal);
+        });
+    });
+    assert!(
+        find_text_pos(
+            &out_unbound.shapes,
+            "Use Find in Files → Open in Find Window"
+        )
+        .is_some(),
+        "Unbound FindInFiles should fall back cleanly to action name"
+    );
+}

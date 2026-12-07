@@ -20,7 +20,9 @@ pub(crate) use titlebar::{
     macos_titlebar_height, show_macos_titlebar, MacTitlebarContext, MacTitlebarOutput,
 };
 
-use crate::theme::{measure_shortcut_keycaps_width, paint_shortcut_keycaps, ThemePalette};
+use crate::theme::{
+    measure_shortcut_keycaps_width, paint_list_row_bg, paint_shortcut_keycaps, ThemePalette,
+};
 use crate::widgets::icons::{paint_file_icon, paint_icon, UiIcon};
 use crag_core::{ActionId, KeymapRegistry};
 use crag_syntax::LanguageId;
@@ -76,14 +78,15 @@ pub(crate) fn menu_row(
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(row_w, h), Sense::click());
 
     let hovered = resp.hovered();
-    if hovered {
-        let pill = rect.shrink2(Vec2::new(6.0, 1.0));
-        ui.painter().rect_filled(
-            pill,
-            CornerRadius::same(pal.control_radius),
-            pal.tree_sel_focused,
-        );
-    }
+    paint_list_row_bg(
+        ui.painter(),
+        rect,
+        Vec2::new(6.0, 1.0),
+        hovered,
+        true,
+        false,
+        pal,
+    );
 
     let text_col = pal.row_fg(hovered, true, pal.text_primary);
     let sc_col = pal.row_muted_fg(hovered, true);
@@ -170,14 +173,15 @@ pub(crate) fn menu_icon_row(
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(row_w, h), Sense::click());
 
     let hovered = resp.hovered();
-    if hovered {
-        let pill = rect.shrink2(Vec2::new(6.0, 1.0));
-        ui.painter().rect_filled(
-            pill,
-            CornerRadius::same(pal.control_radius),
-            pal.tree_sel_focused,
-        );
-    }
+    paint_list_row_bg(
+        ui.painter(),
+        rect,
+        Vec2::new(6.0, 1.0),
+        hovered,
+        true,
+        false,
+        pal,
+    );
 
     let text_col = pal.row_fg(hovered, true, pal.text_primary);
     let sc_col = pal.row_muted_fg(hovered, true);
@@ -285,14 +289,15 @@ pub(crate) fn menu_submenu(
     let is_open = submenu_open || inner_resp.inner.is_some();
 
     let highlighted = resp.hovered() || is_open;
-    if highlighted {
-        let pill = resp.rect.shrink2(Vec2::new(6.0, 1.0));
-        ui.painter().rect_filled(
-            pill,
-            CornerRadius::same(pal.control_radius),
-            pal.tree_sel_focused,
-        );
-    }
+    paint_list_row_bg(
+        ui.painter(),
+        resp.rect,
+        Vec2::new(6.0, 1.0),
+        highlighted,
+        true,
+        false,
+        pal,
+    );
     let text_col = pal.row_fg(highlighted, true, pal.text_primary);
     let chev_col = pal.row_muted_fg(highlighted, true);
 

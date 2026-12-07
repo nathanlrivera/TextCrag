@@ -838,3 +838,106 @@ fn settings_draft_and_keymap_conflict_checker_unit_tests() {
     let filtered = KeymapConflictChecker::filtered_actions(&keymap, None, "save all");
     assert!(filtered.iter().any(|m| m.id == ActionId::SaveAll));
 }
+
+#[test]
+fn escape_with_open_combobox_closes_popup_without_cancelling_settings_or_reverting_edits() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = test_pal();
+    let mut cfg = AppConfig::default();
+    let mut keymap = KeymapRegistry::from_preset(cfg.keymap_preset, &cfg.custom_shortcuts);
+    let mut dlg = SettingsDialog {
+        open: true,
+        section: SettingsSection::Appearance,
+        ..Default::default()
+    };
+
+    let (f_open, _) = settle(&ctx, |ctx| dlg.show(ctx, &mut cfg, &mut keymap, &pal));
+    // Make an unapplied edit while the dialog is open
+    let orig_nav = cfg.show_navigation_bar;
+    cfg.show_navigation_bar = !orig_nav;
+
+    // Open the Theme ComboBox popup
+    let theme_combo = find_exact(&f_open, cfg.theme.label()).expect("theme combo");
+    let _ = ctx.run(raw(click_evs(theme_combo)), |ctx| {
+        let _ = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+    });
+    let _ = ctx.run(raw(vec![]), |ctx| {
+        let _ = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+    });
+    assert!(
+        ctx.memory(egui::Memory::any_popup_open),
+        "Theme ComboBox popup should be open before pressing Escape"
+    );
+
+    // First Escape: must close only the ComboBox popup, keeping Settings open & edits intact
+    let _ = ctx.run(raw(vec![key_ev(Key::Escape, Modifiers::NONE)]), |ctx| {
+        let _ = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+    });
+    assert!(
+        dlg.open,
+        "Escape while ComboBox is open must not cancel SettingsDialog"
+    );
+    assert_eq!(
+        cfg.show_navigation_bar, !orig_nav,
+        "Escape closing ComboBox must not revert unapplied settings edits"
+    );
+    assert!(
+        !ctx.memory(egui::Memory::any_popup_open),
+        "ComboBox popup should close on Escape"
+    );
+
+    // Second Escape: now that no popup is open, Escape cancels Settings and restores backup
+    let _ = ctx.run(raw(vec![key_ev(Key::Escape, Modifiers::NONE)]), |ctx| {
+        let _ = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+    });
+    assert!(
+        !dlg.open,
+        "Second Escape with no popup open must cancel SettingsDialog"
+    );
+    assert_eq!(cfg.show_navigation_bar, orig_nav);
+}
+
+#[test]
+fn keymap_listening_button_uses_dark_contrast_fg_on_light_theme() {
+    let ctx = crate::theme::test_egui_ctx();
+    let light_pal = ThemePalette::for_theme(ThemeKind::LimestoneLight, 15.0);
+    let mut cfg = AppConfig {
+        theme: ThemeKind::LimestoneLight,
+        ..Default::default()
+    };
+    let mut keymap = KeymapRegistry::from_preset(cfg.keymap_preset, &cfg.custom_shortcuts);
+    let mut dlg = SettingsDialog {
+        open: true,
+        section: SettingsSection::Keymap,
+        keymap_filter: "Save".into(),
+        rebinding_action: Some(ActionId::Save),
+        ..Default::default()
+    };
+    let (full, _) = settle(&ctx, |ctx| dlg.show(ctx, &mut cfg, &mut keymap, &light_pal));
+    let listening_fg = full.shapes.iter().find_map(|cs| {
+        fn walk(shape: &egui::Shape) -> Option<egui::Color32> {
+            match shape {
+                egui::Shape::Text(ts) if ts.galley.text() == "Listening..." => ts
+                    .galley
+                    .rows
+                    .first()
+                    .and_then(|r| r.glyphs.first())
+                    .map(|g| {
+                        ts.galley
+                            .job
+                            .sections
+                            .get(g.section_index as usize)
+                            .map_or(ts.fallback_color, |sec| sec.format.color)
+                    }),
+                egui::Shape::Vec(v) => v.iter().find_map(walk),
+                _ => None,
+            }
+        }
+        walk(&cs.shape)
+    });
+    assert_eq!(
+        listening_fg,
+        Some(ThemePalette::contrast_fg_on(light_pal.tree_sel_focused)),
+        "Listening... button on LimestoneLight must use dark contrast_fg_on(tree_sel_focused), not Color32::WHITE"
+    );
+}

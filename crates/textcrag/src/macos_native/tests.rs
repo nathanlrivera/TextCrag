@@ -1,9 +1,11 @@
 use super::model::{
-    build_macos_menu_bar_spec, chord_to_macos_key_equivalent, format_macos_window_title,
-    parse_macos_double_click_action, resolve_macos_system_chord_key,
-    should_dispatch_macos_menu_command, MacKeyEquivalent, MacMenuCommand, MacMenuItemSpec,
-    MacMenuRole, MacMenuSpec, MacMenuSyncKey, MacMenuSyncView, MacTitlebarDoubleClickAction,
-    NativeSystemSelector,
+    build_macos_menu_bar_spec, chord_to_macos_key_equivalent, decode_menu_tag, encode_menu_tag,
+    format_macos_window_title, is_exit_app_explicitly_unbound, matches_macos_key_equivalent,
+    parse_macos_double_click_action, resolve_exit_app_key_equivalent, resolve_macos_menu_event_key,
+    resolve_macos_system_chord_key, should_dispatch_macos_menu_command, MacKeyEquivalent,
+    MacMenuCommand, MacMenuItemSpec, MacMenuRole, MacMenuSpec, MacMenuSyncKey, MacMenuSyncView,
+    MacTitlebarDoubleClickAction, NativeSystemSelector, MAX_MENU_TAG_CMD_IDX,
+    MAX_MENU_TAG_MENU_IDX, MAX_RECENT_PROJECT_MENU_ITEMS,
 };
 use super::MacMenuHost;
 use crate::app::{init_app_context, PendingEncodingAction, PendingGitConfirm, TextCragApp};
@@ -301,7 +303,9 @@ fn macos_menu_bar_follows_apple_hig_structure_and_dynamic_state() {
         }
     )));
 
-    // Fullscreen flips "Enter Full Screen" -> "Exit Full Screen" and disables Minimize/Zoom
+    // Fullscreen flips "Enter Full Screen" -> "Exit Full Screen" in View while keeping Window
+    // menu identical (`Minimize`/`Zoom` stay `enabled: true` for AppKit auto-validation so
+    // `WindowsMenu` is never rebuilt or wiped via `removeAllItems()`).
     let key_fs = MacMenuSyncKey::capture(1, &cfg, true, Some(&buf), true, true);
     let menus_fs = build_macos_menu_bar_spec(&key_fs, &keymap);
     assert!(menus_fs[3].items.iter().any(|i| matches!(
@@ -313,11 +317,15 @@ fn macos_menu_bar_follows_apple_hig_structure_and_dynamic_state() {
             ..
         } if title == "Exit Full Screen"
     )));
+    assert_eq!(
+        menus_fs[6], menus[6],
+        "Window menu spec must stay identical across fullscreen enter/exit"
+    );
     assert!(menus_fs[6].items.iter().any(|i| matches!(
         i,
         MacMenuItemSpec::SystemAction {
             selector: NativeSystemSelector::Minimize,
-            enabled: false,
+            enabled: true,
             ..
         }
     )));
@@ -325,7 +333,7 @@ fn macos_menu_bar_follows_apple_hig_structure_and_dynamic_state() {
         i,
         MacMenuItemSpec::SystemAction {
             selector: NativeSystemSelector::Zoom,
-            enabled: false,
+            enabled: true,
             ..
         }
     )));
@@ -869,4 +877,333 @@ fn macos_native_chrome_gates_modals_text_edit_close_requests_titles_and_fullscre
         has_unclipped_card_border,
         "Expected central editor card 1px hairline border to sit inside its unclipped clip_rect"
     );
+}
+
+#[test]
+fn window_menu_spec_is_stable_across_fullscreen_and_only_changes_on_keymap() {
+    let cfg_a = AppConfig {
+        recent_projects: vec![PathBuf::from("/Users/dev/Alpha")],
+        soft_wrap: false,
+        ..AppConfig::default()
+    };
+    let cfg_b = AppConfig {
+        recent_projects: vec![PathBuf::from("/Users/dev/Beta")],
+        soft_wrap: true,
+        show_whitespaces: true,
+        show_line_numbers: false,
+        ..AppConfig::default()
+    };
+    let mut buf = TextBuffer::from_str(BufferId(1), "main.rs", "fn main() {}\n");
+    buf.follow_tail = true;
+
+    let default_km =
+        KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &HashMap::new());
+    let win_windowed = build_macos_menu_bar_spec(
+        &MacMenuSyncKey::capture(1, &cfg_a, true, None, false, false),
+        &default_km,
+    )[6]
+    .clone();
+    let win_fullscreen = build_macos_menu_bar_spec(
+        &MacMenuSyncKey::capture(1, &cfg_a, true, None, false, true),
+        &default_km,
+    )[6]
+    .clone();
+    let win_other_state = build_macos_menu_bar_spec(
+        &MacMenuSyncKey::capture(1, &cfg_b, false, Some(&buf), true, true),
+        &default_km,
+    )[6]
+    .clone();
+
+    assert_eq!(win_windowed, win_fullscreen);
+    assert_eq!(win_windowed, win_other_state);
+    assert_eq!(win_windowed.role, MacMenuRole::WindowsMenu);
+
+    // Changing a keymap binding inside "Editor Tabs" updates ONLY the submenu children while
+    // leaving top-level Window items (Minimize, Zoom, Bring All to Front) untouched.
+    let mut overrides = HashMap::new();
+    overrides.insert("CloseTab".to_owned(), "Cmd+Shift+W".to_owned());
+    let remapped_km =
+        KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &overrides);
+    let win_remapped = build_macos_menu_bar_spec(
+        &MacMenuSyncKey::capture(2, &cfg_a, true, None, false, false),
+        &remapped_km,
+    )[6]
+    .clone();
+
+    assert_ne!(win_windowed, win_remapped);
+    fn non_submenu_items(spec: &MacMenuSpec) -> Vec<&MacMenuItemSpec> {
+        spec.items
+            .iter()
+            .filter(|i| !matches!(i, MacMenuItemSpec::Submenu(_)))
+            .collect()
+    }
+    assert_eq!(
+        non_submenu_items(&win_windowed),
+        non_submenu_items(&win_remapped)
+    );
+    let editor_tabs = win_remapped
+        .items
+        .iter()
+        .find_map(|i| match i {
+            MacMenuItemSpec::Submenu(sub) if sub.title == "Editor Tabs" => Some(sub),
+            _ => None,
+        })
+        .expect("Editor Tabs submenu");
+    assert!(editor_tabs.items.iter().any(|i| matches!(
+        i,
+        MacMenuItemSpec::Command {
+            command: MacMenuCommand::Action(ActionId::CloseTab),
+            key_equivalent: Some(MacKeyEquivalent {
+                key,
+                cmd: true,
+                shift: true,
+                ..
+            }),
+            ..
+        } if key == "w"
+    )));
+}
+
+#[test]
+fn macos_key_equivalent_matching_handles_custom_exit_app_remaps_and_unbind() {
+    // 1. Default macOS keymap resolves ExitApp to Cmd+Q
+    let default_km =
+        KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &HashMap::new());
+    let default_quit = resolve_exit_app_key_equivalent(&default_km, false).expect("default Cmd+Q");
+    assert!(matches_macos_key_equivalent(
+        &default_quit,
+        'q',
+        true,
+        false,
+        false,
+        false
+    ));
+    assert!(matches_macos_key_equivalent(
+        &default_quit,
+        'Q',
+        true,
+        false,
+        false,
+        false
+    ));
+    assert!(!matches_macos_key_equivalent(
+        &default_quit,
+        'q',
+        true,
+        true,
+        false,
+        false
+    ));
+
+    // 2. Remapped ExitApp (Cmd+Shift+Q) matches Cmd+Shift+Q and does NOT match Cmd+Q
+    let mut custom_remap = HashMap::new();
+    custom_remap.insert("ExitApp".to_owned(), "Cmd+Shift+Q".to_owned());
+    let remap_km =
+        KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &custom_remap);
+    let remapped_quit =
+        resolve_exit_app_key_equivalent(&remap_km, false).expect("remapped Cmd+Shift+Q");
+    assert!(matches_macos_key_equivalent(
+        &remapped_quit,
+        'Q',
+        true,
+        true,
+        false,
+        false
+    ));
+    assert!(!matches_macos_key_equivalent(
+        &remapped_quit,
+        'q',
+        true,
+        false,
+        false,
+        false
+    ));
+
+    // 3. Non-alphabetic and shifted punctuation/digit/function-key remaps match cleanly
+    let ctrl_9 = chord_to_macos_key_equivalent(KeyChord::new(Modifiers::CTRL_SHIFT, KeyCode::Num9))
+        .expect("Ctrl+Shift+9");
+    assert!(matches_macos_key_equivalent(
+        &ctrl_9, '(', false, true, false, true
+    ));
+    assert!(matches_macos_key_equivalent(
+        &ctrl_9, '9', false, true, false, true
+    ));
+    assert!(!matches_macos_key_equivalent(
+        &ctrl_9, '9', false, false, false, true
+    ));
+
+    let cmd_shift_plus =
+        chord_to_macos_key_equivalent(KeyChord::new(Modifiers::CMD_SHIFT, KeyCode::Plus))
+            .expect("Cmd+Shift++");
+    assert!(matches_macos_key_equivalent(
+        &cmd_shift_plus,
+        '+',
+        true,
+        true,
+        false,
+        false
+    ));
+
+    let cmd_f4 =
+        chord_to_macos_key_equivalent(KeyChord::new(Modifiers::CMD, KeyCode::F4)).expect("Cmd+F4");
+    assert!(matches_macos_key_equivalent(
+        &cmd_f4, '\u{F707}', true, false, false, false
+    ));
+
+    // 4. Event key resolution handles digits, punctuation, function keys, Dvorak, and non-Latin
+    assert_eq!(resolve_macos_menu_event_key(Some("'"), 12), Some('\''));
+    assert_eq!(resolve_macos_menu_event_key(Some("9"), 25), Some('9'));
+    assert_eq!(
+        resolve_macos_menu_event_key(Some("\u{007F}"), 51),
+        Some('\u{0008}')
+    );
+    assert_eq!(
+        resolve_macos_menu_event_key(Some("\u{F704}"), 122),
+        Some('\u{F704}')
+    );
+    assert_eq!(resolve_macos_menu_event_key(Some("й"), 12), Some('q'));
+    assert_eq!(resolve_macos_menu_event_key(Some("р"), 4), Some('h'));
+
+    // 5. Explicitly unbound ExitApp (`""` or `"none"`) disables Cmd+Q interception completely
+    let mut cfg_unbound = AppConfig::default();
+    cfg_unbound
+        .custom_shortcuts
+        .insert("ExitApp".to_owned(), String::new());
+    assert!(is_exit_app_explicitly_unbound(&cfg_unbound));
+    let unbound_km = KeymapRegistry::from_preset_for_platform(
+        KeymapPreset::Standard,
+        true,
+        &cfg_unbound.custom_shortcuts,
+    );
+    assert_eq!(
+        resolve_exit_app_key_equivalent(&unbound_km, true),
+        None,
+        "explicitly unbound ExitApp must not fall back to Cmd+Q"
+    );
+    let unbound_key = MacMenuSyncKey::capture(1, &cfg_unbound, false, None, false, false);
+    assert!(unbound_key.exit_app_unbound);
+    let unbound_menus = build_macos_menu_bar_spec(&unbound_key, &unbound_km);
+    assert!(unbound_menus[0].items.iter().any(|i| matches!(
+        i,
+        MacMenuItemSpec::Command {
+            command: MacMenuCommand::Action(ActionId::ExitApp),
+            key_equivalent: None,
+            ..
+        }
+    )));
+
+    let mut cfg_none = AppConfig::default();
+    cfg_none
+        .custom_shortcuts
+        .insert("ExitApp".to_owned(), " None ".to_owned());
+    assert!(is_exit_app_explicitly_unbound(&cfg_none));
+
+    // 6. Binding another action to Cmd+Q must not let default ExitApp hijack Cmd+Q
+    let mut other_cmd_q = HashMap::new();
+    other_cmd_q.insert("Save".to_owned(), "Cmd+Q".to_owned());
+    let hijacked_km =
+        KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &other_cmd_q);
+    assert_eq!(
+        resolve_exit_app_key_equivalent(&hijacked_km, false),
+        None,
+        "ExitApp fallback must yield when another action owns Cmd+Q"
+    );
+}
+
+#[test]
+fn menu_tag_encoding_guards_bounds_and_caps_recent_projects() {
+    assert_eq!(
+        encode_menu_tag(0, 0).and_then(decode_menu_tag),
+        Some((0, 0))
+    );
+    assert_eq!(
+        encode_menu_tag(7, 42).and_then(decode_menu_tag),
+        Some((7, 42))
+    );
+    assert_eq!(
+        encode_menu_tag(MAX_MENU_TAG_MENU_IDX, MAX_MENU_TAG_CMD_IDX).and_then(decode_menu_tag),
+        Some((MAX_MENU_TAG_MENU_IDX, MAX_MENU_TAG_CMD_IDX))
+    );
+
+    assert_eq!(encode_menu_tag(MAX_MENU_TAG_MENU_IDX + 1, 0), None);
+    assert_eq!(encode_menu_tag(0, MAX_MENU_TAG_CMD_IDX + 1), None);
+    assert_eq!(encode_menu_tag(usize::MAX, 0), None);
+    assert_eq!(encode_menu_tag(0, usize::MAX), None);
+    assert_eq!(decode_menu_tag(-1), None);
+
+    // Malformed config with excessive recent projects is bounded cleanly in Open Recent.
+    let cfg = AppConfig {
+        recent_projects: (0..(MAX_RECENT_PROJECT_MENU_ITEMS + 30))
+            .map(|i| PathBuf::from(format!("/Users/dev/project_{i}")))
+            .collect(),
+        ..AppConfig::default()
+    };
+    let keymap =
+        KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &HashMap::new());
+    let key = MacMenuSyncKey::capture(0, &cfg, false, None, false, false);
+    let menus = build_macos_menu_bar_spec(&key, &keymap);
+    let recent = menus[1]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            MacMenuItemSpec::Submenu(sub) if sub.title == "Open Recent" => Some(sub),
+            _ => None,
+        })
+        .expect("Open Recent submenu");
+    let recent_project_count = recent
+        .items
+        .iter()
+        .filter(|i| {
+            matches!(
+                i,
+                MacMenuItemSpec::Command {
+                    command: MacMenuCommand::OpenRecentProject(_),
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(recent_project_count, MAX_RECENT_PROJECT_MENU_ITEMS);
+}
+
+#[test]
+fn macos_menu_host_tracks_settings_shortcut_recording_state() {
+    let ctx = egui::Context::default();
+    init_app_context(&ctx);
+    let cfg = AppConfig {
+        keymap_onboarded: true,
+        ..AppConfig::default()
+    };
+    let mut app = TextCragApp::new_with_config(cfg, None, None, None, true);
+    app.runtime.native_menu_bar_active = true;
+
+    let _ = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
+        app.render_frame(ctx);
+    });
+    assert!(!app.runtime.macos_menu.is_shortcut_recording());
+
+    app.modals.settings_dialog.open = true;
+    let _ = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
+        app.render_frame(ctx);
+    });
+    assert!(!app.runtime.macos_menu.is_shortcut_recording());
+
+    app.modals.settings_dialog.listening_find_shortcut = true;
+    let _ = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
+        app.render_frame(ctx);
+    });
+    assert!(app.runtime.macos_menu.is_shortcut_recording());
+
+    app.modals.settings_dialog.listening_find_shortcut = false;
+    app.modals.settings_dialog.rebinding_action = Some(ActionId::ExitApp);
+    let _ = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
+        app.render_frame(ctx);
+    });
+    assert!(app.runtime.macos_menu.is_shortcut_recording());
+
+    app.modals.settings_dialog.open = false;
+    let _ = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
+        app.render_frame(ctx);
+    });
+    assert!(!app.runtime.macos_menu.is_shortcut_recording());
 }

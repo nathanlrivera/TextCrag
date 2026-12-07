@@ -1,7 +1,8 @@
 //! macOS `AppKit` bridge (`NSApp.mainMenu` + safe `Weak<NSWindow>` chrome sync).
 
 use super::model::{
-    parse_macos_double_click_action, resolve_macos_system_chord_key, MacKeyEquivalent,
+    decode_menu_tag, encode_menu_tag, matches_macos_key_equivalent,
+    parse_macos_double_click_action, resolve_macos_menu_event_key, MacKeyEquivalent,
     MacMenuCommand, MacMenuItemSpec, MacMenuRole, MacMenuSpec, MacTitlebarDoubleClickAction,
     NativeSystemSelector,
 };
@@ -12,27 +13,35 @@ use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
     NSApplication, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSEvent,
-    NSEventModifierFlags, NSMenu, NSMenuDelegate, NSMenuItem, NSTitlebarSeparatorStyle, NSToolbar,
-    NSView, NSWindow, NSWindowTitleVisibility, NSWindowToolbarStyle,
+    NSEventModifierFlags, NSEventType, NSMenu, NSMenuDelegate, NSMenuItem,
+    NSTitlebarSeparatorStyle, NSView, NSWindow, NSWindowTitleVisibility,
 };
-use objc2_foundation::{
-    MainThreadMarker, NSInteger, NSObject, NSObjectProtocol, NSString, NSUserDefaults,
-};
+use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSString, NSUserDefaults};
 use parking_lot::Mutex;
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-fn encode_menu_tag(menu_idx: usize, cmd_idx: usize) -> NSInteger {
-    ((menu_idx as NSInteger) << 16) | (cmd_idx as NSInteger)
+/// Transparent `Option<Sel>` slot implementing [`objc2::RefEncode`] so `*mut SelSlot`
+/// registers with the exact Objective-C `^:` (`SEL *`) encoding.
+#[repr(transparent)]
+struct SelSlot(Option<Sel>);
+
+// SAFETY: `Option<Sel>` has the exact ABI and nullability of Objective-C `SEL` (`:`), so a
+// pointer `*mut SelSlot` matches Objective-C `SEL *` (`^:`).
+unsafe impl objc2::RefEncode for SelSlot {
+    const ENCODING_REF: objc2::Encoding = objc2::Encoding::Pointer(&objc2::Encoding::Sel);
 }
 
-fn decode_menu_tag(tag: NSInteger) -> Option<(usize, usize)> {
-    if tag < 0 {
-        return None;
-    }
-    let menu_idx = usize::try_from(tag >> 16).ok()?;
-    let cmd_idx = usize::try_from(tag & 0xFFFF).ok()?;
-    Some((menu_idx, cmd_idx))
+fn extract_quit_key_equivalent(spec: &MacMenuSpec) -> Option<MacKeyEquivalent> {
+    spec.items.iter().find_map(|item| match item {
+        MacMenuItemSpec::Command {
+            command: MacMenuCommand::Action(crag_core::ActionId::ExitApp),
+            key_equivalent,
+            ..
+        } => key_equivalent.clone(),
+        _ => None,
+    })
 }
 
 struct DispatchTable {
@@ -46,10 +55,13 @@ struct DispatchTable {
     app_menu_ptr: usize,
     view_menu_ptr: usize,
     window_menu_ptr: usize,
+    /// Active key equivalent for `ActionId::ExitApp` from the `AppMenu` spec (or `None` if unbound).
+    quit_key_equivalent: Option<MacKeyEquivalent>,
 }
 
 struct TargetIvars {
     dispatch: Arc<Mutex<DispatchTable>>,
+    recording_shortcut: Arc<AtomicBool>,
 }
 
 define_class!(
@@ -96,74 +108,109 @@ define_class!(
         }
 
         /// Intercepts only reserved macOS OS-level menu chords (`Cmd+H`, `Opt+Cmd+H`,
-        /// `Cmd+Q`, `Cmd+M`, `Ctrl+Cmd+F`) and passes all other key equivalents straight
-        /// through to `winit` -> `egui` so `TextEdit` editing chords, context-scoped keymaps,
-        /// and Settings shortcut recording never collide with `NSMenu`.
+        /// `Cmd+M`, `Ctrl+Cmd+F`, plus the live `ExitApp` key equivalent) and passes all other
+        /// key equivalents straight through to `winit` -> `egui` so `TextEdit` editing chords,
+        /// context-scoped keymaps, and Settings shortcut recording never collide with `NSMenu`.
         #[unsafe(method(menuHasKeyEquivalent:forEvent:target:action:))]
         unsafe fn menu_has_key_equivalent(
             &self,
             menu: &NSMenu,
             event: &NSEvent,
             target: *mut *mut AnyObject,
-            action: *mut *const std::ffi::c_void,
+            action: *mut SelSlot,
         ) -> Bool {
-            // SAFETY: AppKit passes valid out-pointers for `target` and `action` (`SEL*`,
-            // ABI-identical to `Option<Sel>`).
+            // SAFETY: AppKit passes valid out-pointers for `target` (`id*`) and `action` (`SEL*`,
+            // ABI-identical to `*mut SelSlot`).
             unsafe {
                 if !target.is_null() {
                     *target = std::ptr::null_mut();
                 }
                 if !action.is_null() {
-                    *action = std::ptr::null();
+                    (*action).0 = None;
                 }
             }
 
-            if event.isARepeat() {
+            if event.isARepeat() || self.ivars().recording_shortcut.load(Ordering::Relaxed) {
                 return Bool::NO;
             }
 
-            // Filter modifier combinations BEFORE menu lookup or NSString conversion so plain
-            // typing and editor shortcuts incur zero heap allocations.
             let mods = event.modifierFlags()
                 & (NSEventModifierFlags::Command
                     | NSEventModifierFlags::Shift
                     | NSEventModifierFlags::Option
                     | NSEventModifierFlags::Control);
+            let cmd = mods.contains(NSEventModifierFlags::Command);
+            let shift = mods.contains(NSEventModifierFlags::Shift);
+            let option = mods.contains(NSEventModifierFlags::Option);
+            let control = mods.contains(NSEventModifierFlags::Control);
 
-            let cmd_only = mods == NSEventModifierFlags::Command;
-            let opt_cmd = mods == (NSEventModifierFlags::Option | NSEventModifierFlags::Command);
-            let ctrl_cmd = mods == (NSEventModifierFlags::Control | NSEventModifierFlags::Command);
-            if !cmd_only && !opt_cmd && !ctrl_cmd {
-                return Bool::NO;
-            }
+            let cmd_only = cmd && !shift && !option && !control;
+            let opt_cmd = cmd && option && !shift && !control;
+            let ctrl_cmd = cmd && control && !shift && !option;
 
             let menu_ptr = std::ptr::from_ref(menu) as usize;
-            let (is_app_menu, is_view_menu, is_window_menu) = {
+            let (is_app_menu, is_view_menu, is_window_menu, matching_quit_ke) = {
                 let guard = self.ivars().dispatch.lock();
-                (
-                    guard.app_menu_ptr != 0 && menu_ptr == guard.app_menu_ptr,
-                    guard.view_menu_ptr != 0 && menu_ptr == guard.view_menu_ptr,
-                    guard.window_menu_ptr != 0 && menu_ptr == guard.window_menu_ptr,
-                )
+                let is_app = guard.app_menu_ptr != 0 && menu_ptr == guard.app_menu_ptr;
+                let is_view = guard.view_menu_ptr != 0 && menu_ptr == guard.view_menu_ptr;
+                let is_win = guard.window_menu_ptr != 0 && menu_ptr == guard.window_menu_ptr;
+                let quit_ke = if is_app {
+                    guard
+                        .quit_key_equivalent
+                        .as_ref()
+                        .filter(|ke| {
+                            ke.cmd == cmd
+                                && ke.shift == shift
+                                && ke.option == option
+                                && ke.control == control
+                        })
+                        .cloned()
+                } else {
+                    None
+                };
+                (is_app, is_view, is_win, quit_ke)
             };
-            if !is_app_menu && !is_view_menu && !is_window_menu {
+
+            let can_match_app_system = is_app_menu && (cmd_only || opt_cmd);
+            let can_match_window_system = is_window_menu && cmd_only;
+            let can_match_view_system = is_view_menu && ctrl_cmd;
+            if !can_match_app_system
+                && !can_match_window_system
+                && !can_match_view_system
+                && matching_quit_ke.is_none()
+            {
                 return Bool::NO;
             }
 
             let chars_owned = event
                 .charactersIgnoringModifiers()
                 .map(|ns| ns.to_string());
-            let Some(key) = resolve_macos_system_chord_key(chars_owned.as_deref(), event.keyCode())
+            let Some(key) =
+                resolve_macos_menu_event_key(chars_owned.as_deref(), event.keyCode())
             else {
                 return Bool::NO;
             };
 
             if is_app_menu {
+                if let Some(ref quit_ke) = matching_quit_ke {
+                    if matches_macos_key_equivalent(quit_ke, key, cmd, shift, option, control) {
+                        // SAFETY: `self` outlives the menu bar and implements `onTextCragQuitAction:`.
+                        unsafe {
+                            if !target.is_null() {
+                                *target = std::ptr::from_ref(self).cast_mut().cast();
+                            }
+                            if !action.is_null() {
+                                (*action).0 = Some(sel!(onTextCragQuitAction:));
+                            }
+                        }
+                        return Bool::YES;
+                    }
+                }
                 if cmd_only && key == 'h' {
-                    // SAFETY: Out-pointer checked non-null; `SEL` has identical ABI to `Option<Sel>`.
+                    // SAFETY: Out-pointer checked non-null.
                     unsafe {
                         if !action.is_null() {
-                            action.cast::<Option<Sel>>().write(Some(sel!(hide:)));
+                            (*action).0 = Some(sel!(hide:));
                         }
                     }
                     return Bool::YES;
@@ -172,23 +219,7 @@ define_class!(
                     // SAFETY: Out-pointer checked non-null.
                     unsafe {
                         if !action.is_null() {
-                            action
-                                .cast::<Option<Sel>>()
-                                .write(Some(sel!(hideOtherApplications:)));
-                        }
-                    }
-                    return Bool::YES;
-                }
-                if cmd_only && key == 'q' {
-                    // SAFETY: `self` outlives the menu bar and implements `onTextCragQuitAction:`.
-                    unsafe {
-                        if !target.is_null() {
-                            *target = std::ptr::from_ref(self).cast_mut().cast();
-                        }
-                        if !action.is_null() {
-                            action
-                                .cast::<Option<Sel>>()
-                                .write(Some(sel!(onTextCragQuitAction:)));
+                            (*action).0 = Some(sel!(hideOtherApplications:));
                         }
                     }
                     return Bool::YES;
@@ -197,9 +228,7 @@ define_class!(
                 // SAFETY: Out-pointer checked non-null.
                 unsafe {
                     if !action.is_null() {
-                        action
-                            .cast::<Option<Sel>>()
-                            .write(Some(sel!(performMiniaturize:)));
+                        (*action).0 = Some(sel!(performMiniaturize:));
                     }
                 }
                 return Bool::YES;
@@ -207,9 +236,7 @@ define_class!(
                 // SAFETY: Out-pointer checked non-null.
                 unsafe {
                     if !action.is_null() {
-                        action
-                            .cast::<Option<Sel>>()
-                            .write(Some(sel!(toggleFullScreen:)));
+                        (*action).0 = Some(sel!(toggleFullScreen:));
                     }
                 }
                 return Bool::YES;
@@ -221,8 +248,15 @@ define_class!(
 );
 
 impl TextCragMenuTarget {
-    fn new(mtm: MainThreadMarker, dispatch: Arc<Mutex<DispatchTable>>) -> Retained<Self> {
-        let this = mtm.alloc::<Self>().set_ivars(TargetIvars { dispatch });
+    fn new(
+        mtm: MainThreadMarker,
+        dispatch: Arc<Mutex<DispatchTable>>,
+        recording_shortcut: Arc<AtomicBool>,
+    ) -> Retained<Self> {
+        let this = mtm.alloc::<Self>().set_ivars(TargetIvars {
+            dispatch,
+            recording_shortcut,
+        });
         // SAFETY: `NSObject`'s designated initializer `init` is always valid on an allocated subclass.
         unsafe { msg_send![super(this), init] }
     }
@@ -233,11 +267,13 @@ struct InstalledMenuBar {
     top_menus: Vec<(MacMenuRole, String, Retained<NSMenu>)>,
     last_specs: Vec<MacMenuSpec>,
     services_menu: Option<Retained<NSMenu>>,
+    editor_tabs_menu: Option<Retained<NSMenu>>,
 }
 
 pub(super) struct MacMenuBridge {
     target: Retained<TextCragMenuTarget>,
     dispatch: Arc<Mutex<DispatchTable>>,
+    recording_shortcut: Arc<AtomicBool>,
     installed: RefCell<Option<InstalledMenuBar>>,
     rx: Receiver<MacMenuCommand>,
 }
@@ -305,6 +341,7 @@ impl Drop for MacMenuBridge {
             guard.app_menu_ptr = 0;
             guard.view_menu_ptr = 0;
             guard.window_menu_ptr = 0;
+            guard.quit_key_equivalent = None;
         }
         let Some(mtm) = MainThreadMarker::new() else {
             return;
@@ -327,6 +364,7 @@ struct MenuBuildCtx<'a> {
     delegate: &'a ProtocolObject<dyn NSMenuDelegate>,
     commands: &'a mut Vec<MacMenuCommand>,
     services_menu: &'a mut Option<Retained<NSMenu>>,
+    editor_tabs_menu: &'a mut Option<Retained<NSMenu>>,
 }
 
 impl MacMenuBridge {
@@ -340,14 +378,22 @@ impl MacMenuBridge {
             app_menu_ptr: 0,
             view_menu_ptr: 0,
             window_menu_ptr: 0,
+            quit_key_equivalent: None,
         }));
-        let target = TextCragMenuTarget::new(mtm, Arc::clone(&dispatch));
+        let recording_shortcut = Arc::new(AtomicBool::new(false));
+        let target =
+            TextCragMenuTarget::new(mtm, Arc::clone(&dispatch), Arc::clone(&recording_shortcut));
         Some(Self {
             target,
             dispatch,
+            recording_shortcut,
             installed: RefCell::new(None),
             rx,
         })
+    }
+
+    pub(super) fn set_shortcut_recording(&self, recording: bool) {
+        self.recording_shortcut.store(recording, Ordering::Relaxed);
     }
 
     pub(super) fn apply_menu_bar(&self, menus: &[MacMenuSpec]) {
@@ -383,23 +429,63 @@ impl MacMenuBridge {
                     if inst.last_specs.get(menu_idx) == Some(spec) {
                         continue;
                     }
+                    if spec.role == MacMenuRole::WindowsMenu {
+                        // NEVER call `removeAllItems()` on `WindowsMenu`: doing so permanently
+                        // wipes AppKit's auto-injected open-window list and Move & Resize / Tile
+                        // Window items. Rebuild ONLY our owned `"Editor Tabs"` submenu in place.
+                        if let Some(ref tabs_menu) = inst.editor_tabs_menu {
+                            if let Some(tabs_spec) = spec.items.iter().find_map(|item| match item {
+                                MacMenuItemSpec::Submenu(sub) if sub.title == "Editor Tabs" => {
+                                    Some(sub)
+                                }
+                                _ => None,
+                            }) {
+                                clear_owned_menu_children(tabs_menu, our_target_ptr, services_ptr);
+                                tabs_menu.removeAllItems();
+                                tabs_menu
+                                    .setAutoenablesItems(menu_uses_appkit_autoenable(tabs_spec));
+                                let mut cmds = Vec::new();
+                                let mut ignored_tabs = None;
+                                let mut build_ctx = MenuBuildCtx {
+                                    mtm,
+                                    menu_idx,
+                                    delegate,
+                                    commands: &mut cmds,
+                                    services_menu: &mut inst.services_menu,
+                                    editor_tabs_menu: &mut ignored_tabs,
+                                };
+                                self.populate_menu_items(tabs_menu, tabs_spec, &mut build_ctx);
+                                let mut guard = self.dispatch.lock();
+                                if let Some(slot) = guard.menu_commands.get_mut(menu_idx) {
+                                    *slot = cmds;
+                                }
+                            }
+                        }
+                        inst.last_specs[menu_idx] = spec.clone();
+                        continue;
+                    }
                     let existing_menu = &inst.top_menus[menu_idx].2;
                     clear_owned_menu_children(existing_menu, our_target_ptr, services_ptr);
                     existing_menu.removeAllItems();
                     existing_menu.setAutoenablesItems(menu_uses_appkit_autoenable(spec));
                     let mut cmds = Vec::new();
+                    let mut ignored_tabs = None;
                     let mut build_ctx = MenuBuildCtx {
                         mtm,
                         menu_idx,
                         delegate,
                         commands: &mut cmds,
                         services_menu: &mut inst.services_menu,
+                        editor_tabs_menu: &mut ignored_tabs,
                     };
                     self.populate_menu_items(existing_menu, spec, &mut build_ctx);
                     {
                         let mut guard = self.dispatch.lock();
                         if let Some(slot) = guard.menu_commands.get_mut(menu_idx) {
                             *slot = cmds;
+                        }
+                        if spec.role == MacMenuRole::AppMenu {
+                            guard.quit_key_equivalent = extract_quit_key_equivalent(spec);
                         }
                     }
                     inst.last_specs[menu_idx] = spec.clone();
@@ -418,11 +504,13 @@ impl MacMenuBridge {
         let mut top_menus = Vec::with_capacity(menus.len());
         let mut all_commands = Vec::with_capacity(menus.len());
         let mut services_menu: Option<Retained<NSMenu>> = None;
+        let mut editor_tabs_menu: Option<Retained<NSMenu>> = None;
         let mut windows_menu: Option<Retained<NSMenu>> = None;
         let mut help_menu: Option<Retained<NSMenu>> = None;
         let mut app_menu_ptr = 0usize;
         let mut view_menu_ptr = 0usize;
         let mut window_menu_ptr = 0usize;
+        let mut quit_key_equivalent: Option<MacKeyEquivalent> = None;
 
         for (menu_idx, spec) in menus.iter().enumerate() {
             let top_item = NSMenuItem::new(mtm);
@@ -433,11 +521,13 @@ impl MacMenuBridge {
                 delegate,
                 commands: &mut cmds,
                 services_menu: &mut services_menu,
+                editor_tabs_menu: &mut editor_tabs_menu,
             };
             let submenu = self.build_menu(spec, &mut build_ctx);
             match spec.role {
                 MacMenuRole::AppMenu => {
                     app_menu_ptr = Retained::as_ptr(&submenu) as usize;
+                    quit_key_equivalent = extract_quit_key_equivalent(spec);
                 }
                 MacMenuRole::WindowsMenu => {
                     window_menu_ptr = Retained::as_ptr(&submenu) as usize;
@@ -463,6 +553,7 @@ impl MacMenuBridge {
             guard.app_menu_ptr = app_menu_ptr;
             guard.view_menu_ptr = view_menu_ptr;
             guard.window_menu_ptr = window_menu_ptr;
+            guard.quit_key_equivalent = quit_key_equivalent;
         }
 
         if let Some(ref svc) = services_menu {
@@ -481,6 +572,7 @@ impl MacMenuBridge {
             top_menus,
             last_specs: menus.to_vec(),
             services_menu,
+            editor_tabs_menu,
         });
     }
 
@@ -535,7 +627,9 @@ impl MacMenuBridge {
                     checked,
                 } => {
                     let cmd_idx = ctx.commands.len();
-                    let tag = encode_menu_tag(ctx.menu_idx, cmd_idx);
+                    let Some(tag) = encode_menu_tag(ctx.menu_idx, cmd_idx) else {
+                        continue;
+                    };
                     ctx.commands.push(command.clone());
 
                     let t = NSString::from_str(title);
@@ -615,6 +709,9 @@ impl MacMenuBridge {
                         )
                     };
                     let sub_menu = self.build_menu(sub_spec, ctx);
+                    if spec.role == MacMenuRole::WindowsMenu && sub_spec.title == "Editor Tabs" {
+                        *ctx.editor_tabs_menu = Some(sub_menu.clone());
+                    }
                     item.setSubmenu(Some(&sub_menu));
                     item.setEnabled(true);
                     menu.addItem(&item);
@@ -675,12 +772,12 @@ pub(crate) fn extract_macos_window(cc: &eframe::CreationContext<'_>) -> Option<M
 }
 
 impl MacWindowHandle {
-    /// Applies macOS dark/light `NSAppearance`, tinted `NSWindow` background, transparent
-    /// unified titlebar chrome, and `NSWindowToolbarStyle::UnifiedCompact` traffic-light alignment.
+    /// Applies macOS dark/light `NSAppearance`, tinted `NSWindow` background, and transparent
+    /// unified titlebar chrome.
     pub(crate) fn sync_appearance(&self, bg_rgb: [u8; 3], dark_mode: bool) {
-        let Some(mtm) = MainThreadMarker::new() else {
+        if MainThreadMarker::new().is_none() {
             return;
-        };
+        }
         let Some(window) = self.window.load() else {
             return;
         };
@@ -704,15 +801,11 @@ impl MacWindowHandle {
         window.setTitlebarAppearsTransparent(true);
         window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
         window.setMovableByWindowBackground(false);
-        if window.toolbar().is_none() {
-            let toolbar_id = NSString::from_str("TextCragUnifiedTitlebar");
-            let toolbar = NSToolbar::initWithIdentifier(mtm.alloc(), &toolbar_id);
-            toolbar.setAllowsUserCustomization(false);
-            toolbar.setAutosavesConfiguration(false);
-            window.setToolbar(Some(&toolbar));
+        // `setTitlebarSeparatorStyle:` requires macOS 11.0+; guard dynamically so Intel/universal
+        // bundles targeting macOS 10.15 never raise an unrecognized-selector exception.
+        if window.respondsToSelector(sel!(setTitlebarSeparatorStyle:)) {
+            window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
         }
-        window.setToolbarStyle(NSWindowToolbarStyle::UnifiedCompact);
-        window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
     }
 
     /// Syncs the native macOS dirty-document indicator dot inside the red close traffic light.
@@ -745,6 +838,35 @@ impl MacWindowHandle {
         self.window.load().is_some_and(|w| w.isZoomed())
     }
 
+    /// Returns `true` when the macOS `NSWindow` is currently minimized to the Dock.
+    pub(crate) fn is_miniaturized(&self) -> bool {
+        if MainThreadMarker::new().is_none() {
+            return false;
+        }
+        self.window.load().is_some_and(|w| w.isMiniaturized())
+    }
+
+    /// Starts a native macOS window drag only when the active `NSApplication` event is a left
+    /// mouse down/drag event, avoiding `AppKit` exceptions on timer- or non-mouse-driven calls.
+    pub(crate) fn start_window_drag(&self) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let Some(window) = self.window.load() else {
+            return;
+        };
+        let app = NSApplication::sharedApplication(mtm);
+        let Some(ev) = app.currentEvent() else {
+            return;
+        };
+        if matches!(
+            ev.r#type(),
+            NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged
+        ) {
+            window.performWindowDragWithEvent(&ev);
+        }
+    }
+
     /// Performs the user's configured macOS titlebar double-click action (`AppleActionOnDoubleClick`:
     /// `"Minimize"` -> `performMiniaturize:`, `"None"` -> no-op, default/`"Maximize"` -> `performZoom:`).
     pub(crate) fn perform_titlebar_double_click(&self) {
@@ -762,5 +884,21 @@ impl MacWindowHandle {
             MacTitlebarDoubleClickAction::Minimize => window.performMiniaturize(None),
             MacTitlebarDoubleClickAction::None => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2::{Encode, Encoding};
+
+    #[test]
+    fn sel_slot_pointer_matches_exact_objc_sel_out_param_encoding() {
+        assert_eq!(
+            <*mut SelSlot as Encode>::ENCODING,
+            Encoding::Pointer(&Encoding::Sel)
+        );
+        assert_eq!(size_of::<SelSlot>(), size_of::<Option<Sel>>());
+        assert_eq!(align_of::<SelSlot>(), align_of::<Option<Sel>>());
     }
 }
