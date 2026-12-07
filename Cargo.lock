@@ -3125,9 +3125,9 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-dart-orchard"
-version = "0.3.2"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3fcc68a1fd54afbeabc13b64a07b1ef611805690800fa2a57c1d1b90970a902e"
+checksum = "559e968512b93d439d4c6df438f740ab918cce7285c25c1d1317808a1061c407"
 dependencies = [
  "cc",
  "tree-sitter-language",
