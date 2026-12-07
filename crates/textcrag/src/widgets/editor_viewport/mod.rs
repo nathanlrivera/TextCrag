@@ -1,0 +1,765 @@
+//! Reusable GPU-painted `EditorViewport`:
+//! powers main editor splits, `Find in Files` live editable preview,
+//! Side-by-Side Diff panes, and 3-Way Merge panes!
+
+mod find_bar;
+mod gutters_and_overlays;
+mod keyboard_and_menus;
+mod layout;
+mod log_filter_state;
+mod paint;
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) use self::find_bar::InFileFindState;
+pub(crate) use self::layout::build_visible_lines;
+pub(crate) use self::log_filter_state::LiveLogFilterState;
+pub(crate) use self::paint::{paint_highlighted_line_segment, LinePaintStyle};
+
+use self::find_bar::{render_find_replace_overlay, syntax_snapshot_cache_key, SyntaxCacheKey};
+use self::gutters_and_overlays::{
+    paint_right_gutter, paint_vcs_popup, OverlayPopupCtx, RightGutterCtx,
+};
+use self::keyboard_and_menus::{
+    handle_editor_keyboard, show_editor_context_menu, EditorKeyboardCtx,
+};
+use self::layout::{
+    build_visible_lines_compact, build_visible_lines_from_log_filter, hash_collapsed_folds,
+    hash_fold_regions, max_scroll_y, pos_to_line_col_and_vcol, unfold_enclosing_folds,
+    visible_row_for_line, GutterMetrics, GutterMetricsInput, PointerHitMetrics, SoftWrapCacheKey,
+    SoftWrapLayout, VisibleLines,
+};
+use self::log_filter_state::{render_binary_file_banner, render_large_or_log_banner};
+use self::paint::{paint_editor_canvas, CachedLargeSlice, EditorRowsPaintCtx};
+use crate::theme::ThemePalette;
+use crag_core::edit_ops::rectangular_select;
+use crag_core::{word_range_at, ActionId, AppConfig, Caret, CaretSet, KeymapRegistry, TextBuffer};
+use crag_syntax::{FoldRegion, LanguageId, SyntaxSnapshot};
+use crag_vcs::{BlameLine, GutterHunk, InlineSpan};
+use egui::{Color32, FontId, Key, PointerButton, Pos2, Rect, Sense, Ui};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+/// Canonical editor line height shared between `EditorViewport` rendering and `scroll_to_line` jumps.
+pub(crate) fn editor_line_height(cfg: &AppConfig) -> f32 {
+    crate::theme::editor_line_height(cfg)
+}
+
+/// Pixel-snapped horizontal cell width matching `epaint`'s per-glyph `round_to_pixel`
+/// advance in `painter.text(...)`, preventing drift between syntax runs, carets,
+/// selections, and diff highlights at any font size or DPI scale.
+pub(crate) fn editor_char_width(ui: &Ui, font_id: &FontId) -> f32 {
+    let ppp = ui.ctx().pixels_per_point().max(1.0);
+    let raw = ui.fonts(|f| f.glyph_width(font_id, 'M'));
+    ((raw * ppp).round() / ppp).max(6.0)
+}
+
+/// Vertical offset from row top `y` to `Align2::LEFT_TOP` text origin so glyphs are
+/// vertically centered inside `[y .. y + line_height]` using the font's actual `row_height`
+/// (matching `Align2::RIGHT_CENTER` gutter line numbers).
+pub(crate) fn editor_text_y_offset(ui: &Ui, font_id: &FontId, line_height: f32) -> f32 {
+    let font_row_h = ui.fonts(|f| f.row_height(font_id));
+    let ppp = ui.ctx().pixels_per_point().max(1.0);
+    (((line_height - font_row_h) * 0.5) * ppp).round() / ppp
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct EditorViewState {
+    pub(crate) carets: CaretSet,
+    pub(crate) scroll_y: f32,
+    pub(crate) scroll_x: f32,
+    pub(crate) collapsed_folds: HashSet<usize>,
+    pub(crate) custom_folds: Vec<FoldRegion>,
+    pub(crate) find_bar: InFileFindState,
+    pub(crate) log_filter: LiveLogFilterState,
+    pub(crate) show_blame: bool,
+    pub(crate) active_vcs_popup_hunk: Option<usize>,
+    pub(crate) staged_hunk_ids: Arc<HashSet<usize>>,
+    drag_anchor_line_col: Option<(usize, usize)>,
+    rect_dragging: bool,
+    /// Active OS IME composition preedit text painted inline at the primary caret.
+    ime_preedit: Option<String>,
+    large_slice_cache: Option<Arc<CachedLargeSlice>>,
+    soft_wrap_cache: Option<Arc<SoftWrapLayout>>,
+    cached_snap_folds_key: Option<SyntaxCacheKey>,
+    cached_snap_folds: Arc<[FoldRegion]>,
+}
+
+impl Default for EditorViewState {
+    fn default() -> Self {
+        Self {
+            carets: CaretSet::single(0),
+            scroll_y: 0.0,
+            scroll_x: 0.0,
+            collapsed_folds: HashSet::new(),
+            custom_folds: Vec::new(),
+            find_bar: InFileFindState::default(),
+            log_filter: LiveLogFilterState::default(),
+            show_blame: false,
+            active_vcs_popup_hunk: None,
+            staged_hunk_ids: Arc::new(HashSet::new()),
+            drag_anchor_line_col: None,
+            rect_dragging: false,
+            ime_preedit: None,
+            large_slice_cache: None,
+            soft_wrap_cache: None,
+            cached_snap_folds_key: None,
+            cached_snap_folds: Arc::from([]),
+        }
+    }
+}
+
+impl EditorViewState {
+    /// Returns the buffer line index for every visual display row when Soft-Wrap is active
+    /// (repeating wrapped line indices once per wrapped row so diff hunk connectors align).
+    pub(crate) fn display_line_indices(&self) -> Option<&[usize]> {
+        self.soft_wrap_cache
+            .as_ref()
+            .map(|c| c.row_lines.as_slice())
+    }
+
+    pub(super) fn sync_snap_folds(&mut self, snap: &SyntaxSnapshot) {
+        let key = syntax_snapshot_cache_key(Some(snap));
+        if self.cached_snap_folds_key != key {
+            self.cached_snap_folds_key = key;
+            self.cached_snap_folds = Arc::from(snap.folds.as_slice());
+        }
+    }
+
+    pub(super) fn display_row_for_line(&self, line: usize, visible_lines: &VisibleLines) -> usize {
+        if let Some(ref wrap) = self.soft_wrap_cache {
+            return wrap.row_for_line(line);
+        }
+        visible_lines
+            .line_to_row(line)
+            .unwrap_or_else(|| visible_lines.line_to_row_or_insert(line))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ensure_caret_visible(
+        &mut self,
+        buf: &TextBuffer,
+        viewport_height: f32,
+        line_height: f32,
+    ) {
+        let all = VisibleLines::Unfolded(buf.len_lines());
+        self.ensure_caret_visible_in_view(buf, &all, viewport_height, line_height);
+    }
+
+    pub(super) fn ensure_caret_visible_in_view(
+        &mut self,
+        buf: &TextBuffer,
+        visible_lines: &VisibleLines,
+        viewport_height: f32,
+        line_height: f32,
+    ) {
+        let (line, col) = buf.char_to_line_col(self.carets.primary().head);
+        let display_row = if let Some(ref wrap) = self.soft_wrap_cache {
+            wrap.row_for_line_col(line, col)
+        } else {
+            visible_lines
+                .line_to_row(line)
+                .unwrap_or_else(|| visible_lines.line_to_row_or_insert(line))
+        };
+        let y = display_row as f32 * line_height;
+        let margin = line_height * 2.0;
+        if y < self.scroll_y + margin {
+            self.scroll_y = (y - margin).max(0.0);
+        } else if y + line_height > self.scroll_y + viewport_height - margin {
+            self.scroll_y = (y + line_height - viewport_height + margin).max(0.0);
+        }
+    }
+
+    fn scroll_to_line_impl(
+        &mut self,
+        line: usize,
+        line_height: f32,
+        snap_folds_override: Option<&[FoldRegion]>,
+    ) {
+        let snap_folds: Arc<[FoldRegion]> = match snap_folds_override {
+            Some(folds) => Arc::from(folds),
+            None => Arc::clone(&self.cached_snap_folds),
+        };
+        let mut unfolded = false;
+        if self.log_filter.visible_lines.is_none() && !self.collapsed_folds.is_empty() {
+            unfolded = unfold_enclosing_folds(
+                line,
+                &snap_folds,
+                &self.custom_folds,
+                &mut self.collapsed_folds,
+            );
+            if unfolded {
+                self.soft_wrap_cache = None;
+            }
+        }
+
+        let row = if !unfolded {
+            if let Some(ref wrap) = self.soft_wrap_cache {
+                wrap.row_for_line(line)
+            } else if let Some(ref vis) = self.log_filter.visible_lines {
+                vis.binary_search(&line)
+                    .unwrap_or_else(|ins| ins.min(vis.len().saturating_sub(1)))
+            } else {
+                visible_row_for_line(line, &snap_folds, &self.custom_folds, &self.collapsed_folds)
+            }
+        } else {
+            visible_row_for_line(line, &snap_folds, &self.custom_folds, &self.collapsed_folds)
+        };
+        self.scroll_y = (row.saturating_sub(4) as f32 * line_height).max(0.0);
+    }
+
+    /// Scrolls the viewport so `line` is near the top, unfolding any enclosing collapsed fold
+    /// and mapping through active folds, live log filter rows, or soft-wrap rows.
+    pub(crate) fn scroll_to_line(&mut self, line: usize, line_height: f32) {
+        self.scroll_to_line_impl(line, line_height, None);
+    }
+
+    /// Variant of [`Self::scroll_to_line`] that uses an explicit `snap_folds` slice when called
+    /// before a viewport frame has synced `SyntaxSnapshot::folds`.
+    #[cfg(test)]
+    pub(super) fn scroll_to_line_with_folds(
+        &mut self,
+        line: usize,
+        line_height: f32,
+        snap_folds: &[FoldRegion],
+    ) {
+        self.scroll_to_line_impl(line, line_height, Some(snap_folds));
+    }
+}
+
+/// Optional per-line overlay styling passed by Diff Viewer & 3-Way Merge panes.
+#[derive(Default)]
+pub(crate) struct DiffLineOverlay {
+    pub(crate) line_bgs: HashMap<usize, Color32>,
+    pub(crate) inline_spans: HashMap<usize, (Color32, Vec<InlineSpan>)>,
+    /// Zero-height horizontal seam markers at a line boundary (e.g. pure deletion on right pane
+    /// or pure addition on left pane). Key `total_lines` paints at the bottom of the final line.
+    pub(crate) boundary_lines: HashMap<usize, Color32>,
+    /// Right-scrollbar overview ticks `(start_line, end_line, color)` for diff hunks.
+    pub(crate) overview_markers: Vec<(usize, usize, Color32)>,
+}
+
+pub(crate) struct EditorViewportContext<'a> {
+    pub(crate) cfg: &'a AppConfig,
+    pub(crate) keymap: &'a KeymapRegistry,
+    pub(crate) pal: &'a ThemePalette,
+    pub(crate) snap: &'a SyntaxSnapshot,
+    pub(crate) gutter_hunks: &'a [GutterHunk],
+    pub(crate) blame_lines: &'a [BlameLine],
+    pub(crate) diff_overlay: Option<&'a DiffLineOverlay>,
+    pub(crate) is_focused: bool,
+    pub(crate) allow_input: bool,
+    pub(crate) compact_embed: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct EditorViewportOutcome {
+    pub(crate) clicked_focus: bool,
+    pub(crate) edited: bool,
+    pub(crate) caret_moved: bool,
+    pub(crate) rollback_hunk: Option<crag_vcs::HunkSelection>,
+    pub(crate) stage_hunk: Option<crag_vcs::HunkSelection>,
+    pub(crate) unstage_hunk: Option<crag_vcs::HunkSelection>,
+    pub(crate) stage_file_requested: bool,
+    pub(crate) copy_old_text: Option<String>,
+    pub(crate) jump_to_commit_oid: Option<String>,
+    pub(crate) select_all_find_matches: bool,
+    pub(crate) toggle_follow_tail: bool,
+    pub(crate) export_filtered_to_tab: bool,
+    pub(crate) toggle_bookmark_line: Option<usize>,
+    pub(crate) dispatched_actions: Vec<ActionId>,
+}
+
+fn build_visible_lines_for_viewport(
+    buf: &TextBuffer,
+    view: &EditorViewState,
+    ctx_data: &EditorViewportContext<'_>,
+) -> VisibleLines {
+    let total_lines = buf.len_lines();
+    if let Some(ref vis) = view.log_filter.visible_lines {
+        build_visible_lines_from_log_filter(vis, total_lines)
+    } else {
+        build_visible_lines_compact(
+            total_lines,
+            &ctx_data.snap.folds,
+            &view.custom_folds,
+            &view.collapsed_folds,
+        )
+    }
+}
+
+struct WrapSyncParams<'a> {
+    visible_lines: &'a VisibleLines,
+    snap_folds: &'a [FoldRegion],
+    cfg: &'a AppConfig,
+    text_rect_w: f32,
+    code_pad_x: f32,
+    char_width: f32,
+    tab_width: usize,
+}
+
+fn sync_wrap_layout(
+    buf: &TextBuffer,
+    view: &mut EditorViewState,
+    params: &WrapSyncParams<'_>,
+) -> Option<Arc<SoftWrapLayout>> {
+    let total_lines = buf.len_lines();
+    if params.cfg.soft_wrap && !buf.is_large_file {
+        let wrap_cols = ((params.text_rect_w - params.code_pad_x * 2.0) / params.char_width)
+            .floor()
+            .max(12.0) as usize;
+        let key = SoftWrapCacheKey {
+            buf_version: buf.version,
+            wrap_cols,
+            tab_width: params.tab_width,
+            total_lines,
+            collapsed_count: view.collapsed_folds.len(),
+            collapsed_hash: hash_collapsed_folds(&view.collapsed_folds),
+            custom_folds_count: view.custom_folds.len(),
+            custom_folds_hash: hash_fold_regions(&view.custom_folds),
+            snap_folds_count: params.snap_folds.len(),
+            snap_folds_hash: hash_fold_regions(params.snap_folds),
+            filter_gen: view.log_filter.filter_gen,
+        };
+        let cache_hit = view
+            .soft_wrap_cache
+            .as_ref()
+            .is_some_and(|c| c.matches_key(key));
+        if !cache_hit {
+            view.soft_wrap_cache = Some(Arc::new(SoftWrapLayout::build(
+                buf,
+                params.visible_lines,
+                key,
+            )));
+        }
+        view.scroll_x = 0.0;
+        view.soft_wrap_cache.clone()
+    } else {
+        view.soft_wrap_cache = None;
+        None
+    }
+}
+
+pub(crate) fn show_editor_viewport(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash,
+    buf: &mut TextBuffer,
+    view: &mut EditorViewState,
+    ctx_data: &EditorViewportContext<'_>,
+) -> EditorViewportOutcome {
+    let mut outcome = EditorViewportOutcome::default();
+    let pal = ctx_data.pal;
+    let cfg = ctx_data.cfg;
+    view.sync_snap_folds(ctx_data.snap);
+    if view.find_bar.open {
+        view.find_bar.sync_if_stale(buf, Some(ctx_data.snap));
+    }
+
+    // 1a. Optional Binary File Read-Only Hex Preview Banner
+    if !ctx_data.compact_embed && buf.is_binary {
+        render_binary_file_banner(ui, buf, pal);
+    }
+
+    // 1b. Optional Large File / Live Log Viewer & Regex Filter Banner
+    let filter_updated = view.log_filter.sync_with_ctx(buf, Some(ui.ctx()));
+    let is_log_file = buf.title.to_ascii_lowercase().ends_with(".log")
+        || (ctx_data.snap.language == LanguageId::PlainLog && buf.follow_tail);
+    if !ctx_data.compact_embed
+        && (buf.is_large_file || is_log_file || !view.log_filter.opts.query.is_empty())
+    {
+        render_large_or_log_banner(ui, &id_salt, buf, view, pal, &mut outcome);
+    }
+
+    let font_size = cfg.font_size.clamp(9.0, 32.0);
+    let font_id = FontId::monospace(font_size);
+    let line_height = editor_line_height(cfg);
+    let ppp = ui.ctx().pixels_per_point().max(1.0);
+    let char_width = editor_char_width(ui, &font_id);
+    let text_y_off = editor_text_y_offset(ui, &font_id, line_height);
+    let tab_width = buf.indent_style.width();
+
+    let mut total_lines = buf.len_lines();
+    let mut visible_lines = build_visible_lines_for_viewport(buf, view, ctx_data);
+
+    let avail = ui.available_rect_before_wrap();
+    let (full_rect, resp) = ui.allocate_exact_size(
+        avail.size().max(egui::vec2(80.0, 60.0)),
+        Sense::CLICK | Sense::DRAG,
+    );
+    if resp.clicked() || resp.drag_started() || resp.secondary_clicked() {
+        outcome.clicked_focus = true;
+    }
+
+    let gutter = GutterMetrics::compute(GutterMetricsInput {
+        full_rect,
+        total_lines,
+        char_width,
+        scale: pal.m.scale,
+        show_line_numbers: cfg.show_line_numbers,
+        show_blame: view.show_blame,
+        has_blame_lines: !ctx_data.blame_lines.is_empty(),
+        compact_embed: ctx_data.compact_embed,
+        has_custom_folds: !view.custom_folds.is_empty(),
+    });
+    let text_rect = gutter.text_rect;
+    let code_pad_x = gutter.code_pad_x;
+
+    // Optional Soft-Wrap layout cache (disabled automatically on large files > 2 MB)
+    let mut wrap_layout = sync_wrap_layout(
+        buf,
+        view,
+        &WrapSyncParams {
+            visible_lines: &visible_lines,
+            snap_folds: &ctx_data.snap.folds,
+            cfg,
+            text_rect_w: text_rect.width(),
+            code_pad_x,
+            char_width,
+            tab_width,
+        },
+    );
+
+    let mut total_display_rows = wrap_layout
+        .as_ref()
+        .map_or(visible_lines.len(), |w| w.rows.len());
+
+    let scroll_limit = max_scroll_y(total_display_rows, line_height, text_rect.height());
+    if filter_updated && buf.follow_tail {
+        view.scroll_y = scroll_limit;
+    }
+
+    // Handle mouse wheel scrolling
+    if resp.hovered() || ui.rect_contains_pointer(full_rect) {
+        let (scroll_delta, shift_down) = ui.input(|i| (i.smooth_scroll_delta, i.modifiers.shift));
+        if scroll_delta.y != 0.0 {
+            if shift_down {
+                if wrap_layout.is_none() {
+                    view.scroll_x = (view.scroll_x - scroll_delta.y).max(0.0);
+                }
+            } else {
+                view.scroll_y = (view.scroll_y - scroll_delta.y).clamp(0.0, scroll_limit);
+            }
+        }
+        if scroll_delta.x != 0.0 && wrap_layout.is_none() {
+            view.scroll_x = (view.scroll_x - scroll_delta.x).max(0.0);
+        }
+    }
+
+    // Clamp scroll_y
+    view.scroll_y = view.scroll_y.clamp(0.0, scroll_limit);
+
+    // Compute visible display row range
+    let mut first_row = (view.scroll_y / line_height).floor().max(0.0) as usize;
+    let rows_in_view = (text_rect.height() / line_height).ceil() as usize + 2;
+    let mut last_row = (first_row + rows_in_view).min(total_display_rows);
+
+    // Handle keyboard editing input when focused
+    let pre_input_version = buf.version;
+    let mut editor_consumed_tab = false;
+    if ctx_data.is_focused && ctx_data.allow_input && !ui.ctx().wants_keyboard_input() {
+        editor_consumed_tab = ui.ctx().input(|i| i.key_pressed(Key::Tab));
+        handle_editor_keyboard(
+            ui.ctx(),
+            &EditorKeyboardCtx {
+                cfg,
+                keymap: ctx_data.keymap,
+                viewport_h: text_rect.height(),
+                line_height,
+                visible_lines: &visible_lines,
+                wrap_layout: wrap_layout.as_deref(),
+                tab_width,
+            },
+            buf,
+            view,
+            &mut outcome,
+        );
+    }
+
+    // Recompute viewport line/wrap layout immediately if keyboard input mutated the buffer
+    // (e.g. typing over a multiline selection shrinking the line count in the same frame).
+    if buf.version != pre_input_version || outcome.edited {
+        let _ = view.log_filter.sync_with_ctx(buf, Some(ui.ctx()));
+        total_lines = buf.len_lines();
+        visible_lines = build_visible_lines_for_viewport(buf, view, ctx_data);
+        wrap_layout = sync_wrap_layout(
+            buf,
+            view,
+            &WrapSyncParams {
+                visible_lines: &visible_lines,
+                snap_folds: &ctx_data.snap.folds,
+                cfg,
+                text_rect_w: text_rect.width(),
+                code_pad_x,
+                char_width,
+                tab_width,
+            },
+        );
+        total_display_rows = wrap_layout
+            .as_ref()
+            .map_or(visible_lines.len(), |w| w.rows.len());
+        let new_scroll_limit = max_scroll_y(total_display_rows, line_height, text_rect.height());
+        view.scroll_y = view.scroll_y.clamp(0.0, new_scroll_limit);
+        first_row = (view.scroll_y / line_height).floor().max(0.0) as usize;
+        last_row = (first_row + rows_in_view).min(total_display_rows);
+    }
+
+    // Handle pointer clicks & drags inside text area (visual-column & Soft-Wrap aware)
+    let hit_metrics = PointerHitMetrics {
+        text_min: text_rect.min,
+        code_pad_x,
+        scroll_x: view.scroll_x,
+        scroll_y: view.scroll_y,
+        line_height,
+        char_width,
+        tab_width,
+    };
+    let hit_test = |pos: Pos2| {
+        pos_to_line_col_and_vcol(
+            buf,
+            &visible_lines,
+            wrap_layout.as_deref(),
+            hit_metrics,
+            pos,
+        )
+    };
+
+    // Move caret on right-click (when no selection is active)
+    if resp.secondary_clicked() && view.carets.primary().is_empty() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            if pos.x >= text_rect.min.x && pos.x <= text_rect.max.x && pos.y >= text_rect.min.y {
+                let (line_idx, col, _) = hit_test(pos);
+                let char_pos = buf.line_col_to_char(line_idx, col);
+                let col_mode = view.carets.column_mode;
+                view.carets = CaretSet::from_carets(vec![Caret::point(char_pos)], 0, col_mode);
+                outcome.caret_moved = true;
+            }
+        }
+    }
+
+    // Editor Right-Click Context Menu
+    if !ctx_data.compact_embed {
+        show_editor_context_menu(&resp, view, ctx_data, &mut outcome);
+    }
+
+    let (mods, middle_down) =
+        ui.input(|i| (i.modifiers, i.pointer.button_down(PointerButton::Middle)));
+    if resp.clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            if pos.x >= text_rect.min.x && pos.x <= text_rect.max.x && pos.y >= text_rect.min.y {
+                let (line_idx, col, _) = hit_test(pos);
+                let char_pos = buf.line_col_to_char(line_idx, col);
+                if mods.alt && mods.shift {
+                    // `Alt+Shift+Click` -> Add/Remove caret
+                    view.carets.toggle_caret_at(char_pos);
+                } else if mods.shift {
+                    view.carets.primary_mut().set_head(char_pos, true);
+                    view.carets.normalize();
+                } else {
+                    let col_mode = view.carets.column_mode;
+                    view.carets = CaretSet::from_carets(vec![Caret::point(char_pos)], 0, col_mode);
+                }
+                outcome.caret_moved = true;
+            }
+        }
+    }
+    if resp.double_clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            if pos.x >= text_rect.min.x && pos.x <= text_rect.max.x && pos.y >= text_rect.min.y {
+                let (line_idx, col, _) = hit_test(pos);
+                let char_pos = buf.line_col_to_char(line_idx, col);
+                if let Some((ws, we)) = word_range_at(&buf.rope, char_pos, cfg.subword_navigation) {
+                    let col_mode = view.carets.column_mode;
+                    view.carets =
+                        CaretSet::from_carets(vec![Caret::selection(ws, we)], 0, col_mode);
+                    outcome.caret_moved = true;
+                }
+            }
+        }
+    }
+    if resp.triple_clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            if pos.x >= text_rect.min.x && pos.x <= text_rect.max.x && pos.y >= text_rect.min.y {
+                let (line_idx, _, _) = hit_test(pos);
+                let line_idx = line_idx.min(buf.rope.len_lines().saturating_sub(1));
+                let s = buf.rope.line_to_char(line_idx);
+                let e = (s + buf.line_len_chars_no_nl(line_idx) + 1).min(buf.rope.len_chars());
+                let col_mode = view.carets.column_mode;
+                view.carets = CaretSet::from_carets(vec![Caret::selection(s, e)], 0, col_mode);
+                outcome.caret_moved = true;
+            }
+        }
+    }
+    if resp.drag_started() {
+        if let Some(pos) = ui
+            .input(|i| i.pointer.press_origin())
+            .or_else(|| resp.interact_pointer_pos())
+        {
+            if pos.x >= text_rect.min.x && pos.x <= text_rect.max.x && pos.y >= text_rect.min.y {
+                let (line_idx, col, vcol) = hit_test(pos);
+                view.rect_dragging = mods.alt || middle_down || view.carets.column_mode;
+                if view.rect_dragging {
+                    view.drag_anchor_line_col = Some((line_idx, vcol));
+                } else {
+                    view.drag_anchor_line_col = Some((line_idx, col));
+                    let cp = buf.line_col_to_char(line_idx, col);
+                    let col_mode = view.carets.column_mode;
+                    view.carets = CaretSet::from_carets(vec![Caret::point(cp)], 0, col_mode);
+                }
+            }
+        }
+    }
+    if resp.dragged() {
+        if let (Some(anchor_lc), Some(pos)) =
+            (view.drag_anchor_line_col, resp.interact_pointer_pos())
+        {
+            let (cur_line, cur_col, cur_vcol) = hit_test(pos);
+            if view.rect_dragging {
+                rectangular_select(buf, &mut view.carets, anchor_lc, (cur_line, cur_vcol));
+            } else {
+                let a = buf.line_col_to_char(anchor_lc.0, anchor_lc.1);
+                let h = buf.line_col_to_char(cur_line, cur_col);
+                let col_mode = view.carets.column_mode;
+                view.carets = CaretSet::from_carets(vec![Caret::selection(a, h)], 0, col_mode);
+            }
+            outcome.caret_moved = true;
+        }
+    }
+    if resp.drag_stopped() {
+        view.drag_anchor_line_col = None;
+        view.rect_dragging = false;
+    }
+
+    // === PAINTING ===
+    let (primary_line, primary_caret_screen_rect) = paint_editor_canvas(
+        ui,
+        &id_salt,
+        buf,
+        view,
+        &EditorRowsPaintCtx {
+            full_rect,
+            gutter,
+            font_size,
+            font_id: &font_id,
+            line_height,
+            char_width,
+            text_y_off,
+            ppp,
+            tab_width,
+            total_lines,
+            first_row,
+            last_row,
+            visible_lines: &visible_lines,
+            wrap_layout: wrap_layout.as_deref(),
+            ctx_data,
+        },
+        &mut outcome,
+    );
+
+    if !ctx_data.compact_embed {
+        if let Some(bm_line) = outcome.toggle_bookmark_line {
+            buf.toggle_bookmark(bm_line);
+        }
+    }
+
+    // Publish IME candidate-window anchor rectangle when editor is focused and editable
+    if ctx_data.is_focused
+        && ctx_data.allow_input
+        && !buf.read_only
+        && !ui.ctx().wants_keyboard_input()
+    {
+        let cursor_rect = primary_caret_screen_rect.unwrap_or_else(|| {
+            Rect::from_min_size(
+                Pos2::new(text_rect.min.x + code_pad_x, text_rect.min.y),
+                egui::vec2(2.0, line_height),
+            )
+        });
+        ui.ctx().output_mut(|o| {
+            o.ime = Some(egui::output::IMEOutput {
+                rect: text_rect,
+                cursor_rect,
+            });
+        });
+    }
+
+    // === RIGHT GUTTER: OVERVIEW STRIPES + SCROLLBAR ===
+    paint_right_gutter(
+        ui,
+        &id_salt,
+        &RightGutterCtx {
+            rect: gutter.right_gutter_rect,
+            total_lines,
+            visible_line_count: total_display_rows,
+            line_height,
+            viewport_h: text_rect.height(),
+            primary_line,
+            bookmarks: &buf.bookmarks,
+            ctx_data,
+        },
+        view,
+    );
+
+    let popup_ctx = OverlayPopupCtx {
+        text_rect,
+        visible_lines: &visible_lines,
+        line_height,
+        ctx_data,
+    };
+
+    // === INLINE VCS MINI-DIFF & 1-CLICK ROLLBACK POPUP ===
+    paint_vcs_popup(ui, &id_salt, &popup_ctx, view, &mut outcome);
+
+    // === FLOATING TOP-RIGHT FIND / REPLACE OVERLAY CARD (`Ctrl+F` / `Ctrl+R`) ===
+    if !ctx_data.compact_embed && view.find_bar.open {
+        render_find_replace_overlay(ui, &id_salt, text_rect, buf, view, ctx_data, &mut outcome);
+    }
+
+    if editor_consumed_tab {
+        ui.ctx().memory_mut(|m| {
+            if let Some(focused_id) = m.focused() {
+                m.surrender_focus(focused_id);
+            }
+        });
+    }
+
+    outcome
+}
+
+pub(crate) fn jump_find_match(
+    buf: &TextBuffer,
+    view: &mut EditorViewState,
+    forward: bool,
+    line_height: f32,
+) {
+    if view.find_bar.matches.is_empty() {
+        return;
+    }
+    let len = view.find_bar.matches.len();
+    if forward {
+        view.find_bar.current_match = (view.find_bar.current_match + 1) % len;
+    } else {
+        view.find_bar.current_match = (view.find_bar.current_match + len - 1) % len;
+    }
+    let (start_char, end_char, start_line, end_line) = {
+        let m = &view.find_bar.matches[view.find_bar.current_match];
+        (m.start_char, m.end_char, m.line, m.end_line)
+    };
+    let col_mode = view.carets.column_mode;
+    view.carets = CaretSet::from_carets(vec![Caret::selection(start_char, end_char)], 0, col_mode);
+    if end_line > start_line
+        && view.log_filter.visible_lines.is_none()
+        && !view.collapsed_folds.is_empty()
+    {
+        let snap_folds = Arc::clone(&view.cached_snap_folds);
+        if unfold_enclosing_folds(
+            end_line,
+            &snap_folds,
+            &view.custom_folds,
+            &mut view.collapsed_folds,
+        ) {
+            view.soft_wrap_cache = None;
+        }
+    }
+    view.scroll_to_line(start_line, line_height);
+    let _ = buf;
+}

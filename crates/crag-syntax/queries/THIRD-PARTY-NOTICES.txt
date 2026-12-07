@@ -1,0 +1,119 @@
+Third-Party Notices for Tree-sitter Highlight Queries
+=====================================================
+
+TextCrag's modifications to the highlight queries below, as well as the
+original highlight queries in this directory (`kotlin.scm`, `hcl.scm`), are
+licensed under TextCrag's root MIT License (`LICENSE`).
+
+The following highlight query files incorporate or adapt passages from the
+corresponding upstream Tree-sitter highlight queries and retain their full
+upstream MIT copyright and permission notices below:
+
+  - `javascript.scm` (derived from `tree-sitter-javascript`)
+  - `c.scm`          (derived from `tree-sitter-c`)
+  - `rust.scm`       (derived from `tree-sitter-rust`)
+  - `zig.scm`        (derived from `tree-sitter-zig`)
+
+-------------------------------------------------------------------------------
+1. `javascript.scm` and `c.scm`
+-------------------------------------------------------------------------------
+
+Covered queries:
+  - `crates/crag-syntax/queries/javascript.scm`
+    Upstream: `tree-sitter-javascript` 0.23.1 (`queries/highlights.scm`)
+    Repository: https://github.com/tree-sitter/tree-sitter-javascript
+    Verified revision: 3a837b6f3658ca3618f2022f8707e29739c91364
+    Upstream LICENSE SHA-256: 2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8dbeeb14d6452c711d1
+  - `crates/crag-syntax/queries/c.scm`
+    Upstream: `tree-sitter-c` 0.23.4 (`queries/highlights.scm`)
+    Repository: https://github.com/tree-sitter/tree-sitter-c
+    Verified revision: 3efee11f784605d44623d7dadd6cd12a0f73ea92
+    Upstream LICENSE SHA-256: 2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8dbeeb14d6452c711d1
+
+The MIT License (MIT)
+
+Copyright (c) 2014 Max Brunsfeld
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+2. `rust.scm`
+-------------------------------------------------------------------------------
+
+Covered query:
+  - `crates/crag-syntax/queries/rust.scm`
+    Upstream: `tree-sitter-rust` 0.23.3 (`queries/highlights.scm`)
+    Repository: https://github.com/tree-sitter/tree-sitter-rust
+    Verified revision: 3d087c3df25286140393ddecc339208fae107149
+    Upstream LICENSE SHA-256: 31d5b6f4243d5c7c6e1c4ebbbb9f6407bd1457a08bcc4f706521710341acba36
+
+The MIT License (MIT)
+
+Copyright (c) 2017 Maxim Sokolov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+3. `zig.scm`
+-------------------------------------------------------------------------------
+
+Covered query:
+  - `crates/crag-syntax/queries/zig.scm`
+    Upstream: `tree-sitter-zig` 1.1.2 (`queries/highlights.scm`)
+    Repository: https://github.com/tree-sitter-grammars/tree-sitter-zig
+    Verified revision: b670c8df85a1568f498aa5c8cae42f51a90473c0
+    Upstream LICENSE SHA-256: 0eea8dc45e89deeb03c7799bbbc7b4688f365fb274562f4540ecfebdea82e727
+
+The MIT License (MIT)
+
+Copyright (c) 2024 Amaan Qureshi <amaanq12@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

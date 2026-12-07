@@ -1,0 +1,544 @@
+//! `Find` Panel (`Alt+4`) housing pinned `Find in Files` results
+//! with `Delete` to exclude individual matches, **Re-run** search, conditional *Replace* bar,
+//! virtualized grouped match list (`ScrollArea::show_rows`), and a split-pane read-only `EditorViewport` preview.
+
+mod model;
+#[cfg(test)]
+mod tests;
+
+use self::model::{
+    active_match_count, clamp_selection_and_exclusions, step_selection, toggle_excluded,
+    FindDisplayRow, FindRowIndex,
+};
+use crate::theme::{compact_button, ThemePalette};
+use crate::widgets::find_preview::{render_find_preview, FindInFilesScopeTab, FindPreviewState};
+use crate::widgets::icons::{icon_button, paint_file_icon, paint_icon, UiIcon};
+use crate::widgets::menu_and_bars::menu_row;
+use crag_core::{AppConfig, KeymapRegistry, WorkspaceVfs};
+use crag_search::{FileSearchMatch, SearchOptions};
+use crag_syntax::LanguageId;
+use egui::{Color32, FontId, Key, Pos2, Rect, Sense, Stroke, TextFormat, Ui};
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+/// Persistent UI state for the `Find` panel.
+#[derive(Debug)]
+pub(crate) struct FindResultsState {
+    pub(crate) query_summary: String,
+    pub(crate) scope_tab: FindInFilesScopeTab,
+    pub(crate) dir_input: String,
+    pub(crate) recursive: bool,
+    pub(crate) file_mask: String,
+    pub(crate) opts: SearchOptions,
+    pub(crate) replacement: String,
+    pub(crate) replace_mode: bool,
+    pub(crate) matches: Vec<FileSearchMatch>,
+    pub(crate) skipped_oversized_files: Vec<String>,
+    pub(crate) excluded: HashSet<usize>,
+    pub(crate) selected_idx: usize,
+    pub(crate) preview: FindPreviewState,
+    row_index: FindRowIndex,
+    nav_scroll_needed: bool,
+}
+
+impl Default for FindResultsState {
+    fn default() -> Self {
+        Self {
+            query_summary: String::new(),
+            scope_tab: FindInFilesScopeTab::InProject,
+            dir_input: String::new(),
+            recursive: true,
+            file_mask: String::new(),
+            opts: SearchOptions::default(),
+            replacement: String::new(),
+            replace_mode: false,
+            matches: Vec::new(),
+            skipped_oversized_files: Vec::new(),
+            excluded: HashSet::new(),
+            selected_idx: 0,
+            preview: FindPreviewState::default(),
+            row_index: FindRowIndex::default(),
+            nav_scroll_needed: false,
+        }
+    }
+}
+
+/// Actions emitted by a single frame of [`FindResultsState::show`].
+#[derive(Debug, Default)]
+pub(crate) struct FindResultsAction {
+    pub(crate) open_match: Option<(PathBuf, usize, usize)>,
+    pub(crate) replace_all_non_excluded: bool,
+    pub(crate) rerun_search: bool,
+    pub(crate) focus_editor: bool,
+}
+
+/// Visual parameters for painting a single match row inside the virtualized list.
+struct MatchRowPaintSpec<'a> {
+    rect: Rect,
+    hovered: bool,
+    matched: &'a FileSearchMatch,
+    is_sel: bool,
+    is_excl: bool,
+    focused: bool,
+    pal: &'a ThemePalette,
+}
+
+impl FindResultsState {
+    /// Clears cached preview buffer state so unreferenced preview buffers can be evicted.
+    pub(crate) fn clear_preview(&mut self) {
+        self.preview.clear_preview_buffer();
+    }
+
+    /// Renders the `Find` panel and returns any triggered actions.
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut Ui,
+        focused: bool,
+        vfs: &mut WorkspaceVfs,
+        cfg: &AppConfig,
+        keymap: &KeymapRegistry,
+        pal: &ThemePalette,
+    ) -> FindResultsAction {
+        let mut act = FindResultsAction::default();
+        clamp_selection_and_exclusions(
+            self.matches.len(),
+            &mut self.selected_idx,
+            &mut self.excluded,
+        );
+
+        if focused && !ui.ctx().wants_keyboard_input() {
+            self.handle_keyboard(ui, &mut act);
+        }
+
+        self.render_toolbar(ui, pal, &mut act);
+
+        if self.matches.is_empty() {
+            self.row_index.sync_matches(&self.matches);
+            self.clear_preview();
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(12, 10))
+                .show(ui, |ui| {
+                    if self.skipped_oversized_files.is_empty() {
+                        ui.label(
+                            egui::RichText::new(
+                                "No pinned search results.\nUse Ctrl+Shift+F → Open in Find Window (Ctrl+Enter).",
+                            )
+                            .size(pal.m.font_md)
+                            .color(pal.text_muted),
+                        );
+                    } else {
+                        let limit_mib = crag_search::MAX_SEARCHABLE_FILE_BYTES / (1024 * 1024);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "No matches in searched files ({} closed file(s) > {limit_mib} MiB skipped — open a file to search its contents).",
+                                self.skipped_oversized_files.len()
+                            ))
+                            .size(pal.m.font_md)
+                            .color(pal.warn_color),
+                        );
+                    }
+                });
+            return act;
+        }
+
+        let total_w = ui.available_width().max(220.0);
+        if total_w >= 540.0 {
+            let left_w = (total_w * 0.5).floor();
+            let right_w = (total_w - left_w - 1.0).max(160.0);
+            let split_h = ui.available_height().max(80.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(left_w, split_h),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        self.render_match_list(ui, focused, pal, &mut act);
+                    },
+                );
+                let (sep_r, _) = ui.allocate_exact_size(egui::vec2(1.0, split_h), Sense::hover());
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(sep_r.min.x + 0.5, sep_r.min.y),
+                        Pos2::new(sep_r.min.x + 0.5, sep_r.max.y),
+                    ],
+                    Stroke::new(1.0_f32, pal.border_dark),
+                );
+                ui.allocate_ui_with_layout(
+                    egui::vec2(right_w, split_h),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        self.render_preview_pane(ui, vfs, cfg, keymap, pal);
+                    },
+                );
+            });
+        } else {
+            self.render_match_list(ui, focused, pal, &mut act);
+        }
+        self.nav_scroll_needed = false;
+
+        act
+    }
+
+    fn handle_keyboard(&mut self, ui: &Ui, act: &mut FindResultsAction) {
+        ui.input(|i| {
+            if i.key_pressed(Key::Escape) {
+                act.focus_editor = true;
+            } else if i.key_pressed(Key::Delete) {
+                toggle_excluded(self.matches.len(), self.selected_idx, &mut self.excluded);
+            } else if i.key_pressed(Key::ArrowDown) {
+                if step_selection(self.matches.len(), &mut self.selected_idx, true) {
+                    self.nav_scroll_needed = true;
+                }
+            } else if i.key_pressed(Key::ArrowUp) {
+                if step_selection(self.matches.len(), &mut self.selected_idx, false) {
+                    self.nav_scroll_needed = true;
+                }
+            } else if i.key_pressed(Key::Enter) {
+                if let Some(m) = self.matches.get(self.selected_idx) {
+                    act.open_match = Some((m.path.clone(), m.line, m.col_start));
+                    act.focus_editor = true;
+                }
+            }
+        });
+    }
+
+    fn render_toolbar(&mut self, ui: &mut Ui, pal: &ThemePalette, act: &mut FindResultsAction) {
+        let tb_resp = egui::Frame::NONE
+            .fill(pal.chrome_bg)
+            .inner_margin(egui::Margin::symmetric(10, 5))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let (ic_r, _) = ui.allocate_exact_size(
+                        egui::vec2(pal.m.icon_sz, (pal.m.icon_sz + 8.0).round()),
+                        Sense::hover(),
+                    );
+                    paint_icon(
+                        ui.painter(),
+                        ic_r.center(),
+                        pal.m.icon_sz,
+                        UiIcon::Search,
+                        pal.text_accent,
+                    );
+                    let active_count = active_match_count(self.matches.len(), self.excluded.len());
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{}  ({active_count} active / {} total)",
+                            self.query_summary,
+                            self.matches.len()
+                        ))
+                        .strong()
+                        .size(pal.m.font_sm),
+                    );
+                    if icon_button(
+                        ui,
+                        UiIcon::Refresh,
+                        pal.text_primary,
+                        Some("Re-run"),
+                        "Re-run search",
+                        pal,
+                    ) {
+                        act.rerun_search = true;
+                    }
+                    if compact_button(ui, "Replace", self.replace_mode, pal)
+                        .on_hover_text("Toggle Replace controls")
+                        .clicked()
+                    {
+                        self.replace_mode = !self.replace_mode;
+                    }
+                    if self.replace_mode {
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new("Replace with:")
+                                .size(pal.m.font_sm)
+                                .color(pal.text_muted),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.replacement)
+                                .font(FontId::proportional(pal.m.font_sm))
+                                .margin(egui::Margin::symmetric(6, 4))
+                                .desired_width((160.0 * pal.m.scale).round()),
+                        );
+                        let mask_valid =
+                            crag_search::FileMaskFilter::parse(&self.file_mask).is_ok();
+                        ui.add_enabled_ui(mask_valid, |ui| {
+                            if compact_button(ui, "Replace All", false, pal)
+                                .on_hover_text("Replaces all non-excluded matches")
+                                .clicked()
+                            {
+                                act.replace_all_non_excluded = true;
+                            }
+                        });
+                    }
+                    if !self.excluded.is_empty()
+                        && compact_button(ui, "Restore Excluded", false, pal).clicked()
+                    {
+                        self.excluded.clear();
+                    }
+                    if !self.skipped_oversized_files.is_empty() {
+                        let limit_mib = crag_search::MAX_SEARCHABLE_FILE_BYTES / (1024 * 1024);
+                        let tip = self
+                            .skipped_oversized_files
+                            .iter()
+                            .take(10)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "({} > {limit_mib} MiB skipped)",
+                                self.skipped_oversized_files.len()
+                            ))
+                            .size(pal.m.font_sm)
+                            .color(pal.warn_color),
+                        )
+                        .on_hover_text(format!(
+                            "Skipped closed file(s) larger than {limit_mib} MiB: {tip}"
+                        ));
+                    }
+                });
+            });
+        let tbr = tb_resp.response.rect;
+        ui.painter().line_segment(
+            [
+                Pos2::new(tbr.min.x, tbr.max.y - 0.5),
+                Pos2::new(tbr.max.x, tbr.max.y - 0.5),
+            ],
+            Stroke::new(1.0_f32, pal.border_dark),
+        );
+    }
+
+    fn render_preview_pane(
+        &mut self,
+        ui: &mut Ui,
+        vfs: &mut WorkspaceVfs,
+        cfg: &AppConfig,
+        keymap: &KeymapRegistry,
+        pal: &ThemePalette,
+    ) {
+        let Some(sel_m) = self.matches.get(self.selected_idx) else {
+            return;
+        };
+        if render_find_preview(
+            ui,
+            "find_results_preview",
+            sel_m,
+            &mut self.preview,
+            vfs,
+            cfg,
+            keymap,
+            pal,
+        ) {
+            return;
+        }
+
+        egui::Frame::NONE
+            .fill(pal.editor_bg)
+            .inner_margin(egui::Margin::symmetric(12, 10))
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(format!("Preview unavailable: {}", sel_m.rel_path))
+                        .size(pal.m.font_sm)
+                        .color(pal.text_muted),
+                );
+            });
+    }
+
+    fn render_match_list(
+        &mut self,
+        ui: &mut Ui,
+        focused: bool,
+        pal: &ThemePalette,
+        act: &mut FindResultsAction,
+    ) {
+        self.row_index.sync_matches(&self.matches);
+        let total_rows = self.row_index.len();
+        let row_h = pal.m.row_h;
+        let nav_scroll_needed = self.nav_scroll_needed;
+        let target_display_row = self.row_index.display_row_for_match(self.selected_idx);
+
+        egui::ScrollArea::vertical()
+            .id_salt("find_results_scroll")
+            .auto_shrink([false, false])
+            .show_rows(ui, row_h, total_rows, |ui, row_range| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let row_w = ui.available_width().max(180.0);
+
+                if nav_scroll_needed {
+                    if let Some(target_row) = target_display_row {
+                        if !row_range.contains(&target_row) {
+                            let origin_y = ui.cursor().min.y - (row_range.start as f32) * row_h;
+                            let target_rect = Rect::from_min_size(
+                                Pos2::new(
+                                    ui.cursor().min.x,
+                                    origin_y + (target_row as f32) * row_h,
+                                ),
+                                egui::vec2(row_w, row_h),
+                            );
+                            ui.scroll_to_rect(target_rect, None);
+                        }
+                    }
+                }
+
+                let visible = self.row_index.visible_slice(row_range.clone());
+                for (offset, &display_row) in visible.iter().enumerate() {
+                    let row_idx = row_range.start + offset;
+                    match display_row {
+                        FindDisplayRow::FileHeader { match_idx } => {
+                            let m = &self.matches[match_idx];
+                            Self::paint_file_header_row(ui, m, row_w, row_h, pal);
+                        }
+                        FindDisplayRow::MatchRow { match_idx } => {
+                            let is_excl = self.excluded.contains(&match_idx);
+                            let is_sel = self.selected_idx == match_idx;
+                            let m = &self.matches[match_idx];
+                            let (rect, resp) =
+                                ui.allocate_exact_size(egui::vec2(row_w, row_h), Sense::click());
+                            if is_sel && nav_scroll_needed && target_display_row == Some(row_idx) {
+                                resp.scroll_to_me(None);
+                            }
+                            Self::paint_match_row(
+                                ui,
+                                &MatchRowPaintSpec {
+                                    rect,
+                                    hovered: resp.hovered(),
+                                    matched: m,
+                                    is_sel,
+                                    is_excl,
+                                    focused,
+                                    pal,
+                                },
+                            );
+
+                            if resp.clicked() {
+                                self.selected_idx = match_idx;
+                                self.preview.invalidate();
+                                act.open_match = Some((m.path.clone(), m.line, m.col_start));
+                            }
+                            if resp.double_clicked() {
+                                self.selected_idx = match_idx;
+                                self.preview.invalidate();
+                                act.open_match = Some((m.path.clone(), m.line, m.col_start));
+                                act.focus_editor = true;
+                            }
+                            resp.context_menu(|ui| {
+                                let lbl = if is_excl {
+                                    "Include Match"
+                                } else {
+                                    "Exclude Match"
+                                };
+                                if menu_row(ui, None, lbl, "Del", pal) {
+                                    if is_excl {
+                                        self.excluded.remove(&match_idx);
+                                    } else {
+                                        self.excluded.insert(match_idx);
+                                    }
+                                    ui.close_menu();
+                                }
+                            });
+                        }
+                    }
+                }
+            });
+    }
+
+    fn paint_file_header_row(
+        ui: &mut Ui,
+        m: &FileSearchMatch,
+        row_w: f32,
+        row_h: f32,
+        pal: &ThemePalette,
+    ) {
+        let (hdr_r, _) = ui.allocate_exact_size(egui::vec2(row_w, row_h), Sense::hover());
+        let lang = LanguageId::detect(Some(&m.path), "");
+        let ic_c = Pos2::new(hdr_r.min.x + 8.0 + pal.m.icon_sz * 0.5, hdr_r.center().y);
+        paint_file_icon(ui.painter(), ic_c, pal.m.icon_sz, lang, pal);
+        let hdr_x = ic_c.x + pal.m.icon_sz * 0.5 + 7.0;
+        let hdr_clip = Rect::from_min_max(
+            Pos2::new(hdr_x, hdr_r.min.y),
+            Pos2::new((hdr_r.max.x - 12.0).max(hdr_x + 16.0), hdr_r.max.y),
+        );
+        ui.painter().with_clip_rect(hdr_clip).text(
+            Pos2::new(hdr_x, hdr_r.center().y),
+            egui::Align2::LEFT_CENTER,
+            &m.rel_path,
+            FontId::proportional(pal.m.font_md),
+            pal.text_accent,
+        );
+    }
+
+    fn paint_match_row(ui: &Ui, spec: &MatchRowPaintSpec<'_>) {
+        let MatchRowPaintSpec {
+            rect,
+            hovered,
+            matched: m,
+            is_sel,
+            is_excl,
+            focused,
+            pal,
+        } = *spec;
+        if is_sel {
+            ui.painter().rect_filled(
+                rect,
+                0.0,
+                if focused {
+                    pal.tree_sel_focused
+                } else {
+                    pal.tree_sel_unfocused
+                },
+            );
+        } else if hovered {
+            ui.painter().rect_filled(rect, 0.0, pal.stripe_hover);
+        }
+
+        let text_x = rect.min.x + (32.0 * pal.m.scale).round();
+        let clip_r = Rect::from_min_max(
+            Pos2::new(text_x, rect.min.y),
+            Pos2::new((rect.max.x - 12.0).max(text_x + 16.0), rect.max.y),
+        );
+        let mono = FontId::monospace(pal.m.font_sm);
+        let loc_col = pal.row_muted_fg(is_sel, focused);
+        let body_col = if is_excl {
+            pal.row_muted_fg(is_sel, focused)
+        } else {
+            ThemePalette::row_fg(is_sel, focused, pal.text_primary)
+        };
+        let loc_strike = if is_excl {
+            Stroke::new(1.0_f32, loc_col)
+        } else {
+            Stroke::NONE
+        };
+        let body_strike = if is_excl {
+            Stroke::new(1.0_f32, body_col)
+        } else {
+            Stroke::NONE
+        };
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            &format!("{}:{}  ", m.line + 1, m.col_start + 1),
+            0.0,
+            TextFormat {
+                font_id: mono.clone(),
+                color: loc_col,
+                strikethrough: loc_strike,
+                ..TextFormat::default()
+            },
+        );
+        job.append(
+            &m.line_preview,
+            0.0,
+            TextFormat {
+                font_id: mono,
+                color: body_col,
+                strikethrough: body_strike,
+                ..TextFormat::default()
+            },
+        );
+        let galley = ui.fonts(|f| f.layout_job(job));
+        ui.painter().with_clip_rect(clip_r).galley(
+            Pos2::new(text_x, rect.center().y - galley.size().y * 0.5),
+            galley,
+            Color32::TRANSPARENT,
+        );
+    }
+}

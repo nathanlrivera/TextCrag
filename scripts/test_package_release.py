@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+
+"""Targeted regression tests for scripts/package_release.py."""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import package_release as pr  # noqa: E402
+
+
+def _make_fake_windows_exe(version: str, target: str) -> bytes:
+    marker = f"TEXTCRAG_BUILD_PROVENANCE:version={version};target={target}\x00".encode("ascii")
+    return b"MZ" + b"\x00" * 64 + marker + b"\x00" * 16
+
+
+class PackageReleaseRegressionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.version = pr.read_workspace_version(pr.ROOT / "Cargo.toml")
+        self.target = "x86_64-pc-windows-msvc"
+        self.prefix = f"textcrag-{self.version}-{self.target}"
+        self.src_prefix = f"textcrag-{self.version}"
+
+    def _build_minimal_bin_zip(
+        self,
+        zip_path: Path,
+        extra_files: dict[str, bytes] | None = None,
+    ) -> list[str]:
+        exe_arc = f"{self.prefix}/textcrag.exe"
+        entries: dict[str, bytes] = {
+            exe_arc: _make_fake_windows_exe(self.version, self.target),
+            f"{self.prefix}/LICENSE": (pr.ROOT / "LICENSE").read_bytes(),
+            f"{self.prefix}/THIRD-PARTY-NOTICES.md": (pr.ROOT / "THIRD-PARTY-NOTICES.md").read_bytes(),
+            f"{self.prefix}/TRADEMARKS.md": (pr.ROOT / "TRADEMARKS.md").read_bytes(),
+        }
+        if extra_files:
+            entries.update(extra_files)
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for arc, data in entries.items():
+                zf.writestr(arc, data)
+        return list(entries.keys())
+
+    def test_verify_bin_zip_rejects_omitted_regex_syntax_unicode_notice(self) -> None:
+        meta = pr.load_cargo_metadata()
+        unicode_bytes = pr.find_regex_syntax_unicode_license(meta).read_bytes()
+        unicode_arc = f"{self.prefix}/licenses/regex-syntax-UNICODE-LICENSE.txt"
+
+        with tempfile.TemporaryDirectory() as td:
+            bin_zip = Path(td) / "bin.zip"
+            archived = self._build_minimal_bin_zip(bin_zip)
+            with self.assertRaisesRegex(RuntimeError, "missing required"):
+                pr.verify_bin_zip(
+                    bin_zip,
+                    [*archived, unicode_arc],
+                    self.version,
+                    self.target,
+                    f"{self.prefix}/textcrag.exe",
+                    expected_exact_files={unicode_arc: unicode_bytes},
+                )
+
+    def test_verify_bin_zip_rejects_modified_regex_syntax_unicode_notice(self) -> None:
+        meta = pr.load_cargo_metadata()
+        unicode_bytes = pr.find_regex_syntax_unicode_license(meta).read_bytes()
+        unicode_arc = f"{self.prefix}/licenses/regex-syntax-UNICODE-LICENSE.txt"
+
+        with tempfile.TemporaryDirectory() as td:
+            bin_zip = Path(td) / "bin.zip"
+            archived = self._build_minimal_bin_zip(
+                bin_zip,
+                extra_files={unicode_arc: unicode_bytes + b"\nTAMPERED\n"},
+            )
+            with self.assertRaisesRegex(RuntimeError, "does not match expected upstream/source bytes"):
+                pr.verify_bin_zip(
+                    bin_zip,
+                    archived,
+                    self.version,
+                    self.target,
+                    f"{self.prefix}/textcrag.exe",
+                    expected_exact_files={unicode_arc: unicode_bytes},
+                )
+
+    def test_verify_bin_zip_accepts_matching_regex_syntax_unicode_notice(self) -> None:
+        meta = pr.load_cargo_metadata()
+        unicode_bytes = pr.find_regex_syntax_unicode_license(meta).read_bytes()
+        unicode_arc = f"{self.prefix}/licenses/regex-syntax-UNICODE-LICENSE.txt"
+
+        with tempfile.TemporaryDirectory() as td:
+            bin_zip = Path(td) / "bin.zip"
+            archived = self._build_minimal_bin_zip(
+                bin_zip,
+                extra_files={unicode_arc: unicode_bytes},
+            )
+            pr.verify_bin_zip(
+                bin_zip,
+                archived,
+                self.version,
+                self.target,
+                f"{self.prefix}/textcrag.exe",
+                expected_exact_files={unicode_arc: unicode_bytes},
+            )
+
+    def test_verify_src_zip_rejects_missing_query_notices(self) -> None:
+        readme_bytes = (pr.ROOT / "README.md").read_bytes()
+        readme_images = pr.extract_local_readme_images(readme_bytes.decode("utf-8"))
+
+        with tempfile.TemporaryDirectory() as td:
+            src_zip = Path(td) / "src.zip"
+            with zipfile.ZipFile(src_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr(f"{self.src_prefix}/LICENSE", (pr.ROOT / "LICENSE").read_bytes())
+                zf.writestr(f"{self.src_prefix}/README.md", readme_bytes)
+                zf.writestr(
+                    f"{self.src_prefix}/THIRD-PARTY-NOTICES.md",
+                    (pr.ROOT / "THIRD-PARTY-NOTICES.md").read_bytes(),
+                )
+                zf.writestr(f"{self.src_prefix}/TRADEMARKS.md", (pr.ROOT / "TRADEMARKS.md").read_bytes())
+                zf.writestr(
+                    f"{self.src_prefix}/crates/textcrag/assets/fonts/OFL.txt",
+                    (pr.ROOT / "crates/textcrag/assets/fonts/OFL.txt").read_bytes(),
+                )
+                zf.writestr(
+                    f"{self.src_prefix}/crates/textcrag/assets/fonts/OFL-Noto.txt",
+                    (pr.ROOT / "crates/textcrag/assets/fonts/OFL-Noto.txt").read_bytes(),
+                )
+                for rel in readme_images:
+                    zf.writestr(f"{self.src_prefix}/{rel}", b"img")
+
+            with self.assertRaisesRegex(RuntimeError, "THIRD-PARTY-NOTICES.txt"):
+                pr.verify_src_zip(src_zip, self.src_prefix)
+
+    def test_validate_query_notices_rejects_missing_credit(self) -> None:
+        full_text = (pr.ROOT / pr.QUERY_NOTICES_REL).read_text(encoding="utf-8")
+        pr.validate_query_notices_text(full_text, "repo")
+        for token in pr.REQUIRED_QUERY_NOTICE_TOKENS:
+            redacted = full_text.replace(token, "REMOVED")
+            with self.assertRaisesRegex(RuntimeError, "missing required attribution content"):
+                pr.validate_query_notices_text(redacted, f"missing-{token}")
+
+    def test_validate_third_party_html_rejects_placeholders(self) -> None:
+        lock_sha = "a" * 64
+        html = (
+            "<!DOCTYPE html><html><head>\n"
+            f"<!-- textcrag-notice-target: {self.target} -->\n"
+            f"<!-- textcrag-cargo-lock-sha256: {lock_sha} -->\n"
+            "</head><body><h1>TextCrag Third-Party Licenses</h1>\n"
+            '<section class="license-block" id="MIT"><h3>MIT License</h3>'
+            '<ul class="used-by"><li>example 1.0.0</li></ul>'
+            "<pre>MIT License\n\nCopyright (c) &lt;year&gt; &lt;copyright holders&gt;\n\n"
+            "Permission is hereby granted, free of charge, to any person obtaining a copy "
+            "of this software.</pre></section></body></html>"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            html_path = Path(td) / "notices.html"
+            html_path.write_text(html, encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "Unresolved license placeholder"):
+                pr.validate_third_party_html(
+                    html_path,
+                    self.target,
+                    lock_sha,
+                    {("example", "1.0.0")},
+                )
+
+    def test_live_regex_syntax_unicode_notice_discovery(self) -> None:
+        meta = pr.load_cargo_metadata()
+        lic_path = pr.find_regex_syntax_unicode_license(meta)
+        lic_text = lic_path.read_text(encoding="utf-8")
+        self.assertIn("1991-2018 Unicode, Inc.", lic_text)
+        for target in (
+            "x86_64-pc-windows-msvc",
+            "x86_64-unknown-linux-gnu",
+            "aarch64-apple-darwin",
+        ):
+            self.assertTrue(
+                pr.regex_syntax_uses_unicode_tables(target),
+                f"expected regex-syntax Unicode tables enabled for {target}",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

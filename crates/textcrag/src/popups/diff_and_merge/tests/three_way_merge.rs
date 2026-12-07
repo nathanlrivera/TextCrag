@@ -1,0 +1,505 @@
+use super::{
+    click_evs, collect_small_square_rects_with_fill, find_exact, key_ev, make_ctx, raw, settle,
+    test_keymap, test_pal,
+};
+use crate::popups::diff_and_merge::three_way_model::{MergeTabOutput, MergeTabState};
+use crag_core::AppConfig;
+use crag_syntax::LanguageId;
+use crag_vcs::{MergeRegionKind, MergeResolution, ThreeWayDocument};
+use egui::{Color32, Event, Key, Modifiers, Pos2, Rect, Vec2};
+use std::path::PathBuf;
+
+#[test]
+fn three_way_merge_tab_auto_apply_f7_nav_crlf_and_buttons() {
+    let ctx = make_ctx();
+    let cfg = AppConfig::default();
+    let pal = test_pal();
+
+    // Open real 3-way conflict with CRLF line endings + separated clean ours, clean both same, conflict, and clean theirs
+    let pad = "pad\r\n".repeat(60);
+    let base = format!("line0\r\nsep1\r\nline1\r\nsep2\r\nline2\r\nsep3\r\nline3\r\n{pad}");
+    let ours = format!(
+        "line0_ours\r\nsep1\r\nline1_same\r\nsep2\r\nline2_conflict_ours\r\nsep3\r\nline3\r\n{pad}"
+    );
+    let theirs = format!(
+        "line0\r\nsep1\r\nline1_same\r\nsep2\r\nline2_conflict_theirs\r\nsep3\r\nline3_theirs\r\n{pad}"
+    );
+    let doc = ThreeWayDocument::from_three_stages(Some(&base), Some(&ours), Some(&theirs));
+    let mut tab = MergeTabState::new("src/conflict.rs".into(), doc, None);
+    assert_eq!(tab.tab_title, "Merge: conflict.rs");
+    assert_eq!(tab.unresolved_count(), 1);
+    assert!(!tab.is_dirty());
+
+    let run_tab =
+        |events: Vec<Event>, t: &mut MergeTabState| -> (egui::FullOutput, MergeTabOutput) {
+            let mut out = MergeTabOutput::default();
+            let full = ctx.run(raw(events, 1280.0, 800.0), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    out = t.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                });
+            });
+            (full, out)
+        };
+
+    let _ = run_tab(vec![], &mut tab);
+    let (f1, _) = run_tab(vec![], &mut tab);
+
+    // F7 and Shift+F7 conflict navigation
+    let _ = run_tab(vec![key_ev(Key::F7, Modifiers::NONE)], &mut tab);
+    let _ = run_tab(vec![key_ev(Key::F7, Modifiers::SHIFT)], &mut tab);
+
+    // Click "Apply Non-Conflicting Changes"
+    let auto_btn = find_exact(&f1, "Apply Non-Conflicting Changes").expect("Apply Non-Conflicting");
+    let _ = run_tab(click_evs(auto_btn), &mut tab);
+    assert!(tab.center_buf.text().contains("line0_ours"));
+    assert!(tab.center_buf.text().contains("line3_theirs"));
+    assert!(tab.is_dirty());
+
+    // Synchronized scroll check (wheel over left pane syncs center & right panes)
+    let _ = run_tab(
+        vec![
+            Event::PointerMoved(Pos2::new(150.0, 200.0)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::new(0.0, -40.0),
+                modifiers: Modifiers::NONE,
+            },
+        ],
+        &mut tab,
+    );
+    assert!(tab.left_view.scroll_y > 0.0);
+    assert!((tab.center_view.scroll_y - tab.left_view.scroll_y).abs() < 0.5);
+    assert!((tab.right_view.scroll_y - tab.left_view.scroll_y).abs() < 0.5);
+
+    // Clicking "Apply & Mark Resolved" while a conflict is still pending MUST be rejected
+    let apply_btn = find_exact(&f1, "Apply & Mark Resolved").expect("Apply & Mark Resolved");
+    let (_, out_rejected) = run_tab(click_evs(apply_btn), &mut tab);
+    assert!(
+        out_rejected.apply_resolved.is_none(),
+        "Apply & Mark Resolved must remain disabled while conflicts are unresolved"
+    );
+
+    // Resolve remaining conflict, then "Apply & Mark Resolved" returns CRLF-preserved resolved text!
+    let conflict_ids: Vec<usize> = tab
+        .doc
+        .regions
+        .iter()
+        .filter(|r| r.kind == MergeRegionKind::Conflict)
+        .map(|r| r.id)
+        .collect();
+    for cid in conflict_ids {
+        tab.doc.resolve_region(cid, MergeResolution::AcceptedLeft);
+    }
+    tab.center_buf
+        .replace_all_text(&tab.doc.center_result, &mut tab.center_view.carets);
+    let (f_resolved, _) = run_tab(vec![], &mut tab);
+    let apply_btn =
+        find_exact(&f_resolved, "Apply & Mark Resolved").expect("Apply & Mark Resolved");
+    let (_, out_apply) = run_tab(click_evs(apply_btn), &mut tab);
+    let (rel, target, resolved) = out_apply.apply_resolved.expect("apply_resolved");
+    assert_eq!(rel, "src/conflict.rs");
+    assert!(target.is_none());
+    assert!(
+        resolved.contains("\r\n"),
+        "MergeTabState must preserve original CRLF line endings"
+    );
+
+    // Cancel button emits close_tab
+    let cancel_btn = find_exact(&f_resolved, "Cancel").expect("Cancel");
+    let (_, out_cancel) = run_tab(click_evs(cancel_btn), &mut tab);
+    assert!(out_cancel.apply_resolved.is_none());
+    assert!(out_cancel.close_tab);
+
+    // CLI output target mode renders "Save Resolved" button (disabled until conflicts resolved)
+    let doc2 = ThreeWayDocument::from_three_blobs("a\n", "b\n", "c\n");
+    let mut cli_tab = MergeTabState::new(
+        "merged.rs".into(),
+        doc2,
+        Some(PathBuf::from("/tmp/merged.rs")),
+    );
+    let _ = run_tab(vec![], &mut cli_tab);
+    let (f_cli, _) = run_tab(vec![], &mut cli_tab);
+    let save_btn = find_exact(&f_cli, "Save Resolved").expect("Save Resolved");
+    let (_, out_cli_blocked) = run_tab(click_evs(save_btn), &mut cli_tab);
+    assert!(
+        out_cli_blocked.apply_resolved.is_none(),
+        "Save Resolved must reject pending conflicts"
+    );
+
+    let cli_conflict_ids: Vec<usize> = cli_tab
+        .doc
+        .regions
+        .iter()
+        .filter(|r| r.kind == MergeRegionKind::Conflict)
+        .map(|r| r.id)
+        .collect();
+    for cid in cli_conflict_ids {
+        cli_tab
+            .doc
+            .resolve_region(cid, MergeResolution::AcceptedLeft);
+    }
+    cli_tab
+        .center_buf
+        .replace_all_text(&cli_tab.doc.center_result, &mut cli_tab.center_view.carets);
+    let (f_cli_ready, _) = run_tab(vec![], &mut cli_tab);
+    let save_btn = find_exact(&f_cli_ready, "Save Resolved").expect("Save Resolved");
+    let (_, out_cli) = run_tab(click_evs(save_btn), &mut cli_tab);
+    let (_, target_opt, _) = out_cli.apply_resolved.expect("cli apply_resolved");
+    assert_eq!(target_opt, Some(PathBuf::from("/tmp/merged.rs")));
+}
+
+#[test]
+fn three_way_merge_channel_buttons_resolve_all_four_actions_and_scroll_sync() {
+    let ctx = make_ctx();
+    let cfg = AppConfig::default();
+    let pal = test_pal();
+
+    // 4 separate conflicts so we can click each of the 4 channel buttons (Accept Left, Ignore, Accept Right, Accept Both)
+    let base = "c0\nsep0\nc1\nsep1\nc2\nsep2\nc3\nsep3\n";
+    let ours = "c0_L\nsep0\nc1_L\nsep1\nc2_L\nsep2\nc3_L\nsep3\n";
+    let theirs = "c0_R\nsep0\nc1_R\nsep1\nc2_R\nsep2\nc3_R\nsep3\n";
+
+    let mut dlg = MergeTabState::new(
+        "merge.rs".into(),
+        ThreeWayDocument::from_three_blobs(base, ours, theirs),
+        None,
+    );
+
+    let show_merge = |ctx: &egui::Context, m: &mut MergeTabState| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = m.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+        });
+    };
+
+    let (f0, ()) = settle(&ctx, 1280.0, 800.0, |ctx| show_merge(ctx, &mut dlg));
+
+    // Each conflict row has 4 square channel buttons ordered left-to-right:
+    // [0] Accept Left (ch1 left), [1] Ignore (ch1 right), [2] Accept Right (ch2 left), [3] Accept Both (ch2 right)
+    let ign_col = Color32::from_rgb(0x66, 0x6A, 0x6E);
+    for btn_col in 0..4 {
+        let (f_cur, ()) = settle(&ctx, 1280.0, 800.0, |ctx| show_merge(ctx, &mut dlg));
+        let mut sq: Vec<Rect> = Vec::new();
+        fn visit_merge_btns(
+            s: &egui::Shape,
+            p_bg: Color32,
+            ign: Color32,
+            add: Color32,
+            min_y: f32,
+            out: &mut Vec<Rect>,
+        ) {
+            match s {
+                egui::Shape::Rect(rs) => {
+                    let sz = rs.rect.size();
+                    if sz.x >= 14.0
+                        && sz.x <= 24.0
+                        && (sz.x - sz.y).abs() <= 1.0
+                        && rs.rect.center().y > min_y
+                        && (rs.fill == p_bg || rs.fill == ign || rs.fill == add)
+                    {
+                        out.push(rs.rect);
+                    }
+                }
+                egui::Shape::Vec(v) => {
+                    for x in v {
+                        visit_merge_btns(x, p_bg, ign, add, min_y, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for cs in &f_cur.shapes {
+            visit_merge_btns(
+                &cs.shape,
+                pal.button_primary_bg,
+                ign_col,
+                pal.vcs_added,
+                55.0,
+                &mut sq,
+            );
+        }
+        sq.sort_by(|a, b| {
+            a.min
+                .y
+                .partial_cmp(&b.min.y)
+                .unwrap()
+                .then_with(|| a.min.x.partial_cmp(&b.min.x).unwrap())
+        });
+        // Take the top pending conflict's 4 buttons (sorted by X)
+        let top_y = sq[0].min.y;
+        let mut row_btns: Vec<Rect> = sq
+            .into_iter()
+            .filter(|r| (r.min.y - top_y).abs() < 4.0)
+            .collect();
+        row_btns.sort_by(|a, b| a.min.x.partial_cmp(&b.min.x).unwrap());
+        assert_eq!(
+            row_btns.len(),
+            4,
+            "expected 4 merge buttons on top conflict"
+        );
+        let _ = ctx.run(
+            raw(click_evs(row_btns[btn_col].center()), 1280.0, 800.0),
+            |ctx| show_merge(ctx, &mut dlg),
+        );
+    }
+
+    assert_eq!(dlg.doc.unresolved_conflict_count(), 0);
+    let merged = dlg.center_buf.text();
+    assert!(merged.contains("c0_L"));
+    assert!(merged.contains("c2_R"));
+    assert!(merged.contains("c3_L\nc3_R"));
+
+    // Also exercise scroll sync from center and right panes
+    let _ = f0;
+    let _ = ctx.run(
+        raw(
+            vec![
+                Event::PointerMoved(Pos2::new(640.0, 400.0)),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(0.0, -30.0),
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+            1280.0,
+            800.0,
+        ),
+        |ctx| show_merge(ctx, &mut dlg),
+    );
+}
+
+#[test]
+fn three_way_merge_toolbar_nav_pane_clicks_scroll_sync_mark_saved_and_hover() {
+    let ctx = make_ctx();
+    let cfg = AppConfig::default();
+    let pal = test_pal();
+
+    let pad = "pad\n".repeat(60);
+    let base = format!("c0\nsep\nc1\n{pad}");
+    let ours = format!("c0_L\nsep\nc1_L\n{pad}");
+    let theirs = format!("c0_R\nsep\nc1_R\n{pad}");
+    let mut tab = MergeTabState::new(
+        "src/m.rs".into(),
+        ThreeWayDocument::from_three_blobs(&base, &ours, &theirs),
+        None,
+    );
+
+    let run = |events: Vec<Event>,
+               w: f32,
+               h: f32,
+               m: &mut MergeTabState|
+     -> (egui::FullOutput, MergeTabOutput) {
+        let mut out = MergeTabOutput::default();
+        let full = ctx.run(raw(events, w, h), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                out = m.show_in_tab(ui, 401, 1, true, &cfg, test_keymap(), &pal);
+            });
+        });
+        (full, out)
+    };
+
+    // Tiny viewport early return
+    let _ = run(vec![], 40.0, 40.0, &mut tab);
+
+    let _ = run(vec![], 1280.0, 800.0, &mut tab);
+    let (f0, _) = run(vec![], 1280.0, 800.0, &mut tab);
+
+    // Click Prev and Next toolbar buttons
+    let prev_btn = find_exact(&f0, "Prev").expect("Prev toolbar button");
+    let (_, o_prev) = run(click_evs(prev_btn), 1280.0, 800.0, &mut tab);
+    assert!(o_prev.clicked_focus);
+    let next_btn = find_exact(&f0, "Next").expect("Next toolbar button");
+    let (_, o_next) = run(click_evs(next_btn), 1280.0, 800.0, &mut tab);
+    assert!(o_next.clicked_focus);
+
+    // Click inside Left, Center, and Right panes to trigger clicked_focus on all 3 viewports
+    for px in [180.0_f32, 640.0, 1100.0] {
+        let (_, oc) = run(click_evs(Pos2::new(px, 320.0)), 1280.0, 800.0, &mut tab);
+        assert!(oc.clicked_focus);
+    }
+
+    // Scroll sync driven from center pane and from right pane
+    let _ = run(
+        vec![
+            Event::PointerMoved(Pos2::new(640.0, 320.0)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::new(0.0, -60.0),
+                modifiers: Modifiers::NONE,
+            },
+        ],
+        1280.0,
+        800.0,
+        &mut tab,
+    );
+    assert!(tab.center_view.scroll_y > 0.0);
+    assert!((tab.left_view.scroll_y - tab.center_view.scroll_y).abs() < 0.5);
+    assert!((tab.right_view.scroll_y - tab.center_view.scroll_y).abs() < 0.5);
+
+    let prev_sy = tab.right_view.scroll_y;
+    let _ = run(
+        vec![
+            Event::PointerMoved(Pos2::new(1100.0, 320.0)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::new(0.0, -40.0),
+                modifiers: Modifiers::NONE,
+            },
+        ],
+        1280.0,
+        800.0,
+        &mut tab,
+    );
+    assert!(tab.right_view.scroll_y > prev_sy);
+    assert!((tab.left_view.scroll_y - tab.right_view.scroll_y).abs() < 0.5);
+    assert!((tab.center_view.scroll_y - tab.right_view.scroll_y).abs() < 0.5);
+
+    // Scroll back to top and hover all 4 merge channel buttons (Accept Left, Ignore, Accept Right, Accept Both)
+    tab.left_view.scroll_y = 0.0;
+    tab.center_view.scroll_y = 0.0;
+    tab.right_view.scroll_y = 0.0;
+    let (f_top, _) = run(
+        vec![Event::PointerMoved(Pos2::ZERO)],
+        1280.0,
+        800.0,
+        &mut tab,
+    );
+    let ign_col = Color32::from_rgb(0x66, 0x6A, 0x6E);
+    let mut btns: Vec<Rect> = Vec::new();
+    for fill in [pal.button_primary_bg, ign_col, pal.vcs_added] {
+        btns.extend(
+            collect_small_square_rects_with_fill(&f_top.shapes, fill)
+                .into_iter()
+                .filter(|r| r.center().y > 55.0),
+        );
+    }
+    btns.sort_by(|a, b| {
+        a.min
+            .y
+            .partial_cmp(&b.min.y)
+            .unwrap()
+            .then_with(|| a.min.x.partial_cmp(&b.min.x).unwrap())
+    });
+    let top_y = btns[0].min.y;
+    let row_btns: Vec<Rect> = btns
+        .into_iter()
+        .filter(|r| (r.min.y - top_y).abs() < 4.0)
+        .collect();
+    assert_eq!(row_btns.len(), 4);
+    for r in &row_btns {
+        let _ = run(
+            vec![Event::PointerMoved(r.center())],
+            1280.0,
+            800.0,
+            &mut tab,
+        );
+    }
+
+    // mark_saved resets is_dirty after center_buf mutation
+    tab.center_buf
+        .replace_all_text("edited\n", &mut tab.center_view.carets);
+    assert!(tab.is_dirty());
+    tab.mark_saved();
+    assert!(!tab.is_dirty());
+
+    // Resolve all conflicts, then jump_conflict falls back to all conflict regions
+    let conflict_ids: Vec<usize> = tab
+        .doc
+        .regions
+        .iter()
+        .filter(|r| r.kind == MergeRegionKind::Conflict)
+        .map(|r| r.id)
+        .collect();
+    for rid in conflict_ids {
+        tab.doc.resolve_region(rid, MergeResolution::AcceptedLeft);
+    }
+    assert_eq!(tab.unresolved_count(), 0);
+    assert!(tab.jump_conflict(true, 18.0));
+
+    // Document with zero conflicts -> jump_conflict returns false
+    let mut clean_tab = MergeTabState::new(
+        "clean.rs".into(),
+        ThreeWayDocument::from_three_blobs("same\n", "same\n", "same\n"),
+        None,
+    );
+    assert!(!clean_tab.jump_conflict(true, 18.0));
+}
+
+#[test]
+fn three_way_merge_detects_shebang_language_for_extensionless_files() {
+    // 1. Extensionless Python script with shebang on line 0
+    let py_doc = ThreeWayDocument::from_three_blobs(
+        "#!/usr/bin/env python3\nprint('base')\n",
+        "#!/usr/bin/env python3\nprint('ours')\n",
+        "#!/usr/bin/env python3\nprint('theirs')\n",
+    );
+    let mut py_tab = MergeTabState::new("bin/deploy".into(), py_doc, None);
+    assert_eq!(py_tab.detect_language(), LanguageId::Python);
+
+    // Rendering populates syntax caches with Python language instead of PlainText
+    let ctx = make_ctx();
+    let cfg = AppConfig::default();
+    let pal = test_pal();
+    let _ = ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = py_tab.show_in_tab(ui, 801, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+    assert_eq!(
+        py_tab.left_syntax_cache.as_ref().unwrap().0,
+        LanguageId::Python
+    );
+    assert_eq!(
+        py_tab.center_syntax_cache.as_ref().unwrap().0,
+        LanguageId::Python
+    );
+    assert_eq!(
+        py_tab.right_syntax_cache.as_ref().unwrap().0,
+        LanguageId::Python
+    );
+
+    // 2. Empty base (center starts empty) falls back to left/right shebang (Bash)
+    let sh_doc = ThreeWayDocument::from_three_stages(
+        None,
+        Some("#!/bin/bash\necho ours\n"),
+        Some("#!/bin/bash\necho theirs\n"),
+    );
+    let sh_tab = MergeTabState::new("scripts/run".into(), sh_doc, None);
+    assert_eq!(sh_tab.detect_language(), LanguageId::Bash);
+}
+
+#[test]
+fn three_way_merge_model_resolve_and_auto_apply_sync_center_edits() {
+    let base = "a\nsep1\nb\nsep2\nc\n";
+    let ours = "a_ours\nsep1\nb_L\nsep2\nc\n";
+    let theirs = "a\nsep1\nb_R\nsep2\nc_theirs\n";
+    let mut tab = MergeTabState::new(
+        "src/m.rs".into(),
+        ThreeWayDocument::from_three_blobs(base, ours, theirs),
+        None,
+    );
+    assert!(!tab.can_resolve());
+    assert_eq!(tab.unresolved_count(), 1);
+    assert!(tab.pending_count() >= 2);
+
+    // Manual edit in center_buf before applying non-conflicting changes is preserved via sync
+    let edited = tab.center_buf.text().replace("sep1", "sep1_manual");
+    tab.center_buf
+        .replace_all_text(&edited, &mut tab.center_view.carets);
+    let applied = tab.apply_non_conflicting_changes();
+    assert!(applied >= 2);
+    assert!(tab.center_buf.text().contains("sep1_manual"));
+    assert!(tab.center_buf.text().contains("a_ours"));
+    assert!(tab.center_buf.text().contains("c_theirs"));
+    assert!(!tab.can_resolve());
+
+    let cid = tab
+        .doc
+        .regions
+        .iter()
+        .find(|r| r.kind == MergeRegionKind::Conflict)
+        .unwrap()
+        .id;
+    assert!(tab.resolve_region(cid, MergeResolution::AcceptedRight));
+    assert!(tab.can_resolve());
+    assert!(tab.center_buf.text().contains("b_R"));
+}

@@ -1,0 +1,48 @@
+[package]
+name = "crag-syntax"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Tree-sitter and structural highlighting, AST actions, JSON formatting, and workspace file index for TextCrag"
+publish = false
+
+[dependencies]
+crag-core.workspace = true
+crag-lang.workspace = true
+serde_json.workspace = true
+ignore.workspace = true
+parking_lot.workspace = true
+tree-sitter.workspace = true
+tree-sitter-c.workspace = true
+tree-sitter-cpp.workspace = true
+tree-sitter-c-sharp.workspace = true
+tree-sitter-ruby.workspace = true
+tree-sitter-python.workspace = true
+tree-sitter-javascript.workspace = true
+tree-sitter-typescript.workspace = true
+tree-sitter-html.workspace = true
+tree-sitter-css.workspace = true
+tree-sitter-java.workspace = true
+tree-sitter-json.workspace = true
+tree-sitter-bash.workspace = true
+tree-sitter-rust.workspace = true
+tree-sitter-go.workspace = true
+tree-sitter-kotlin-ng.workspace = true
+tree-sitter-swift.workspace = true
+tree-sitter-lua.workspace = true
+tree-sitter-zig.workspace = true
+tree-sitter-php.workspace = true
+tree-sitter-scala.workspace = true
+tree-sitter-dart-orchard.workspace = true
+tree-sitter-elixir.workspace = true
+tree-sitter-r.workspace = true
+tree-sitter-hcl.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

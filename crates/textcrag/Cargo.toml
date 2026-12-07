@@ -1,0 +1,33 @@
+[package]
+name = "textcrag"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+description = "Native Rust desktop text editor with project navigation, structural editing, and integrated Git workflow"
+publish = false
+
+[dependencies]
+crag-core.workspace = true
+crag-syntax.workspace = true
+crag-search.workspace = true
+crag-vcs.workspace = true
+crossbeam-channel.workspace = true
+parking_lot.workspace = true
+egui.workspace = true
+eframe.workspace = true
+fontdb.workspace = true
+raw-window-handle.workspace = true
+rfd.workspace = true
+arboard.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

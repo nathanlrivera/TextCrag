@@ -1,0 +1,415 @@
+//! Git Popups & Dialogs:
+//! - Git Branches Popup with Quick Filter (*Checkout*, *New Branch*, *Merge*, *Delete*)
+//! - Push Dialog with Outgoing Commits Preview
+//! - Pull Dialog (Merge vs Rebase)
+//! - Stash / Unstash Dialog
+
+mod branches;
+mod model;
+
+#[cfg(test)]
+use branches::BranchesOutcome;
+pub(crate) use branches::BranchesPopup;
+#[cfg(test)]
+use model::BranchTreeModel;
+
+use crate::popups::code_popups::dialog_frame;
+use crate::theme::{dialog_button, ThemePalette};
+use crate::widgets::icons::{paint_icon, UiIcon};
+use crag_vcs::{CommitGraphRow, StashEntry};
+use egui::{Color32, FontId, Key, Margin, Pos2, Rect, Sense, Stroke, Vec2};
+
+#[derive(Debug, Default)]
+pub(crate) struct PushDialog {
+    pub(crate) open: bool,
+    pub(crate) branch: String,
+    pub(crate) outgoing: Vec<CommitGraphRow>,
+}
+
+impl PushDialog {
+    /// Returns `true` if user confirmed Push.
+    pub(crate) fn show(&mut self, ctx: &egui::Context, pal: &ThemePalette) -> bool {
+        if !self.open {
+            return false;
+        }
+        let mut do_push = false;
+        let mut close = false;
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            close = true;
+        }
+        let safe_screen = ctx.screen_rect().shrink(12.0);
+        let max_w = (safe_screen.width() - 20.0).max(260.0);
+        egui::Window::new("Push Commits")
+            .frame(dialog_frame(ctx, pal))
+            .fade_in(false)
+            .collapsible(false)
+            .resizable(true)
+            .constrain_to(safe_screen)
+            .max_width(max_w)
+            .default_width((540.0 * pal.m.scale).min(max_w))
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let ic_sz = (pal.m.icon_sz - 1.0).max(13.0);
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(ic_sz + 2.0), Sense::hover());
+                    paint_icon(
+                        ui.painter(),
+                        r.center(),
+                        ic_sz,
+                        UiIcon::GitBranch,
+                        pal.vcs_added,
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("Branch: {}", self.branch))
+                            .size(pal.m.font_md)
+                            .strong()
+                            .color(pal.text_accent),
+                    );
+                });
+                ui.add_space(8.0);
+                egui::Frame::NONE
+                    .fill(pal.editor_bg)
+                    .stroke(Stroke::new(1.0_f32, pal.border_dark))
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("push_commits")
+                            .auto_shrink([false, false])
+                            .max_height((240.0 * pal.m.scale).min(safe_screen.height() * 0.45))
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                if self.outgoing.is_empty() {
+                                    egui::Frame::NONE
+                                        .inner_margin(Margin::same(10))
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                egui::RichText::new(
+                                                    "No outgoing commits ahead of upstream (or no upstream tracking branch set).",
+                                                )
+                                                .size(pal.m.font_sm)
+                                                .color(pal.text_muted),
+                                            );
+                                        });
+                                } else {
+                                    let row_h = (pal.m.row_h + 2.0).round();
+                                    let oid_col_w = (72.0 * pal.m.scale).round();
+                                    for c in &self.outgoing {
+                                        let w = ui.available_width().max(260.0);
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            Vec2::new(w, row_h),
+                                            Sense::hover(),
+                                        );
+                                        if resp.hovered() {
+                                            ui.painter().rect_filled(rect, 0.0, pal.stripe_hover);
+                                        }
+                                        ui.painter().text(
+                                            Pos2::new(rect.min.x + 12.0, rect.center().y),
+                                            egui::Align2::LEFT_CENTER,
+                                            &c.short_oid,
+                                            FontId::monospace(pal.m.font_sm),
+                                            pal.text_accent,
+                                        );
+                                        let auth_g = ui.painter().layout_no_wrap(
+                                            c.author.clone(),
+                                            FontId::proportional(pal.m.font_sm),
+                                            pal.text_muted,
+                                        );
+                                        let auth_w = auth_g.size().x;
+                                        let sum_x = rect.min.x + oid_col_w + 12.0;
+                                        let sum_max_x =
+                                            (rect.max.x - auth_w - 24.0).max(sum_x + 40.0);
+                                        let sum_clip = Rect::from_min_max(
+                                            Pos2::new(sum_x, rect.min.y),
+                                            Pos2::new(sum_max_x, rect.max.y),
+                                        )
+                                        .intersect(ui.clip_rect());
+                                        ui.painter().with_clip_rect(sum_clip).text(
+                                            Pos2::new(sum_x, rect.center().y),
+                                            egui::Align2::LEFT_CENTER,
+                                            &c.summary,
+                                            FontId::proportional(pal.m.font_md),
+                                            pal.text_primary,
+                                        );
+                                        ui.painter().galley(
+                                            Pos2::new(
+                                                rect.max.x - 14.0 - auth_w,
+                                                rect.center().y - auth_g.size().y * 0.5,
+                                            ),
+                                            auth_g,
+                                            Color32::TRANSPARENT,
+                                        );
+                                    }
+                                }
+                            });
+                    });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if dialog_button(ui, "Push", true, pal).clicked() {
+                            do_push = true;
+                            close = true;
+                        }
+                        if dialog_button(ui, "Cancel", false, pal).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        if close {
+            self.open = false;
+        }
+        do_push
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct UpdateProjectDialog {
+    pub(crate) open: bool,
+    pub(crate) rebase: bool,
+}
+
+impl UpdateProjectDialog {
+    /// Returns `Some(rebase)` if confirmed.
+    pub(crate) fn show(&mut self, ctx: &egui::Context, pal: &ThemePalette) -> Option<bool> {
+        if !self.open {
+            return None;
+        }
+        let mut run = None;
+        let mut close = false;
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            close = true;
+        }
+        let safe_screen = ctx.screen_rect().shrink(12.0);
+        let max_w = (safe_screen.width() - 20.0).max(260.0);
+        egui::Window::new("Pull")
+            .frame(dialog_frame(ctx, pal))
+            .fade_in(false)
+            .collapsible(false)
+            .resizable(false)
+            .constrain_to(safe_screen)
+            .max_width(max_w)
+            .default_width((460.0 * pal.m.scale).min(max_w))
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(pal.editor_bg)
+                    .stroke(Stroke::new(1.0_f32, pal.border_dark))
+                    .inner_margin(Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.radio_value(
+                            &mut self.rebase,
+                            false,
+                            "Merge incoming changes into current branch (git pull)",
+                        );
+                        ui.add_space(8.0);
+                        ui.radio_value(
+                            &mut self.rebase,
+                            true,
+                            "Rebase current branch on top of incoming changes (git pull --rebase)",
+                        );
+                    });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if dialog_button(ui, "OK", true, pal).clicked() {
+                            run = Some(self.rebase);
+                            close = true;
+                        }
+                        if dialog_button(ui, "Cancel", false, pal).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        if close {
+            self.open = false;
+        }
+        run
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct StashDialog {
+    pub(crate) open: bool,
+    pub(crate) unstash_mode: bool,
+    pub(crate) message: String,
+    pub(crate) entries: Vec<StashEntry>,
+    pub(crate) selected: usize,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct StashOutcome {
+    pub(crate) save_stash: Option<String>,
+    pub(crate) pop_stash: Option<usize>,
+    pub(crate) drop_stash: Option<usize>,
+}
+
+impl StashDialog {
+    pub(crate) fn show(&mut self, ctx: &egui::Context, pal: &ThemePalette) -> StashOutcome {
+        let mut out = StashOutcome::default();
+        if !self.open {
+            return out;
+        }
+        let mut close = false;
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            close = true;
+        }
+        if self.selected >= self.entries.len() {
+            self.selected = self.entries.len().saturating_sub(1);
+        }
+        let title = if self.unstash_mode {
+            "Unstash Changes"
+        } else {
+            "Stash Changes"
+        };
+        let safe_screen = ctx.screen_rect().shrink(12.0);
+        let max_w = (safe_screen.width() - 20.0).max(260.0);
+        egui::Window::new(title)
+            .frame(dialog_frame(ctx, pal))
+            .fade_in(false)
+            .collapsible(false)
+            .resizable(true)
+            .constrain_to(safe_screen)
+            .max_width(max_w)
+            .default_width((480.0 * pal.m.scale).min(max_w))
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                if !self.unstash_mode {
+                    ui.label("Stash message:");
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.message)
+                            .desired_width(ui.available_width())
+                            .hint_text("WIP..."),
+                    );
+                    ui.add_space(10.0);
+                    let enter = ui.input(|i| i.key_pressed(Key::Enter));
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if dialog_button(ui, "Create Stash", true, pal).clicked() || enter {
+                                let msg = if self.message.trim().is_empty() {
+                                    "TextCrag WIP".into()
+                                } else {
+                                    self.message.trim().to_string()
+                                };
+                                out.save_stash = Some(msg);
+                                self.message.clear();
+                                close = true;
+                            }
+                            if dialog_button(ui, "Cancel", false, pal).clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+                } else {
+                    egui::Frame::NONE
+                        .fill(pal.editor_bg)
+                        .stroke(Stroke::new(1.0_f32, pal.border_dark))
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("stash_entries")
+                                .auto_shrink([false, false])
+                                .max_height((220.0 * pal.m.scale).min(safe_screen.height() * 0.42))
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing.y = 0.0;
+                                    if self.entries.is_empty() {
+                                        egui::Frame::NONE.inner_margin(Margin::same(10)).show(
+                                            ui,
+                                            |ui| {
+                                                ui.label(
+                                                    egui::RichText::new("No stashes found.")
+                                                        .size(pal.m.font_sm)
+                                                        .color(pal.text_muted),
+                                                );
+                                            },
+                                        );
+                                    } else {
+                                        let row_h = (pal.m.row_h + 2.0).round();
+                                        let id_col_w = (88.0 * pal.m.scale).round();
+                                        for (idx, s) in self.entries.iter().enumerate() {
+                                            let is_sel = idx == self.selected;
+                                            let w = ui.available_width().max(240.0);
+                                            let (rect, resp) = ui.allocate_exact_size(
+                                                Vec2::new(w, row_h),
+                                                Sense::click(),
+                                            );
+                                            if is_sel {
+                                                ui.painter().rect_filled(
+                                                    rect,
+                                                    0.0,
+                                                    pal.tree_sel_focused,
+                                                );
+                                            } else if resp.hovered() {
+                                                ui.painter().rect_filled(
+                                                    rect,
+                                                    0.0,
+                                                    pal.stripe_hover,
+                                                );
+                                            }
+                                            ui.painter().text(
+                                                Pos2::new(rect.min.x + 12.0, rect.center().y),
+                                                egui::Align2::LEFT_CENTER,
+                                                format!("stash@{{{}}}", s.index),
+                                                FontId::monospace(pal.m.font_sm),
+                                                ThemePalette::row_fg(is_sel, true, pal.text_accent),
+                                            );
+                                            let msg_x = rect.min.x + id_col_w + 12.0;
+                                            let clip = Rect::from_min_max(
+                                                Pos2::new(msg_x, rect.min.y),
+                                                Pos2::new(rect.max.x - 14.0, rect.max.y),
+                                            )
+                                            .intersect(ui.clip_rect());
+                                            ui.painter().with_clip_rect(clip).text(
+                                                Pos2::new(msg_x, rect.center().y),
+                                                egui::Align2::LEFT_CENTER,
+                                                &s.message,
+                                                FontId::proportional(pal.m.font_md),
+                                                ThemePalette::row_fg(
+                                                    is_sel,
+                                                    true,
+                                                    pal.text_primary,
+                                                ),
+                                            );
+                                            if resp.clicked() {
+                                                self.selected = idx;
+                                            }
+                                        }
+                                    }
+                                });
+                        });
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if dialog_button(ui, "Close", false, pal).clicked() {
+                                close = true;
+                            }
+                            ui.add_enabled_ui(!self.entries.is_empty(), |ui| {
+                                if dialog_button(ui, "Drop", false, pal).clicked() {
+                                    if let Some(s) = self.entries.get(self.selected) {
+                                        out.drop_stash = Some(s.index);
+                                    }
+                                }
+                                if dialog_button(ui, "Pop Stash", true, pal).clicked() {
+                                    if let Some(s) = self.entries.get(self.selected) {
+                                        out.pop_stash = Some(s.index);
+                                        close = true;
+                                    }
+                                }
+                            });
+                        });
+                    });
+                }
+            });
+        if close {
+            self.open = false;
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests;

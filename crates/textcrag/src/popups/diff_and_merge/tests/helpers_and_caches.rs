@@ -1,0 +1,507 @@
+use super::{make_ctx, raw, test_keymap, test_pal};
+use crate::popups::diff_and_merge::three_way_model::{
+    MergeOverlayCache, MergeOverlayColors, MergeTabState,
+};
+use crate::popups::diff_and_merge::two_way_model::{
+    line_f_to_vis_row_f, line_to_vis_row, map_scroll_across_diff, map_scroll_across_diff_map,
+    replace_single_line_in_buf, vis_row_to_line_f, DiffFileSeries, DiffOverlayCache,
+    DiffOverlayColors, DiffOverlayKey, DiffPaneSpec, DiffTabSpec, DiffTabState, DiffViewOverrides,
+    PaneVisibleLinesCache, UnifiedRowCache, UnifiedRowKind, UnifiedWrapCache, VisibleLineMap,
+};
+use crate::theme::ThemePalette;
+use crate::widgets::editor_viewport::EditorViewState;
+use crag_core::{AppConfig, BufferId, TextBuffer, ThemeKind};
+use crag_syntax::{FoldKind, FoldRegion};
+use crag_vcs::{compute_diff, DiffHighlightMode, MergeResolution, ThreeWayDocument};
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+#[test]
+fn diff_helpers_series_overrides_scroll_mapping_and_line_replace() {
+    let wt = DiffFileSeries::WorkingTree {
+        paths: vec![PathBuf::from("a.rs"), PathBuf::from("b.rs")],
+        index: 1,
+    };
+    assert_eq!(wt.len(), 2);
+    assert!(!wt.is_empty());
+    assert_eq!(wt.index(), 1);
+
+    let cm = DiffFileSeries::Commit {
+        oid: "abc".into(),
+        rel_paths: vec![],
+        index: 0,
+    };
+    assert_eq!(cm.len(), 0);
+    assert!(cm.is_empty());
+    assert_eq!(cm.index(), 0);
+
+    let cfg = AppConfig::default();
+    let ov = DiffViewOverrides {
+        show_whitespaces: Some(true),
+        show_line_numbers: Some(false),
+        show_indent_guides: Some(false),
+        soft_wrap: Some(true),
+    };
+    let applied = ov.apply_to(&cfg);
+    assert!(applied.show_whitespaces);
+    assert!(!applied.show_line_numbers);
+    assert!(!applied.show_indent_guides);
+    assert!(applied.soft_wrap);
+
+    // Visible row mapping helpers
+    assert_eq!(vis_row_to_line_f(&[], 1.0), 0.0);
+    assert_eq!(line_f_to_vis_row_f(&[], 1.0), 0.0);
+    let vis = vec![0usize, 1, 5, 6];
+    assert_eq!(line_to_vis_row(&vis, 5), 2);
+    assert_eq!(line_to_vis_row(&vis, 3), 2);
+    assert!((vis_row_to_line_f(&vis, 1.5) - 3.0).abs() < 0.01);
+    assert_eq!(line_f_to_vis_row_f(&vis, 0.0), 0.0);
+    assert!((line_f_to_vis_row_f(&vis, 3.0) - 1.5).abs() < 0.01);
+    assert_eq!(line_f_to_vis_row_f(&vis, 20.0), 4.0);
+    assert_eq!(line_f_to_vis_row_f(&[5, 6], 2.0), 0.0);
+
+    // map_scroll_across_diff (both directions + empty/zero line height)
+    let diff = compute_diff("a\nb\nc\nd\n", "a\nb1\nb2\nb3\nc\nd\n");
+    let lvis: Vec<usize> = (0..4).collect();
+    let rvis: Vec<usize> = (0..6).collect();
+    assert_eq!(
+        map_scroll_across_diff(&diff, 20.0, 0.0, &lvis, &rvis, true),
+        20.0
+    );
+    let mapped_r = map_scroll_across_diff(&diff, 30.0, 20.0, &lvis, &rvis, true);
+    assert!(mapped_r >= 20.0);
+    let mapped_l = map_scroll_across_diff(&diff, 50.0, 20.0, &rvis, &lvis, false);
+    assert!(mapped_l >= 0.0);
+    let mapped_past = map_scroll_across_diff(&diff, 400.0, 20.0, &lvis, &rvis, true);
+    assert!(mapped_past >= 0.0);
+
+    // replace_single_line_in_buf
+    let mut buf = TextBuffer::from_str(BufferId(1), "t.rs", "one\ntwo\n");
+    let mut view = EditorViewState::default();
+    replace_single_line_in_buf(&mut buf, &mut view, 1, "TWO");
+    assert_eq!(buf.text(), "one\nTWO\n");
+    let mut empty = TextBuffer::from_str(BufferId(2), "e.rs", "");
+    replace_single_line_in_buf(&mut empty, &mut view, 0, "hello");
+    assert_eq!(empty.text(), "hello");
+}
+
+#[test]
+fn syntax_and_diff_caches_reuse_and_invalidate_properly() {
+    let ctx = make_ctx();
+    let cfg = AppConfig::default();
+    let pal = test_pal();
+
+    // 1. DiffTabState per-pane syntax caches
+    let mut st = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "cache.rs".into(),
+        tooltip: "tip".into(),
+        left: DiffPaneSpec {
+            label: "left.rs".into(),
+            text: "fn left() -> i32 { 1 }\n",
+            editable: true,
+        },
+        right: DiffPaneSpec {
+            label: "right.rs".into(),
+            text: "fn right() -> i32 { 2 }\n",
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("right.rs")),
+    });
+    assert!(st.left_syntax_cache.is_none());
+    assert!(st.right_syntax_cache.is_none());
+
+    let _ = ctx.run(raw(vec![], 1200.0, 700.0), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = st.show_in_tab(ui, 10, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+    let l_arc1 = Arc::clone(&st.left_syntax_cache.as_ref().unwrap().2);
+    let r_arc1 = Arc::clone(&st.right_syntax_cache.as_ref().unwrap().2);
+
+    // Second frame with unchanged buffers reuses exact same Arc allocations
+    let _ = ctx.run(raw(vec![], 1200.0, 700.0), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = st.show_in_tab(ui, 10, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+    assert!(Arc::ptr_eq(
+        &l_arc1,
+        &st.left_syntax_cache.as_ref().unwrap().2
+    ));
+    assert!(Arc::ptr_eq(
+        &r_arc1,
+        &st.right_syntax_cache.as_ref().unwrap().2
+    ));
+
+    // swap_sides swaps cached Arcs without discarding them
+    st.swap_sides();
+    assert!(Arc::ptr_eq(
+        &r_arc1,
+        &st.left_syntax_cache.as_ref().unwrap().2
+    ));
+    assert!(Arc::ptr_eq(
+        &l_arc1,
+        &st.right_syntax_cache.as_ref().unwrap().2
+    ));
+
+    // Editing only right buffer invalidates only right cache
+    let prev_left_arc = Arc::clone(&st.left_syntax_cache.as_ref().unwrap().2);
+    let prev_right_arc = Arc::clone(&st.right_syntax_cache.as_ref().unwrap().2);
+    st.right_buf
+        .replace_all_text("fn updated() -> i32 { 3 }\n", &mut st.right_view.carets);
+    let _ = ctx.run(raw(vec![], 1200.0, 700.0), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = st.show_in_tab(ui, 10, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+    assert!(Arc::ptr_eq(
+        &prev_left_arc,
+        &st.left_syntax_cache.as_ref().unwrap().2
+    ));
+    assert!(!Arc::ptr_eq(
+        &prev_right_arc,
+        &st.right_syntax_cache.as_ref().unwrap().2
+    ));
+
+    // refresh_if_clean clears both syntax caches
+    st.mark_saved();
+    st.refresh_if_clean(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "fresh.rs".into(),
+        tooltip: "tip".into(),
+        left: DiffPaneSpec {
+            label: "l".into(),
+            text: "fn a() {}\n",
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "r".into(),
+            text: "fn b() {}\n",
+            editable: false,
+        },
+        target_right_path: None,
+    });
+    assert!(st.left_syntax_cache.is_none());
+    assert!(st.right_syntax_cache.is_none());
+
+    // 2. MergeTabState per-pane syntax caches
+    let doc = ThreeWayDocument::from_three_blobs("fn a() {}\n", "fn b() {}\n", "fn c() {}\n");
+    let mut m3 = MergeTabState::new("src/lib.rs".into(), doc, None);
+    assert!(m3.left_syntax_cache.is_none());
+    let _ = ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = m3.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+    let m3_l = Arc::clone(&m3.left_syntax_cache.as_ref().unwrap().2);
+    let m3_c = Arc::clone(&m3.center_syntax_cache.as_ref().unwrap().2);
+    let m3_r = Arc::clone(&m3.right_syntax_cache.as_ref().unwrap().2);
+    let _ = ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = m3.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+    assert!(Arc::ptr_eq(
+        &m3_l,
+        &m3.left_syntax_cache.as_ref().unwrap().2
+    ));
+    assert!(Arc::ptr_eq(
+        &m3_c,
+        &m3.center_syntax_cache.as_ref().unwrap().2
+    ));
+    assert!(Arc::ptr_eq(
+        &m3_r,
+        &m3.right_syntax_cache.as_ref().unwrap().2
+    ));
+    let doc2 = ThreeWayDocument::from_three_blobs("x\n", "y\n", "z\n");
+    let m3_other = MergeTabState::new("src/other.rs".into(), doc2, None);
+    assert!(m3_other.left_syntax_cache.is_none());
+    assert!(m3_other.center_syntax_cache.is_none());
+    assert!(m3_other.right_syntax_cache.is_none());
+}
+
+#[test]
+fn diff_view_overrides_resolve_borrows_when_unchanged_and_applies_when_overridden() {
+    let cfg = AppConfig::default();
+
+    // Default overrides borrow cfg with zero clone
+    let empty = DiffViewOverrides::default();
+    assert!(matches!(empty.resolve(&cfg), Cow::Borrowed(_)));
+
+    // Overrides that match cfg's current values also borrow without cloning
+    let matching = DiffViewOverrides {
+        show_whitespaces: Some(cfg.show_whitespaces),
+        show_line_numbers: Some(cfg.show_line_numbers),
+        show_indent_guides: Some(cfg.show_indent_guides),
+        soft_wrap: Some(cfg.soft_wrap),
+    };
+    assert!(matches!(matching.resolve(&cfg), Cow::Borrowed(_)));
+
+    // Differing override clones and updates only the overridden field
+    let diff_ov = DiffViewOverrides {
+        soft_wrap: Some(!cfg.soft_wrap),
+        ..Default::default()
+    };
+    let resolved = diff_ov.resolve(&cfg);
+    assert!(matches!(resolved, Cow::Owned(_)));
+    assert_eq!(resolved.soft_wrap, !cfg.soft_wrap);
+    assert_eq!(resolved.show_line_numbers, cfg.show_line_numbers);
+}
+
+#[test]
+fn diff_overlay_cache_reuses_and_invalidates_on_diff_highlight_and_theme_change() {
+    let diff = compute_diff("alpha\nbeta\n", "alpha\ngamma\ndelta\n");
+    let dark_pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
+    let light_pal = ThemePalette::for_theme(ThemeKind::LimestoneLight, 15.0);
+
+    let mut cache = DiffOverlayCache::default();
+    let key1 = DiffOverlayKey {
+        diff_version: 1,
+        hunks_len: diff.hunks.len(),
+        changed_len: diff.changed_indices.len(),
+        highlight: DiffHighlightMode::HighlightWords,
+        colors: DiffOverlayColors::from_palette(&dark_pal),
+    };
+    assert!(cache.ensure(&diff, key1), "first ensure must build");
+    assert!(!cache.left.line_bgs.is_empty());
+    assert!(!cache.right.line_bgs.is_empty());
+    assert!(
+        !cache.ensure(&diff, key1),
+        "second ensure with identical key must hit cache"
+    );
+
+    // Changing highlight mode to DoNotHighlight invalidates and clears overlays
+    let key_off = DiffOverlayKey {
+        highlight: DiffHighlightMode::DoNotHighlight,
+        ..key1
+    };
+    assert!(cache.ensure(&diff, key_off));
+    assert!(cache.left.line_bgs.is_empty());
+    assert!(cache.right.line_bgs.is_empty());
+    assert!(!cache.ensure(&diff, key_off));
+
+    // Changing theme palette invalidates and repopulates with new theme colors
+    let key_light = DiffOverlayKey {
+        highlight: DiffHighlightMode::HighlightWords,
+        colors: DiffOverlayColors::from_palette(&light_pal),
+        ..key1
+    };
+    assert!(cache.ensure(&diff, key_light));
+    assert_eq!(cache.left.line_bgs.get(&1), Some(&light_pal.diff_mod_bg));
+
+    // Changing diff_version invalidates cache
+    let key_v2 = DiffOverlayKey {
+        diff_version: 2,
+        ..key_light
+    };
+    assert!(cache.ensure(&diff, key_v2));
+}
+
+#[test]
+fn merge_overlay_cache_reuses_and_invalidates_on_resolution_and_theme_change() {
+    let mut doc = ThreeWayDocument::from_three_blobs("a\nb\nc\n", "a\nB_L\nc\n", "a\nB_R\nc\n");
+    let dark_pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
+    let light_pal = ThemePalette::for_theme(ThemeKind::LimestoneLight, 15.0);
+    let dark_cols = MergeOverlayColors::from_palette(&dark_pal);
+    let light_cols = MergeOverlayColors::from_palette(&light_pal);
+
+    let mut cache = MergeOverlayCache::default();
+    assert!(cache.ensure(&doc.regions, dark_cols));
+    assert_eq!(
+        cache.center.line_bgs.get(&1),
+        Some(&dark_pal.diff_conflict_bg)
+    );
+    assert!(
+        !cache.ensure(&doc.regions, dark_cols),
+        "unchanged regions and palette must hit cache"
+    );
+
+    // Theme change rebuilds overlays with new colors
+    assert!(cache.ensure(&doc.regions, light_cols));
+    assert_eq!(
+        cache.center.line_bgs.get(&1),
+        Some(&light_pal.diff_conflict_bg)
+    );
+
+    // Resolving the conflict directly on doc automatically invalidates cache via fingerprint
+    let cid = doc
+        .regions
+        .iter()
+        .find(|r| r.kind == crag_vcs::MergeRegionKind::Conflict)
+        .unwrap()
+        .id;
+    assert!(doc.resolve_region(cid, MergeResolution::AcceptedLeft));
+    assert!(cache.ensure(&doc.regions, light_cols));
+    assert!(cache.center.line_bgs.is_empty());
+    assert!(!cache.ensure(&doc.regions, light_cols));
+}
+
+#[test]
+fn visible_line_map_identity_and_cached_folds_match_row_mapping() {
+    let mut view = EditorViewState::default();
+    let mut cache = PaneVisibleLinesCache::default();
+
+    // Unfolded pane resolves to zero-allocation Identity map
+    let map = cache.resolve(false, 1, 20, &view, &[]);
+    assert!(matches!(map, VisibleLineMap::Identity(20)));
+    assert_eq!(map.len(), 20);
+    assert!(!map.is_empty());
+    assert_eq!(map.line_to_vis_row(7), 7);
+    assert_eq!(map.line_to_vis_row(99), 20);
+    assert!((map.vis_row_to_line_f(4.5) - 4.5).abs() < 0.001);
+    assert!((map.line_f_to_vis_row_f(4.5) - 4.5).abs() < 0.001);
+
+    // Empty identity map stays safe
+    let empty_id = VisibleLineMap::Identity(0);
+    assert!(empty_id.is_empty());
+    assert_eq!(empty_id.vis_row_to_line_f(2.0), 0.0);
+    assert_eq!(empty_id.line_f_to_vis_row_f(2.0), 0.0);
+
+    // Collapsed fold resolves to Indexed cached map hiding lines 3..=7
+    view.custom_folds.push(FoldRegion {
+        start_line: 2,
+        end_line: 7,
+        placeholder: "... 5 lines ...".into(),
+        kind: FoldKind::CustomSelection,
+    });
+    view.collapsed_folds.insert(2);
+    let folded = cache.resolve(false, 1, 10, &view, &[]);
+    assert_eq!(folded.len(), 5); // 0, 1, 2, 8, 9
+    assert_eq!(folded.line_to_vis_row(2), 2);
+    assert_eq!(folded.line_to_vis_row(8), 3);
+
+    // Scroll mapping with Identity maps matches slice-based mapping
+    let diff = compute_diff("a\nb\nc\n", "a\nb1\nb2\nc\n");
+    let s1 = map_scroll_across_diff_map(
+        &diff,
+        24.0,
+        20.0,
+        VisibleLineMap::Identity(3),
+        VisibleLineMap::Identity(4),
+        true,
+    );
+    let s2 = map_scroll_across_diff(&diff, 24.0, 20.0, &[0, 1, 2], &[0, 1, 2, 3], true);
+    assert!((s1 - s2).abs() < 0.01);
+}
+
+#[test]
+fn unified_row_cache_builds_collapses_expands_and_maps_hunks() {
+    let mut left = String::from("old_head\n");
+    let mut right = String::from("new_head\n");
+    for i in 0..20 {
+        let _ = writeln!(left, "same_{i:02}");
+        let _ = writeln!(right, "same_{i:02}");
+    }
+    left.push_str("old_tail\n");
+    right.push_str("new_tail\n");
+
+    let diff = compute_diff(&left, &right);
+    let mut cache = UnifiedRowCache::default();
+    let mut expanded = HashSet::new();
+
+    // Collapsed mode emits a CollapsedBanner for the middle unchanged hunk
+    assert!(cache.ensure(&diff, 1, true, &expanded));
+    assert!(!cache.ensure(&diff, 1, true, &expanded), "should hit cache");
+    let banner = cache
+        .rows
+        .iter()
+        .find_map(|r| match *r {
+            UnifiedRowKind::CollapsedBanner {
+                hunk_idx,
+                hidden_count,
+            } => Some((hunk_idx, hidden_count)),
+            _ => None,
+        })
+        .expect("expected collapsed banner");
+    assert_eq!(banner.1, 20 - 3 - 3);
+    assert_eq!(
+        cache.first_row_for_hunk(diff.changed_indices[0]),
+        Some(0),
+        "first hunk starts at row 0"
+    );
+    assert!(cache.first_row_for_hunk(diff.changed_indices[1]).is_some());
+
+    // Expanding that hunk invalidates cache and replaces banner with all 20 unchanged rows
+    expanded.insert(banner.0);
+    assert!(cache.ensure(&diff, 1, true, &expanded));
+    assert!(
+        !cache
+            .rows
+            .iter()
+            .any(|r| matches!(r, UnifiedRowKind::CollapsedBanner { .. })),
+        "expanded hunk should no longer have a banner"
+    );
+}
+
+#[test]
+fn unified_wrap_cache_splits_long_lines_and_preserves_hunk_anchors() {
+    let long_a = "a".repeat(60);
+    let long_b = "b".repeat(60);
+    let left = format!("hdr\n{long_a}\ntail\n");
+    let right = format!("hdr\n{long_b}\ntail\n");
+    let diff = compute_diff(&left, &right);
+    let l_buf = TextBuffer::from_str(BufferId(1), "L", &left);
+    let r_buf = TextBuffer::from_str(BufferId(2), "R", &right);
+
+    let mut rows_cache = UnifiedRowCache::default();
+    let expanded = HashSet::new();
+    rows_cache.ensure(&diff, 1, false, &expanded);
+
+    let mut wrap_cache = UnifiedWrapCache::default();
+    assert!(wrap_cache.ensure(&rows_cache, &l_buf, &r_buf, 20, 4, None));
+    assert!(
+        !wrap_cache.ensure(&rows_cache, &l_buf, &r_buf, 20, 4, None),
+        "identical wrap inputs must hit cache"
+    );
+    // hdr (1) + long_a (3) + long_b (3) + tail (1) = 8 visual rows
+    assert_eq!(wrap_cache.visual_rows.len(), 8);
+    let mod_logical = rows_cache
+        .first_row_for_hunk(diff.changed_indices[0])
+        .unwrap();
+    assert_eq!(
+        wrap_cache.first_visual_row_for_logical(mod_logical),
+        Some(1)
+    );
+
+    // Entering inline edit on right line 1 collapses that line to 1 visual row
+    assert!(wrap_cache.ensure(&rows_cache, &l_buf, &r_buf, 20, 4, Some(1)));
+    assert_eq!(wrap_cache.visual_rows.len(), 6);
+}
+
+#[test]
+fn two_way_apply_hunk_replaces_appends_and_ignores_out_of_bounds() {
+    let mut st = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "apply.rs".into(),
+        tooltip: "tip".into(),
+        left: DiffPaneSpec {
+            label: "L".into(),
+            text: "alpha\nleft_mid\nomega\n",
+            editable: true,
+        },
+        right: DiffPaneSpec {
+            label: "R".into(),
+            text: "alpha\nright_mid\nomega\n",
+            editable: true,
+        },
+        target_right_path: None,
+    });
+    let h_idx = st.cached_diff.changed_indices[0];
+    assert!(!st.apply_hunk(999, true, false));
+
+    // Append Left -> Right
+    assert!(st.apply_hunk(h_idx, true, true));
+    let after_append = st.right_buf.text();
+    assert!(after_append.contains("right_mid"));
+    assert!(after_append.contains("left_mid"));
+
+    // Recompute and replace Right -> Left
+    st.recompute_diff_and_folds();
+    let h_idx2 = st.cached_diff.changed_indices[0];
+    assert!(st.apply_hunk(h_idx2, false, false));
+    assert_eq!(st.left_buf.text(), st.right_buf.text());
+}

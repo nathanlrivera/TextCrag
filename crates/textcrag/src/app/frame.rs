@@ -1,0 +1,941 @@
+//! Per-frame UI orchestration for [`TextCragApp`]: window/DPI sync, auto-save & FS polling,
+//! global shortcut capture, top/bottom bars, perimeter stripes, docked panels,
+//! and central editor split canvas.
+
+use super::split_canvas::{
+    collect_active_buffer_tabs, render_split_node, SplitCanvasDeps, SplitRenderCtx,
+};
+use super::window_guard::{
+    evaluate_focus_loss_autosave, should_prompt_on_exit, step_dpi_transition,
+    update_window_geometry_state, FocusLossAutoSaveAction,
+};
+use super::{FocusTarget, PendingCloseAction, TextCragApp};
+use crate::input::{collect_triggered_actions_in_context, collect_triggered_actions_matching};
+use crate::popups::diff_and_merge::{DiffPaneSpec, DiffTabSpec};
+use crate::theme::{apply_app_theme, compact_button, ThemePalette};
+use crate::widgets::icons::{paint_icon, UiIcon};
+use crate::widgets::menu_and_bars::{
+    show_menu_bar, show_navigation_bar, show_status_bar, MenuBarContext, MenuBarOutput,
+    StatusBarAction, StatusBarContext,
+};
+use crate::widgets::stripe::{vertical_stripe_button, ToolWindowId};
+
+use crag_core::{ActionId, BufferId, CaretSet, KeyContext, TextBuffer};
+use egui::{Pos2, Rect, Stroke};
+use std::time::{Duration, Instant};
+
+pub(super) const GIT_BRANCH_POLL_INTERVAL: Duration = Duration::from_secs(5);
+
+impl TextCragApp {
+    /// Main per-frame UI layout & update pass (called by both `eframe::App::update` and `--self-test`).
+    pub(crate) fn render_frame(&mut self, ctx: &egui::Context) {
+        self.poll_background_workers(ctx);
+        let pal = apply_app_theme(ctx, &self.cfg);
+        let in_dpi_transition = self.sync_window_and_dpi(ctx);
+        self.poll_autosave_and_fs(ctx, in_dpi_transition);
+
+        // Guard OS window close when dirty buffers/tabs remain (attempting Auto-Save first if enabled)
+        if ctx.input(|i| i.viewport().close_requested()) && !self.runtime.allow_immediate_close {
+            self.handle_window_close_request(ctx);
+        }
+
+        let mut dispatched = Vec::new();
+        self.collect_frame_shortcuts(ctx, &mut dispatched);
+        self.render_top_bars(ctx, &pal, &mut dispatched);
+        self.render_status_and_stripes(ctx, &pal, &mut dispatched);
+        self.render_docked_and_floating_panels(ctx, &pal, in_dpi_transition, &mut dispatched);
+        self.render_central_canvas(ctx, &pal, &mut dispatched);
+        self.render_all_popups(ctx, &pal, &mut dispatched);
+
+        for act in dispatched {
+            self.execute_action(ctx, act);
+        }
+
+        if self.diff_merge.pending_cli_close {
+            self.diff_merge.pending_cli_close = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    pub(super) fn handle_window_close_request(&mut self, ctx: &egui::Context) {
+        if self.auto_save_enabled() {
+            for bid in self.dirty_buffers_for_exit() {
+                let _ = self.try_auto_save_buffer_for_close(bid);
+                let remaining = self.dirty_buffers_for_exit();
+                if self.attach_lossy_close_continuation(
+                    bid,
+                    PendingCloseAction::ExitApp {
+                        dirty_buffers: remaining,
+                    },
+                ) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    return;
+                }
+            }
+        }
+        let dirty_buffers = self.dirty_buffers_for_exit();
+        let has_dirty_diff = self.has_dirty_diff_or_merge_for_exit();
+        if should_prompt_on_exit(
+            !dirty_buffers.is_empty(),
+            has_dirty_diff,
+            self.cfg.confirm_exit,
+        ) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.modals.pending_close = Some(PendingCloseAction::ExitApp { dirty_buffers });
+        }
+    }
+
+    fn sync_window_and_dpi(&mut self, ctx: &egui::Context) -> bool {
+        // Track cross-monitor DPI transitions (`ScaleFactorChanged` <-> `Resized` can land 1-2 frames apart
+        // on Windows). Protect panel sizes & re-center modals cleanly once the new monitor settles!
+        let dpi_step = step_dpi_transition(
+            &mut self.runtime.last_ppp,
+            &mut self.runtime.dpi_settle_frames,
+            &mut self.runtime.dpi_epoch,
+            ctx.pixels_per_point(),
+        );
+        if dpi_step.request_repaint {
+            ctx.request_repaint();
+        }
+        if dpi_step.settled_now {
+            let epoch = self.runtime.dpi_epoch;
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("crag_dpi_epoch"), epoch));
+            self.modals.settings_dialog.was_open = false;
+            self.modals.find_in_files.was_open = false;
+        }
+        let in_dpi_transition = dpi_step.in_transition;
+
+        // Track OS window maximized state & normal unmaximized size (ignoring startup settle,
+        // minimized taskbar state, and cross-monitor DPI transition frames).
+        if self.runtime.startup_window_settle_frames > 0 {
+            self.runtime.startup_window_settle_frames -= 1;
+            if self.cfg.window_maximized {
+                // Only re-assert `Maximized(true)` if the platform reported `maximized == Some(false)`
+                // during startup settle; avoids redundant `ShowWindow(SW_MAXIMIZE)` calls on Windows
+                // when the window is already maximized.
+                let reported_unmaximized = ctx.input(|i| i.viewport().maximized == Some(false));
+                if reported_unmaximized {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                }
+            }
+            if self.runtime.startup_window_settle_frames == 0 {
+                if let Some(hwnd) = self.runtime.native_hwnd {
+                    crate::win_dwm::set_dwm_transitions_disabled(hwnd, false);
+                }
+            } else {
+                ctx.request_repaint();
+            }
+        } else if !in_dpi_transition {
+            let (minimized, maximized, inner_size) = ctx.input(|i| {
+                let vp = i.viewport();
+                (
+                    vp.minimized.unwrap_or(false),
+                    vp.maximized,
+                    vp.inner_rect.map(|r| (r.width(), r.height())),
+                )
+            });
+            let geom = update_window_geometry_state(
+                &mut self.cfg,
+                &mut self.runtime.restore_saved_size_on_unmaximize,
+                minimized,
+                maximized,
+                inner_size,
+            );
+            if geom.save_config {
+                self.save_config();
+            }
+            if let Some((w, h)) = geom.restore_inner_size {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
+            }
+        }
+
+        in_dpi_transition
+    }
+
+    fn poll_autosave_and_fs(&mut self, ctx: &egui::Context, in_dpi_transition: bool) {
+        // Auto-Save on focus loss (debounced 250ms so OS drag/snap focus flickers don't stall UI)
+        let focused_now = ctx.input(|i| i.focused);
+        let regained_focus = focused_now && !self.runtime.was_focused;
+        self.runtime.currently_focused = focused_now;
+        if focused_now {
+            self.clear_deferred_focus_loss_autosaves();
+            if regained_focus && self.vcs.git.is_some() {
+                self.request_git_branch_poll();
+            }
+        }
+        match evaluate_focus_loss_autosave(
+            &mut self.runtime.was_focused,
+            &mut self.runtime.focus_lost_since,
+            focused_now,
+            in_dpi_transition,
+            self.cfg.auto_save_on_focus_loss,
+            Instant::now(),
+        ) {
+            FocusLossAutoSaveAction::SaveNow => {
+                let mut map = self.collect_carets_map();
+                let batch =
+                    self.workspace
+                        .vfs
+                        .save_all_auto(&self.cfg, &mut map, "Auto-Save (Focus Loss)");
+                for bid in &batch.deferred_tail {
+                    self.runtime
+                        .deferred_tail_autosave
+                        .entry(*bid)
+                        .or_default()
+                        .focus_loss = true;
+                }
+                self.apply_carets_map(&map);
+                self.record_saved_batch(batch);
+            }
+            FocusLossAutoSaveAction::WaitRepaint(delay) => {
+                ctx.request_repaint_after(delay);
+            }
+            FocusLossAutoSaveAction::None => {}
+        }
+
+        if self.cfg.auto_save_idle_enabled
+            && self.runtime.last_auto_save_check.elapsed() >= Duration::from_secs(2)
+        {
+            self.runtime.last_auto_save_check = Instant::now();
+            let mut map = self.collect_carets_map();
+            let batch = self.workspace.vfs.auto_save_tick(&self.cfg, &mut map);
+            for bid in &batch.deferred_tail {
+                self.runtime
+                    .deferred_tail_autosave
+                    .entry(*bid)
+                    .or_default()
+                    .idle = true;
+            }
+            self.apply_carets_map(&map);
+            self.record_saved_batch(batch);
+        }
+
+        if !self.runtime.in_memory_mode
+            && !self.runtime.ephemeral_cli_mode
+            && self.runtime.last_session_save.elapsed() >= Duration::from_secs(10)
+        {
+            self.runtime.last_session_save = Instant::now();
+            let _ = self.save_session();
+        }
+
+        let mut has_follow_tail = false;
+        let mut has_tail_verify_needed = false;
+        let mut has_disk_buffer = false;
+        for (&id, b) in self.workspace.vfs.iter() {
+            if b.path.is_some() {
+                has_disk_buffer = true;
+                if b.follow_tail {
+                    has_follow_tail = true;
+                    if !b.is_binary && b.needs_tail_verify() && self.workers.can_submit_tail(id) {
+                        has_tail_verify_needed = true;
+                    }
+                }
+            }
+        }
+
+        let poll_interval = if has_follow_tail {
+            Duration::from_millis(250)
+        } else {
+            Duration::from_millis(500)
+        };
+        let timer_due = self.runtime.last_fs_poll.elapsed() >= poll_interval;
+        let has_pending_fs = self.workspace.vfs.has_pending_fs_events();
+
+        if timer_due || has_pending_fs || has_tail_verify_needed {
+            if timer_due {
+                self.runtime.last_fs_poll = Instant::now();
+            }
+            let mut tail_ids: Vec<BufferId> = self
+                .workspace
+                .vfs
+                .iter()
+                .filter(|(_, b)| b.follow_tail && !b.is_binary && b.path.is_some())
+                .map(|(&id, _)| id)
+                .collect();
+            tail_ids.sort_by_key(|id| id.0);
+            let skip_external_ids: std::collections::HashSet<BufferId> =
+                tail_ids.iter().copied().collect();
+
+            // Drain watcher notifications BEFORE scheduling Follow Tail jobs so watcher events
+            // for tailed files carry `force_verify = true` into background verification without
+            // doing synchronous reads/hashes on the UI thread.
+            let mut map = self.collect_carets_map();
+            let reloaded = self
+                .workspace
+                .vfs
+                .poll_external_changes_skipping(&mut map, &skip_external_ids);
+            self.apply_carets_map(&map);
+
+            // Schedule live log tail streaming (`follow_tail`) off the render thread, prioritizing
+            // buffers with pending watcher/autosave verification requests first.
+            if !tail_ids.is_empty() {
+                let mut submitted_priority: std::collections::HashSet<BufferId> =
+                    std::collections::HashSet::new();
+                for &tid in &tail_ids {
+                    let needs_verify = self
+                        .workspace
+                        .vfs
+                        .get(tid)
+                        .is_some_and(TextBuffer::needs_tail_verify);
+                    if !needs_verify || !self.workers.can_submit_tail(tid) {
+                        continue;
+                    }
+                    let req_opt = self.workspace.vfs.prepare_tail_poll(tid);
+                    if let Some(req) = req_opt {
+                        submitted_priority.insert(tid);
+                        self.request_tail_poll(tid, req);
+                    }
+                }
+                if timer_due {
+                    let len = tail_ids.len();
+                    let start = self.runtime.tail_poll_cursor % len;
+                    let mut next_cursor = start;
+                    for offset in 0..len {
+                        let idx = (start + offset) % len;
+                        let tid = tail_ids[idx];
+                        if submitted_priority.contains(&tid) || !self.workers.can_submit_tail(tid) {
+                            continue;
+                        }
+                        let req_opt = self.workspace.vfs.prepare_tail_poll(tid);
+                        if let Some(req) = req_opt {
+                            self.request_tail_poll(tid, req);
+                            next_cursor = (idx + 1) % len;
+                        }
+                    }
+                    self.runtime.tail_poll_cursor = next_cursor;
+                }
+            }
+
+            if !reloaded.is_empty() {
+                for bid in reloaded {
+                    self.syntax.invalidate_buffer(bid);
+                    self.workers.clear_syntax_pending(bid);
+                    self.invalidate_find_bars_for_buffer(bid);
+                    self.request_syntax_refresh(bid);
+                }
+                if self.modals.find_in_files.open
+                    && !self.modals.find_in_files.opts.query.is_empty()
+                {
+                    let vcs_set: std::collections::HashSet<std::path::PathBuf> =
+                        self.vcs.vcs_statuses.keys().cloned().collect();
+                    let open_ids = self.open_editor_buffer_ids();
+                    self.modals.find_in_files.recompute_with_open_ids(
+                        self.workspace.project_root.as_deref(),
+                        &self.workspace.vfs,
+                        &vcs_set,
+                        Some(&open_ids),
+                    );
+                }
+                self.refresh_git_state();
+            } else if timer_due
+                && self.runtime.last_branch_poll.elapsed() >= GIT_BRANCH_POLL_INTERVAL
+            {
+                self.request_git_branch_poll();
+            }
+        }
+
+        // Schedule reactive repaints while idle so external disk reloads, conflict banners,
+        // Follow Tail log updates, and idle Auto-Save run without waiting for keyboard input.
+        if has_follow_tail || has_disk_buffer {
+            let remaining = poll_interval
+                .saturating_sub(self.runtime.last_fs_poll.elapsed())
+                .max(Duration::from_millis(16));
+            ctx.request_repaint_after(remaining);
+        }
+    }
+
+    fn collect_frame_shortcuts(&mut self, ctx: &egui::Context, dispatched: &mut Vec<ActionId>) {
+        if self.modals.settings_dialog.open || self.modals.show_keymap_picker {
+            return;
+        }
+        let modal_open = self.any_modal_open();
+        if !modal_open {
+            let text_focused = ctx.wants_keyboard_input();
+            if !text_focused && self.panels.focus == FocusTarget::Editor {
+                let pasted = ctx.input(|i| {
+                    i.events.iter().find_map(|ev| {
+                        if let egui::Event::Paste(s) = ev {
+                            if !s.is_empty() {
+                                return Some(s.clone());
+                            }
+                        }
+                        None
+                    })
+                });
+                if let Some(s) = pasted {
+                    if self
+                        .runtime
+                        .last_clipboard
+                        .as_ref()
+                        .map(|p| p.text.as_str())
+                        != Some(s.as_str())
+                    {
+                        self.runtime.last_clipboard = Some(crag_core::ClipboardPayload::plain(s));
+                    }
+                }
+            }
+            let key_ctx = match self.panels.focus {
+                FocusTarget::Editor => KeyContext::Editor,
+                FocusTarget::ToolWindow(_) => KeyContext::ToolWindow,
+            };
+            dispatched.extend(collect_triggered_actions_in_context(
+                ctx,
+                &self.keymap,
+                key_ctx,
+                text_focused,
+            ));
+        } else if self.modals.search_all.open {
+            // Allow live palette mode switching (Files / Actions / All / GotoLine) while palette is open
+            dispatched.extend(collect_triggered_actions_matching(
+                ctx,
+                &self.keymap,
+                KeyContext::Global,
+                true,
+                |act| {
+                    matches!(
+                        act,
+                        ActionId::SearchAll
+                            | ActionId::GotoFile
+                            | ActionId::CommandPalette
+                            | ActionId::GotoLine
+                    )
+                },
+            ));
+        }
+    }
+
+    fn render_top_bars(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        dispatched: &mut Vec<ActionId>,
+    ) {
+        let active_bid = self.active_buffer_id();
+        let column_mode = self
+            .workspace
+            .splits
+            .find_group(self.workspace.active_group_id)
+            .and_then(|g| g.active_tab())
+            .is_some_and(|t| t.view.carets.column_mode);
+        let mut menu_out = MenuBarOutput::default();
+        egui::TopBottomPanel::top("menu_bar")
+            .exact_height(pal.m.menu_bar_h)
+            .frame(egui::Frame::NONE.fill(pal.chrome_bg))
+            .show(ctx, |ui| {
+                let active_buf = active_bid.and_then(|id| self.workspace.vfs.get(id));
+                menu_out = show_menu_bar(
+                    ui,
+                    &MenuBarContext {
+                        keymap: &self.keymap,
+                        cfg: &self.cfg,
+                        git_active: self.vcs.git.is_some(),
+                        active_buf,
+                        column_mode,
+                        pal,
+                    },
+                );
+            });
+        dispatched.extend(menu_out.dispatched);
+        if let Some(p) = menu_out.open_recent_project {
+            self.open_project_folder(p, false);
+        }
+        if menu_out.clear_recent_projects {
+            self.cfg.recent_projects.clear();
+            self.save_config();
+            self.runtime.status_msg = "Cleared recent projects".into();
+        }
+        if let Some(bid) = active_bid {
+            if let Some(enc) = menu_out.set_encoding {
+                self.request_convert_encoding(bid, enc);
+            }
+            if let Some(le) = menu_out.set_line_ending {
+                self.request_set_line_ending(bid, le);
+            }
+        }
+
+        if self.cfg.show_navigation_bar {
+            let active_diff_id = self.active_diff_tab_id();
+            let mut open_nav_file = None;
+            egui::TopBottomPanel::top("nav_bar")
+                .exact_height(pal.m.nav_bar_h)
+                .frame(egui::Frame::NONE.fill(pal.chrome_bg))
+                .show(ctx, |ui| {
+                    let active_path = active_bid
+                        .and_then(|id| self.workspace.vfs.get(id))
+                        .and_then(|b| b.path.as_deref())
+                        .or_else(|| {
+                            active_diff_id
+                                .and_then(|did| self.diff_merge.diff_tabs.get(&did))
+                                .and_then(|d| d.target_right_path.as_deref())
+                        });
+                    open_nav_file = show_navigation_bar(
+                        ui,
+                        self.workspace.project_root.as_deref(),
+                        active_path,
+                        pal,
+                    );
+                });
+            if let Some(p) = open_nav_file {
+                self.open_file_at(&p, None, None);
+            }
+        }
+    }
+
+    fn render_status_and_stripes(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        dispatched: &mut Vec<ActionId>,
+    ) {
+        // Bottom Status Bar
+        if self.cfg.show_status_bar {
+            let active_bid = self.active_buffer_id();
+            let indexing = self.workspace.workspace_index.is_indexing();
+
+            let mut sb_act = StatusBarAction::default();
+            let active_lang = active_bid.map(|id| {
+                self.cached_buffer_language(id)
+                    .unwrap_or_else(|| self.detect_buffer_language(id))
+            });
+            egui::TopBottomPanel::bottom("status_bar")
+                .exact_height(pal.m.status_bar_h)
+                .frame(egui::Frame::NONE.fill(pal.chrome_bg))
+                .show(ctx, |ui| {
+                    let active_buf = active_bid.and_then(|id| self.workspace.vfs.get(id));
+                    let active_carets = self
+                        .workspace
+                        .splits
+                        .find_group(self.workspace.active_group_id)
+                        .and_then(|g| g.active_tab())
+                        .map(|t| &t.view.carets);
+                    sb_act = show_status_bar(
+                        ui,
+                        &StatusBarContext {
+                            status_msg: &self.runtime.status_msg,
+                            active_buf,
+                            active_lang,
+                            carets: active_carets,
+                            git_branch: self.vcs.cached_branch.as_deref(),
+                            indexing,
+                            cfg: &self.cfg,
+                            pal,
+                        },
+                    );
+                });
+
+            if sb_act.goto_line {
+                dispatched.push(ActionId::GotoLine);
+            }
+            if sb_act.toggle_auto_save {
+                dispatched.push(ActionId::ToggleAutoSave);
+            }
+            if sb_act.open_branches {
+                dispatched.push(ActionId::GitBranchesPopup);
+            }
+            if sb_act.git_pull {
+                dispatched.push(ActionId::GitPull);
+            }
+            if sb_act.git_push {
+                dispatched.push(ActionId::GitPush);
+            }
+            if let Some(bid) = active_bid {
+                if let Some(lang_override) = sb_act.set_language {
+                    if let Some(b) = self.workspace.vfs.get_mut(bid) {
+                        b.language_override = lang_override.map(|l| l.display_name().to_string());
+                    }
+                    self.syntax.invalidate_buffer(bid);
+                    self.workers.clear_syntax_pending(bid);
+                    self.invalidate_find_bars_for_buffer(bid);
+                    self.request_syntax_refresh(bid);
+                    self.runtime.status_msg = match lang_override {
+                        Some(l) => format!("Syntax language set to {}", l.display_name()),
+                        None => "Syntax language set to Auto-Detect".into(),
+                    };
+                }
+                if let Some(le) = sb_act.set_line_ending {
+                    self.request_set_line_ending(bid, le);
+                }
+                if let Some(enc) = sb_act.convert_encoding {
+                    self.request_convert_encoding(bid, enc);
+                }
+                if let Some(enc) = sb_act.reload_encoding {
+                    self.request_reload_with_encoding(bid, enc);
+                }
+                if let Some(ind) = sb_act.set_indent {
+                    if let Some(b) = self.workspace.vfs.get_mut(bid) {
+                        b.indent_style = ind;
+                    }
+                }
+                if sb_act.toggle_read_only {
+                    if let Some(b) = self.workspace.vfs.get_mut(bid) {
+                        b.read_only = !b.read_only;
+                    }
+                }
+            }
+        }
+
+        // Left Panel Icon Rail (Project & Commit top-anchored, Git & Find bottom-anchored)
+        let commit_str = if self.panels.commit_pane.files.is_empty() {
+            None
+        } else {
+            Some(self.panels.commit_pane.files.len().to_string())
+        };
+        let find_str = if self.panels.find_results.matches.is_empty() {
+            None
+        } else {
+            Some(self.panels.find_results.matches.len().to_string())
+        };
+
+        egui::SidePanel::left("left_stripe")
+            .exact_width(pal.m.stripe_w)
+            .resizable(false)
+            .frame(egui::Frame::NONE.fill(pal.stripe_bg))
+            .show(ctx, |ui| {
+                let r = ui.max_rect();
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(r.max.x - 0.5, r.min.y),
+                        Pos2::new(r.max.x - 0.5, r.max.y),
+                    ],
+                    Stroke::new(1.0_f32, pal.border_dark),
+                );
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.add_space(4.0);
+                if vertical_stripe_button(
+                    ui,
+                    ToolWindowId::Project,
+                    self.panels.open_left_tw == Some(ToolWindowId::Project),
+                    true,
+                    None,
+                    pal,
+                ) {
+                    self.toggle_tool_window(ToolWindowId::Project);
+                }
+                if vertical_stripe_button(
+                    ui,
+                    ToolWindowId::Commit,
+                    self.panels.open_left_tw == Some(ToolWindowId::Commit),
+                    true,
+                    commit_str.as_deref(),
+                    pal,
+                ) {
+                    self.toggle_tool_window(ToolWindowId::Commit);
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.add_space(4.0);
+                    if vertical_stripe_button(
+                        ui,
+                        ToolWindowId::Find,
+                        self.panels.open_bottom_tw == Some(ToolWindowId::Find),
+                        true,
+                        find_str.as_deref(),
+                        pal,
+                    ) {
+                        self.toggle_tool_window(ToolWindowId::Find);
+                    }
+                    if vertical_stripe_button(
+                        ui,
+                        ToolWindowId::GitLog,
+                        self.panels.open_bottom_tw == Some(ToolWindowId::GitLog),
+                        true,
+                        None,
+                        pal,
+                    ) {
+                        self.toggle_tool_window(ToolWindowId::GitLog);
+                    }
+                });
+            });
+    }
+
+    fn render_docked_and_floating_panels(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        in_dpi_transition: bool,
+        dispatched: &mut Vec<ActionId>,
+    ) {
+        let screen_rect = ctx.screen_rect();
+
+        // Open Left Panel (`Project` / `Commit`)
+        if let Some(tw) = self.panels.open_left_tw {
+            let min_left_w = (160.0 * pal.m.scale).round();
+            let max_left_w = (screen_rect.width() * 0.65).max(min_left_w + 20.0);
+            let width = self.panels.left_panel_width.clamp(min_left_w, max_left_w);
+            let panel_resp =
+                egui::SidePanel::left(egui::Id::new(("left_tw_panel", self.runtime.dpi_epoch)))
+                    .default_width(width)
+                    .width_range(min_left_w..=max_left_w)
+                    .resizable(true)
+                    .show_separator_line(false)
+                    .frame(egui::Frame::NONE.fill(pal.panel_bg))
+                    .show(ctx, |ui| {
+                        self.render_tool_window_body(ui, tw, pal, dispatched);
+                        let pr = ui.max_rect();
+                        ui.painter().line_segment(
+                            [
+                                Pos2::new(pr.max.x - 0.5, pr.min.y),
+                                Pos2::new(pr.max.x - 0.5, pr.max.y),
+                            ],
+                            Stroke::new(1.0_f32, pal.border_dark),
+                        );
+                    });
+            if !in_dpi_transition && screen_rect.width() >= 640.0 {
+                self.panels.left_panel_width = panel_resp.response.rect.width();
+            }
+        }
+
+        // Open Bottom Panel (`Git Log` / `Find`)
+        if let Some(tw) = self.panels.open_bottom_tw {
+            let min_bot_h = (110.0 * pal.m.scale).round();
+            let max_bot_h = (screen_rect.height() * 0.65).max(min_bot_h + 20.0);
+            let height = self.panels.bottom_panel_height.clamp(min_bot_h, max_bot_h);
+            let panel_resp = egui::TopBottomPanel::bottom(egui::Id::new((
+                "bottom_tw_panel",
+                self.runtime.dpi_epoch,
+            )))
+            .default_height(height)
+            .height_range(min_bot_h..=max_bot_h)
+            .resizable(true)
+            .show_separator_line(false)
+            .frame(egui::Frame::NONE.fill(pal.panel_bg))
+            .show(ctx, |ui| {
+                self.render_tool_window_body(ui, tw, pal, dispatched);
+                let pr = ui.max_rect();
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(pr.min.x, pr.min.y + 0.5),
+                        Pos2::new(pr.max.x, pr.min.y + 0.5),
+                    ],
+                    Stroke::new(1.0_f32, pal.border_dark),
+                );
+            });
+            if !in_dpi_transition && screen_rect.height() >= 420.0 {
+                self.panels.bottom_panel_height = panel_resp.response.rect.height();
+            }
+        }
+    }
+
+    fn render_central_canvas(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        dispatched: &mut Vec<ActionId>,
+    ) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(pal.editor_bg))
+            .show(ctx, |ui| {
+                // External disk conflict banner (theme-safe contrast + right-aligned action buttons)
+                if let Some(conflict) = self.workspace.vfs.conflicts().first().cloned() {
+                    let conf_resp = egui::Frame::NONE
+                        .fill(pal.diff_conflict_bg)
+                        .inner_margin(egui::Margin::symmetric(10, 5))
+                        .show(ui, |ui| {
+                            let avail_w = ui.available_width().max(120.0);
+                            let row_h = pal.m.row_h.max(26.0);
+                            let (_, row_rect) = ui.allocate_space(egui::vec2(avail_w, row_h));
+                            let mut btns_left_x = row_rect.max.x;
+
+                            // Lay out right-aligned action buttons first so long file paths
+                            // never push buttons outside the panel's right clip boundary.
+                            let mut btn_ui = ui.new_child(
+                                egui::UiBuilder::new()
+                                    .max_rect(row_rect)
+                                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                            );
+                            btn_ui.set_clip_rect(row_rect.intersect(ui.clip_rect()));
+                            btn_ui.spacing_mut().item_spacing.x = 6.0;
+                            let diff_btn = compact_button(&mut btn_ui, "View Diff", false, pal);
+                            btns_left_x = btns_left_x.min(diff_btn.rect.min.x);
+                            if diff_btn.clicked() {
+                                let mem = self
+                                    .workspace
+                                    .vfs
+                                    .get(conflict.buffer_id)
+                                    .map_or_default(TextBuffer::text);
+                                let fname = conflict.path.file_name().map_or_else(
+                                    || conflict.path.display().to_string(),
+                                    |s| s.to_string_lossy().into_owned(),
+                                );
+                                let dedup_key =
+                                    format!("disk_conflict:{}", conflict.path.display());
+                                let existing_dirty = self.diff_merge.diff_tabs.values().any(|d| {
+                                    d.dedup_key.as_deref() == Some(dedup_key.as_str())
+                                        && d.is_dirty()
+                                });
+                                let did = self.open_diff_tab(DiffTabSpec {
+                                    dedup_key: Some(dedup_key),
+                                    tab_title: format!("Disk Diff: {fname}"),
+                                    tooltip: format!(
+                                        "Disk Conflict Diff — {}",
+                                        conflict.path.display()
+                                    ),
+                                    left: DiffPaneSpec {
+                                        label: "On Disk".to_string(),
+                                        text: &conflict.disk_text,
+                                        editable: false,
+                                    },
+                                    right: DiffPaneSpec {
+                                        label: "In Memory".to_string(),
+                                        text: &mem,
+                                        editable: true,
+                                    },
+                                    target_right_path: Some(conflict.path.clone()),
+                                });
+                                if existing_dirty {
+                                    self.runtime.status_msg = format!(
+                                        "Diff tab for {fname} has unsaved edits; still comparing against earlier disk version"
+                                    );
+                                } else if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
+                                    d.target_right_disk_snapshot =
+                                        Some(conflict.disk_snapshot.clone());
+                                }
+                            }
+                            let overwrite_btn =
+                                compact_button(&mut btn_ui, "Overwrite Disk", false, pal);
+                            btns_left_x = btns_left_x.min(overwrite_btn.rect.min.x);
+                            if overwrite_btn.clicked() {
+                                self.resolve_conflict_overwrite(
+                                    conflict.buffer_id,
+                                    &conflict.disk_snapshot,
+                                );
+                            }
+                            let keep_btn = compact_button(&mut btn_ui, "Keep Memory", false, pal);
+                            btns_left_x = btns_left_x.min(keep_btn.rect.min.x);
+                            if keep_btn.clicked() {
+                                self.workspace.vfs.dismiss_conflict(conflict.buffer_id);
+                            }
+                            let load_btn =
+                                compact_button(&mut btn_ui, "Load Disk Changes", true, pal);
+                            btns_left_x = btns_left_x.min(load_btn.rect.min.x);
+                            if load_btn.clicked() {
+                                let mut map = self.collect_carets_map();
+                                let mut dummy = CaretSet::single(0);
+                                let carets = map.get_mut(&conflict.buffer_id).unwrap_or(&mut dummy);
+                                let reload_res = self
+                                    .workspace
+                                    .vfs
+                                    .get_mut(conflict.buffer_id)
+                                    .map(|b| b.reload_from_disk(carets));
+                                self.apply_carets_map(&map);
+                                match reload_res {
+                                    Some(Ok(())) => {
+                                        self.workspace.vfs.clear_conflict(conflict.buffer_id);
+                                        self.clamp_open_carets_and_invalidate(conflict.buffer_id);
+                                        self.runtime.status_msg = format!(
+                                            "Loaded disk changes for {}",
+                                            conflict.path.display()
+                                        );
+                                    }
+                                    Some(Err(err)) => {
+                                        self.runtime.status_msg = format!(
+                                            "Failed to load disk changes for {}: {err}",
+                                            conflict.path.display()
+                                        );
+                                    }
+                                    None => {}
+                                }
+                            }
+
+                            let left_rect = Rect::from_min_max(
+                                row_rect.min,
+                                Pos2::new(
+                                    (btns_left_x - 8.0).max(row_rect.min.x + 40.0),
+                                    row_rect.max.y,
+                                ),
+                            );
+                            let mut left_ui = ui.new_child(
+                                egui::UiBuilder::new()
+                                    .max_rect(left_rect)
+                                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                            );
+                            left_ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+                            left_ui.spacing_mut().item_spacing.x = 6.0;
+                            let (ic_r, _) = left_ui.allocate_exact_size(
+                                egui::vec2(pal.m.icon_sz, pal.m.icon_sz),
+                                egui::Sense::hover(),
+                            );
+                            paint_icon(
+                                left_ui.painter(),
+                                ic_r.center(),
+                                (pal.m.icon_sz - 2.0).max(13.0),
+                                UiIcon::WarningTriangle,
+                                pal.error_color,
+                            );
+                            let full_path = conflict.path.display().to_string();
+                            left_ui
+                                .add(
+                                    egui::Label::new(
+                                        egui::RichText::new(format!(
+                                            "File changed on disk: {full_path}"
+                                        ))
+                                        .size(pal.m.font_sm)
+                                        .strong()
+                                        .color(pal.text_primary),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(full_path);
+                        });
+                    let br = conf_resp.response.rect;
+                    ui.painter().line_segment(
+                        [
+                            Pos2::new(br.min.x, br.max.y - 0.5),
+                            Pos2::new(br.max.x, br.max.y - 0.5),
+                        ],
+                        Stroke::new(1.0_f32, pal.border_dark),
+                    );
+                }
+
+                // Pre-pass: schedule syntax, gutter hunks, and blame refreshes for active buffer tabs
+                // before mutably borrowing `workspace.splits` (eliminates per-frame SplitNode/view clones).
+                let mut active_buf_tabs = Vec::new();
+                collect_active_buffer_tabs(&self.workspace.splits, &mut active_buf_tabs);
+                for (bid, needs_fresh_syntax, show_blame) in active_buf_tabs {
+                    self.request_syntax_refresh(bid);
+                    if needs_fresh_syntax
+                        && self
+                            .workspace
+                            .vfs
+                            .get(bid)
+                            .is_some_and(|b| !b.is_large_file)
+                    {
+                        self.ensure_syntax_fresh(bid);
+                    }
+                    self.request_gutter_hunks_refresh(bid);
+                    if show_blame {
+                        if let Some(p) = self.workspace.vfs.get(bid).and_then(|b| b.path.clone()) {
+                            self.request_blame_file(p);
+                        }
+                    }
+                }
+
+                let avail = ui.available_rect_before_wrap();
+                let any_modal_open = self.any_modal_open();
+                let mut sctx = SplitRenderCtx {
+                    branch_path: Vec::new(),
+                    pal,
+                    actions: Vec::new(),
+                };
+                {
+                    let mut deps = SplitCanvasDeps {
+                        cfg: &self.cfg,
+                        keymap: &self.keymap,
+                        vfs: &mut self.workspace.vfs,
+                        active_group_id: &mut self.workspace.active_group_id,
+                        nav_history: &mut self.workspace.nav_history,
+                        syntax: &self.syntax,
+                        vcs: &self.vcs,
+                        diff_merge: &mut self.diff_merge,
+                        focus: &mut self.panels.focus,
+                        any_modal_open,
+                        in_memory_mode: self.runtime.in_memory_mode,
+                    };
+                    render_split_node(ui, avail, &mut self.workspace.splits, &mut deps, &mut sctx);
+                }
+                for act in sctx.actions {
+                    self.apply_split_ui_action(act, dispatched);
+                }
+            });
+    }
+}

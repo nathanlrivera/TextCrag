@@ -1,0 +1,736 @@
+//! `Git` Panel (`Alt+3`) with:
+//! - Virtualized multi-lane colored Commit Graph (`ScrollArea::show_rows`, cached timestamps)
+//! - `HEAD`, Local Branch, Remote Branch & Tag `RefBadge` pills
+//! - Text / Branch / Author / Path filter bar
+//! - Right-pane Commit Details & virtualized Changed Files list (`Ctrl+D` opens Diff)
+//! - Context menu: Checkout Revision, New Branch, New Tag, Cherry-Pick, Revert, Reset (Soft/Mixed/Hard)
+
+mod model;
+#[cfg(test)]
+mod tests;
+
+use self::model::{
+    clamp_selected_idx, commit_body, incoming_edge_color, lane_has_incoming_edge,
+    row_has_straight_dot_edge, short_oid, step_selection, CommitMetaCache,
+};
+use crate::popups::code_popups::{paint_modal_footer, ModalDialog};
+use crate::theme::{dialog_button, ThemePalette};
+use crate::widgets::icons::{icon_button, paint_file_icon, UiIcon};
+use crate::widgets::menu_and_bars::{menu_row, menu_separator, menu_submenu};
+use crag_syntax::LanguageId;
+use crag_vcs::{CommitGraphRow, FileVcsStatus, GitResetMode, LogFilter, RefKind};
+use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Ui};
+use std::path::Path;
+
+/// Persistent UI state for the `Git` panel.
+#[derive(Debug, Default)]
+pub(crate) struct GitLogPaneState {
+    pub(crate) filter: LogFilter,
+    pub(crate) branch_list: Vec<String>,
+    pub(crate) rows: Vec<CommitGraphRow>,
+    pub(crate) selected_idx: usize,
+    pub(crate) selected_oid: Option<String>,
+    pub(crate) selected_commit_files: Vec<(String, FileVcsStatus)>,
+    pub(crate) modal_new_branch_oid: Option<String>,
+    pub(crate) modal_new_tag_oid: Option<String>,
+    pub(crate) modal_input: String,
+    meta_cache: CommitMetaCache,
+    nav_scroll_needed: bool,
+}
+
+/// Actions emitted by a single frame of [`GitLogPaneState::show`].
+#[derive(Debug, Default)]
+pub(crate) struct GitLogAction {
+    pub(crate) refresh_graph: bool,
+    pub(crate) filter_changed: bool,
+    pub(crate) select_commit_oid: Option<String>,
+    pub(crate) open_commit_file_diff: Option<(String, String)>,
+    pub(crate) checkout_revision: Option<String>,
+    pub(crate) create_branch_at: Option<(String, String)>,
+    pub(crate) create_tag_at: Option<(String, String)>,
+    pub(crate) cherry_pick: Option<String>,
+    pub(crate) revert_commit: Option<String>,
+    pub(crate) reset_to: Option<(String, GitResetMode)>,
+}
+
+/// Text labels for a single-input ref creation modal (New Branch / New Tag).
+struct RefModalSpec<'a> {
+    id_salt: &'a str,
+    window_title: &'a str,
+    subtitle_prefix: &'a str,
+    hint_text: &'a str,
+    confirm_label: &'a str,
+}
+
+fn ref_badge_bg(kind: RefKind, pal: &ThemePalette) -> Color32 {
+    match kind {
+        RefKind::Head => pal.tab_underline,
+        RefKind::LocalBranch => pal.vcs_added,
+        RefKind::RemoteBranch => Color32::from_rgb(0x6D, 0x5B, 0x8A),
+        RefKind::Tag => pal.warn_color,
+    }
+}
+
+impl GitLogPaneState {
+    /// Returns `true` when either the New Branch or New Tag modal window is currently open.
+    pub(crate) fn has_open_modal(&self) -> bool {
+        self.modal_new_branch_oid.is_some() || self.modal_new_tag_oid.is_some()
+    }
+
+    /// Renders the `Git` panel and returns any triggered actions.
+    pub(crate) fn show(&mut self, ui: &mut Ui, focused: bool, pal: &ThemePalette) -> GitLogAction {
+        let mut act = GitLogAction::default();
+
+        self.render_filter_toolbar(ui, pal, &mut act);
+
+        if self.rows.is_empty() {
+            self.meta_cache.sync_len(0);
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(12, 10))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(
+                            "No Git commits found (or not inside a Git repository).",
+                        )
+                        .size(pal.m.font_md)
+                        .color(pal.text_muted),
+                    );
+                });
+            self.render_ref_modals(ui.ctx(), pal, &mut act);
+            return act;
+        }
+
+        clamp_selected_idx(self.rows.len(), &mut self.selected_idx);
+        if focused && !ui.ctx().wants_keyboard_input() && !self.has_open_modal() {
+            ui.input(|i| {
+                if i.key_pressed(egui::Key::ArrowDown) {
+                    if let Some(oid) = step_selection(
+                        &self.rows,
+                        &mut self.selected_idx,
+                        &mut self.selected_oid,
+                        true,
+                    ) {
+                        self.nav_scroll_needed = true;
+                        act.select_commit_oid = Some(oid);
+                    }
+                } else if i.key_pressed(egui::Key::ArrowUp) {
+                    if let Some(oid) = step_selection(
+                        &self.rows,
+                        &mut self.selected_idx,
+                        &mut self.selected_oid,
+                        false,
+                    ) {
+                        self.nav_scroll_needed = true;
+                        act.select_commit_oid = Some(oid);
+                    }
+                } else if i.key_pressed(egui::Key::Enter)
+                    || ((i.modifiers.ctrl || i.modifiers.mac_cmd) && i.key_pressed(egui::Key::D))
+                {
+                    if let (Some(row), Some((rel, _))) = (
+                        self.rows.get(self.selected_idx),
+                        self.selected_commit_files.first(),
+                    ) {
+                        act.open_commit_file_diff = Some((row.oid.clone(), rel.clone()));
+                    }
+                }
+            });
+        }
+
+        // 2-column split inside Git Log: Left = Visual Commit Graph, Right = Commit Metadata & Changed Files
+        let total_w = ui.available_width().max(300.0);
+        let left_w = (total_w * 0.65).max(200.0);
+        let right_w = (total_w - left_w - 1.0).max(120.0);
+
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let split_h = ui.available_height().max(80.0);
+
+            self.render_commit_graph_table(ui, left_w, focused, pal, &mut act);
+            self.nav_scroll_needed = false;
+
+            let (sep_r, _) = ui.allocate_exact_size(egui::vec2(1.0, split_h), Sense::hover());
+            ui.painter().line_segment(
+                [
+                    Pos2::new(sep_r.min.x + 0.5, sep_r.min.y),
+                    Pos2::new(sep_r.min.x + 0.5, sep_r.max.y),
+                ],
+                Stroke::new(1.0_f32, pal.border_dark),
+            );
+
+            self.render_commit_details(ui, right_w, pal, &mut act);
+        });
+
+        self.render_ref_modals(ui.ctx(), pal, &mut act);
+
+        act
+    }
+
+    fn render_filter_toolbar(&mut self, ui: &mut Ui, pal: &ThemePalette, act: &mut GitLogAction) {
+        let tb_resp = egui::Frame::NONE
+            .fill(pal.chrome_bg)
+            .inner_margin(egui::Margin::symmetric(10, 5))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let mut changed = false;
+                    ui.label(
+                        egui::RichText::new("Search:")
+                            .size(pal.m.font_sm)
+                            .color(pal.text_muted),
+                    );
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.filter.text)
+                                .font(FontId::proportional(pal.m.font_sm))
+                                .margin(egui::Margin::symmetric(6, 4))
+                                .desired_width((150.0 * pal.m.scale).round())
+                                .hint_text("Message or hash"),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new("Branch:")
+                            .size(pal.m.font_sm)
+                            .color(pal.text_muted),
+                    );
+                    let cur_br = self
+                        .filter
+                        .branch
+                        .clone()
+                        .unwrap_or_else(|| "All".to_string());
+                    egui::ComboBox::from_id_salt("git_log_branch")
+                        .selected_text(&cur_br)
+                        .width((110.0 * pal.m.scale).round())
+                        .show_ui(ui, |ui| {
+                            if menu_row(ui, Some(cur_br == "All"), "All", "", pal) {
+                                self.filter.branch = None;
+                                changed = true;
+                                ui.close_menu();
+                            }
+                            for b in &self.branch_list {
+                                if menu_row(ui, Some(&cur_br == b), b, "", pal) {
+                                    self.filter.branch = Some(b.clone());
+                                    changed = true;
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new("User:")
+                            .size(pal.m.font_sm)
+                            .color(pal.text_muted),
+                    );
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.filter.author)
+                                .font(FontId::proportional(pal.m.font_sm))
+                                .margin(egui::Margin::symmetric(6, 4))
+                                .desired_width((100.0 * pal.m.scale).round())
+                                .hint_text("Author"),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new("Path:")
+                            .size(pal.m.font_sm)
+                            .color(pal.text_muted),
+                    );
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.filter.path)
+                                .font(FontId::proportional(pal.m.font_sm))
+                                .margin(egui::Margin::symmetric(6, 4))
+                                .desired_width((110.0 * pal.m.scale).round())
+                                .hint_text("Filter path"),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    ui.add_space(8.0);
+                    let mut refresh_clicked = false;
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if icon_button(
+                            ui,
+                            UiIcon::Refresh,
+                            pal.text_primary,
+                            None,
+                            "Refresh Git Log",
+                            pal,
+                        ) {
+                            refresh_clicked = true;
+                        }
+                    });
+                    if refresh_clicked {
+                        act.refresh_graph = true;
+                    }
+                    if changed {
+                        act.filter_changed = true;
+                    }
+                });
+            });
+        let tbr = tb_resp.response.rect;
+        ui.painter().line_segment(
+            [
+                Pos2::new(tbr.min.x, tbr.max.y - 0.5),
+                Pos2::new(tbr.max.x, tbr.max.y - 0.5),
+            ],
+            Stroke::new(1.0_f32, pal.border_dark),
+        );
+    }
+
+    fn render_commit_graph_table(
+        &mut self,
+        ui: &mut Ui,
+        left_w: f32,
+        focused: bool,
+        pal: &ThemePalette,
+        act: &mut GitLogAction,
+    ) {
+        self.meta_cache.sync_len(self.rows.len());
+        let total_rows = self.rows.len();
+        let row_h = (pal.m.row_h + 2.0).round();
+        let lane_spacing = (13.0 * pal.m.scale).round();
+        let nav_scroll_needed = self.nav_scroll_needed;
+
+        ui.vertical(|ui| {
+            ui.set_width(left_w);
+            egui::ScrollArea::vertical()
+                .id_salt("git_graph_scroll")
+                .auto_shrink([false, false])
+                .show_rows(ui, row_h, total_rows, |ui, row_range| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+
+                    if nav_scroll_needed && !row_range.contains(&self.selected_idx) {
+                        let origin_y = ui.cursor().min.y - (row_range.start as f32) * row_h;
+                        let target_rect = Rect::from_min_size(
+                            Pos2::new(
+                                ui.cursor().min.x,
+                                origin_y + (self.selected_idx as f32) * row_h,
+                            ),
+                            egui::vec2(left_w, row_h),
+                        );
+                        ui.scroll_to_rect(target_rect, None);
+                    }
+
+                    let end = row_range.end.min(self.rows.len());
+                    for idx in row_range.start..end {
+                        let is_sel = self.selected_idx == idx;
+                        let (rect, resp) =
+                            ui.allocate_exact_size(egui::vec2(left_w, row_h), Sense::click());
+                        if is_sel && nav_scroll_needed {
+                            resp.scroll_to_me(None);
+                        }
+                        if is_sel {
+                            ui.painter().rect_filled(
+                                rect,
+                                0.0,
+                                if focused {
+                                    pal.tree_sel_focused
+                                } else {
+                                    pal.tree_sel_unfocused
+                                },
+                            );
+                        } else if resp.hovered() {
+                            ui.painter().rect_filled(rect, 0.0, pal.stripe_hover);
+                        }
+
+                        let row = &self.rows[idx];
+                        Self::paint_graph_lanes(ui, &self.rows, idx, rect, lane_spacing, pal);
+                        let cur_x =
+                            Self::paint_ref_badges(ui, row, rect, lane_spacing, is_sel, pal);
+
+                        // Right-aligned cached Author & Date (measured first so summary clips before it)
+                        let meta_txt = self.meta_cache.meta_for(idx, row);
+                        let meta_galley = ui.painter().layout_no_wrap(
+                            meta_txt.to_string(),
+                            FontId::proportional(pal.m.font_xs),
+                            pal.row_muted_fg(is_sel, focused),
+                        );
+                        let meta_min_x = rect.max.x - 12.0 - meta_galley.size().x;
+                        let mid_y = rect.center().y;
+                        ui.painter().galley(
+                            Pos2::new(meta_min_x, mid_y - meta_galley.size().y * 0.5),
+                            meta_galley,
+                            Color32::TRANSPARENT,
+                        );
+
+                        let clip_max_x = (meta_min_x - 10.0).max(cur_x);
+                        if clip_max_x > cur_x + 4.0 {
+                            let summary_clip = Rect::from_min_max(
+                                Pos2::new(cur_x, rect.min.y),
+                                Pos2::new(clip_max_x, rect.max.y),
+                            );
+                            ui.painter().with_clip_rect(summary_clip).text(
+                                Pos2::new(cur_x, mid_y),
+                                egui::Align2::LEFT_CENTER,
+                                &row.summary,
+                                FontId::proportional(pal.m.font_md),
+                                ThemePalette::row_fg(is_sel, focused, pal.text_primary),
+                            );
+                        }
+
+                        if resp.clicked() {
+                            self.selected_idx = idx;
+                            self.selected_oid = Some(row.oid.clone());
+                            act.select_commit_oid = Some(row.oid.clone());
+                        }
+
+                        let oid_clone = row.oid.clone();
+                        resp.context_menu(|ui| {
+                            if menu_row(ui, None, "Checkout Revision", "", pal) {
+                                act.checkout_revision = Some(oid_clone.clone());
+                                ui.close_menu();
+                            }
+                            if menu_row(ui, None, "New Branch from Commit...", "", pal) {
+                                self.modal_new_branch_oid = Some(oid_clone.clone());
+                                self.modal_input.clear();
+                                ui.close_menu();
+                            }
+                            if menu_row(ui, None, "New Tag...", "", pal) {
+                                self.modal_new_tag_oid = Some(oid_clone.clone());
+                                self.modal_input.clear();
+                                ui.close_menu();
+                            }
+                            menu_separator(ui, pal);
+                            if menu_row(ui, None, "Cherry-Pick", "", pal) {
+                                act.cherry_pick = Some(oid_clone.clone());
+                                ui.close_menu();
+                            }
+                            if menu_row(ui, None, "Revert Commit", "", pal) {
+                                act.revert_commit = Some(oid_clone.clone());
+                                ui.close_menu();
+                            }
+                            menu_submenu(ui, "Reset Current Branch to Here...", pal, |ui| {
+                                if menu_row(ui, None, "Soft (keep staged & working)", "", pal) {
+                                    act.reset_to = Some((oid_clone.clone(), GitResetMode::Soft));
+                                    ui.close_menu();
+                                }
+                                if menu_row(ui, None, "Mixed (keep working changes)", "", pal) {
+                                    act.reset_to = Some((oid_clone.clone(), GitResetMode::Mixed));
+                                    ui.close_menu();
+                                }
+                                if menu_row(ui, None, "Hard (discard all local changes)", "", pal) {
+                                    act.reset_to = Some((oid_clone.clone(), GitResetMode::Hard));
+                                    ui.close_menu();
+                                }
+                            });
+                        });
+                    }
+                });
+        });
+    }
+
+    fn paint_graph_lanes(
+        ui: &Ui,
+        rows: &[CommitGraphRow],
+        idx: usize,
+        rect: Rect,
+        lane_spacing: f32,
+        pal: &ThemePalette,
+    ) {
+        let row = &rows[idx];
+        let graph_x0 = rect.min.x + 12.0;
+        let mid_y = rect.center().y;
+        if !row_has_straight_dot_edge(row) {
+            if let Some(prev_color_idx) = incoming_edge_color(rows, idx, row.lane) {
+                let x_dot = graph_x0 + row.lane as f32 * lane_spacing;
+                let prev_col = ThemePalette::graph_lane_color(prev_color_idx);
+                ui.painter().line_segment(
+                    [Pos2::new(x_dot, rect.min.y), Pos2::new(x_dot, mid_y)],
+                    Stroke::new(1.8_f32, prev_col),
+                );
+            }
+        }
+        for e in &row.edges {
+            let x_from = graph_x0 + e.from_lane as f32 * lane_spacing;
+            let x_to = graph_x0 + e.to_lane as f32 * lane_spacing;
+            let col = ThemePalette::graph_lane_color(e.color_idx);
+            if e.from_lane == e.to_lane {
+                let y_start = if lane_has_incoming_edge(rows, idx, e.from_lane) {
+                    rect.min.y
+                } else {
+                    mid_y
+                };
+                ui.painter().line_segment(
+                    [Pos2::new(x_from, y_start), Pos2::new(x_to, rect.max.y)],
+                    Stroke::new(1.8_f32, col),
+                );
+            } else {
+                let bez = egui::epaint::CubicBezierShape::from_points_stroke(
+                    [
+                        Pos2::new(x_from, mid_y),
+                        Pos2::new(x_from, rect.max.y),
+                        Pos2::new(x_to, mid_y),
+                        Pos2::new(x_to, rect.max.y),
+                    ],
+                    false,
+                    Color32::TRANSPARENT,
+                    Stroke::new(1.6_f32, col),
+                );
+                ui.painter().add(bez);
+            }
+        }
+        let dot_x = graph_x0 + row.lane as f32 * lane_spacing;
+        let dot_col = ThemePalette::graph_lane_color(row.color_idx);
+        ui.painter()
+            .circle_filled(Pos2::new(dot_x, mid_y), 3.8, dot_col);
+        ui.painter().circle_stroke(
+            Pos2::new(dot_x, mid_y),
+            3.8,
+            Stroke::new(1.0_f32, pal.editor_bg),
+        );
+    }
+
+    fn paint_ref_badges(
+        ui: &Ui,
+        row: &CommitGraphRow,
+        rect: Rect,
+        lane_spacing: f32,
+        is_sel: bool,
+        pal: &ThemePalette,
+    ) -> f32 {
+        let graph_x0 = rect.min.x + 12.0;
+        let mid_y = rect.center().y;
+        let row_h = rect.height();
+        let mut cur_x = graph_x0 + ((row.max_lanes.clamp(1, 6) - 1) as f32 * lane_spacing) + 12.0;
+        for badge in &row.refs {
+            let bg = ref_badge_bg(badge.kind, pal);
+            let fg = ThemePalette::contrast_fg_on(bg);
+            let g = ui.painter().layout_no_wrap(
+                badge.name.clone(),
+                FontId::proportional(pal.m.font_xs),
+                fg,
+            );
+            let bh = (g.size().y + 4.0).clamp(18.0, (row_h - 6.0).max(18.0));
+            let br = Rect::from_min_size(
+                Pos2::new(cur_x, mid_y - bh * 0.5),
+                egui::vec2(g.size().x + 14.0, bh),
+            );
+            ui.painter().rect_filled(br, CornerRadius::same(3), bg);
+            if is_sel {
+                ui.painter().rect_stroke(
+                    br,
+                    CornerRadius::same(3),
+                    Stroke::new(1.0_f32, Color32::from_white_alpha(70)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            ui.painter().galley(
+                Pos2::new(br.min.x + 7.0, br.center().y - g.size().y * 0.5),
+                g,
+                Color32::TRANSPARENT,
+            );
+            cur_x = br.max.x + 4.0;
+        }
+        if !row.refs.is_empty() {
+            cur_x += 4.0;
+        }
+        cur_x
+    }
+
+    fn render_commit_details(
+        &self,
+        ui: &mut Ui,
+        right_w: f32,
+        pal: &ThemePalette,
+        act: &mut GitLogAction,
+    ) {
+        ui.vertical(|ui| {
+            ui.set_width(right_w);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if let Some(sel) = self.rows.get(self.selected_idx) {
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        ui.label(
+                            egui::RichText::new(&sel.summary)
+                                .strong()
+                                .size(pal.m.font_md)
+                                .color(pal.text_bright),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} · {} <{}>",
+                                sel.short_oid, sel.author, sel.email
+                            ))
+                            .color(pal.text_muted)
+                            .size(pal.m.font_sm),
+                        );
+                        let body = commit_body(&sel.message);
+                        if !body.is_empty() {
+                            egui::ScrollArea::vertical()
+                                .id_salt(("git_commit_body_scroll", &sel.oid))
+                                .max_height((110.0 * pal.m.scale).round())
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(body)
+                                                .size(pal.m.font_sm)
+                                                .color(pal.text_primary),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                        }
+                    });
+
+                let (div_r, _) = ui.allocate_exact_size(egui::vec2(right_w, 1.0), Sense::hover());
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(div_r.min.x, div_r.min.y + 0.5),
+                        Pos2::new(div_r.max.x, div_r.min.y + 0.5),
+                    ],
+                    Stroke::new(1.0_f32, pal.border_dark),
+                );
+
+                let hdr_h = (24.0 * pal.m.scale).round();
+                let (hdr_r, _) = ui.allocate_exact_size(egui::vec2(right_w, hdr_h), Sense::hover());
+                let files_hdr = if sel.parents.len() > 1 {
+                    format!(
+                        "Changed Files vs 1st parent ({})",
+                        self.selected_commit_files.len()
+                    )
+                } else {
+                    format!("Changed Files ({})", self.selected_commit_files.len())
+                };
+                ui.painter().text(
+                    Pos2::new(hdr_r.min.x + 12.0, hdr_r.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    files_hdr,
+                    FontId::proportional(pal.m.font_sm),
+                    pal.text_muted,
+                );
+
+                let file_count = self.selected_commit_files.len();
+                egui::ScrollArea::vertical()
+                    .id_salt("git_commit_files_scroll")
+                    .auto_shrink([false, false])
+                    .show_rows(ui, pal.m.row_h, file_count, |ui, row_range| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let end = row_range.end.min(file_count);
+                        for (rel, st) in &self.selected_commit_files[row_range.start..end] {
+                            let (fr, resp) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width().max(100.0), pal.m.row_h),
+                                Sense::click(),
+                            );
+                            if resp.hovered() {
+                                ui.painter().rect_filled(fr, 0.0, pal.stripe_hover);
+                            }
+                            let lang = LanguageId::detect(Some(Path::new(rel)), "");
+                            let ic_c =
+                                Pos2::new(fr.min.x + 12.0 + pal.m.icon_sz * 0.5, fr.center().y);
+                            paint_file_icon(ui.painter(), ic_c, pal.m.icon_sz, lang, pal);
+                            let tx = ic_c.x + pal.m.icon_sz * 0.5 + 7.0;
+                            let clip_r = Rect::from_min_max(
+                                Pos2::new(tx, fr.min.y),
+                                Pos2::new((fr.max.x - 10.0).max(tx + 12.0), fr.max.y),
+                            );
+                            ui.painter().with_clip_rect(clip_r).text(
+                                Pos2::new(tx, fr.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                rel,
+                                FontId::proportional(pal.m.font_md),
+                                pal.vcs_color(*st),
+                            );
+                            if resp.clicked() || resp.double_clicked() {
+                                act.open_commit_file_diff = Some((sel.oid.clone(), rel.clone()));
+                            }
+                        }
+                    });
+            }
+        });
+    }
+
+    fn render_ref_modals(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        act: &mut GitLogAction,
+    ) {
+        if let Some(oid) = self.modal_new_branch_oid.clone() {
+            let spec = RefModalSpec {
+                id_salt: "git_log_new_branch_modal",
+                window_title: "Create New Branch",
+                subtitle_prefix: "Base commit",
+                hint_text: "Branch name",
+                confirm_label: "Create & Checkout",
+            };
+            if let Some(confirmed) = self.render_single_ref_modal(ctx, &oid, &spec, pal) {
+                if let Some(name) = confirmed {
+                    act.create_branch_at = Some((name, oid));
+                }
+                self.modal_new_branch_oid = None;
+            }
+        }
+        if let Some(oid) = self.modal_new_tag_oid.clone() {
+            let spec = RefModalSpec {
+                id_salt: "git_log_new_tag_modal",
+                window_title: "Create Tag",
+                subtitle_prefix: "Target commit",
+                hint_text: "Tag name",
+                confirm_label: "Create Tag",
+            };
+            if let Some(confirmed) = self.render_single_ref_modal(ctx, &oid, &spec, pal) {
+                if let Some(name) = confirmed {
+                    act.create_tag_at = Some((name, oid));
+                }
+                self.modal_new_tag_oid = None;
+            }
+        }
+    }
+
+    /// Renders a single-input ref modal using [`ModalDialog`]. Returns `None` while still open,
+    /// `Some(None)` if cancelled, or `Some(Some(trimmed_name))` if confirmed.
+    fn render_single_ref_modal(
+        &mut self,
+        ctx: &egui::Context,
+        oid: &str,
+        spec: &RefModalSpec<'_>,
+        pal: &ThemePalette,
+    ) -> Option<Option<String>> {
+        let outcome =
+            ModalDialog::new(spec.id_salt, spec.window_title, 320.0).show(ctx, pal, |ui| {
+                let short = short_oid(oid);
+                ui.label(
+                    egui::RichText::new(format!("{}: {short}", spec.subtitle_prefix))
+                        .size(pal.m.font_sm)
+                        .color(pal.text_muted),
+                );
+                ui.add_space(6.0);
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut self.modal_input)
+                        .font(FontId::proportional(pal.m.font_md))
+                        .desired_width(ui.available_width())
+                        .hint_text(spec.hint_text),
+                );
+                r.request_focus();
+                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                paint_modal_footer(ui, |ui| {
+                    let mut decision = None;
+                    if dialog_button(ui, "Cancel", false, pal).clicked() {
+                        decision = Some(None);
+                    }
+                    if (dialog_button(ui, spec.confirm_label, true, pal).clicked() || enter)
+                        && !self.modal_input.trim().is_empty()
+                    {
+                        decision = Some(Some(self.modal_input.trim().to_string()));
+                    }
+                    decision
+                })
+            });
+        if outcome.dismissed {
+            Some(None)
+        } else {
+            outcome.inner.flatten()
+        }
+    }
+}

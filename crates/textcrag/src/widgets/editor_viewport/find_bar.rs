@@ -1,0 +1,523 @@
+//! Floating top-right in-file Find & Replace overlay card (`Ctrl+F` / `Ctrl+R`) that never shifts editor lines.
+
+use super::{
+    editor_line_height, jump_find_match, EditorViewState, EditorViewportContext,
+    EditorViewportOutcome,
+};
+use crate::theme::compact_button;
+use crate::widgets::icons::{icon_button, UiIcon};
+use crate::widgets::menu_and_bars::menu_row;
+use crag_core::TextBuffer;
+use crag_search::{
+    find_all_in_buffer, replace_all_in_buffer, replace_single_in_buffer, LexicalContextFilter,
+    MatchSpan, SearchOptions,
+};
+use crag_syntax::{LanguageId, SyntaxSnapshot};
+use egui::{CornerRadius, FontId, Key, Pos2, Rect, Sense, Stroke, Ui};
+
+pub(crate) fn lexical_unavailable_explanation(
+    buf: &TextBuffer,
+    opts: &SearchOptions,
+    snap: Option<&SyntaxSnapshot>,
+) -> Option<String> {
+    if crag_search::lexical_filter_syntax_ready(buf, opts, snap) {
+        return None;
+    }
+    if buf.is_large_file {
+        Some(format!(
+            "{} is unavailable for files >= 2 MiB (full syntax analysis skipped); switch filter to Anywhere",
+            opts.context_filter.label()
+        ))
+    } else {
+        Some(format!(
+            "{} requires syntax analysis for the current buffer version; switch filter to Anywhere",
+            opts.context_filter.label()
+        ))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SyntaxCacheKey {
+    language: LanguageId,
+    buffer_version: u64,
+    is_analyzed: bool,
+    lines_ptr: usize,
+    lines_len: usize,
+}
+
+pub(super) fn syntax_snapshot_cache_key(snap: Option<&SyntaxSnapshot>) -> Option<SyntaxCacheKey> {
+    snap.map(|s| SyntaxCacheKey {
+        language: s.language,
+        buffer_version: s.buffer_version,
+        is_analyzed: s.is_analyzed,
+        lines_ptr: s.lines.as_ptr() as usize,
+        lines_len: s.lines.len(),
+    })
+}
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct InFileFindState {
+    pub(crate) open: bool,
+    pub(crate) replace_mode: bool,
+    pub(crate) opts: SearchOptions,
+    pub(crate) replacement: String,
+    pub(crate) matches: Vec<MatchSpan>,
+    pub(crate) current_match: usize,
+    pub(crate) regex_error: Option<String>,
+    pub(crate) lexical_unavailable_reason: Option<String>,
+    pub(crate) request_focus_query: bool,
+    cached_buf_version: Option<u64>,
+    cached_opts: Option<SearchOptions>,
+    cached_syntax_ready: bool,
+    cached_language_override: Option<Option<String>>,
+    cached_syntax_key: Option<Option<SyntaxCacheKey>>,
+}
+
+impl InFileFindState {
+    pub(crate) fn options_requires_syntax(&self) -> bool {
+        self.opts.context_filter != LexicalContextFilter::Anywhere
+    }
+
+    /// Drops cached find metadata so the next sync recomputes against current language and syntax.
+    pub(crate) fn invalidate_cache(&mut self) {
+        self.cached_buf_version = None;
+        self.cached_opts = None;
+        self.cached_syntax_ready = false;
+        self.cached_language_override = None;
+        self.cached_syntax_key = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_cache_valid(&self) -> bool {
+        self.cached_buf_version.is_some()
+    }
+
+    /// Recomputes cached matches when the find bar's buffer version, search options, language,
+    /// syntax snapshot, or lexical syntax readiness changed since the previous compute.
+    pub(crate) fn sync_if_stale(&mut self, buf: &TextBuffer, snap: Option<&SyntaxSnapshot>) {
+        if !self.open {
+            return;
+        }
+        let syntax_ready = crag_search::lexical_filter_syntax_ready(buf, &self.opts, snap);
+        let syntax_key = syntax_snapshot_cache_key(snap);
+        if self.cached_buf_version != Some(buf.version)
+            || self.cached_opts.as_ref() != Some(&self.opts)
+            || self.cached_syntax_ready != syntax_ready
+            || self.cached_language_override.as_ref() != Some(&buf.language_override)
+            || self.cached_syntax_key.as_ref() != Some(&syntax_key)
+        {
+            self.recompute(buf, snap);
+        } else {
+            self.lexical_unavailable_reason =
+                lexical_unavailable_explanation(buf, &self.opts, snap);
+        }
+    }
+
+    pub(crate) fn recompute(&mut self, buf: &TextBuffer, snap: Option<&SyntaxSnapshot>) {
+        self.cached_buf_version = Some(buf.version);
+        self.cached_opts = Some(self.opts.clone());
+        self.cached_syntax_ready = crag_search::lexical_filter_syntax_ready(buf, &self.opts, snap);
+        self.cached_language_override = Some(buf.language_override.clone());
+        self.cached_syntax_key = Some(syntax_snapshot_cache_key(snap));
+        self.lexical_unavailable_reason = lexical_unavailable_explanation(buf, &self.opts, snap);
+        if !self.open || self.opts.query.is_empty() {
+            self.matches.clear();
+            self.regex_error = None;
+            return;
+        }
+        if self.lexical_unavailable_reason.is_some() {
+            self.matches.clear();
+            self.regex_error = None;
+            return;
+        }
+        match find_all_in_buffer(buf, &self.opts, snap) {
+            Ok(m) => {
+                self.matches = m;
+                self.regex_error = None;
+                if self.current_match >= self.matches.len() {
+                    self.current_match = 0;
+                }
+            }
+            Err(e) => {
+                self.matches.clear();
+                self.regex_error = Some(e.to_string());
+            }
+        }
+    }
+}
+
+fn short_filter_label(filter: LexicalContextFilter) -> &'static str {
+    match filter {
+        LexicalContextFilter::Anywhere => "Filter",
+        LexicalContextFilter::InComments => "Comments",
+        LexicalContextFilter::InStrings => "Strings",
+        LexicalContextFilter::ExceptComments => "!Comments",
+        LexicalContextFilter::ExceptStrings => "!Strings",
+    }
+}
+
+pub(super) fn render_find_replace_overlay(
+    ui: &mut Ui,
+    id_salt: &impl std::hash::Hash,
+    text_rect: Rect,
+    buf: &mut TextBuffer,
+    view: &mut EditorViewState,
+    ctx_data: &EditorViewportContext<'_>,
+    outcome: &mut EditorViewportOutcome,
+) {
+    let pal = ctx_data.pal;
+    let lh = editor_line_height(ctx_data.cfg);
+    let max_card_w = (text_rect.width() - 12.0).max(220.0);
+    let card_w = (620.0 * pal.m.scale).round().min(max_card_w);
+    let input_w = (card_w * 0.23).clamp(100.0, (145.0 * pal.m.scale).round());
+    let toggle_slot_w = (pal.m.icon_sz + 8.0).round();
+    let anchor = Pos2::new(
+        (text_rect.max.x - card_w - 8.0).max(text_rect.min.x + 4.0),
+        text_rect.min.y + 6.0,
+    );
+
+    let area_id = ui.id().with((id_salt, "find_overlay_card"));
+    egui::Area::new(area_id)
+        .order(egui::Order::Foreground)
+        .fade_in(false)
+        .fixed_pos(anchor)
+        .constrain_to(text_rect.shrink(2.0))
+        .show(ui.ctx(), |ui| {
+            let shadow = ui.ctx().style().visuals.popup_shadow;
+            egui::Frame::NONE
+                .fill(pal.chrome_bg)
+                .stroke(Stroke::new(1.0_f32, pal.border_light))
+                .corner_radius(CornerRadius::same(4))
+                .shadow(shadow)
+                .inner_margin(egui::Margin::symmetric(8, 6))
+                .show(ui, |ui| {
+                    ui.set_width((card_w - 16.0).max(240.0));
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    let mut changed = false;
+
+                    // Top row: Replace chevron, Find input, Cc/W/.* toggles, Sel, Filter popup, count, Prev/Next, Close
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        let chev = if view.find_bar.replace_mode {
+                            UiIcon::ChevronDown
+                        } else {
+                            UiIcon::ChevronRight
+                        };
+                        if icon_button(
+                            ui,
+                            chev,
+                            pal.text_muted,
+                            None,
+                            "Toggle Replace (Ctrl+R)",
+                            pal,
+                        ) {
+                            view.find_bar.replace_mode = !view.find_bar.replace_mode;
+                        }
+                        let q_resp = ui.add(
+                            egui::TextEdit::singleline(&mut view.find_bar.opts.query)
+                                .desired_width(input_w)
+                                .margin(egui::Margin::symmetric(6, 4))
+                                .hint_text("Find..."),
+                        );
+                        if view.find_bar.request_focus_query {
+                            q_resp.request_focus();
+                            view.find_bar.request_focus_query = false;
+                        }
+                        if q_resp.changed() {
+                            changed = true;
+                        }
+                        if q_resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                            jump_find_match(buf, view, !ui.input(|i| i.modifiers.shift), lh);
+                            outcome.caret_moved = true;
+                            q_resp.request_focus();
+                        }
+                        if q_resp.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                            view.find_bar.open = false;
+                        }
+
+                        if compact_button(ui, "Cc", view.find_bar.opts.case_sensitive, pal)
+                            .on_hover_text("Match Case")
+                            .clicked()
+                        {
+                            view.find_bar.opts.case_sensitive = !view.find_bar.opts.case_sensitive;
+                            changed = true;
+                        }
+                        if compact_button(ui, "W", view.find_bar.opts.whole_word, pal)
+                            .on_hover_text("Whole Words")
+                            .clicked()
+                        {
+                            view.find_bar.opts.whole_word = !view.find_bar.opts.whole_word;
+                            changed = true;
+                        }
+                        if compact_button(ui, ".*", view.find_bar.opts.use_regex, pal)
+                            .on_hover_text("Regex")
+                            .clicked()
+                        {
+                            view.find_bar.opts.use_regex = !view.find_bar.opts.use_regex;
+                            changed = true;
+                        }
+
+                        let in_sel = view.find_bar.opts.in_selection.is_some();
+                        if compact_button(ui, "Sel", in_sel, pal)
+                            .on_hover_text("In Selection")
+                            .clicked()
+                        {
+                            if in_sel {
+                                view.find_bar.opts.in_selection = None;
+                            } else if !view.carets.primary().is_empty() {
+                                view.find_bar.opts.in_selection =
+                                    Some(view.carets.primary().range());
+                            }
+                            changed = true;
+                        }
+
+                        // Compact LexicalContextFilter popup button
+                        let filter_active =
+                            view.find_bar.opts.context_filter != LexicalContextFilter::Anywhere;
+                        let filter_popup_id = ui.id().with("find_ctx_filter_popup");
+                        let filter_btn = compact_button(
+                            ui,
+                            short_filter_label(view.find_bar.opts.context_filter),
+                            filter_active,
+                            pal,
+                        )
+                        .on_hover_text(format!(
+                            "Lexical Context: {}",
+                            view.find_bar.opts.context_filter.label()
+                        ));
+                        if filter_btn.clicked() {
+                            ui.memory_mut(|m| m.toggle_popup(filter_popup_id));
+                        }
+                        egui::popup_below_widget(
+                            ui,
+                            filter_popup_id,
+                            &filter_btn,
+                            egui::PopupCloseBehavior::CloseOnClickOutside,
+                            |ui| {
+                                ui.set_min_width(160.0 * pal.m.scale);
+                                for cf in LexicalContextFilter::all() {
+                                    if menu_row(
+                                        ui,
+                                        Some(view.find_bar.opts.context_filter == *cf),
+                                        cf.label(),
+                                        "",
+                                        pal,
+                                    ) {
+                                        view.find_bar.opts.context_filter = *cf;
+                                        changed = true;
+                                        ui.memory_mut(egui::Memory::close_popup);
+                                    }
+                                }
+                            },
+                        );
+
+                        if changed {
+                            view.find_bar.recompute(buf, Some(ctx_data.snap));
+                        } else {
+                            view.find_bar.sync_if_stale(buf, Some(ctx_data.snap));
+                        }
+                        let lexical_blocked = view.find_bar.lexical_unavailable_reason.is_some();
+
+                        let (count_txt, count_col) =
+                            if let Some(ref err) = view.find_bar.regex_error {
+                                (format!("Regex err: {err}"), pal.error_color)
+                            } else if lexical_blocked {
+                                ("Syntax N/A".to_string(), pal.error_color)
+                            } else if view.find_bar.matches.is_empty() {
+                                ("0 results".to_string(), pal.text_muted)
+                            } else {
+                                (
+                                    format!(
+                                        "{}/{}",
+                                        view.find_bar.current_match + 1,
+                                        view.find_bar.matches.len()
+                                    ),
+                                    pal.text_primary,
+                                )
+                            };
+                        let count_w = if view.find_bar.regex_error.is_some() {
+                            (110.0 * pal.m.scale).round()
+                        } else {
+                            (58.0 * pal.m.scale).round()
+                        };
+                        let (cnt_r, _) = ui
+                            .allocate_exact_size(egui::vec2(count_w, pal.m.row_h), Sense::hover());
+                        ui.painter()
+                            .with_clip_rect(cnt_r.intersect(ui.clip_rect()))
+                            .text(
+                                Pos2::new(cnt_r.min.x + 2.0, cnt_r.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                count_txt,
+                                FontId::proportional(pal.m.font_sm),
+                                count_col,
+                            );
+
+                        if icon_button(
+                            ui,
+                            UiIcon::PushUp,
+                            pal.text_primary,
+                            None,
+                            "Previous Match (Shift+F3)",
+                            pal,
+                        ) {
+                            jump_find_match(buf, view, false, lh);
+                            outcome.caret_moved = true;
+                        }
+                        if icon_button(
+                            ui,
+                            UiIcon::PullDown,
+                            pal.text_primary,
+                            None,
+                            "Next Match (F3)",
+                            pal,
+                        ) {
+                            jump_find_match(buf, view, true, lh);
+                            outcome.caret_moved = true;
+                        }
+                        if !view.find_bar.replace_mode {
+                            ui.add_enabled_ui(
+                                view.find_bar.lexical_unavailable_reason.is_none(),
+                                |ui| {
+                                    if compact_button(ui, "Select All", false, pal)
+                                        .on_hover_text("Select All Matches")
+                                        .clicked()
+                                    {
+                                        outcome.select_all_find_matches = true;
+                                    }
+                                },
+                            );
+                        }
+                        if icon_button(ui, UiIcon::Close, pal.text_muted, None, "Close (Esc)", pal)
+                        {
+                            view.find_bar.open = false;
+                        }
+                    });
+
+                    // Second row (when Replace mode is expanded)
+                    if view.find_bar.replace_mode {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            ui.allocate_exact_size(
+                                egui::vec2(toggle_slot_w, pal.m.row_h),
+                                Sense::hover(),
+                            );
+                            let r_resp = ui.add(
+                                egui::TextEdit::singleline(&mut view.find_bar.replacement)
+                                    .desired_width(input_w)
+                                    .margin(egui::Margin::symmetric(6, 4))
+                                    .hint_text("Replace with ($1, ${name}, \\u...)"),
+                            );
+                            if r_resp.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                                view.find_bar.open = false;
+                            }
+                            if compact_button(ui, "AB", view.find_bar.opts.preserve_case, pal)
+                                .on_hover_text("Preserve Case")
+                                .clicked()
+                            {
+                                view.find_bar.opts.preserve_case =
+                                    !view.find_bar.opts.preserve_case;
+                            }
+                            ui.add_enabled_ui(
+                                view.find_bar.lexical_unavailable_reason.is_none(),
+                                |ui| {
+                                    if compact_button(ui, "Replace", false, pal).clicked() {
+                                        view.find_bar.sync_if_stale(buf, Some(ctx_data.snap));
+                                        if let Some(m) = view
+                                            .find_bar
+                                            .matches
+                                            .get(view.find_bar.current_match)
+                                            .cloned()
+                                        {
+                                            let rep = view.find_bar.replacement.clone();
+                                            let opts = view.find_bar.opts.clone();
+                                            let len_before = buf.len_chars();
+                                            let was_zero_width = m.start_char == m.end_char;
+                                            let prev_idx = view.find_bar.current_match;
+                                            if replace_single_in_buffer(
+                                                buf,
+                                                &mut view.carets,
+                                                &opts,
+                                                &m,
+                                                &rep,
+                                                Some(ctx_data.snap),
+                                            )
+                                            .unwrap_or(false)
+                                            {
+                                                let len_after = buf.len_chars();
+                                                let delta =
+                                                    len_after as isize - len_before as isize;
+                                                if let Some((s, e)) =
+                                                    view.find_bar.opts.in_selection
+                                                {
+                                                    let new_e = ((e as isize + delta)
+                                                        .max(s as isize)
+                                                        as usize)
+                                                        .min(len_after);
+                                                    view.find_bar.opts.in_selection =
+                                                        Some((s.min(new_e), new_e));
+                                                }
+                                                view.find_bar.recompute(buf, Some(ctx_data.snap));
+                                                if was_zero_width
+                                                    && !view.find_bar.matches.is_empty()
+                                                    && view
+                                                        .find_bar
+                                                        .matches
+                                                        .get(prev_idx)
+                                                        .is_some_and(|nm| {
+                                                            nm.start_char == m.start_char
+                                                        })
+                                                {
+                                                    view.find_bar.current_match = (prev_idx + 1)
+                                                        % view.find_bar.matches.len();
+                                                }
+                                                outcome.edited = true;
+                                            }
+                                        }
+                                    }
+                                    if compact_button(ui, "Replace All", false, pal).clicked() {
+                                        let rep = view.find_bar.replacement.clone();
+                                        let opts = view.find_bar.opts.clone();
+                                        let len_before = buf.len_chars();
+                                        if replace_all_in_buffer(
+                                            buf,
+                                            &mut view.carets,
+                                            &opts,
+                                            &rep,
+                                            Some(ctx_data.snap),
+                                        )
+                                        .unwrap_or(0)
+                                            > 0
+                                        {
+                                            let len_after = buf.len_chars();
+                                            let delta = len_after as isize - len_before as isize;
+                                            if let Some((s, e)) = view.find_bar.opts.in_selection {
+                                                let new_e = ((e as isize + delta).max(s as isize)
+                                                    as usize)
+                                                    .min(len_after);
+                                                view.find_bar.opts.in_selection =
+                                                    Some((s.min(new_e), new_e));
+                                            }
+                                            view.find_bar.recompute(buf, Some(ctx_data.snap));
+                                            outcome.edited = true;
+                                        }
+                                    }
+                                    if compact_button(ui, "Select All", false, pal)
+                                        .on_hover_text("Select All Matches")
+                                        .clicked()
+                                    {
+                                        outcome.select_all_find_matches = true;
+                                    }
+                                },
+                            );
+                        });
+                    }
+                    if let Some(ref reason) = view.find_bar.lexical_unavailable_reason {
+                        ui.label(
+                            egui::RichText::new(reason)
+                                .size(pal.m.font_sm)
+                                .color(pal.error_color),
+                        );
+                    }
+                });
+        });
+}

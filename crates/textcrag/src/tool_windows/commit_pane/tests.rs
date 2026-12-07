@@ -1,0 +1,902 @@
+use super::*;
+use crag_core::ThemeKind;
+use crag_vcs::{DiffHunk, HunkKind};
+
+fn find_text_pos_exact(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Pos2> {
+    fn walk(shape: &egui::Shape, needle: &str) -> Option<Pos2> {
+        match shape {
+            egui::Shape::Text(ts) => {
+                if ts.galley.text().trim() == needle {
+                    let sz = ts.galley.size();
+                    return Some(Pos2::new(ts.pos.x + sz.x * 0.5, ts.pos.y + sz.y * 0.5));
+                }
+                None
+            }
+            egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, needle)),
+            _ => None,
+        }
+    }
+    shapes.iter().rev().find_map(|cs| walk(&cs.shape, needle))
+}
+
+fn find_text_pos(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Pos2> {
+    fn walk(shape: &egui::Shape, needle: &str) -> Option<Pos2> {
+        match shape {
+            egui::Shape::Text(ts) => {
+                if ts.galley.text().contains(needle) {
+                    let sz = ts.galley.size();
+                    return Some(Pos2::new(ts.pos.x + sz.x * 0.5, ts.pos.y + sz.y * 0.5));
+                }
+                None
+            }
+            egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, needle)),
+            _ => None,
+        }
+    }
+    shapes.iter().find_map(|cs| walk(&cs.shape, needle))
+}
+
+fn raw_with(events: Vec<egui::Event>) -> egui::RawInput {
+    egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 700.0))),
+        focused: true,
+        events,
+        ..egui::RawInput::default()
+    }
+}
+
+fn click_at(pos: Pos2, button: egui::PointerButton) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos,
+            button,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]
+}
+
+fn make_hunk(id: usize, kind: HunkKind, start: usize, end: usize) -> DiffHunk {
+    DiffHunk {
+        id,
+        kind,
+        left_start: start,
+        left_end: end,
+        right_start: start,
+        right_end: end,
+        left_inline: Vec::new(),
+        right_inline: Vec::new(),
+    }
+}
+
+fn sample_entries() -> Vec<ChangedFileEntry> {
+    vec![
+        ChangedFileEntry {
+            rel_path: "src/app.rs".into(),
+            abs_path: PathBuf::from("/repo/src/app.rs"),
+            status: FileVcsStatus::Modified,
+            is_staged: false,
+            has_unstaged: true,
+            head_text: "a\nb\nc\nd\ne\n".into(),
+            working_text: "A\nb\nc\nd\nE\n".into(),
+            hunks: vec![
+                make_hunk(0, HunkKind::Added, 0, 1),
+                make_hunk(1, HunkKind::Modified, 3, 4),
+                make_hunk(2, HunkKind::Removed, 6, 7),
+                make_hunk(3, HunkKind::Unchanged, 8, 9),
+            ],
+        },
+        ChangedFileEntry {
+            rel_path: "conflict.rs".into(),
+            abs_path: PathBuf::from("/repo/conflict.rs"),
+            status: FileVcsStatus::Conflicted,
+            is_staged: false,
+            has_unstaged: true,
+            head_text: "x\n".into(),
+            working_text: "y\n".into(),
+            hunks: vec![make_hunk(0, HunkKind::Modified, 0, 1)],
+        },
+        ChangedFileEntry {
+            rel_path: "removed.txt".into(),
+            abs_path: PathBuf::from("/repo/removed.txt"),
+            status: FileVcsStatus::Deleted,
+            is_staged: false,
+            has_unstaged: true,
+            head_text: "old\n".into(),
+            working_text: String::new(),
+            hunks: vec![],
+        },
+        ChangedFileEntry {
+            rel_path: "new_untracked.md".into(),
+            abs_path: PathBuf::from("/repo/new_untracked.md"),
+            status: FileVcsStatus::Untracked,
+            is_staged: false,
+            has_unstaged: true,
+            head_text: String::new(),
+            working_text: "# hi\n".into(),
+            hunks: vec![],
+        },
+    ]
+}
+
+fn run_commit_frame(
+    egui_ctx: &egui::Context,
+    raw: egui::RawInput,
+    st: &mut CommitPaneState,
+    focused: bool,
+    pal: &ThemePalette,
+) -> (egui::FullOutput, CommitPaneOutcome) {
+    let mut outcome = CommitPaneOutcome::default();
+    let out = egui_ctx.run(raw, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            outcome = st.show(ui, &CommitPaneContext { focused, pal });
+        });
+    });
+    (out, outcome)
+}
+
+fn pane_with(init: impl FnOnce(&mut CommitStagingModel)) -> CommitPaneState {
+    let mut pane = CommitPaneState::default();
+    init(&mut pane.model);
+    pane
+}
+
+#[test]
+fn empty_state_amend_reset_and_history_dedup() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
+    let mut st = pane_with(|m| {
+        m.amend = true;
+        m.head_commit = None;
+        m.pre_amend_draft = Some("draft".into());
+    });
+
+    // Empty working tree + amend with no head_commit auto-resets amend
+    let (out, _) = run_commit_frame(&ctx, raw_with(vec![]), &mut st, false, &pal);
+    assert!(!st.amend);
+    assert!(st.pre_amend_draft.is_none());
+    assert!(find_text_pos(&out.shapes, "No tracked modifications").is_some());
+    assert_eq!(st.all_tri_state(), TriState::Unchecked);
+    assert!(!st.can_commit());
+
+    // Single non-expandable file (covers `any_expandable == false` file row alignment)
+    st.sync_files(vec![ChangedFileEntry {
+        rel_path: "solo.txt".into(),
+        abs_path: PathBuf::from("/repo/solo.txt"),
+        status: FileVcsStatus::Modified,
+        is_staged: false,
+        has_unstaged: true,
+        head_text: "a\n".into(),
+        working_text: "b\n".into(),
+        hunks: vec![make_hunk(0, HunkKind::Modified, 0, 1)],
+    }]);
+    let _ = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
+    st.sync_files(vec![]);
+
+    // push_history ignores blank strings and deduplicates
+    st.push_history("   ");
+    assert!(st.message_history.is_empty());
+    st.push_history("first msg");
+    st.push_history("second msg");
+    st.push_history("first msg");
+    assert_eq!(st.message_history, vec!["first msg", "second msg"]);
+
+    // set_amend no-op when already same value, and no-op when head_commit is None
+    st.set_amend(false);
+    assert!(!st.amend);
+    st.set_amend(true);
+    assert!(!st.amend);
+
+    // With head_commit: enable with existing non-empty message keeps draft; disable keeps edited msg
+    st.head_commit = Some(("abc1234".into(), "HEAD message".into()));
+    st.message = "custom draft".into();
+    st.set_amend(true);
+    assert!(st.amend);
+    assert_eq!(st.message, "custom draft");
+    assert!(st.can_commit());
+    st.set_amend(false);
+    assert_eq!(st.message, "custom draft");
+
+    // Enable with blank message autofills HEAD, disable restores blank draft
+    st.message.clear();
+    st.set_amend(true);
+    assert_eq!(st.message, "HEAD message");
+    st.set_amend(false);
+    assert_eq!(st.message, "");
+}
+
+#[test]
+fn commit_pane_ui_interactions_groups_context_menus_history_and_commit() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::LimestoneLight, 15.0);
+    let entries = sample_entries();
+    let mut st = pane_with(|m| {
+        m.head_commit = Some(("deadbee".into(), "Prev commit\nbody".into()));
+        m.message_history = vec!["Earlier commit".into()];
+    });
+    st.sync_files(entries.clone());
+
+    // Tracked files auto-checked, untracked unchecked -> all_tri_state is Indeterminate
+    assert_eq!(st.file_tri_state(&entries[0]), TriState::Checked);
+    assert_eq!(st.file_tri_state(&entries[3]), TriState::Unchecked);
+    assert_eq!(st.all_tri_state(), TriState::Indeterminate);
+
+    // Explicitly unchecking a tracked file persists across subsequent sync_files refreshes
+    st.set_entry_checked(&entries[0], false);
+    assert_eq!(st.file_tri_state(&entries[0]), TriState::Unchecked);
+    st.sync_files(entries.clone());
+    assert_eq!(st.file_tri_state(&entries[0]), TriState::Unchecked);
+    st.set_entry_checked(&entries[0], true);
+    let sels = st.build_commit_selections();
+    assert!(sels
+        .iter()
+        .any(|s| s.rel_path == "src/app.rs" && s.selected_hunks.is_none()));
+
+    // Select src/app.rs so Diff toolbar button shows
+    st.selected_rel = Some("src/app.rs".into());
+
+    // Frame 1: full layout with conflicted Merge... button, Diff button, History menu
+    let (out, _) = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
+
+    // Click toolbar Refresh & Diff buttons
+    let refresh_p = find_text_pos(&out.shapes, "Refresh").expect("Refresh btn");
+    let diff_p = find_text_pos(&out.shapes, "Diff").expect("Diff btn");
+    let sel_all_p = find_text_pos(&out.shapes, "Select All").expect("Select All");
+    let merge_p = find_text_pos(&out.shapes, "Merge...").expect("Merge... btn");
+    let amend_p = find_text_pos(&out.shapes, "Amend").expect("Amend cb");
+    let history_p = find_text_pos(&out.shapes, "History").expect("History menu");
+
+    let (_, act) = run_commit_frame(
+        &ctx,
+        raw_with(click_at(refresh_p, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    assert!(act.refresh_requested);
+
+    let (_, act) = run_commit_frame(
+        &ctx,
+        raw_with(click_at(diff_p, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    assert_eq!(
+        act.open_diff.as_ref().map(|e| e.rel_path.as_str()),
+        Some("src/app.rs")
+    );
+
+    // Click Merge... button on conflicted row
+    let (_, act) = run_commit_frame(
+        &ctx,
+        raw_with(click_at(merge_p, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    assert_eq!(act.resolve_conflict.as_deref(), Some("conflict.rs"));
+
+    // Click Select All -> checks all; click again -> unchecks all
+    let _ = run_commit_frame(
+        &ctx,
+        raw_with(click_at(sel_all_p, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    assert_eq!(st.all_tri_state(), TriState::Checked);
+
+    let _ = run_commit_frame(
+        &ctx,
+        raw_with(click_at(sel_all_p, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    assert_eq!(st.all_tri_state(), TriState::Unchecked);
+
+    // Click Tracked Changes & Untracked group headers to check both groups
+    let (out_grp, _) = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
+    let changes_hdr = find_text_pos(&out_grp.shapes, "Changes (3)").expect("Changes hdr");
+    let untracked_hdr =
+        find_text_pos(&out_grp.shapes, "Untracked Files (1)").expect("Untracked hdr");
+
+    let _ = run_commit_frame(
+        &ctx,
+        raw_with(click_at(changes_hdr, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    assert!(st.checked_files.contains("src/app.rs"));
+
+    let _ = run_commit_frame(
+        &ctx,
+        raw_with(click_at(untracked_hdr, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    assert!(st.checked_files.contains("new_untracked.md"));
+
+    // Click checkbox on app.rs row to uncheck, then click again to re-check
+    let (out_rows, _) = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
+    let app_row_p = find_text_pos(&out_rows.shapes, "app.rs").expect("app.rs");
+    let cb_p = Pos2::new(25.0, app_row_p.y);
+    let _ = run_commit_frame(
+        &ctx,
+        raw_with(click_at(cb_p, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    assert_eq!(st.file_tri_state(&entries[0]), TriState::Unchecked);
+
+    let _ = run_commit_frame(
+        &ctx,
+        raw_with(click_at(cb_p, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    assert_eq!(st.file_tri_state(&entries[0]), TriState::Checked);
+
+    // Select conflict.rs by clicking its label, then double-click -> resolve_conflict
+    let (out_c, _) = run_commit_frame(&ctx, raw_with(vec![]), &mut st, false, &pal);
+    let conf_p = find_text_pos(&out_c.shapes, "conflict.rs").expect("conflict.rs");
+    let mut r1 = raw_with(click_at(conf_p, egui::PointerButton::Primary));
+    r1.time = Some(1.0);
+    let _ = run_commit_frame(&ctx, r1, &mut st, true, &pal);
+    assert_eq!(st.selected_rel.as_deref(), Some("conflict.rs"));
+
+    let mut r2 = raw_with(click_at(conf_p, egui::PointerButton::Primary));
+    r2.time = Some(1.1);
+    let (_, act) = run_commit_frame(&ctx, r2, &mut st, true, &pal);
+    assert_eq!(act.resolve_conflict.as_deref(), Some("conflict.rs"));
+
+    // Double-click app.rs -> open_diff
+    let mut a1 = raw_with(click_at(app_row_p, egui::PointerButton::Primary));
+    a1.time = Some(2.0);
+    let _ = run_commit_frame(&ctx, a1, &mut st, true, &pal);
+    let mut a2 = raw_with(click_at(app_row_p, egui::PointerButton::Primary));
+    a2.time = Some(2.1);
+    let (_, act) = run_commit_frame(&ctx, a2, &mut st, true, &pal);
+    assert_eq!(
+        act.open_diff.as_ref().map(|e| e.rel_path.as_str()),
+        Some("src/app.rs")
+    );
+
+    // Context menu on conflict.rs: Show Diff, Resolve Conflicts, Open in Editor, Revert File
+    for item in [
+        "Show Diff",
+        "Resolve Conflicts (3-Way Merge)...",
+        "Open in Editor",
+        "Revert File",
+    ] {
+        let _ = run_commit_frame(
+            &ctx,
+            raw_with(click_at(conf_p, egui::PointerButton::Secondary)),
+            &mut st,
+            true,
+            &pal,
+        );
+        let (out_cm, _) = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
+        let p = find_text_pos(&out_cm.shapes, item).expect(item);
+        let (_, act) = run_commit_frame(
+            &ctx,
+            raw_with(click_at(p, egui::PointerButton::Primary)),
+            &mut st,
+            true,
+            &pal,
+        );
+        match item {
+            "Show Diff" => assert!(act.open_diff.is_some()),
+            "Resolve Conflicts (3-Way Merge)..." => assert!(act.resolve_conflict.is_some()),
+            "Open in Editor" => assert!(act.open_file.is_some()),
+            "Revert File" => assert!(act.rollback_file.is_some()),
+            _ => unreachable!(),
+        }
+    }
+
+    // Open History menu -> pick HEAD item, then pick message_history item
+    let _ = run_commit_frame(
+        &ctx,
+        raw_with(click_at(history_p, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    let (out_hist, _) = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
+    let head_item = find_text_pos(&out_hist.shapes, "HEAD (deadbee)").expect("HEAD item");
+    let _ = run_commit_frame(
+        &ctx,
+        raw_with(click_at(head_item, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    assert_eq!(st.message, "Prev commit\nbody");
+
+    let _ = run_commit_frame(
+        &ctx,
+        raw_with(click_at(history_p, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    let (out_hist2, _) = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
+    let prev_item = find_text_pos(&out_hist2.shapes, "Earlier commit").expect("Earlier commit");
+    let _ = run_commit_frame(
+        &ctx,
+        raw_with(click_at(prev_item, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    assert_eq!(st.message, "Earlier commit");
+
+    // Click Commit and Commit & Push...
+    let (out_btns, _) = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
+    let commit_p = find_text_pos_exact(&out_btns.shapes, "Commit").expect("Commit btn");
+    let push_p = find_text_pos(&out_btns.shapes, "Commit & Push...").expect("Commit & Push");
+
+    let (_, act) = run_commit_frame(
+        &ctx,
+        raw_with(click_at(commit_p, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    assert!(matches!(act.commit, Some((_, _, false, false))));
+
+    let (_, act) = run_commit_frame(
+        &ctx,
+        raw_with(click_at(push_p, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    assert!(matches!(act.commit, Some((_, _, false, true))));
+
+    // Toggle "Amend Last Commit" -> buttons keep "Commit" / "Commit & Push..." labels
+    let _ = run_commit_frame(
+        &ctx,
+        raw_with(click_at(amend_p, egui::PointerButton::Primary)),
+        &mut st,
+        true,
+        &pal,
+    );
+    assert!(st.amend);
+    let (out_amend, _) = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
+    assert!(find_text_pos_exact(&out_amend.shapes, "Commit").is_some());
+    assert!(find_text_pos_exact(&out_amend.shapes, "Commit & Push...").is_some());
+    assert!(find_text_pos(&out_amend.shapes, "Amend Last Commit").is_some());
+}
+
+#[test]
+fn commit_pane_keyboard_navigation_space_toggle_and_enter_diff() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
+    let mut st = CommitPaneState::default();
+    st.sync_files(sample_entries());
+    assert!(st.selected_rel.is_none());
+
+    let key_ev = |key: Key| {
+        vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]
+    };
+
+    // Initial render
+    let _ = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
+
+    // ArrowDown selects first entry ("src/app.rs"), second ArrowDown selects "conflict.rs"
+    let _ = run_commit_frame(&ctx, raw_with(key_ev(Key::ArrowDown)), &mut st, true, &pal);
+    assert_eq!(st.selected_rel.as_deref(), Some("src/app.rs"));
+
+    let _ = run_commit_frame(&ctx, raw_with(key_ev(Key::ArrowDown)), &mut st, true, &pal);
+    assert_eq!(st.selected_rel.as_deref(), Some("conflict.rs"));
+
+    // ArrowUp returns to "src/app.rs"
+    let _ = run_commit_frame(&ctx, raw_with(key_ev(Key::ArrowUp)), &mut st, true, &pal);
+    assert_eq!(st.selected_rel.as_deref(), Some("src/app.rs"));
+
+    // Space toggles checkbox state for selected file
+    let before = st.checked_files.contains("src/app.rs");
+    let _ = run_commit_frame(&ctx, raw_with(key_ev(Key::Space)), &mut st, true, &pal);
+    assert_eq!(st.checked_files.contains("src/app.rs"), !before);
+
+    // Enter opens diff for selected file
+    let (_, act) = run_commit_frame(&ctx, raw_with(key_ev(Key::Enter)), &mut st, true, &pal);
+    assert_eq!(
+        act.open_diff.as_ref().map(|e| e.rel_path.as_str()),
+        Some("src/app.rs")
+    );
+}
+
+#[test]
+fn commit_pane_pre_staged_index_sync_partial_badges_and_ctrl_enter_commit() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
+    let mut st = CommitPaneState::default();
+    let entries = vec![
+        ChangedFileEntry {
+            rel_path: "staged_partial.rs".into(),
+            abs_path: PathBuf::from("/repo/staged_partial.rs"),
+            status: FileVcsStatus::Modified,
+            is_staged: true,
+            has_unstaged: true,
+            head_text: "a\nb\n".into(),
+            working_text: "A\nB\n".into(),
+            hunks: vec![make_hunk(0, HunkKind::Modified, 0, 2)],
+        },
+        ChangedFileEntry {
+            rel_path: "unstaged.rs".into(),
+            abs_path: PathBuf::from("/repo/unstaged.rs"),
+            status: FileVcsStatus::Modified,
+            is_staged: false,
+            has_unstaged: true,
+            head_text: "x\n".into(),
+            working_text: "y\n".into(),
+            hunks: vec![make_hunk(0, HunkKind::Modified, 0, 1)],
+        },
+    ];
+    st.sync_files(entries);
+
+    // When any file is staged in `.git/index`, only staged files default checked
+    assert!(st.checked_files.contains("staged_partial.rs"));
+    assert!(!st.checked_files.contains("unstaged.rs"));
+    assert!(st.partial_index_paths().contains("staged_partial.rs"));
+
+    // Renders `[Partial]` tag and triggers commit on Ctrl+Enter when message is non-empty
+    st.message = "Commit via Ctrl+Enter".into();
+    let (out, _) = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
+    assert!(
+        find_text_pos(&out.shapes, "[Partial]").is_some(),
+        "Partially staged file should render [Partial] badge"
+    );
+
+    let mut ctrl_enter_raw = raw_with(vec![egui::Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::CTRL,
+    }]);
+    ctrl_enter_raw.modifiers = egui::Modifiers::CTRL;
+    let (_, act) = run_commit_frame(&ctx, ctrl_enter_raw, &mut st, true, &pal);
+    let (sels, msg, amend, also_push) = act.commit.expect("Ctrl+Enter should trigger commit");
+    assert_eq!(msg, "Commit via Ctrl+Enter");
+    assert!(!amend);
+    assert!(!also_push);
+    assert_eq!(sels.len(), 1);
+    assert_eq!(sels[0].rel_path, "staged_partial.rs");
+}
+
+#[test]
+fn merge_empty_diff_commit_and_ctrl_enter_in_message_box() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
+    let mut st = pane_with(|m| {
+        m.head_commit = Some(("1234567".into(), "Prev".into()));
+        m.is_merging = true;
+        m.has_unresolved_conflicts = true;
+        m.amend = true;
+        m.message = "Finish merge".into();
+    });
+
+    // Bug 23: Unresolved conflicts block empty-selection merge commit and merge clears amend
+    assert!(!st.can_commit());
+    let _ = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
+    assert!(!st.amend, "amend must be cleared while merging");
+
+    // Once conflicts are resolved, empty staged diff during merge IS committable
+    st.has_unresolved_conflicts = false;
+    assert!(st.can_commit());
+
+    // Bug 28: Click into commit message box, then send Ctrl+Enter where frame-end modifiers == NONE
+    // (simulating Windows key press + release arriving in one batch) and command == false!
+    let (out0, _) = run_commit_frame(&ctx, raw_with(vec![]), &mut st, false, &pal);
+    let msg_pos = find_text_pos(&out0.shapes, "Finish merge").expect("message box text");
+    let _ = run_commit_frame(
+        &ctx,
+        raw_with(click_at(msg_pos, egui::PointerButton::Primary)),
+        &mut st,
+        false,
+        &pal,
+    );
+
+    let ctrl_only = egui::Modifiers {
+        ctrl: true,
+        command: false,
+        ..egui::Modifiers::NONE
+    };
+    let mut batch = raw_with(vec![
+        egui::Event::Key {
+            key: Key::Enter,
+            physical_key: Some(Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: ctrl_only,
+        },
+        egui::Event::Key {
+            key: Key::Enter,
+            physical_key: Some(Key::Enter),
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    batch.modifiers = egui::Modifiers::NONE;
+    let (_, act) = run_commit_frame(&ctx, batch, &mut st, false, &pal);
+    let (sels, msg, amend, also_push) = act.commit.expect(
+        "Ctrl+Enter inside commit message field must commit even with frame-end NONE modifiers",
+    );
+    assert!(sels.is_empty());
+    assert_eq!(msg, "Finish merge");
+    assert!(!amend);
+    assert!(!also_push);
+}
+
+#[test]
+fn merge_mode_locks_partial_selection_and_commits_full_index() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
+    let mut st = pane_with(|m| {
+        m.head_commit = Some(("abcdef0".into(), "Base".into()));
+        m.is_merging = true;
+        m.has_unresolved_conflicts = false;
+        m.message = "Complete merge".into();
+    });
+    let files = vec![
+        ChangedFileEntry {
+            rel_path: "shared.txt".into(),
+            abs_path: PathBuf::from("shared.txt"),
+            status: FileVcsStatus::Modified,
+            is_staged: true,
+            has_unstaged: false,
+            head_text: String::new(),
+            working_text: String::new(),
+            hunks: Vec::new(),
+        },
+        ChangedFileEntry {
+            rel_path: "incoming.txt".into(),
+            abs_path: PathBuf::from("incoming.txt"),
+            status: FileVcsStatus::Added,
+            is_staged: true,
+            has_unstaged: false,
+            head_text: String::new(),
+            working_text: String::new(),
+            hunks: Vec::new(),
+        },
+    ];
+    st.sync_files(files.clone());
+
+    // Programmatic uncheck / set_all_checked must be ignored while merging,
+    // and build_commit_selections / partial_index_paths must remain empty.
+    st.set_entry_checked(&files[1], false);
+    st.set_all_checked(false);
+    assert!(st.checked_files.contains("shared.txt"));
+    assert!(st.checked_files.contains("incoming.txt"));
+    assert!(st.build_commit_selections().is_empty());
+    assert!(st.partial_index_paths().is_empty());
+    assert!(st.can_commit());
+
+    // UI Spacebar toggle & checkbox clicks on incoming.txt must not uncheck it, and Commit emits empty selections (full merge).
+    st.selected_rel = Some("incoming.txt".into());
+    let (out, _) = run_commit_frame(
+        &ctx,
+        raw_with(vec![egui::Event::Key {
+            key: Key::Space,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]),
+        &mut st,
+        true,
+        &pal,
+    );
+    assert!(st.checked_files.contains("incoming.txt"));
+    assert!(find_text_pos(&out.shapes, "Merge in progress").is_some());
+
+    if let Some(pos) = find_text_pos(&out.shapes, "incoming.txt") {
+        let _ = run_commit_frame(
+            &ctx,
+            raw_with(click_at(
+                Pos2::new((pos.x - 18.0).max(4.0), pos.y),
+                egui::PointerButton::Primary,
+            )),
+            &mut st,
+            true,
+            &pal,
+        );
+    }
+    assert!(st.checked_files.contains("incoming.txt"));
+
+    if let Some(btn_pos) = find_text_pos_exact(&out.shapes, "Commit") {
+        let (_, act) = run_commit_frame(
+            &ctx,
+            raw_with(click_at(btn_pos, egui::PointerButton::Primary)),
+            &mut st,
+            true,
+            &pal,
+        );
+        let (sels, msg, amend, _) = act.commit.expect("Commit button must emit merge commit");
+        assert!(sels.is_empty());
+        assert_eq!(msg, "Complete merge");
+        assert!(!amend);
+    }
+}
+
+#[test]
+fn commit_staging_model_pure_groups_navigation_and_stale_selection_cleanup() {
+    let mut model = CommitStagingModel::default();
+    assert_eq!(model.group_tri_state(false), TriState::Unchecked);
+    assert_eq!(model.group_tri_state(true), TriState::Unchecked);
+    assert!(!model.has_any_selected_file());
+    assert!(!model.select_next());
+    assert!(!model.select_prev());
+
+    // Place an untracked file first in `files` to verify display-order navigation puts tracked first.
+    let mut entries = sample_entries();
+    entries.rotate_right(1);
+    assert_eq!(entries[0].status, FileVcsStatus::Untracked);
+    model.sync_files(entries);
+
+    assert_eq!(model.group_count(false), 3);
+    assert_eq!(model.group_count(true), 1);
+    assert_eq!(model.group_tri_state(false), TriState::Checked);
+    assert_eq!(model.group_tri_state(true), TriState::Unchecked);
+    assert!(model.has_any_selected_file());
+
+    // Message blank -> cannot commit; non-blank -> can commit via zero-alloc predicate.
+    assert!(!model.can_commit());
+    model.message = "Ship it".into();
+    assert!(model.can_commit());
+
+    // Group toggle unchecks all tracked files without touching untracked files.
+    model.set_group_checked(false, false);
+    assert_eq!(model.group_tri_state(false), TriState::Unchecked);
+    assert!(!model.has_any_selected_file());
+    assert!(!model.can_commit());
+
+    // Check untracked group -> commits untracked only.
+    model.set_group_checked(true, true);
+    assert_eq!(model.group_tri_state(true), TriState::Checked);
+    assert!(model.can_commit());
+    assert_eq!(model.build_commit_selections().len(), 1);
+    assert_eq!(
+        model.build_commit_selections()[0].rel_path,
+        "new_untracked.md"
+    );
+
+    // Keyboard navigation walks tracked files in order, then untracked last.
+    assert!(model.select_next());
+    assert_eq!(model.selected_rel.as_deref(), Some("src/app.rs"));
+    assert!(model.select_next());
+    assert_eq!(model.selected_rel.as_deref(), Some("conflict.rs"));
+    assert!(model.select_next());
+    assert_eq!(model.selected_rel.as_deref(), Some("removed.txt"));
+    assert!(model.select_next());
+    assert_eq!(model.selected_rel.as_deref(), Some("new_untracked.md"));
+    // Clamps at end.
+    assert!(model.select_next());
+    assert_eq!(model.selected_rel.as_deref(), Some("new_untracked.md"));
+
+    // Stepping up returns through tracked files and clamps at start.
+    assert!(model.select_prev());
+    assert_eq!(model.selected_rel.as_deref(), Some("removed.txt"));
+    model.selected_rel = None;
+    assert!(model.select_prev());
+    assert_eq!(model.selected_rel.as_deref(), Some("new_untracked.md"));
+
+    // Spacebar toggle via model toggles selected file.
+    model.toggle_selected_checked();
+    assert!(!model.checked_files.contains("new_untracked.md"));
+
+    // sync_files clears stale selected_rel when that file disappears from git status.
+    model.selected_rel = Some("conflict.rs".into());
+    model.sync_files(vec![]);
+    assert!(model.selected_rel.is_none());
+    assert!(!model.has_any_selected_file());
+}
+
+#[test]
+fn non_merge_unresolved_conflicts_block_can_commit_and_surface_notice() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
+    let mut st = pane_with(|m| {
+        m.head_commit = Some(("1234567".into(), "Prev".into()));
+        m.is_merging = false;
+        m.has_unresolved_conflicts = true;
+        m.message = "Commit unrelated".into();
+        m.sync_files(vec![
+            ChangedFileEntry {
+                rel_path: "conflict.txt".into(),
+                abs_path: PathBuf::from("conflict.txt"),
+                status: FileVcsStatus::Conflicted,
+                is_staged: false,
+                has_unstaged: false,
+                head_text: String::new(),
+                working_text: String::new(),
+                hunks: Vec::new(),
+            },
+            ChangedFileEntry {
+                rel_path: "unrelated.txt".into(),
+                abs_path: PathBuf::from("unrelated.txt"),
+                status: FileVcsStatus::Modified,
+                is_staged: false,
+                has_unstaged: true,
+                head_text: String::new(),
+                working_text: String::new(),
+                hunks: Vec::new(),
+            },
+        ]);
+        m.set_rel_checked("unrelated.txt", true);
+    });
+
+    assert!(!st.can_commit());
+    let (out, act) = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
+    assert!(act.commit.is_none());
+    assert!(
+        find_text_pos(&out.shapes, "Unresolved conflicts").is_some(),
+        "expected unresolved conflicts notice in Commit pane"
+    );
+}
+
+#[test]
+fn cherry_pick_in_progress_enforces_whole_index_commit_mode() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
+    let mut st = pane_with(|m| {
+        m.head_commit = Some(("abc1234".into(), "head msg".into()));
+        m.is_cherry_picking = true;
+        m.amend = true;
+        m.message = "Finish cherry-pick".into();
+        m.sync_files(vec![
+            ChangedFileEntry {
+                rel_path: "resolved.txt".into(),
+                abs_path: PathBuf::from("resolved.txt"),
+                status: FileVcsStatus::Modified,
+                is_staged: true,
+                has_unstaged: false,
+                head_text: String::new(),
+                working_text: String::new(),
+                hunks: Vec::new(),
+            },
+            ChangedFileEntry {
+                rel_path: "unrelated.txt".into(),
+                abs_path: PathBuf::from("unrelated.txt"),
+                status: FileVcsStatus::Modified,
+                is_staged: false,
+                has_unstaged: true,
+                head_text: String::new(),
+                working_text: String::new(),
+                hunks: Vec::new(),
+            },
+        ]);
+    });
+
+    assert!(st.is_whole_index_commit_mode());
+    assert!(st.can_commit());
+    assert!(st.build_commit_selections().is_empty());
+    let (out, _) = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
+    assert!(!st.amend, "amend must be cleared during cherry-pick");
+    assert!(
+        find_text_pos(&out.shapes, "Cherry-pick in progress").is_some(),
+        "expected cherry-pick whole-index banner in Commit pane"
+    );
+}

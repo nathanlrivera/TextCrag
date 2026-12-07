@@ -1,0 +1,55 @@
+//! `crag-core` — Rope VFS, multi-caret editing, subword navigation, undo/redo, `.editorconfig`,
+//! navigation history, clipboard history, keymaps, and persistent preferences.
+
+mod buffer;
+mod caret;
+mod clipboard;
+mod config;
+pub mod edit_ops;
+mod editorconfig;
+mod history;
+mod keymap;
+mod path_utils;
+mod session;
+mod subword;
+mod undo;
+mod unicode_layout;
+mod vfs;
+
+#[cfg(test)]
+mod tests;
+
+pub use ropey;
+
+pub use buffer::{
+    atomic_write_checked, atomic_write_checked_state, execute_tail_poll, has_utf16_bom_bytes,
+    is_disk_conflict_error, is_likely_binary, is_pending_tail_bytes_error, normalize_to_lf,
+    validate_disk_snapshot, BufferId, CheckedWriteError, DiskSnapshot, EncodingLossReport,
+    ExpectedDiskState, FileEncoding, Hash128, IndentStyle, LineEnding, RotatedTailLoad,
+    TailDiskIssue, TailPollOutcome, TailPollRequest, TextBuffer, UnrepresentableChar,
+    LARGE_FILE_THRESHOLD_BYTES,
+};
+pub use caret::{Caret, CaretSet};
+pub use clipboard::ClipboardPayload;
+pub use config::{
+    config_dir_path, is_portable_mode, local_data_dir_path, portable_data_dir, AppConfig,
+    ConfigError, KeymapPreset, ThemeKind, TrimWhitespaceMode,
+};
+pub use editorconfig::EditorConfigProps;
+pub use history::{NavHistory, NavLocation};
+pub use keymap::{
+    all_actions, ActionId, ActionMeta, KeyChord, KeyCode, KeyContext, KeymapRegistry, Modifiers,
+};
+pub use path_utils::{canonicalize_loose, paths_resolve_to_same_file};
+pub use session::{
+    SessionBuffer, SessionDiskBaseline, SessionSplitNode, SessionState, SessionTab,
+    SessionTabGroup, SESSION_SCHEMA_VERSION,
+};
+pub use subword::word_range_at;
+pub use undo::{ByteEdit, TextEdit, UndoGroupKind};
+pub use unicode_layout::{
+    byte_offset_to_visual_col, char_col_to_visual_col, for_each_grapheme_cell,
+    prev_grapheme_char_idx, tab_advance, visual_col_to_char_col, visual_line_width,
+    wrap_line_segments, WrappedSegment,
+};
+pub use vfs::{BufferConflict, SaveBatchResult, SavedEvent, WorkspaceVfs};

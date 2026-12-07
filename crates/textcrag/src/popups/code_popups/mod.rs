@@ -1,0 +1,266 @@
+//! Shared popup chrome helpers and `Help -> About TextCrag` dialog.
+
+mod about;
+
+pub(crate) use about::AboutDialog;
+
+use crate::theme::ThemePalette;
+use crate::widgets::icons::{paint_icon, UiIcon};
+use egui::{Color32, CornerRadius, FontId, Margin, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+
+pub(crate) fn clicked_outside_window(
+    ctx: &egui::Context,
+    win_rect: Rect,
+    just_opened: bool,
+) -> bool {
+    if just_opened || ctx.memory(egui::Memory::any_popup_open) {
+        return false;
+    }
+    ctx.input(|i| i.pointer.any_pressed())
+        && ctx
+            .pointer_interact_pos()
+            .is_some_and(|p| !win_rect.contains(p))
+}
+
+/// Paints a focused popup header bar with title, shortcut hint, and a right-aligned `×` close button.
+/// Returns `true` if the close button was clicked.
+pub(crate) fn paint_popup_header(ui: &mut Ui, title: &str, hint: &str, pal: &ThemePalette) -> bool {
+    let w = ui.available_width().max(200.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, pal.m.header_h), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, pal.header_focused);
+    ui.painter().line_segment(
+        [
+            Pos2::new(rect.min.x, rect.max.y - 0.5),
+            Pos2::new(rect.max.x, rect.max.y - 0.5),
+        ],
+        Stroke::new(1.0_f32, pal.border_dark),
+    );
+
+    // Right-aligned close (`×`) button
+    let btn_sz = (pal.m.header_h - 8.0).clamp(18.0, 24.0);
+    let close_r = Rect::from_center_size(
+        Pos2::new(rect.max.x - 6.0 - btn_sz * 0.5, rect.center().y),
+        Vec2::splat(btn_sz),
+    );
+    let close_resp = ui
+        .interact(
+            close_r,
+            ui.id().with(("popup_hdr_close", title)),
+            Sense::click(),
+        )
+        .on_hover_text("Close (Esc)");
+    if close_resp.hovered() {
+        let hover_bg = if pal.is_light {
+            pal.stripe_hover
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 28)
+        };
+        ui.painter()
+            .rect_filled(close_r, CornerRadius::same(3), hover_bg);
+    }
+    paint_icon(
+        ui.painter(),
+        close_r.center(),
+        (pal.m.icon_sz - 3.0).max(11.0),
+        UiIcon::Close,
+        pal.header_icon_fg(true, close_resp.hovered()),
+    );
+
+    let hint_col = if pal.is_light {
+        pal.text_muted
+    } else {
+        Color32::from_gray(215)
+    };
+    let hint_font = FontId::monospace(pal.m.font_xs);
+    let hint_right = close_r.min.x - 8.0;
+    let hint_left = if hint.is_empty() {
+        hint_right
+    } else {
+        let g = ui
+            .painter()
+            .layout_no_wrap(hint.to_string(), hint_font, hint_col);
+        let hw = g.size().x;
+        let x = (hint_right - hw).max(rect.min.x + 24.0);
+        ui.painter().galley(
+            Pos2::new(x, rect.center().y - g.size().y * 0.5),
+            g,
+            Color32::TRANSPARENT,
+        );
+        x - 10.0
+    };
+
+    let title_max_x = hint_left.max(rect.min.x + 24.0);
+    let title_clip = Rect::from_min_max(rect.min, Pos2::new(title_max_x, rect.max.y));
+    ui.painter()
+        .with_clip_rect(title_clip.intersect(ui.clip_rect()))
+        .text(
+            Pos2::new(rect.min.x + 12.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(pal.m.font_md),
+            pal.header_fg(true),
+        );
+
+    close_resp.clicked()
+}
+
+pub(crate) fn popup_frame(ctx: &egui::Context, pal: &ThemePalette) -> egui::Frame {
+    egui::Frame::window(ctx.style().as_ref())
+        .fill(pal.chrome_bg)
+        .stroke(Stroke::new(1.0_f32, pal.border_light))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::same(0))
+}
+
+pub(crate) fn dialog_frame(ctx: &egui::Context, pal: &ThemePalette) -> egui::Frame {
+    egui::Frame::window(ctx.style().as_ref())
+        .fill(pal.chrome_bg)
+        .stroke(Stroke::new(1.0_f32, pal.border_light))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::same(10))
+}
+
+/// Outcome returned by a single frame of [`ModalDialog::show`].
+pub(crate) struct ModalOutcome<R> {
+    /// `true` when the user pressed `Escape` or clicked the title-bar `×` close button.
+    pub(crate) dismissed: bool,
+    /// Outer window rectangle reported by `egui` for this frame.
+    pub(crate) window_rect: Option<Rect>,
+    /// Value produced by the modal content closure when the window rendered.
+    pub(crate) inner: Option<R>,
+}
+
+/// Centered `Order::Foreground` modal dialog chrome with a focused header bar (including a
+/// working `×` close button), screen-constrained width, padded body, and `Escape`-to-cancel.
+pub(crate) struct ModalDialog<'a> {
+    id: egui::Id,
+    title: &'a str,
+    base_width: f32,
+}
+
+impl<'a> ModalDialog<'a> {
+    pub(crate) fn new(id_salt: impl std::hash::Hash, title: &'a str, base_width: f32) -> Self {
+        Self {
+            id: egui::Id::new(id_salt),
+            title,
+            base_width,
+        }
+    }
+
+    /// Renders the modal window and its themed title bar, invoking `content` inside the padded
+    /// dialog body. Combine with [`paint_modal_footer`] for standard right-aligned action buttons.
+    pub(crate) fn show<R>(
+        self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        content: impl FnOnce(&mut Ui) -> R,
+    ) -> ModalOutcome<R> {
+        let mut dismissed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let safe_screen = ctx.screen_rect().shrink(12.0);
+        let max_w = (safe_screen.width() - 4.0).max(260.0);
+        let target_w = (self.base_width * pal.m.scale).round().min(max_w);
+        let mut inner = None;
+
+        let win_resp = egui::Window::new(self.title)
+            .id(self.id)
+            .order(egui::Order::Foreground)
+            .title_bar(false)
+            .fade_in(false)
+            .collapsible(false)
+            .resizable(false)
+            .constrain_to(safe_screen)
+            .min_width(target_w)
+            .max_width(target_w)
+            .default_width(target_w)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .frame(popup_frame(ctx, pal))
+            .show(ctx, |ui| {
+                if paint_popup_header(ui, self.title, "", pal) {
+                    dismissed = true;
+                }
+                egui::Frame::NONE
+                    .inner_margin(Margin::symmetric(16, 14))
+                    .show(ui, |ui| {
+                        ui.set_width((target_w - 32.0).max(180.0));
+                        inner = Some(content(ui));
+                    });
+            });
+
+        ModalOutcome {
+            dismissed,
+            window_rect: win_resp.map(|ir| ir.response.rect),
+            inner,
+        }
+    }
+}
+
+/// Renders a modal footer separator above a right-aligned row of action buttons.
+pub(crate) fn paint_modal_footer<R>(ui: &mut Ui, add_buttons: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            add_buttons(ui)
+        })
+        .inner
+    })
+    .inner
+}
+
+/// Renders a unified bordered `editor_bg` search input with integrated search icon
+/// and focus-driven accent border without layout shifts.
+pub(crate) fn popup_search_box(
+    ui: &mut Ui,
+    query: &mut String,
+    hint: &str,
+    request_focus: &mut bool,
+    id_salt: impl std::hash::Hash,
+    pal: &ThemePalette,
+) -> egui::Response {
+    let edit_id = ui.make_persistent_id(id_salt);
+    let focused = ui.ctx().memory(|m| m.has_focus(edit_id));
+    let stroke_col = if focused {
+        pal.tab_underline
+    } else {
+        pal.border_light
+    };
+    egui::Frame::NONE
+        .fill(pal.editor_bg)
+        .corner_radius(CornerRadius::same(3))
+        .inner_margin(Margin::symmetric(8, 5))
+        .stroke(Stroke::new(1.0_f32, stroke_col))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let ic_sz = (pal.m.icon_sz - 1.0).max(13.0);
+                let (ic_r, _) = ui.allocate_exact_size(Vec2::splat(ic_sz + 2.0), Sense::hover());
+                paint_icon(
+                    ui.painter(),
+                    ic_r.center(),
+                    ic_sz,
+                    UiIcon::Search,
+                    pal.text_muted,
+                );
+                let resp = ui.add(
+                    egui::TextEdit::singleline(query)
+                        .id(edit_id)
+                        .frame(false)
+                        .font(FontId::proportional(pal.m.font_md))
+                        .hint_text(hint)
+                        .desired_width(f32::INFINITY),
+                );
+                if *request_focus {
+                    resp.request_focus();
+                    *request_focus = false;
+                }
+                resp
+            })
+            .inner
+        })
+        .inner
+}
+
+#[cfg(test)]
+mod tests;

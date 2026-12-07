@@ -1,0 +1,27 @@
+<!-- Copyright 2026 Nathan Rivera. Code licensed under the MIT License; the TextCrag name and logo are trademarks — see TRADEMARKS.md. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="TextCrag Basalt Monolith Mark">
+  <defs>
+    <linearGradient id="bm-plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#292F37"/>
+      <stop offset="100%" stop-color="#171A1E"/>
+    </linearGradient>
+    <linearGradient id="bm-rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#525E6E"/>
+      <stop offset="100%" stop-color="#343C46"/>
+    </linearGradient>
+    <linearGradient id="bm-left" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#74BAFF"/>
+      <stop offset="100%" stop-color="#4A88C7"/>
+    </linearGradient>
+    <linearGradient id="bm-right" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0%" stop-color="#436F9E"/>
+      <stop offset="100%" stop-color="#27415E"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="124" height="124" rx="26" fill="url(#bm-plate)" stroke="url(#bm-rim)" stroke-width="2.4"/>
+  <path d="M 40.5 66 L 58 19 L 58 107 L 14 107 L 29.5 61 Z" fill="url(#bm-left)"/>
+  <path d="M 90 55 L 99.5 50 L 114 107 L 70 107 L 70 31 Z" fill="url(#bm-right)"/>
+  <rect x="50" y="14" width="28" height="6" rx="2" fill="#E6F1FF"/>
+  <rect x="61.4" y="17" width="5.2" height="94" fill="#E6F1FF"/>
+  <rect x="50" y="108" width="28" height="6" rx="2" fill="#E6F1FF"/>
+</svg>

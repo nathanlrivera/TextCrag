@@ -1,0 +1,125 @@
+[workspace]
+members = [
+    "crates/crag-core",
+    "crates/crag-lang",
+    "crates/crag-syntax",
+    "crates/crag-search",
+    "crates/crag-vcs",
+    "crates/textcrag",
+]
+resolver = "2"
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.98"
+license = "MIT"
+authors = ["Nathan Rivera"]
+repository = "https://github.com/nathanlrivera/TextCrag"
+readme = "README.md"
+
+[workspace.dependencies]
+# UI & Windowing
+egui = { version = "0.31", default-features = false }
+eframe = { version = "0.31", default-features = false, features = ["glow", "persistence"] }
+fontdb = "0.23"
+raw-window-handle = "0.6"
+rfd = "0.15"
+arboard = "3.4"
+
+# Core Text, Config & FS
+ropey = "1.6"
+unicode-segmentation = "1.13"
+encoding_rs = "0.8"
+notify = "8.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+time = { version = "0.3", default-features = false }
+
+# Search & Concurrency
+regex = "1.11"
+ignore = "0.4"
+globset = "0.4"
+rayon = "1.10"
+crossbeam-channel = "0.5"
+parking_lot = "0.12"
+
+# Syntax & Tree-sitter
+tree-sitter = "0.25"
+tree-sitter-c = "0.23"
+tree-sitter-cpp = "0.23"
+tree-sitter-c-sharp = "0.23"
+tree-sitter-ruby = "0.23"
+tree-sitter-python = "0.23"
+tree-sitter-javascript = "0.23"
+tree-sitter-typescript = "0.23"
+tree-sitter-html = "0.23"
+tree-sitter-css = "0.23"
+tree-sitter-java = "0.23"
+tree-sitter-json = "0.24"
+tree-sitter-bash = "0.23"
+tree-sitter-rust = "0.23"
+tree-sitter-go = "0.23"
+tree-sitter-kotlin-ng = "1.1"
+tree-sitter-swift = "0.7"
+tree-sitter-lua = "0.5"
+tree-sitter-zig = "1.1"
+tree-sitter-php = "0.23"
+tree-sitter-scala = "0.23"
+tree-sitter-dart-orchard = "0.3"
+tree-sitter-elixir = "0.3"
+tree-sitter-r = "1.1"
+tree-sitter-hcl = "1.1"
+
+# Git, Diff & 3-Way Merge
+similar = { version = "2.6", features = ["unicode"] }
+
+# Dev/Test
+tempfile = "3.14"
+
+# Workspace Crates
+crag-core = { path = "crates/crag-core" }
+crag-lang = { path = "crates/crag-lang" }
+crag-syntax = { path = "crates/crag-syntax" }
+crag-search = { path = "crates/crag-search" }
+crag-vcs = { path = "crates/crag-vcs" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "warn"
+todo = "warn"
+uninlined_format_args = "warn"
+redundant_closure_for_method_calls = "warn"
+map_unwrap_or = "warn"
+match_same_arms = "warn"
+explicit_iter_loop = "warn"
+redundant_else = "warn"
+manual_let_else = "warn"
+cloned_instead_of_copied = "warn"
+semicolon_if_nothing_returned = "warn"
+unnested_or_patterns = "warn"
+inconsistent_struct_constructor = "warn"
+flat_map_option = "warn"
+implicit_clone = "warn"
+needless_bitwise_bool = "warn"
+doc_markdown = "warn"
+manual_midpoint = "warn"
+format_push_string = "warn"
+trivially_copy_pass_by_ref = "warn"
+unnecessary_wraps = "warn"
+unused_self = "warn"
+default_trait_access = "warn"
+case_sensitive_file_extension_comparisons = "warn"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

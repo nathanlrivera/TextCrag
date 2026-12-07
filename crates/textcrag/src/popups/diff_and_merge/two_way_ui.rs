@@ -1,0 +1,1144 @@
+//! Side-by-side two-way diff viewer UI (`DiffTabState::show_in_tab`), toolbar controls,
+//! and center hunk-connector channel.
+
+use super::cached_syntax_snapshot;
+use super::paint::{
+    paint_apply_arrow, paint_hunk_connector, paint_minus_icon, paint_plus_icon, HunkConnectorSpec,
+};
+use super::two_way_model::{map_scroll_across_diff_map, DiffTabOutput, DiffTabState};
+use super::unified_ui::UnifiedViewerCtx;
+use crate::theme::{compact_button, ThemePalette};
+use crate::widgets::editor_viewport::{show_editor_viewport, EditorViewportContext};
+use crate::widgets::icons::{icon_button, paint_icon, UiIcon};
+use crate::widgets::menu_and_bars::{menu_row, menu_separator};
+use crag_core::{AppConfig, KeymapRegistry};
+use crag_vcs::{DiffHighlightMode, DiffIgnoreMode, HunkKind};
+use egui::{Color32, CornerRadius, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2};
+
+fn diff_toolbar_dropdown(
+    ui: &mut egui::Ui,
+    label: &str,
+    tooltip: &str,
+    active_tint: bool,
+    height: f32,
+    pal: &ThemePalette,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let font = FontId::proportional(pal.m.font_sm);
+    let g_sz = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), pal.text_primary)
+        .size();
+    let chev_sz = (pal.m.icon_sz * 0.62).max(10.0);
+    let w = (g_sz.x + chev_sz + 18.0).round();
+    let btn = egui::Button::new(
+        egui::RichText::new(label)
+            .font(font.clone())
+            .color(Color32::TRANSPARENT),
+    )
+    .min_size(Vec2::new(w, height))
+    .fill(Color32::TRANSPARENT)
+    .stroke(Stroke::NONE)
+    .frame(false);
+    let mut menu_open = false;
+    let inner_resp = egui::menu::menu_custom_button(ui, btn, |ui| {
+        menu_open = true;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        add_contents(ui);
+    });
+    let resp = inner_resp.response.on_hover_text(tooltip);
+    let is_open = menu_open || inner_resp.inner.is_some();
+
+    let (bg, border, text_col) = if is_open {
+        (pal.header_focused, pal.tab_underline, pal.header_fg(true))
+    } else if resp.hovered() {
+        (pal.stripe_hover, pal.border_light, pal.text_bright)
+    } else if active_tint {
+        (
+            pal.panel_bg,
+            pal.tab_underline.gamma_multiply(0.75),
+            pal.text_accent,
+        )
+    } else {
+        (pal.panel_bg, pal.border_light, pal.text_primary)
+    };
+    ui.painter()
+        .rect_filled(resp.rect, CornerRadius::same(3), bg);
+    ui.painter().rect_stroke(
+        resp.rect,
+        CornerRadius::same(3),
+        Stroke::new(1.0_f32, border),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        Pos2::new(resp.rect.min.x + 8.0, resp.rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        text_col,
+    );
+    paint_icon(
+        ui.painter(),
+        Pos2::new(resp.rect.max.x - 7.0 - chev_sz * 0.5, resp.rect.center().y),
+        chev_sz,
+        UiIcon::ChevronDown,
+        text_col,
+    );
+    is_open
+}
+
+fn diff_toolbar_icon_dropdown(
+    ui: &mut egui::Ui,
+    icon: UiIcon,
+    tooltip: &str,
+    active_tint: bool,
+    size: f32,
+    pal: &ThemePalette,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let btn = egui::Button::new("")
+        .min_size(Vec2::splat(size))
+        .fill(Color32::TRANSPARENT)
+        .stroke(Stroke::NONE)
+        .frame(false);
+    let mut menu_open = false;
+    let inner_resp = egui::menu::menu_custom_button(ui, btn, |ui| {
+        menu_open = true;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        add_contents(ui);
+    });
+    let resp = inner_resp.response.on_hover_text(tooltip);
+    let is_open = menu_open || inner_resp.inner.is_some();
+    if is_open {
+        ui.painter()
+            .rect_filled(resp.rect, CornerRadius::same(3), pal.header_focused);
+    } else if resp.hovered() {
+        ui.painter()
+            .rect_filled(resp.rect, CornerRadius::same(3), pal.stripe_hover);
+    } else if active_tint {
+        ui.painter()
+            .rect_filled(resp.rect, CornerRadius::same(3), pal.panel_bg);
+        ui.painter().rect_stroke(
+            resp.rect,
+            CornerRadius::same(3),
+            Stroke::new(1.0_f32, pal.tab_underline.gamma_multiply(0.75)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let ic_col = if is_open {
+        pal.header_fg(true)
+    } else if active_tint {
+        pal.text_accent
+    } else if resp.hovered() {
+        pal.text_bright
+    } else {
+        pal.text_primary
+    };
+    paint_icon(
+        ui.painter(),
+        resp.rect.center(),
+        (pal.m.icon_sz - 1.0).max(14.0),
+        icon,
+        ic_col,
+    );
+    is_open
+}
+
+fn diff_toolbar_toggle_icon(
+    ui: &mut egui::Ui,
+    icon: UiIcon,
+    active: bool,
+    tooltip: &str,
+    size: f32,
+    pal: &ThemePalette,
+) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let resp = resp.on_hover_text(tooltip);
+    if active {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(3), pal.button_primary_bg);
+    } else if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(3), pal.stripe_hover);
+    }
+    let col = if active {
+        Color32::WHITE
+    } else if resp.hovered() {
+        pal.text_bright
+    } else {
+        pal.text_primary
+    };
+    paint_icon(
+        ui.painter(),
+        rect.center(),
+        (pal.m.icon_sz - 1.0).max(14.0),
+        icon,
+        col,
+    );
+    resp.clicked()
+}
+
+fn paint_toolbar_separator(ui: &mut egui::Ui, toolbar_h: f32, pal: &ThemePalette) {
+    let (sr, _) = ui.allocate_exact_size(Vec2::new(8.0, toolbar_h - 14.0), Sense::hover());
+    let x = sr.center().x.round() + 0.5;
+    ui.painter().line_segment(
+        [Pos2::new(x, sr.min.y), Pos2::new(x, sr.max.y)],
+        Stroke::new(1.0_f32, pal.border_light),
+    );
+}
+
+impl DiffTabState {
+    fn handle_keyboard_shortcuts(
+        &mut self,
+        ui: &egui::Ui,
+        line_height: f32,
+        out: &mut DiffTabOutput,
+    ) {
+        let mut jump_delta: Option<isize> = None;
+        let mut jump_src = false;
+        let mut step_file: Option<isize> = None;
+        ui.ctx().input(|i| {
+            if i.key_pressed(Key::F7) && !self.cached_diff.changed_indices.is_empty() {
+                jump_delta = Some(if i.modifiers.shift { -1 } else { 1 });
+            }
+            if i.key_pressed(Key::F4) && !i.modifiers.ctrl && !i.modifiers.alt {
+                jump_src = true;
+            }
+            if i.modifiers.alt && i.modifiers.shift && !i.modifiers.ctrl {
+                if i.key_pressed(Key::ArrowLeft) {
+                    step_file = Some(-1);
+                } else if i.key_pressed(Key::ArrowRight) {
+                    step_file = Some(1);
+                }
+            }
+        });
+        if let Some(delta) = jump_delta {
+            self.step_diff_hunk(delta, line_height);
+        }
+        if jump_src {
+            if let Some(target) = self.source_jump_target() {
+                out.jump_to_source = Some(target);
+            }
+        }
+        if let Some(step) = step_file {
+            if self
+                .nav_series
+                .as_ref()
+                .is_some_and(|s| !s.is_empty() && s.len() > 1)
+            {
+                out.step_series = Some(step);
+            }
+        }
+    }
+
+    fn show_toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        toolbar_rect: Rect,
+        line_height: f32,
+        cfg: &AppConfig,
+        pal: &ThemePalette,
+        out: &mut DiffTabOutput,
+    ) -> bool {
+        let toolbar_h = toolbar_rect.height();
+        ui.painter().rect_filled(toolbar_rect, 0.0, pal.chrome_bg);
+        ui.painter().line_segment(
+            [
+                Pos2::new(toolbar_rect.min.x, toolbar_rect.max.y - 0.5),
+                Pos2::new(toolbar_rect.max.x, toolbar_rect.max.y - 0.5),
+            ],
+            Stroke::new(1.0_f32, pal.border_dark),
+        );
+
+        let compact_tb = toolbar_rect.width() < 1040.0;
+        let tb_pad_x = (8.0 * pal.m.scale).round();
+        let tb_inner = Rect::from_min_max(
+            Pos2::new(toolbar_rect.min.x + tb_pad_x, toolbar_rect.min.y),
+            Pos2::new(toolbar_rect.max.x - tb_pad_x, toolbar_rect.max.y - 1.0),
+        );
+        let mut tb_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(tb_inner)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        tb_ui.set_clip_rect(
+            tb_inner
+                .expand2(Vec2::new(2.0, 0.0))
+                .intersect(ui.clip_rect()),
+        );
+        let ui = &mut tb_ui;
+        ui.spacing_mut().item_spacing.x = if compact_tb { 4.0 } else { 5.0 };
+
+        let count = self.cached_diff.changed_indices.len();
+        let (ic_r, _) =
+            ui.allocate_exact_size(Vec2::splat((pal.m.icon_sz - 1.0).max(14.0)), Sense::hover());
+        paint_icon(
+            ui.painter(),
+            ic_r.center(),
+            (pal.m.icon_sz - 1.0).max(14.0),
+            UiIcon::DiffArrows,
+            pal.text_accent,
+        );
+        let summary_txt = if count == 0 {
+            if compact_tb {
+                "No diffs".to_string()
+            } else {
+                "No differences".to_string()
+            }
+        } else if count == 1 {
+            if compact_tb {
+                "1 diff".to_string()
+            } else {
+                "1 difference".to_string()
+            }
+        } else if compact_tb {
+            format!("{count} diffs")
+        } else {
+            format!("{count} differences")
+        };
+        let summary_col = if count == 0 {
+            pal.ok_green
+        } else {
+            pal.text_primary
+        };
+        ui.label(
+            egui::RichText::new(summary_txt)
+                .size(pal.m.font_sm)
+                .strong()
+                .color(summary_col),
+        );
+
+        paint_toolbar_separator(ui, toolbar_h, pal);
+
+        let nav_col = if count > 0 {
+            pal.text_primary
+        } else {
+            pal.text_muted
+        };
+        if icon_button(
+            ui,
+            UiIcon::PushUp,
+            nav_col,
+            if compact_tb { None } else { Some("Prev") },
+            "Previous Difference (Shift+F7)",
+            pal,
+        ) && count > 0
+        {
+            out.clicked_focus = true;
+            self.step_diff_hunk(-1, line_height);
+        }
+        if icon_button(
+            ui,
+            UiIcon::PullDown,
+            nav_col,
+            if compact_tb { None } else { Some("Next") },
+            "Next Difference (F7)",
+            pal,
+        ) && count > 0
+        {
+            out.clicked_focus = true;
+            self.step_diff_hunk(1, line_height);
+        }
+
+        // Optional Previous / Next File series stepper (`◀ 1/N ▶`)
+        if let Some(ref series) = self.nav_series {
+            if !series.is_empty() && series.len() > 1 {
+                paint_toolbar_separator(ui, toolbar_h, pal);
+                if icon_button(
+                    ui,
+                    UiIcon::Back,
+                    pal.text_primary,
+                    None,
+                    "Compare Previous File (Alt+Shift+Left)",
+                    pal,
+                ) {
+                    out.step_series = Some(-1);
+                    out.clicked_focus = true;
+                }
+                ui.label(
+                    egui::RichText::new(format!("{}/{}", series.index() + 1, series.len()))
+                        .size(pal.m.font_xs)
+                        .color(pal.text_muted),
+                );
+                if icon_button(
+                    ui,
+                    UiIcon::Forward,
+                    pal.text_primary,
+                    None,
+                    "Compare Next File (Alt+Shift+Right)",
+                    pal,
+                ) {
+                    out.step_series = Some(1);
+                    out.clicked_focus = true;
+                }
+            }
+        }
+
+        paint_toolbar_separator(ui, toolbar_h, pal);
+
+        // Segmented mode pills (`Side-by-Side` | `Unified`)
+        let pill_h = (toolbar_h - 10.0).max(22.0);
+        for (unified_val, label) in [(false, "Side-by-Side"), (true, "Unified")] {
+            let active = self.unified_mode == unified_val;
+            let font = FontId::proportional(pal.m.font_sm);
+            let g = ui
+                .painter()
+                .layout_no_wrap(label.to_string(), font.clone(), pal.text_primary);
+            let w = (g.size().x + if compact_tb { 12.0 } else { 16.0 }).round();
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(w, pill_h), Sense::click());
+            if active {
+                ui.painter()
+                    .rect_filled(r, CornerRadius::same(3), pal.button_primary_bg);
+            } else if resp.hovered() {
+                ui.painter()
+                    .rect_filled(r, CornerRadius::same(3), pal.stripe_hover);
+            }
+            let col = if active {
+                Color32::WHITE
+            } else if resp.hovered() {
+                pal.text_bright
+            } else {
+                pal.text_primary
+            };
+            ui.painter()
+                .text(r.center(), egui::Align2::CENTER_CENTER, label, font, col);
+            if resp.clicked() {
+                self.unified_mode = unified_val;
+                self.editing_unified_line = None;
+                out.clicked_focus = true;
+            }
+        }
+
+        paint_toolbar_separator(ui, toolbar_h, pal);
+
+        // Ignore / Whitespace policy dropdown
+        let ignore_lbl = if compact_tb {
+            self.diff_opts.ignore.short_label().to_string()
+        } else {
+            format!("Ignore: {}", self.diff_opts.ignore.short_label())
+        };
+        diff_toolbar_dropdown(
+            ui,
+            &ignore_lbl,
+            "Whitespace & Ignore Policy",
+            self.diff_opts.ignore != DiffIgnoreMode::DoNotIgnore,
+            pill_h,
+            pal,
+            |ui| {
+                for &mode in DiffIgnoreMode::all() {
+                    let sel = self.diff_opts.ignore == mode;
+                    if menu_row(ui, Some(sel), mode.label(), "", pal) {
+                        self.diff_opts.ignore = mode;
+                        out.clicked_focus = true;
+                        ui.close_menu();
+                    }
+                }
+            },
+        );
+
+        // Highlighting granularity dropdown
+        let hl_lbl = if compact_tb {
+            self.diff_opts.highlight.short_label().to_string()
+        } else {
+            format!("Highlight: {}", self.diff_opts.highlight.short_label())
+        };
+        diff_toolbar_dropdown(
+            ui,
+            &hl_lbl,
+            "Highlighting Granularity",
+            self.diff_opts.highlight != DiffHighlightMode::HighlightWords,
+            pill_h,
+            pal,
+            |ui| {
+                for &mode in DiffHighlightMode::all() {
+                    let sel = self.diff_opts.highlight == mode;
+                    if menu_row(ui, Some(sel), mode.label(), "", pal) {
+                        self.diff_opts.highlight = mode;
+                        out.clicked_focus = true;
+                        ui.close_menu();
+                    }
+                }
+            },
+        );
+
+        paint_toolbar_separator(ui, toolbar_h, pal);
+
+        // Collapse Unchanged Fragments toggle
+        if diff_toolbar_toggle_icon(
+            ui,
+            UiIcon::CollapseFold,
+            self.collapse_unchanged,
+            "Collapse Unchanged Fragments",
+            pill_h,
+            pal,
+        ) {
+            self.collapse_unchanged = !self.collapse_unchanged;
+            out.clicked_focus = true;
+        }
+
+        // Swap Sides button
+        let mut trigger_swap = false;
+        if diff_toolbar_toggle_icon(ui, UiIcon::DiffArrows, false, "Swap Sides", pill_h, pal) {
+            trigger_swap = true;
+            out.clicked_focus = true;
+        }
+
+        // Open in Editor (`F4`) button
+        if let Some(target) = self.source_jump_target() {
+            if diff_toolbar_toggle_icon(
+                ui,
+                UiIcon::JumpToSource,
+                false,
+                "Open in Editor (F4)",
+                pill_h,
+                pal,
+            ) {
+                out.jump_to_source = Some(target);
+                out.clicked_focus = true;
+            }
+        }
+
+        // Per-Diff Viewer Settings (`⚙`) dropdown
+        let settings_modified =
+            !self.sync_scroll || self.disable_editing || self.view_overrides.has_any_override();
+        diff_toolbar_icon_dropdown(
+            ui,
+            UiIcon::SettingsGear,
+            "Diff Viewer Settings",
+            settings_modified,
+            pill_h,
+            pal,
+            |ui| {
+                if menu_row(ui, Some(self.sync_scroll), "Synchronize Scrolling", "", pal) {
+                    self.sync_scroll = !self.sync_scroll;
+                    out.clicked_focus = true;
+                    ui.close_menu();
+                }
+                if menu_row(
+                    ui,
+                    Some(self.collapse_unchanged),
+                    "Collapse Unchanged Fragments",
+                    "",
+                    pal,
+                ) {
+                    self.collapse_unchanged = !self.collapse_unchanged;
+                    out.clicked_focus = true;
+                    ui.close_menu();
+                }
+                if menu_row(ui, Some(self.disable_editing), "Disable Editing", "", pal) {
+                    self.disable_editing = !self.disable_editing;
+                    if self.disable_editing {
+                        self.editing_unified_line = None;
+                    }
+                    out.clicked_focus = true;
+                    ui.close_menu();
+                }
+                menu_separator(ui, pal);
+                let ws = self.view_overrides.effective_show_whitespaces(cfg);
+                if menu_row(ui, Some(ws), "Show Whitespaces", "", pal) {
+                    self.view_overrides.show_whitespaces = Some(!ws);
+                    out.clicked_focus = true;
+                    ui.close_menu();
+                }
+                let ln = self.view_overrides.effective_show_line_numbers(cfg);
+                if menu_row(ui, Some(ln), "Show Line Numbers", "", pal) {
+                    self.view_overrides.show_line_numbers = Some(!ln);
+                    out.clicked_focus = true;
+                    ui.close_menu();
+                }
+                let ig = self.view_overrides.effective_show_indent_guides(cfg);
+                if menu_row(ui, Some(ig), "Show Indent Guides", "", pal) {
+                    self.view_overrides.show_indent_guides = Some(!ig);
+                    out.clicked_focus = true;
+                    ui.close_menu();
+                }
+                let sw = self.view_overrides.effective_soft_wrap(cfg);
+                if menu_row(ui, Some(sw), "Soft Wrap", "", pal) {
+                    self.view_overrides.soft_wrap = Some(!sw);
+                    out.clicked_focus = true;
+                    ui.close_menu();
+                }
+            },
+        );
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if self.has_editable_target() {
+                let dirty = self.is_dirty();
+                let btn_lbl = if toolbar_rect.width() < 860.0 {
+                    "Apply"
+                } else {
+                    "Apply Changes"
+                };
+                if compact_button(ui, btn_lbl, dirty, pal)
+                    .on_hover_text("Save edits in diff panes to disk (Ctrl+S)")
+                    .clicked()
+                {
+                    out.apply_changes = self.collect_all_editable_saves();
+                    out.clicked_focus = true;
+                }
+            }
+            if self.is_working_tree_git_diff && count > 0 {
+                if let Some(ref target_path) = self.target_right_path {
+                    let cur_idx = self.current_diff_idx.min(count - 1);
+                    if let Some(&h_idx) = self.cached_diff.changed_indices.get(cur_idx) {
+                        if let Some(h) = self.cached_diff.hunks.get(h_idx) {
+                            let is_staged = self.staged_hunk_ids.contains(&h.id);
+                            if compact_button(
+                                ui,
+                                if compact_tb { "Revert" } else { "Revert Hunk" },
+                                false,
+                                pal,
+                            )
+                            .on_hover_text("Revert current hunk to HEAD")
+                            .clicked()
+                            {
+                                out.rollback_hunk = Some((
+                                    target_path.clone(),
+                                    crag_vcs::HunkSelection::from_diff_hunk(
+                                        &self.left_buf.text(),
+                                        &self.right_buf.text(),
+                                        h,
+                                    ),
+                                ));
+                                out.clicked_focus = true;
+                            }
+                            if is_staged {
+                                if compact_button(
+                                    ui,
+                                    if compact_tb {
+                                        "Unstage"
+                                    } else {
+                                        "Unstage Hunk"
+                                    },
+                                    false,
+                                    pal,
+                                )
+                                .on_hover_text("Unstage current hunk from Git index")
+                                .clicked()
+                                {
+                                    out.unstage_hunk = Some((
+                                        target_path.clone(),
+                                        crag_vcs::HunkSelection::from_diff_hunk(
+                                            &self.left_buf.text(),
+                                            &self.right_buf.text(),
+                                            h,
+                                        ),
+                                    ));
+                                    out.clicked_focus = true;
+                                }
+                            } else if compact_button(
+                                ui,
+                                if compact_tb { "Stage" } else { "Stage Hunk" },
+                                true,
+                                pal,
+                            )
+                            .on_hover_text("Stage current hunk into Git index")
+                            .clicked()
+                            {
+                                out.stage_hunk = Some((
+                                    target_path.clone(),
+                                    crag_vcs::HunkSelection::from_diff_hunk(
+                                        &self.left_buf.text(),
+                                        &self.right_buf.text(),
+                                        h,
+                                    ),
+                                ));
+                                out.clicked_focus = true;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        trigger_swap
+    }
+
+    /// Renders this Diff viewer edge-to-edge inside an editor document tab.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn show_in_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        tab_id: u64,
+        group_id: u64,
+        is_focused: bool,
+        cfg: &AppConfig,
+        keymap: &KeymapRegistry,
+        pal: &ThemePalette,
+    ) -> DiffTabOutput {
+        let mut out = DiffTabOutput::default();
+        if self.last_versions != (self.left_buf.version, self.right_buf.version)
+            || self.last_diff_opts != self.diff_opts
+            || self.last_collapse_unchanged != self.collapse_unchanged
+        {
+            self.recompute_diff_and_folds();
+        }
+
+        let line_height = crate::theme::editor_line_height(cfg);
+
+        if self.pending_scroll_to_first_hunk {
+            self.pending_scroll_to_first_hunk = false;
+            if let Some(&first_hunk) = self.cached_diff.changed_indices.first() {
+                self.current_diff_idx = 0;
+                self.scroll_to_hunk(first_hunk, line_height);
+            }
+        }
+
+        if is_focused {
+            self.handle_keyboard_shortcuts(ui, line_height, &mut out);
+        }
+
+        let full_rect = ui.available_rect_before_wrap();
+        if full_rect.width() < 40.0 || full_rect.height() < 40.0 {
+            return out;
+        }
+        let _ = ui.allocate_space(full_rect.size());
+
+        let toolbar_h = (pal.m.row_h + 10.0).round();
+        let toolbar_rect =
+            Rect::from_min_size(full_rect.min, Vec2::new(full_rect.width(), toolbar_h));
+        let body_rect = Rect::from_min_max(
+            Pos2::new(full_rect.min.x, toolbar_rect.max.y),
+            full_rect.max,
+        );
+
+        let trigger_swap = self.show_toolbar(ui, toolbar_rect, line_height, cfg, pal, &mut out);
+
+        if trigger_swap {
+            self.swap_sides();
+            ui.ctx().request_repaint();
+            return out;
+        }
+
+        // Re-sync if a toolbar control changed diff_opts or collapse_unchanged this frame
+        if self.last_diff_opts != self.diff_opts
+            || self.last_collapse_unchanged != self.collapse_unchanged
+        {
+            self.recompute_diff_and_folds();
+        }
+
+        let eff_left_edit = self.left_editable && !self.disable_editing;
+        let eff_right_edit = self.right_editable && !self.disable_editing;
+        self.left_buf.read_only = !eff_left_edit;
+        self.right_buf.read_only = !eff_right_edit;
+
+        let show_highlights = self.diff_opts.highlight != DiffHighlightMode::DoNotHighlight;
+        self.ensure_overlays(pal);
+
+        let lang = self.detect_language();
+        let l_snap = cached_syntax_snapshot(&mut self.left_syntax_cache, lang, &self.left_buf);
+        let r_snap = cached_syntax_snapshot(&mut self.right_syntax_cache, lang, &self.right_buf);
+
+        if self.unified_mode {
+            let pane_cfg = self.view_overrides.resolve(cfg);
+            let view = UnifiedViewerCtx {
+                body_rect,
+                tab_id,
+                group_id,
+                pane_cfg: &pane_cfg,
+                l_snap: &l_snap,
+                r_snap: &r_snap,
+                eff_left_edit,
+                eff_right_edit,
+                show_highlights,
+                line_height,
+                pal,
+            };
+            self.show_unified_viewer(ui, &view, &mut out);
+            return out;
+        }
+
+        let pane_cfg = self.view_overrides.resolve(cfg);
+
+        // Side-by-Side 2-Pane Editor + Center Straight-Edged Hunk Connector Channel (edge-to-edge)
+        let avail = body_rect;
+        let header_h = (25.0 * pal.m.scale).round();
+        let btn_sz = (18.0 * pal.m.scale).round().clamp(16.0, 24.0);
+        let channel_w = (btn_sz * 2.0 + 10.0)
+            .round()
+            .max((46.0 * pal.m.scale).round());
+        let pane_w = ((avail.width() - channel_w) * 0.5).max(80.0).floor();
+        let right_w = (avail.width() - pane_w - channel_w).max(80.0);
+        let pane_h = (avail.height() - header_h).max(60.0);
+
+        let left_rect = Rect::from_min_size(
+            Pos2::new(avail.min.x, avail.min.y + header_h),
+            Vec2::new(pane_w, pane_h),
+        );
+        let channel_rect = Rect::from_min_size(
+            Pos2::new(left_rect.max.x, avail.min.y + header_h),
+            Vec2::new(channel_w, pane_h),
+        );
+        let right_rect = Rect::from_min_size(
+            Pos2::new(channel_rect.max.x, avail.min.y + header_h),
+            Vec2::new(right_w, pane_h),
+        );
+
+        // Seamless edge-to-edge pane headers
+        let left_hdr_rect = Rect::from_min_size(avail.min, Vec2::new(pane_w, header_h));
+        let ch_hdr_rect = Rect::from_min_size(
+            Pos2::new(left_rect.max.x, avail.min.y),
+            Vec2::new(channel_w, header_h),
+        );
+        let right_hdr_rect = Rect::from_min_size(
+            Pos2::new(right_rect.min.x, avail.min.y),
+            Vec2::new(right_w, header_h),
+        );
+        ui.painter().rect_filled(ch_hdr_rect, 0.0, pal.chrome_bg);
+        for (hr, lbl, editable) in [
+            (left_hdr_rect, self.left_label.as_str(), eff_left_edit),
+            (right_hdr_rect, self.right_label.as_str(), eff_right_edit),
+        ] {
+            ui.painter().rect_filled(hr, 0.0, pal.panel_bg);
+            let mut title_text = lbl.to_string();
+            if !editable {
+                title_text.push_str("  (Read-Only)");
+            }
+            ui.painter()
+                .with_clip_rect(hr.intersect(ui.clip_rect()))
+                .text(
+                    Pos2::new(hr.min.x + 10.0, hr.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    title_text,
+                    FontId::proportional(pal.m.font_sm),
+                    if editable {
+                        pal.text_accent
+                    } else {
+                        pal.text_muted
+                    },
+                );
+        }
+        // Continuous bottom border across headers + crisp channel side borders
+        ui.painter().line_segment(
+            [
+                Pos2::new(avail.min.x, avail.min.y + header_h - 0.5),
+                Pos2::new(avail.max.x, avail.min.y + header_h - 0.5),
+            ],
+            Stroke::new(1.0_f32, pal.border_dark),
+        );
+        ui.painter().line_segment(
+            [
+                Pos2::new(channel_rect.min.x + 0.5, avail.min.y),
+                Pos2::new(channel_rect.min.x + 0.5, avail.max.y),
+            ],
+            Stroke::new(1.0_f32, pal.border_dark),
+        );
+        ui.painter().line_segment(
+            [
+                Pos2::new(channel_rect.max.x - 0.5, avail.min.y),
+                Pos2::new(channel_rect.max.x - 0.5, avail.max.y),
+            ],
+            Stroke::new(1.0_f32, pal.border_dark),
+        );
+
+        let prev_ly = self.left_view.scroll_y;
+        let prev_ry = self.right_view.scroll_y;
+        self.snapshot_paired_fold_states();
+
+        let left_focused =
+            is_focused && eff_left_edit && (!eff_right_edit || !self.active_pane_right);
+        let right_focused =
+            is_focused && eff_right_edit && (!eff_left_edit || self.active_pane_right);
+
+        let mut l_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect));
+        l_ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+        let l_ev = {
+            let vp = EditorViewportContext {
+                cfg: &pane_cfg,
+                keymap,
+                pal,
+                snap: &l_snap,
+                gutter_hunks: &[],
+                blame_lines: &[],
+                diff_overlay: if show_highlights {
+                    Some(&self.overlay_cache.left)
+                } else {
+                    None
+                },
+                is_focused: left_focused,
+                allow_input: left_focused,
+                compact_embed: true,
+            };
+            show_editor_viewport(
+                &mut l_ui,
+                ("diff_left", group_id, tab_id),
+                &mut self.left_buf,
+                &mut self.left_view,
+                &vp,
+            )
+        };
+        if l_ev.clicked_focus {
+            self.active_pane_right = false;
+            out.clicked_focus = true;
+        }
+
+        let mut r_ui = ui.new_child(egui::UiBuilder::new().max_rect(right_rect));
+        r_ui.set_clip_rect(right_rect.intersect(ui.clip_rect()));
+        let r_ev = {
+            let vp = EditorViewportContext {
+                cfg: &pane_cfg,
+                keymap,
+                pal,
+                snap: &r_snap,
+                gutter_hunks: &[],
+                blame_lines: &[],
+                diff_overlay: if show_highlights {
+                    Some(&self.overlay_cache.right)
+                } else {
+                    None
+                },
+                is_focused: right_focused,
+                allow_input: right_focused,
+                compact_embed: true,
+            };
+            show_editor_viewport(
+                &mut r_ui,
+                ("diff_right", group_id, tab_id),
+                &mut self.right_buf,
+                &mut self.right_view,
+                &vp,
+            )
+        };
+        if r_ev.clicked_focus {
+            self.active_pane_right = true;
+            out.clicked_focus = true;
+        }
+
+        // Sync paired unchanged fold expand/collapse toggles across both panes (zero per-frame HashSet clones)
+        self.sync_paired_unchanged_folds_from_snapshot();
+
+        let append_mod = ui.input(|i| i.modifiers.ctrl);
+        let mut apply_action: Option<(usize, bool)> = None;
+        let mut cur_ly = self.left_view.scroll_y;
+        let mut cur_ry = self.right_view.scroll_y;
+
+        // Borrow visible line maps without cloning fold vectors or soft-wrap row tables
+        {
+            let left_visible = self.left_visible_cache.resolve(
+                pane_cfg.soft_wrap,
+                self.left_buf.version,
+                self.left_buf.len_lines(),
+                &self.left_view,
+                &l_snap.folds,
+            );
+            let right_visible = self.right_visible_cache.resolve(
+                pane_cfg.soft_wrap,
+                self.right_buf.version,
+                self.right_buf.len_lines(),
+                &self.right_view,
+                &r_snap.folds,
+            );
+
+            // Hunk-aligned proportional synchronized scroll (when enabled)
+            if self.sync_scroll {
+                if (cur_ly - prev_ly).abs() > 0.1 {
+                    cur_ry = map_scroll_across_diff_map(
+                        &self.cached_diff,
+                        cur_ly,
+                        line_height,
+                        left_visible,
+                        right_visible,
+                        true,
+                    );
+                } else if (cur_ry - prev_ry).abs() > 0.1 {
+                    cur_ly = map_scroll_across_diff_map(
+                        &self.cached_diff,
+                        cur_ry,
+                        line_height,
+                        right_visible,
+                        left_visible,
+                        false,
+                    );
+                }
+            }
+
+            // Paint Center Channel Straight-Edged Hunk Connectors + crisp vector `⇥` / `⇤` apply buttons
+            let ch_inner = Rect::from_min_max(
+                Pos2::new(channel_rect.min.x + 1.0, channel_rect.min.y),
+                Pos2::new(channel_rect.max.x - 1.0, channel_rect.max.y),
+            );
+            let ch_painter = ui.painter_at(ch_inner);
+            ch_painter.rect_filled(ch_inner, 0.0, pal.chrome_bg);
+
+            let both_editable = eff_left_edit && eff_right_edit;
+            let show_git_stage_btn = self.is_working_tree_git_diff
+                && !eff_left_edit
+                && eff_right_edit
+                && self.target_right_path.is_some();
+
+            for &h_idx in &self.cached_diff.changed_indices {
+                let h = &self.cached_diff.hunks[h_idx];
+                let l_row0 = left_visible.line_to_vis_row(h.left_start);
+                let l_row1 = left_visible.line_to_vis_row(h.left_end.max(h.left_start));
+                let r_row0 = right_visible.line_to_vis_row(h.right_start);
+                let r_row1 = right_visible.line_to_vis_row(h.right_end.max(h.right_start));
+
+                let ly0 = channel_rect.min.y + l_row0 as f32 * line_height - cur_ly;
+                let ly1 = channel_rect.min.y + l_row1 as f32 * line_height - cur_ly;
+                let ry0 = channel_rect.min.y + r_row0 as f32 * line_height - cur_ry;
+                let ry1 = channel_rect.min.y + r_row1 as f32 * line_height - cur_ry;
+
+                if ly1.max(ry1) < channel_rect.min.y - 20.0
+                    || ly0.min(ry0) > channel_rect.max.y + 20.0
+                {
+                    continue;
+                }
+                if show_highlights {
+                    let (fill, stroke_col) = match h.kind {
+                        HunkKind::Added => (pal.diff_add_bg, pal.vcs_added.gamma_multiply(0.75)),
+                        HunkKind::Modified => {
+                            (pal.diff_mod_bg, pal.vcs_modified.gamma_multiply(0.75))
+                        }
+                        HunkKind::Removed => {
+                            (pal.diff_del_bg, pal.error_color.gamma_multiply(0.75))
+                        }
+                        HunkKind::Unchanged => (Color32::TRANSPARENT, pal.border_light),
+                    };
+                    paint_hunk_connector(
+                        &ch_painter,
+                        &HunkConnectorSpec {
+                            x0: ch_inner.min.x,
+                            x1: ch_inner.max.x,
+                            ly0,
+                            ly1: ly1.max(ly0 + 3.0),
+                            ry0,
+                            ry1: ry1.max(ry0 + 3.0),
+                            fill,
+                            stroke_col,
+                        },
+                    );
+                }
+
+                let btn_y = f32::midpoint(ly0, ry0)
+                    .clamp(channel_rect.min.y + 2.0, channel_rect.max.y - btn_sz - 2.0);
+                if eff_right_edit {
+                    let bx = if both_editable || show_git_stage_btn {
+                        ch_inner.min.x + 2.0
+                    } else {
+                        (ch_inner.center().x - btn_sz * 0.5).round()
+                    };
+                    let br = Rect::from_min_size(Pos2::new(bx, btn_y), Vec2::splat(btn_sz));
+                    let tip = if show_git_stage_btn {
+                        "Revert Hunk to HEAD (Apply Left -> Right)"
+                    } else {
+                        "Apply Left -> Right (Ctrl+Click to append)"
+                    };
+                    let resp = ui
+                        .interact(
+                            br,
+                            ui.id().with(("diff_l2r", group_id, tab_id, h.id)),
+                            Sense::click(),
+                        )
+                        .on_hover_text(tip);
+                    let bg = if resp.hovered() {
+                        pal.tree_sel_focused
+                    } else {
+                        pal.button_primary_bg
+                    };
+                    ch_painter.rect_filled(br, 2.0, bg);
+                    paint_apply_arrow(
+                        &ch_painter,
+                        br.center(),
+                        btn_sz * 0.85,
+                        true,
+                        Color32::WHITE,
+                    );
+                    if resp.clicked() {
+                        apply_action = Some((h_idx, true));
+                        out.clicked_focus = true;
+                    }
+                }
+                if show_git_stage_btn {
+                    if let Some(ref target_path) = self.target_right_path {
+                        let is_staged = self.staged_hunk_ids.contains(&h.id);
+                        let bx = ch_inner.max.x - btn_sz - 2.0;
+                        let br = Rect::from_min_size(Pos2::new(bx, btn_y), Vec2::splat(btn_sz));
+                        let resp = ui
+                            .interact(
+                                br,
+                                ui.id().with(("diff_stage", group_id, tab_id, h.id)),
+                                Sense::click(),
+                            )
+                            .on_hover_text(if is_staged {
+                                "Unstage Hunk"
+                            } else {
+                                "Stage Hunk"
+                            });
+                        let bg = if is_staged {
+                            if resp.hovered() {
+                                pal.error_color
+                            } else {
+                                pal.ok_green
+                            }
+                        } else if resp.hovered() {
+                            pal.ok_green
+                        } else {
+                            pal.vcs_added
+                        };
+                        ch_painter.rect_filled(br, 2.0, bg);
+                        if is_staged {
+                            paint_minus_icon(&ch_painter, br.center(), btn_sz, Color32::WHITE);
+                        } else {
+                            paint_plus_icon(&ch_painter, br.center(), btn_sz, Color32::WHITE);
+                        }
+                        if resp.clicked() {
+                            let sel = crag_vcs::HunkSelection::from_diff_hunk(
+                                &self.left_buf.text(),
+                                &self.right_buf.text(),
+                                h,
+                            );
+                            if is_staged {
+                                out.unstage_hunk = Some((target_path.clone(), sel));
+                            } else {
+                                out.stage_hunk = Some((target_path.clone(), sel));
+                            }
+                            out.clicked_focus = true;
+                        }
+                    }
+                }
+                if eff_left_edit {
+                    let bx = if both_editable {
+                        ch_inner.max.x - btn_sz - 2.0
+                    } else {
+                        (ch_inner.center().x - btn_sz * 0.5).round()
+                    };
+                    let br = Rect::from_min_size(Pos2::new(bx, btn_y), Vec2::splat(btn_sz));
+                    let resp = ui
+                        .interact(
+                            br,
+                            ui.id().with(("diff_r2l", group_id, tab_id, h.id)),
+                            Sense::click(),
+                        )
+                        .on_hover_text("Apply Right -> Left (Ctrl+Click to append)");
+                    let bg = if resp.hovered() {
+                        pal.tree_sel_focused
+                    } else {
+                        pal.button_primary_bg
+                    };
+                    ch_painter.rect_filled(br, 2.0, bg);
+                    paint_apply_arrow(
+                        &ch_painter,
+                        br.center(),
+                        btn_sz * 0.85,
+                        false,
+                        Color32::WHITE,
+                    );
+                    if resp.clicked() {
+                        apply_action = Some((h_idx, false));
+                        out.clicked_focus = true;
+                    }
+                }
+            }
+        }
+
+        self.left_view.scroll_y = cur_ly;
+        self.right_view.scroll_y = cur_ry;
+
+        if let Some((h_idx, left_to_right)) = apply_action {
+            self.apply_hunk(h_idx, left_to_right, append_mod);
+        }
+
+        out
+    }
+}

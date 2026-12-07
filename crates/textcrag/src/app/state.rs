@@ -1,0 +1,550 @@
+//! Cohesive sub-state structs backing [`super::TextCragApp`].
+//!
+//! Splitting application state into disjoint domains enables borrow-checker-clean
+//! per-frame rendering (without cloning split trees or view states) and centralizes
+//! cache/panel invalidation invariants.
+
+use super::workers::{CachedBufferLanguage, SyntaxInputKey};
+use crate::popups::code_popups::AboutDialog;
+use crate::popups::diff_and_merge::{DiffTabState, MergeTabState};
+use crate::popups::find_in_files_dialog::FindInFilesDialog;
+use crate::popups::git_dialogs::{BranchesPopup, PushDialog, StashDialog, UpdateProjectDialog};
+use crate::popups::search_all::SearchAllState;
+use crate::popups::settings_dialog::SettingsDialog;
+use crate::tool_windows::commit_pane::CommitPaneState;
+use crate::tool_windows::find_results::FindResultsState;
+use crate::tool_windows::git_log_pane::GitLogPaneState;
+use crate::tool_windows::project_tree::ProjectTreeState;
+use crate::widgets::stripe::ToolWindowId;
+use crate::widgets::tabs_and_splits::{DiffTabId, MergeTabId, SplitNode, TabGroup, TabKind};
+
+use crag_core::{
+    BufferId, CaretSet, ClipboardPayload, EncodingLossReport, FileEncoding, NavHistory, TextBuffer,
+    WorkspaceVfs,
+};
+use crag_syntax::{LanguageId, SyntaxSnapshot, WorkspaceIndex};
+use crag_vcs::{BlameLine, FileVcsStatus, GitWorkspace, GutterHunk};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Instant;
+
+/// Identifies which top-level surface currently owns keyboard focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FocusTarget {
+    Editor,
+    ToolWindow(ToolWindowId),
+}
+
+/// Deferred close operation awaiting user confirmation when Auto-Save is disabled and unsaved
+/// changes would otherwise be lost (or `confirm_exit` is enabled on application exit).
+#[derive(Debug, Clone)]
+pub(crate) enum PendingCloseAction {
+    CloseTab {
+        group_id: u64,
+        tab_idx: usize,
+    },
+    CloseMultiple {
+        group_id: u64,
+        tab_indices: Vec<usize>,
+    },
+    ExitApp {
+        dirty_buffers: Vec<BufferId>,
+    },
+}
+
+/// Deferred destructive Git action awaiting user confirmation.
+#[derive(Debug, Clone)]
+pub(crate) enum PendingGitConfirm {
+    ResetHard { oid: String, short_oid: String },
+    RollbackFile { entry: crag_vcs::ChangedFileEntry },
+    DeleteBranch { name: String },
+    DropStash { oid: String, label: String },
+}
+
+/// Deferred encoding conversion, lossy save, or dirty reload awaiting user confirmation.
+#[derive(Debug, Clone)]
+pub(crate) enum PendingEncodingAction {
+    ReloadDirty {
+        buffer_id: BufferId,
+        encoding: FileEncoding,
+    },
+    ConvertLossy {
+        buffer_id: BufferId,
+        target_encoding: FileEncoding,
+        loss: EncodingLossReport,
+    },
+    SaveLossy {
+        buffer_id: BufferId,
+        save_as_path: Option<PathBuf>,
+        encoding: FileEncoding,
+        loss: EncodingLossReport,
+        /// Optional close continuation to resume after the user saves via this modal
+        /// (prevents stacking `pending_close` on top of `pending_encoding_action`).
+        after_save_close: Option<PendingCloseAction>,
+    },
+}
+
+/// Open buffers, project root, split/tab tree, navigation history, and workspace file index.
+pub(crate) struct WorkspaceState {
+    pub(crate) vfs: WorkspaceVfs,
+    pub(crate) project_root: Option<PathBuf>,
+    pub(crate) splits: SplitNode,
+    pub(crate) active_group_id: u64,
+    pub(crate) next_group_id: u64,
+    pub(crate) tab_tick: u64,
+    pub(crate) nav_history: NavHistory,
+    pub(crate) closed_tab_carets: HashMap<PathBuf, (usize, usize)>,
+    pub(crate) workspace_index: WorkspaceIndex,
+}
+
+impl Default for WorkspaceState {
+    fn default() -> Self {
+        Self {
+            vfs: WorkspaceVfs::new(),
+            project_root: None,
+            splits: SplitNode::Leaf(TabGroup::new(1)),
+            active_group_id: 1,
+            next_group_id: 2,
+            tab_tick: 1,
+            nav_history: NavHistory::default(),
+            closed_tab_carets: HashMap::new(),
+            workspace_index: WorkspaceIndex::new(),
+        }
+    }
+}
+
+impl WorkspaceState {
+    pub(crate) fn active_buffer_id(&self) -> Option<BufferId> {
+        self.splits
+            .find_group(self.active_group_id)
+            .and_then(|g| g.active_tab())
+            .and_then(crate::widgets::tabs_and_splits::EditorTab::buffer_id)
+    }
+
+    pub(crate) fn active_diff_tab_id(&self) -> Option<DiffTabId> {
+        self.splits
+            .find_group(self.active_group_id)
+            .and_then(|g| g.active_tab())
+            .and_then(crate::widgets::tabs_and_splits::EditorTab::diff_id)
+    }
+
+    pub(crate) fn active_merge_tab_id(&self) -> Option<MergeTabId> {
+        self.splits
+            .find_group(self.active_group_id)
+            .and_then(|g| g.active_tab())
+            .and_then(crate::widgets::tabs_and_splits::EditorTab::merge_id)
+    }
+
+    /// Returns the set of buffer IDs currently open in at least one editor split tab
+    /// (excluding preview-only buffers held temporarily in `WorkspaceVfs`).
+    pub(super) fn open_editor_buffer_ids(&self) -> HashSet<BufferId> {
+        self.vfs
+            .all_ids()
+            .into_iter()
+            .filter(|&bid| self.splits.contains_buffer(bid))
+            .collect()
+    }
+
+    pub(super) fn invalidate_find_bars_for_buffer(&mut self, bid: BufferId) {
+        let mut gids = Vec::new();
+        self.splits.group_ids(&mut gids);
+        for gid in gids {
+            if let Some(g) = self.splits.find_group_mut(gid) {
+                for tab in &mut g.tabs {
+                    if tab.kind == TabKind::Buffer(bid) {
+                        tab.view.find_bar.invalidate_cache();
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn invalidate_all_find_bars(&mut self) {
+        let mut gids = Vec::new();
+        self.splits.group_ids(&mut gids);
+        for gid in gids {
+            if let Some(g) = self.splits.find_group_mut(gid) {
+                for tab in &mut g.tabs {
+                    if matches!(tab.kind, TabKind::Buffer(_)) {
+                        tab.view.find_bar.invalidate_cache();
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn collect_carets_map(&self) -> HashMap<BufferId, CaretSet> {
+        let mut map = HashMap::new();
+        let mut gids = Vec::new();
+        self.splits.group_ids(&mut gids);
+        for gid in gids {
+            if let Some(g) = self.splits.find_group(gid) {
+                for t in &g.tabs {
+                    if let Some(bid) = t.buffer_id() {
+                        map.insert(bid, t.view.carets.clone());
+                    }
+                }
+            }
+        }
+        map
+    }
+
+    pub(super) fn apply_carets_map(&mut self, map: &HashMap<BufferId, CaretSet>) {
+        let mut gids = Vec::new();
+        self.splits.group_ids(&mut gids);
+        for gid in gids {
+            if let Some(g) = self.splits.find_group_mut(gid) {
+                for t in &mut g.tabs {
+                    if let Some(bid) = t.buffer_id() {
+                        if let Some(cs) = map.get(&bid) {
+                            t.view.carets = cs.clone();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Cached Tree-sitter syntax snapshots and resolved language metadata per buffer.
+#[derive(Default)]
+pub(crate) struct SyntaxCacheState {
+    pub(crate) syntax_cache: HashMap<BufferId, Arc<SyntaxSnapshot>>,
+    pub(crate) syntax_lang_cache: HashMap<BufferId, CachedBufferLanguage>,
+    pub(super) detect_buffer_language_calls: std::cell::Cell<usize>,
+}
+
+impl SyntaxCacheState {
+    pub(super) fn invalidate_buffer(&mut self, bid: BufferId) {
+        self.syntax_cache.remove(&bid);
+        self.syntax_lang_cache.remove(&bid);
+    }
+
+    pub(super) fn clear_all(&mut self) {
+        self.syntax_cache.clear();
+        self.syntax_lang_cache.clear();
+    }
+
+    pub(super) fn cached_buffer_language(
+        &self,
+        bid: BufferId,
+        buf: &TextBuffer,
+    ) -> Option<LanguageId> {
+        self.syntax_lang_cache
+            .get(&bid)
+            .filter(|cached| cached.matches(buf))
+            .map(|cached| cached.language)
+    }
+
+    pub(super) fn record_buffer_language(
+        &mut self,
+        bid: BufferId,
+        buf: &TextBuffer,
+        lang: LanguageId,
+    ) {
+        self.syntax_lang_cache.insert(
+            bid,
+            CachedBufferLanguage {
+                input: SyntaxInputKey::from_buffer(buf),
+                language: lang,
+            },
+        );
+    }
+
+    pub(super) fn detect_buffer_language(&self, buf: Option<&TextBuffer>) -> LanguageId {
+        self.detect_buffer_language_calls
+            .set(self.detect_buffer_language_calls.get() + 1);
+        let Some(buf) = buf else {
+            return LanguageId::PlainLog;
+        };
+        if let Some(ref ov) = buf.language_override {
+            if let Some(lang) = LanguageId::from_display_name(ov) {
+                return lang;
+            }
+        }
+        let lang_path = buf.path.as_deref().unwrap_or_else(|| Path::new(&buf.title));
+        if let Some(lang) = LanguageId::detect_from_path(lang_path) {
+            return lang;
+        }
+        let first_line = buf.line_cow_no_nl(0);
+        LanguageId::detect(None, &first_line)
+    }
+}
+
+/// Active Git repository handle and derived VCS status, gutter hunk, staged hunk, and blame caches.
+#[derive(Default)]
+pub(crate) struct VcsState {
+    pub(crate) git: Option<GitWorkspace>,
+    pub(crate) cached_branch: Option<String>,
+    pub(crate) head_blob_cache: HashMap<PathBuf, Option<Arc<str>>>,
+    pub(crate) vcs_statuses: HashMap<PathBuf, FileVcsStatus>,
+    pub(crate) gutter_hunk_cache: HashMap<BufferId, (u64, Arc<[GutterHunk]>)>,
+    pub(crate) staged_hunks_cache: HashMap<BufferId, Arc<HashSet<usize>>>,
+    pub(crate) blame_cache: HashMap<PathBuf, Arc<[BlameLine]>>,
+    pub(crate) blame_versions: HashMap<PathBuf, (u64, u64)>,
+}
+
+impl VcsState {
+    /// Clears all per-file Git caches invalidated by any repository state transition.
+    pub(super) fn invalidate_for_repo_change(&mut self) {
+        self.head_blob_cache.clear();
+        self.gutter_hunk_cache.clear();
+        self.staged_hunks_cache.clear();
+        self.blame_cache.clear();
+        self.blame_versions.clear();
+    }
+
+    /// Clears repository handle, branch, statuses, and all derived VCS caches on project close.
+    pub(super) fn clear_for_project_close(&mut self) {
+        self.git = None;
+        self.cached_branch = None;
+        self.vcs_statuses.clear();
+        self.invalidate_for_repo_change();
+    }
+
+    /// Drops buffer-keyed VCS caches when a buffer is evicted from the VFS.
+    pub(super) fn invalidate_buffer(&mut self, bid: BufferId) {
+        self.gutter_hunk_cache.remove(&bid);
+        self.staged_hunks_cache.remove(&bid);
+    }
+}
+
+/// Registry of open two-way Diff and three-way Merge document tabs plus CLI mergetool coordination.
+pub(crate) struct DiffMergeRegistry {
+    pub(crate) diff_tabs: HashMap<DiffTabId, DiffTabState>,
+    pub(crate) next_diff_tab_id: u64,
+    pub(crate) merge_tabs: HashMap<MergeTabId, MergeTabState>,
+    pub(crate) next_merge_tab_id: u64,
+    pub(crate) cli_merge_mode: bool,
+    pub(crate) cli_merge_resolved: Option<Arc<AtomicBool>>,
+    pub(crate) pending_cli_close: bool,
+}
+
+impl Default for DiffMergeRegistry {
+    fn default() -> Self {
+        Self {
+            diff_tabs: HashMap::new(),
+            next_diff_tab_id: 1,
+            merge_tabs: HashMap::new(),
+            next_merge_tab_id: 1,
+            cli_merge_mode: false,
+            cli_merge_resolved: None,
+            pending_cli_close: false,
+        }
+    }
+}
+
+/// Focus target, docked tool-window visibility/sizing, and persistent panel widget states.
+pub(crate) struct PanelDockState {
+    pub(crate) focus: FocusTarget,
+    pub(crate) open_left_tw: Option<ToolWindowId>,
+    pub(crate) open_bottom_tw: Option<ToolWindowId>,
+    pub(crate) left_panel_width: f32,
+    pub(crate) bottom_panel_height: f32,
+    pub(crate) project_tree: ProjectTreeState,
+    pub(crate) find_results: FindResultsState,
+    pub(crate) commit_pane: CommitPaneState,
+    pub(crate) git_log_pane: GitLogPaneState,
+}
+
+impl Default for PanelDockState {
+    fn default() -> Self {
+        Self {
+            focus: FocusTarget::Editor,
+            open_left_tw: Some(ToolWindowId::Project),
+            open_bottom_tw: None,
+            left_panel_width: 272.0,
+            bottom_panel_height: 230.0,
+            project_tree: ProjectTreeState::default(),
+            find_results: FindResultsState::default(),
+            commit_pane: CommitPaneState::default(),
+            git_log_pane: GitLogPaneState::default(),
+        }
+    }
+}
+
+impl PanelDockState {
+    /// Resets project- and repository-scoped UI caches across all docked tool windows.
+    pub(super) fn clear_project_ui_state(&mut self) {
+        self.project_tree.expanded.clear();
+        self.project_tree.selected.clear();
+        self.project_tree.quick_filter.clear();
+        self.project_tree.file_op_modal = None;
+        self.project_tree.file_op_error = None;
+        self.project_tree.invalidate_dir_cache();
+
+        self.find_results.clear_preview();
+        self.find_results.matches.clear();
+        self.find_results.skipped_oversized_files.clear();
+        self.find_results.excluded.clear();
+
+        self.commit_pane.head_commit = None;
+        self.commit_pane.is_merging = false;
+        self.commit_pane.is_cherry_picking = false;
+        self.commit_pane.is_reverting = false;
+        self.commit_pane.has_unresolved_conflicts = false;
+        self.commit_pane.sync_files(Vec::new());
+        self.commit_pane.selected_rel = None;
+        self.commit_pane.message.clear();
+        self.commit_pane.amend = false;
+        self.commit_pane.pre_amend_draft = None;
+
+        self.git_log_pane.branch_list.clear();
+        self.git_log_pane.rows.clear();
+        self.git_log_pane.selected_idx = 0;
+        self.git_log_pane.selected_oid = None;
+        self.git_log_pane.selected_commit_files.clear();
+        self.git_log_pane.modal_new_branch_oid = None;
+        self.git_log_pane.modal_new_tag_oid = None;
+        self.git_log_pane.modal_input.clear();
+    }
+}
+
+/// Active modal popups, dialogs, and pending confirmation prompts.
+#[derive(Default)]
+pub(crate) struct ModalState {
+    pub(crate) search_all: SearchAllState,
+    pub(crate) find_in_files: FindInFilesDialog,
+    pub(crate) branches_popup: BranchesPopup,
+    pub(crate) push_dialog: PushDialog,
+    pub(crate) update_dialog: UpdateProjectDialog,
+    pub(crate) stash_dialog: StashDialog,
+    pub(crate) settings_dialog: SettingsDialog,
+    pub(crate) about_dialog: AboutDialog,
+    pub(crate) show_keymap_picker: bool,
+    pub(crate) pending_close: Option<PendingCloseAction>,
+    pub(crate) pending_git_confirm: Option<PendingGitConfirm>,
+    pub(crate) pending_encoding_action: Option<PendingEncodingAction>,
+}
+
+impl ModalState {
+    /// Single source of truth for whether any modal surface (including tool-window modals)
+    /// is currently open and should block editor/global shortcuts.
+    pub(super) fn any_modal_open(&self, panels: &PanelDockState) -> bool {
+        self.search_all.open
+            || self.find_in_files.open
+            || self.branches_popup.open
+            || self.push_dialog.open
+            || self.update_dialog.open
+            || self.stash_dialog.open
+            || self.settings_dialog.open
+            || self.about_dialog.open
+            || self.show_keymap_picker
+            || self.pending_close.is_some()
+            || self.pending_git_confirm.is_some()
+            || self.pending_encoding_action.is_some()
+            || panels.project_tree.file_op_modal.is_some()
+            || panels.git_log_pane.has_open_modal()
+    }
+
+    /// Dismisses all transient popups/dialogs so at most one modal surface is open at a time.
+    pub(super) fn close_transient_popups(&mut self) {
+        self.search_all.open = false;
+        self.find_in_files.open = false;
+        self.branches_popup.open = false;
+        self.push_dialog.open = false;
+        self.update_dialog.open = false;
+        self.stash_dialog.open = false;
+        self.settings_dialog.open = false;
+        self.about_dialog.open = false;
+    }
+
+    /// Clears cached Git lists and closes Git dialogs when closing a project.
+    pub(super) fn clear_git_dialogs_for_project_close(&mut self) {
+        self.branches_popup.open = false;
+        self.branches_popup.branches.clear();
+        self.branches_popup.query.clear();
+        self.branches_popup.new_branch_name.clear();
+        self.branches_popup.creating_new = false;
+        self.branches_popup.selected_idx = 0;
+
+        self.push_dialog.open = false;
+        self.push_dialog.branch.clear();
+        self.push_dialog.outgoing.clear();
+
+        self.update_dialog.open = false;
+
+        self.stash_dialog.open = false;
+        self.stash_dialog.entries.clear();
+        self.stash_dialog.selected = 0;
+
+        self.pending_git_confirm = None;
+    }
+}
+
+/// Deferred autosave triggers awaiting off-thread Follow Tail verification.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct DeferredTailAutoSave {
+    pub(crate) idle: bool,
+    pub(crate) focus_loss: bool,
+}
+
+/// Host integration, clipboard, DPI/window settling, status banner, and periodic polling timers.
+pub(crate) struct RuntimeHostState {
+    pub(crate) last_clipboard: Option<ClipboardPayload>,
+    pub(crate) system_clipboard: Option<arboard::Clipboard>,
+    pub(crate) in_memory_mode: bool,
+    pub(crate) ephemeral_cli_mode: bool,
+    pub(crate) dialog_path_queue: VecDeque<PathBuf>,
+    pub(crate) status_msg: String,
+    pub(crate) allow_immediate_close: bool,
+    pub(crate) was_focused: bool,
+    pub(crate) currently_focused: bool,
+    pub(crate) focus_lost_since: Option<Instant>,
+    pub(crate) last_ppp: f32,
+    pub(crate) dpi_settle_frames: u8,
+    pub(crate) dpi_epoch: u32,
+    pub(crate) startup_window_settle_frames: u8,
+    pub(crate) native_hwnd: Option<isize>,
+    pub(crate) restore_saved_size_on_unmaximize: bool,
+    pub(crate) last_auto_save_check: Instant,
+    pub(crate) last_fs_poll: Instant,
+    pub(crate) last_branch_poll: Instant,
+    pub(crate) last_session_save: Instant,
+    pub(crate) last_saved_session_fingerprint: Option<u128>,
+    pub(crate) fs_wake_registered: bool,
+    pub(crate) tail_poll_cursor: usize,
+    pub(crate) deferred_tail_autosave: HashMap<BufferId, DeferredTailAutoSave>,
+    #[cfg(test)]
+    pub(crate) test_persistence_dir: Option<PathBuf>,
+}
+
+impl RuntimeHostState {
+    pub(super) fn new(
+        in_memory_mode: bool,
+        system_clipboard: Option<arboard::Clipboard>,
+        startup_window_settle_frames: u8,
+    ) -> Self {
+        let now = Instant::now();
+        Self {
+            last_clipboard: None,
+            system_clipboard,
+            in_memory_mode,
+            ephemeral_cli_mode: false,
+            dialog_path_queue: VecDeque::new(),
+            status_msg: String::new(),
+            allow_immediate_close: false,
+            was_focused: true,
+            currently_focused: true,
+            focus_lost_since: None,
+            last_ppp: 0.0,
+            dpi_settle_frames: 0,
+            dpi_epoch: 0,
+            startup_window_settle_frames,
+            native_hwnd: None,
+            restore_saved_size_on_unmaximize: false,
+            last_auto_save_check: now,
+            last_fs_poll: now,
+            last_branch_poll: now,
+            last_session_save: now,
+            last_saved_session_fingerprint: None,
+            fs_wake_registered: false,
+            tail_poll_cursor: 0,
+            deferred_tail_autosave: HashMap::new(),
+            #[cfg(test)]
+            test_persistence_dir: None,
+        }
+    }
+}

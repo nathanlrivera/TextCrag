@@ -1,0 +1,22 @@
+[package]
+name = "crag-vcs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Git repository workflow, 2-way diff, 3-way merge resolver, and commit graph engine for TextCrag"
+publish = false
+
+[dependencies]
+crag-core.workspace = true
+similar.workspace = true
+time.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

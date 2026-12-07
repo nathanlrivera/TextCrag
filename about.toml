@@ -1,0 +1,461 @@
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unlicense",
+    "0BSD",
+    "Unicode-3.0",
+]
+
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+[private]
+ignore = true
+
+# --- Local packaged license files that need explicit clarification ---
+
+[dpi.clarify]
+license = "Apache-2.0 AND MIT"
+
+[[dpi.clarify.files]]
+path = "LICENSE"
+license = "Apache-2.0"
+checksum = "6dc0e068dcf3a5bc8e054205b85b7720e1d49265bbc64bf515d2cf79197df69a"
+
+[[dpi.clarify.files]]
+path = "LICENSE-LIBM-MIT"
+license = "MIT"
+checksum = "9eff396a99bafd208e7126602420d6864f6066c08b84485a5b032320a9c01997"
+
+[libm.clarify]
+license = "MIT"
+
+[[libm.clarify.files]]
+path = "LICENSE.txt"
+license = "MIT"
+checksum = "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7"
+
+[windows-link.clarify]
+license = "MIT OR Apache-2.0"
+
+[[windows-link.clarify.files]]
+path = "license-mit"
+license = "MIT"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+[[windows-link.clarify.files]]
+path = "license-apache-2.0"
+license = "Apache-2.0"
+checksum = "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+
+[windows-sys.clarify]
+license = "MIT OR Apache-2.0"
+
+[[windows-sys.clarify.files]]
+path = "license-mit"
+license = "MIT"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+[[windows-sys.clarify.files]]
+path = "license-apache-2.0"
+license = "Apache-2.0"
+checksum = "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+
+[windows-targets.clarify]
+license = "MIT OR Apache-2.0"
+
+[[windows-targets.clarify.files]]
+path = "license-mit"
+license = "MIT"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+[[windows-targets.clarify.files]]
+path = "license-apache-2.0"
+license = "Apache-2.0"
+checksum = "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+
+[windows_x86_64_msvc.clarify]
+license = "MIT OR Apache-2.0"
+
+[[windows_x86_64_msvc.clarify.files]]
+path = "license-mit"
+license = "MIT"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+[[windows_x86_64_msvc.clarify.files]]
+path = "license-apache-2.0"
+license = "Apache-2.0"
+checksum = "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+
+# --- Upstream Git license files omitted from crates.io tarballs ---
+
+[ecolor.clarify]
+license = "MIT OR Apache-2.0"
+
+[[ecolor.clarify.git]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c"
+
+[[ecolor.clarify.git]]
+path = "LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
+
+[eframe.clarify]
+license = "MIT OR Apache-2.0"
+
+[[eframe.clarify.git]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c"
+
+[[eframe.clarify.git]]
+path = "LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
+
+[egui.clarify]
+license = "MIT OR Apache-2.0"
+
+[[egui.clarify.git]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c"
+
+[[egui.clarify.git]]
+path = "LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
+
+[egui-winit.clarify]
+license = "MIT OR Apache-2.0"
+
+[[egui-winit.clarify.git]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c"
+
+[[egui-winit.clarify.git]]
+path = "LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
+
+[egui_glow.clarify]
+license = "MIT OR Apache-2.0"
+
+[[egui_glow.clarify.git]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c"
+
+[[egui_glow.clarify.git]]
+path = "LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
+
+[emath.clarify]
+license = "MIT OR Apache-2.0"
+
+[[emath.clarify.git]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c"
+
+[[emath.clarify.git]]
+path = "LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
+
+[epaint.clarify]
+license = "MIT OR Apache-2.0"
+
+[[epaint.clarify.git]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c"
+
+[[epaint.clarify.git]]
+path = "LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
+
+[profiling.clarify]
+license = "MIT OR Apache-2.0"
+
+[[profiling.clarify.git]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333"
+
+[[profiling.clarify.git]]
+path = "LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "10d30a673cd5e9349bdc02aeb48f14b3386d27d0da32df8f0a555d4aa16aa551"
+
+[tree-sitter.clarify]
+license = "MIT"
+
+[[tree-sitter.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "5f9cf9fb6acb1972b35ae29119ce563bb60ec097656bc4b69b9bac2d04c7a147"
+
+[tree-sitter-bash.clarify]
+license = "MIT"
+
+[[tree-sitter-bash.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "49bf33cf78ef5897e4e161ce1517df7de1ae5042a65b6bcfd44401e0fc606559"
+
+[tree-sitter-c.clarify]
+license = "MIT"
+
+[[tree-sitter-c.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8dbeeb14d6452c711d1"
+
+[tree-sitter-cpp.clarify]
+license = "MIT"
+
+[[tree-sitter-cpp.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8dbeeb14d6452c711d1"
+
+[tree-sitter-css.clarify]
+license = "MIT"
+
+[[tree-sitter-css.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "c5cfb43042b6b72045f4ba997834d0a7786d2793d91680868b5815b39f14fc78"
+
+[tree-sitter-go.clarify]
+license = "MIT"
+
+[[tree-sitter-go.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8dbeeb14d6452c711d1"
+
+[tree-sitter-html.clarify]
+license = "MIT"
+
+[[tree-sitter-html.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8dbeeb14d6452c711d1"
+
+[tree-sitter-java.clarify]
+license = "MIT"
+
+[[tree-sitter-java.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "52ed137b039cd9c46409bc22e89938af911c95b157feae2d040b51e6084369a7"
+
+[tree-sitter-javascript.clarify]
+license = "MIT"
+
+[[tree-sitter-javascript.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8dbeeb14d6452c711d1"
+
+[tree-sitter-json.clarify]
+license = "MIT"
+
+[[tree-sitter-json.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8dbeeb14d6452c711d1"
+
+[tree-sitter-kotlin-ng.clarify]
+license = "MIT"
+
+[[tree-sitter-kotlin-ng.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "0eea8dc45e89deeb03c7799bbbc7b4688f365fb274562f4540ecfebdea82e727"
+
+[tree-sitter-lua.clarify]
+license = "MIT"
+
+[[tree-sitter-lua.clarify.git]]
+path = "LICENSE.md"
+license = "MIT"
+checksum = "9a32b02e4c917b1ce6b5e79d8ea81e25cefd7f27d89c7235f2afb262c06cf32e"
+
+[tree-sitter-php.clarify]
+license = "MIT"
+
+[[tree-sitter-php.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "664764fabf40c0b318e06324a5a12379092a2df25b8cbf2415f71bc0bb352346"
+
+[tree-sitter-python.clarify]
+license = "MIT"
+
+[[tree-sitter-python.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "d724405ce238a22c0d35769c5a36b386ad5958192efe8bbb304fb2896254575f"
+
+[tree-sitter-ruby.clarify]
+license = "MIT"
+
+[[tree-sitter-ruby.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "ee006f02a3d856df282e409be2a86e24a65bb573a98b9c28343771141351bb6b"
+
+[tree-sitter-rust.clarify]
+license = "MIT"
+
+[[tree-sitter-rust.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "31d5b6f4243d5c7c6e1c4ebbbb9f6407bd1457a08bcc4f706521710341acba36"
+
+[tree-sitter-scala.clarify]
+license = "MIT"
+
+[[tree-sitter-scala.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "1f95ed26e1f4074074c9c7083e61c0a9e4c3b9f435745044995f3beb4ed28575"
+
+[tree-sitter-typescript.clarify]
+license = "MIT"
+
+[[tree-sitter-typescript.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "49bf33cf78ef5897e4e161ce1517df7de1ae5042a65b6bcfd44401e0fc606559"
+
+[tree-sitter-zig.clarify]
+license = "MIT"
+
+[[tree-sitter-zig.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "0eea8dc45e89deeb03c7799bbbc7b4688f365fb274562f4540ecfebdea82e727"
+
+# --- macOS Apple-SDK binding crates ---
+
+[objc-sys.clarify]
+license = "MIT"
+
+[[objc-sys.clarify.git]]
+path = "LICENSE.txt"
+license = "MIT"
+checksum = "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+
+# Verified upstream license texts added in madsmtm/objc2 commit
+# ee9a7ada2131f5944b8750428e265c15632f2a19 (madsmtm/objc2#826).
+# - Single-version `Zlib OR Apache-2.0 OR MIT` crates elect `Apache-2.0`
+#   using `LICENSE-APACHE.txt`.
+# - Earlier locked `0.5.x` / `0.2.2` versions of `block2`, `objc2`,
+#   `objc2-app-kit`, and `objc2-foundation` shipped `LICENSE.txt`
+#   (`Copyright (c) Steven Sheldon`, SHA-256 `e353f37b...`, preserved via
+#   `objc-sys 0.3.5` and noted in `THIRD-PARTY-NOTICES.md`) before
+#   `cfb199226661`; because `cargo-about` keys clarifications by crate name
+#   only, `override-git-commit` resolves both locked versions to upstream's
+#   `LICENSE-MIT.txt`.
+# - `dispatch 0.2.0` (`SSheldon/rust-dispatch`, pulled transitively on macOS
+#   by `winit 0.30.13 -> objc2-foundation 0.2.2`) declares `MIT` only and has
+#   no license text file in its tarball or upstream Git history
+#   (`SSheldon/rust-dispatch#18`), so it is intentionally left unclarified
+#   and continues to fail macOS placeholder validation.
+
+[block2.clarify]
+license = "MIT"
+override-git-commit = "ee9a7ada2131f5944b8750428e265c15632f2a19"
+
+[[block2.clarify.git]]
+path = "LICENSE-MIT.txt"
+license = "MIT"
+checksum = "f6a2e783669a0dd7a2c3b8a4f76db40ae49033e66e1bdc30f3aa25fe5577b070"
+
+[dispatch2.clarify]
+license = "Apache-2.0"
+override-git-commit = "ee9a7ada2131f5944b8750428e265c15632f2a19"
+
+[[dispatch2.clarify.git]]
+path = "LICENSE-APACHE.txt"
+license = "Apache-2.0"
+checksum = "0c9a5f6fe28e27015e12506ffe58c9e007cead169af9670ec15c1df0d14e4f2a"
+
+[objc2.clarify]
+license = "MIT"
+override-git-commit = "ee9a7ada2131f5944b8750428e265c15632f2a19"
+
+[[objc2.clarify.git]]
+path = "LICENSE-MIT.txt"
+license = "MIT"
+checksum = "f6a2e783669a0dd7a2c3b8a4f76db40ae49033e66e1bdc30f3aa25fe5577b070"
+
+[objc2-app-kit.clarify]
+license = "MIT"
+override-git-commit = "ee9a7ada2131f5944b8750428e265c15632f2a19"
+
+[[objc2-app-kit.clarify.git]]
+path = "LICENSE-MIT.txt"
+license = "MIT"
+checksum = "f6a2e783669a0dd7a2c3b8a4f76db40ae49033e66e1bdc30f3aa25fe5577b070"
+
+[objc2-core-foundation.clarify]
+license = "Apache-2.0"
+override-git-commit = "ee9a7ada2131f5944b8750428e265c15632f2a19"
+
+[[objc2-core-foundation.clarify.git]]
+path = "LICENSE-APACHE.txt"
+license = "Apache-2.0"
+checksum = "0c9a5f6fe28e27015e12506ffe58c9e007cead169af9670ec15c1df0d14e4f2a"
+
+[objc2-core-graphics.clarify]
+license = "Apache-2.0"
+override-git-commit = "ee9a7ada2131f5944b8750428e265c15632f2a19"
+
+[[objc2-core-graphics.clarify.git]]
+path = "LICENSE-APACHE.txt"
+license = "Apache-2.0"
+checksum = "0c9a5f6fe28e27015e12506ffe58c9e007cead169af9670ec15c1df0d14e4f2a"
+
+[objc2-core-services.clarify]
+license = "Apache-2.0"
+override-git-commit = "ee9a7ada2131f5944b8750428e265c15632f2a19"
+
+[[objc2-core-services.clarify.git]]
+path = "LICENSE-APACHE.txt"
+license = "Apache-2.0"
+checksum = "0c9a5f6fe28e27015e12506ffe58c9e007cead169af9670ec15c1df0d14e4f2a"
+
+[objc2-encode.clarify]
+license = "MIT"
+override-git-commit = "ee9a7ada2131f5944b8750428e265c15632f2a19"
+
+[[objc2-encode.clarify.git]]
+path = "LICENSE-MIT.txt"
+license = "MIT"
+checksum = "f6a2e783669a0dd7a2c3b8a4f76db40ae49033e66e1bdc30f3aa25fe5577b070"
+
+[objc2-foundation.clarify]
+license = "MIT"
+override-git-commit = "ee9a7ada2131f5944b8750428e265c15632f2a19"
+
+[[objc2-foundation.clarify.git]]
+path = "LICENSE-MIT.txt"
+license = "MIT"
+checksum = "f6a2e783669a0dd7a2c3b8a4f76db40ae49033e66e1bdc30f3aa25fe5577b070"

@@ -1,0 +1,28 @@
+# Build outputs
+/target
+*.pdb
+
+# Python
+__pycache__/
+*.pyc
+
+# OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editors & IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs & local environment
+*.log
+.env
+.env.*
+
+# TextCrag portable runtime state
+portable_data/
+textcrag.portable

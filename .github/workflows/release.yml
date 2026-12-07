@@ -1,0 +1,112 @@
+# Official pre-built GitHub Release binaries currently target Windows x64 alongside the Git source
+# archive; Linux and macOS builds are continuously verified in ci.yml and installed via Cargo
+# (or packaged locally with `scripts/package_release.py`) to avoid shipping unverified Linux glibc
+# builds or unsigned macOS Gatekeeper bundles.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Build & Draft Windows x64 Release
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify tag matches Cargo.toml version
+        id: version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $toml = Get-Content Cargo.toml -Raw
+          if ($toml -match '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"') {
+            $ver = $Matches[1]
+          } else {
+            throw "Could not read [workspace.package] version from Cargo.toml"
+          }
+          if ($ver -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$') {
+            throw "Invalid workspace version format '$ver'"
+          }
+          if ($tag -cne "v$ver") {
+            throw "Tag '$tag' does not match Cargo.toml version 'v$ver'"
+          }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny,cargo-about
+
+      - name: Check license & source policy
+        run: cargo deny check licenses sources
+
+      - name: Build release binary
+        run: |
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+          $workspace = (Get-Location).Path
+          $flags = [System.Collections.Generic.List[string]]::new()
+          $cflags = [System.Collections.Generic.List[string]]::new()
+          $flags.Add("-C")
+          $flags.Add("target-feature=+crt-static")
+          $flags.Add("-C")
+          $flags.Add("link-arg=/PDBALTPATH:%_PDB%")
+          if ($cargoHome) {
+            $regSrc = Join-Path $cargoHome 'registry\src'
+            $flags.Add("--remap-path-prefix=$regSrc=/cargo/registry/src")
+            $flags.Add("--remap-path-prefix=$cargoHome=/cargo")
+            $cflags.Add("/d1trimfile:$regSrc\")
+            $cflags.Add("/d1trimfile:$cargoHome\")
+          }
+          if ($workspace) {
+            $flags.Add("--remap-path-prefix=$workspace=/src/textcrag")
+            $cflags.Add("/d1trimfile:$workspace\")
+          }
+          if ($env:USERPROFILE) {
+            $flags.Add("--remap-path-prefix=$($env:USERPROFILE)=/home/user")
+            $cflags.Add("/d1trimfile:$($env:USERPROFILE)\")
+          }
+          $env:CARGO_ENCODED_RUSTFLAGS = $flags -join ([char]0x1f)
+          $env:CFLAGS = $cflags -join ' '
+          $env:CXXFLAGS = $env:CFLAGS
+          cargo build --release --locked --target x86_64-pc-windows-msvc -p textcrag
+
+      - name: Package & verify release artifacts
+        run: python -B scripts/package_release.py --target x86_64-pc-windows-msvc
+
+      - name: Create draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:RELEASE_TAG) -or [string]::IsNullOrWhiteSpace($env:RELEASE_VERSION)) {
+            throw "Missing validated release tag or version"
+          }
+          if ($env:RELEASE_TAG -cne "v$($env:RELEASE_VERSION)") {
+            throw "Validated tag '$($env:RELEASE_TAG)' does not match version 'v$($env:RELEASE_VERSION)'"
+          }
+          $files = Get-ChildItem target/release-dist -File | ForEach-Object { $_.FullName }
+          gh release create $env:RELEASE_TAG `
+            --draft `
+            --title "TextCrag $($env:RELEASE_VERSION)" `
+            --notes "See CHANGELOG.md for release notes." `
+            @files

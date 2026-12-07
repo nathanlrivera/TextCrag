@@ -1,0 +1,5 @@
+# Statically link the MSVC C runtime (VCRUNTIME + UCRT) on Windows MSVC targets
+# so standalone/portable textcrag.exe binaries run without requiring vc_redist,
+# and strip absolute host PDB paths from the PE debug directory.
+[target.'cfg(all(target_os = "windows", target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/PDBALTPATH:%_PDB%"]

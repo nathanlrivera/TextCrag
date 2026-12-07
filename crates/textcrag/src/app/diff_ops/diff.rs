@@ -1,0 +1,879 @@
+//! Two-way diff tab lifecycle, diff save application, compare-files workflows,
+//! rename path remapping, and diff file-series navigation.
+
+use super::helpers::{
+    commit_diff_pane_labels, normalize_eol_for_write, remap_dedup_key, remap_diff_pane_label,
+    remap_path_with_prefix, select_diff_target_side, step_series_index,
+};
+use crate::app::{FocusTarget, TextCragApp};
+use crate::popups::diff_and_merge::{DiffFileSeries, DiffPaneSpec, DiffTabSpec, DiffTabState};
+use crate::widgets::tabs_and_splits::DiffTabId;
+use crag_core::{CaretSet, TextBuffer};
+use crag_vcs::ThreeWayDocument;
+use std::path::{Path, PathBuf};
+
+impl TextCragApp {
+    /// Opens or focuses a two-way diff document tab described by `spec`, deduplicating by
+    /// `spec.dedup_key` when present.
+    pub(crate) fn open_diff_tab(&mut self, spec: DiffTabSpec<'_>) -> DiffTabId {
+        self.open_diff_tab_inner(spec, None)
+    }
+
+    fn open_diff_tab_inner(
+        &mut self,
+        spec: DiffTabSpec<'_>,
+        precomputed_right_baseline: Option<Option<&str>>,
+    ) -> DiffTabId {
+        let right_target_baseline = match precomputed_right_baseline {
+            Some(precomputed) => precomputed.map(str::to_owned),
+            None => spec
+                .target_right_path
+                .as_deref()
+                .and_then(|p| self.snapshot_target_text(p)),
+        };
+        if let Some(ref key) = spec.dedup_key {
+            let existing = self
+                .diff_merge
+                .diff_tabs
+                .iter()
+                .find(|(_, d)| d.dedup_key.as_deref() == Some(key.as_str()))
+                .map(|(&id, _)| id);
+            if let Some(did) = existing {
+                if let Some(diff) = self.diff_merge.diff_tabs.get_mut(&did) {
+                    let was_clean = !diff.is_dirty();
+                    diff.refresh_if_clean(spec);
+                    if was_clean {
+                        diff.target_right_baseline = right_target_baseline;
+                    }
+                }
+                let target_gid = self
+                    .workspace
+                    .splits
+                    .find_group_with_diff(did)
+                    .unwrap_or(self.workspace.active_group_id);
+                self.workspace.active_group_id = target_gid;
+                self.workspace.tab_tick += 1;
+                let tick = self.workspace.tab_tick;
+                let limit = self.cfg.tab_limit;
+                if let Some(g) = self.workspace.splits.find_group_mut(target_gid) {
+                    g.open_or_focus_diff(
+                        did,
+                        tick,
+                        limit,
+                        &self.workspace.vfs,
+                        &self.diff_merge.diff_tabs,
+                        &self.diff_merge.merge_tabs,
+                    );
+                }
+                self.panels.focus = FocusTarget::Editor;
+                return did;
+            }
+        }
+
+        let did = DiffTabId(self.diff_merge.next_diff_tab_id);
+        self.diff_merge.next_diff_tab_id += 1;
+        let mut state = DiffTabState::new(spec);
+        state.target_right_baseline = right_target_baseline;
+        self.diff_merge.diff_tabs.insert(did, state);
+        self.workspace.tab_tick += 1;
+        let tick = self.workspace.tab_tick;
+        let limit = self.cfg.tab_limit;
+        if let Some(g) = self
+            .workspace
+            .splits
+            .find_group_mut(self.workspace.active_group_id)
+        {
+            g.open_or_focus_diff(
+                did,
+                tick,
+                limit,
+                &self.workspace.vfs,
+                &self.diff_merge.diff_tabs,
+                &self.diff_merge.merge_tabs,
+            );
+        }
+        self.gc_unused_diff_tabs();
+        self.gc_unused_merge_tabs();
+        self.panels.focus = FocusTarget::Editor;
+        did
+    }
+
+    pub(in crate::app) fn gc_unused_diff_tabs(&mut self) {
+        let splits = &self.workspace.splits;
+        self.diff_merge
+            .diff_tabs
+            .retain(|&did, _| splits.contains_diff_tab(did));
+    }
+
+    pub(in crate::app) fn apply_diff_changes(
+        &mut self,
+        did: DiffTabId,
+        target_path: PathBuf,
+        new_text: String,
+    ) -> bool {
+        let target_canon = crag_core::canonicalize_loose(&target_path);
+        let (baseline_info, is_disk_conflict_tab, expected_snap) = self
+            .diff_merge
+            .diff_tabs
+            .get(&did)
+            .map_or((None, false, None), |d| {
+                let is_conflict_tab = d
+                    .dedup_key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("disk_conflict:"));
+                let left_matches = d
+                    .target_left_path
+                    .as_deref()
+                    .is_some_and(|p| crag_core::canonicalize_loose(p) == target_canon);
+                let right_matches = d
+                    .target_right_path
+                    .as_deref()
+                    .is_some_and(|p| crag_core::canonicalize_loose(p) == target_canon);
+                let left_dirty = d.left_buf.version != d.saved_left_version;
+                let right_dirty = d.right_buf.version != d.saved_right_version;
+                match select_diff_target_side(left_matches, right_matches, left_dirty, right_dirty)
+                {
+                    Some(true) => (
+                        Some((
+                            true,
+                            d.base_left_text.clone(),
+                            d.target_left_baseline.clone(),
+                        )),
+                        is_conflict_tab,
+                        d.target_left_disk_snapshot.clone(),
+                    ),
+                    Some(false) => (
+                        Some((
+                            false,
+                            d.base_right_text.clone(),
+                            d.target_right_baseline.clone(),
+                        )),
+                        is_conflict_tab,
+                        d.target_right_disk_snapshot.clone(),
+                    ),
+                    None => (None, is_conflict_tab, None),
+                }
+            });
+
+        // Untouched diff side: never rewrite or re-encode disk files when no edit occurred.
+        if let Some((is_left, ref base_pane_text, _)) = baseline_info {
+            if *base_pane_text == new_text {
+                if let Some(diff) = self.diff_merge.diff_tabs.get_mut(&did) {
+                    diff.mark_side_saved(is_left);
+                }
+                self.runtime.status_msg =
+                    format!("No changes to apply for {}", target_path.display());
+                return true;
+            }
+        }
+
+        let open_bid = self.workspace.vfs.id_for_path(&target_path);
+        let cur_disk_snapshot = crag_core::DiskSnapshot::capture_from_path(&target_path)
+            .ok()
+            .flatten();
+        let disk_info: Option<(String, crag_core::FileEncoding, crag_core::LineEnding, bool)> =
+            std::fs::read(&target_path).ok().map(|raw| {
+                let configured = crag_core::EditorConfigProps::resolve_for_file(&target_path)
+                    .and_then(|p| p.charset);
+                let (decoded, enc) =
+                    crag_core::FileEncoding::decode_with_fallback(&raw, configured);
+                let utf16_bom = crag_core::has_utf16_bom_bytes(enc, &raw);
+                let eol = crag_core::LineEnding::detect(&decoded);
+                let lf = decoded.replace("\r\n", "\n").replace('\r', "\n");
+                (lf, enc, eol, utf16_bom)
+            });
+
+        let (current_text, regular_is_dirty, open_enc_eol_ver) = if let Some(bid) = open_bid {
+            if let Some(b) = self.workspace.vfs.get(bid) {
+                (
+                    Some(b.text()),
+                    b.is_dirty(),
+                    Some((b.encoding, b.line_ending, b.version)),
+                )
+            } else {
+                (
+                    disk_info.as_ref().map(|(t, _, _, _)| t.clone()),
+                    false,
+                    None,
+                )
+            }
+        } else {
+            (
+                disk_info.as_ref().map(|(t, _, _, _)| t.clone()),
+                false,
+                None,
+            )
+        };
+
+        let mut merged_concurrent = false;
+        let final_text =
+            if let (Some((_, ref base_pane_text, ref target_baseline)), Some(ref cur_text)) =
+                (&baseline_info, &current_text)
+            {
+                let expected_target = target_baseline.as_deref().unwrap_or(base_pane_text);
+                if (cur_text == base_pane_text && cur_text == expected_target)
+                    || cur_text == &new_text
+                {
+                    new_text
+                } else if !regular_is_dirty {
+                    if let Some(merged) =
+                        crag_vcs::merge_non_overlapping_blobs(expected_target, cur_text, &new_text)
+                    {
+                        merged_concurrent = true;
+                        merged
+                    } else {
+                        let title = target_path.file_name().map_or_else(
+                            || target_path.display().to_string(),
+                            |s| s.to_string_lossy().into_owned(),
+                        );
+                        let mut doc = ThreeWayDocument::from_three_blobs(
+                            expected_target,
+                            cur_text,
+                            &new_text,
+                        );
+                        if let Some((enc, eol, _)) = open_enc_eol_ver {
+                            doc.encoding = enc;
+                            doc.line_ending = eol;
+                        } else if let Some((_, enc, eol, _)) = disk_info.as_ref() {
+                            doc.encoding = *enc;
+                            doc.line_ending = *eol;
+                        }
+                        self.open_merge_tab(title, doc, Some(target_path.clone()));
+                        self.runtime.status_msg = format!(
+                            "Conflict: {} changed since diff opened — opened 3-way merge",
+                            target_path.display()
+                        );
+                        return false;
+                    }
+                } else {
+                    let title = target_path.file_name().map_or_else(
+                        || target_path.display().to_string(),
+                        |s| s.to_string_lossy().into_owned(),
+                    );
+                    let mut doc =
+                        ThreeWayDocument::from_three_blobs(expected_target, cur_text, &new_text);
+                    if let Some((enc, eol, _)) = open_enc_eol_ver {
+                        doc.encoding = enc;
+                        doc.line_ending = eol;
+                    } else if let Some((_, enc, eol, _)) = disk_info.as_ref() {
+                        doc.encoding = *enc;
+                        doc.line_ending = *eol;
+                    }
+                    let mid = self.open_merge_tab(title, doc, Some(target_path.clone()));
+                    if let (Some(bid), Some((_, _, ver)), Some(m)) = (
+                        open_bid,
+                        open_enc_eol_ver,
+                        self.diff_merge.merge_tabs.get_mut(&mid),
+                    ) {
+                        m.expected_vfs_version = Some((bid, ver));
+                    }
+                    self.runtime.status_msg = format!(
+                        "Conflict: {} has unsaved edits — opened 3-way merge",
+                        target_path.display()
+                    );
+                    return false;
+                }
+            } else {
+                new_text
+            };
+
+        let expected_for_write = if merged_concurrent && !is_disk_conflict_tab {
+            cur_disk_snapshot.clone()
+        } else {
+            expected_snap
+        };
+
+        let saved_disk_snapshot = if let Some(bid) = open_bid {
+            if self.workspace.vfs.has_conflict(bid) && !is_disk_conflict_tab {
+                self.runtime.status_msg = format!(
+                    "External file change conflict queued for {} — resolve conflict before applying diff",
+                    target_path.display()
+                );
+                return false;
+            }
+            let check = self.workspace.vfs.get(bid).map(|b| {
+                (
+                    b.read_only || b.is_binary,
+                    b.encoding,
+                    b.encoding.find_unrepresentable_chars(&final_text, 5),
+                    b.disk_snapshot.clone(),
+                )
+            });
+            let buf_snap = if let Some((ro, enc, loss, b_snap)) = check {
+                if ro {
+                    self.runtime.status_msg =
+                        format!("Cannot apply diff to read-only {}", target_path.display());
+                    return false;
+                }
+                if !loss.is_lossless() {
+                    self.runtime.status_msg = format!(
+                        "Cannot apply diff to {} as {}: {}",
+                        target_path.display(),
+                        enc.label(),
+                        loss.summary()
+                    );
+                    return false;
+                }
+                b_snap
+            } else {
+                None
+            };
+            let effective_expected = expected_for_write.or(buf_snap);
+            if let Err(err) =
+                crag_core::validate_disk_snapshot(&target_path, effective_expected.as_ref())
+            {
+                if matches!(err, crag_core::CheckedWriteError::ExternalChange { .. }) {
+                    self.workspace.vfs.queue_conflict_from_disk(bid);
+                }
+                self.runtime.status_msg = format!(
+                    "Failed to apply diff changes to {}: {err}",
+                    target_path.display()
+                );
+                return false;
+            }
+
+            let mut map = self.collect_carets_map();
+            let mut dummy = CaretSet::single(0);
+            let carets = map.get_mut(&bid).unwrap_or(&mut dummy);
+            let (replaced, save_res) = if let Some(b) = self.workspace.vfs.get_mut(bid) {
+                let changed = b.replace_all_text(&final_text, carets);
+                let res = b.save_with_expected_snapshot(
+                    effective_expected.as_ref(),
+                    crag_core::TrimWhitespaceMode::None,
+                    false,
+                    carets,
+                    false,
+                );
+                if res.is_err() && changed {
+                    let _ = b.undo(carets);
+                }
+                (changed, res)
+            } else {
+                (false, Ok(target_path.clone()))
+            };
+            let _ = replaced;
+            self.apply_carets_map(&map);
+            match save_res {
+                Ok(_) => {
+                    if is_disk_conflict_tab {
+                        self.workspace.vfs.clear_conflict(bid);
+                    }
+                    self.clamp_open_carets_and_invalidate(bid);
+                    self.workspace
+                        .vfs
+                        .get(bid)
+                        .and_then(|b| b.disk_snapshot.clone())
+                }
+                Err(err) => {
+                    if crag_core::is_disk_conflict_error(&err) {
+                        self.workspace.vfs.queue_conflict_from_disk(bid);
+                    }
+                    self.runtime.status_msg = format!(
+                        "Failed to apply diff changes to {}: {err}",
+                        target_path.display()
+                    );
+                    return false;
+                }
+            }
+        } else {
+            let (enc, eol, utf16_bom) = disk_info.as_ref().map_or(
+                (
+                    crag_core::FileEncoding::Utf8,
+                    crag_core::LineEnding::Lf,
+                    true,
+                ),
+                |(_, e, le, bom)| (*e, *le, *bom),
+            );
+            let loss = enc.find_unrepresentable_chars(&final_text, 5);
+            if !loss.is_lossless() {
+                self.runtime.status_msg = format!(
+                    "Cannot apply diff to {} as {}: {}",
+                    target_path.display(),
+                    enc.label(),
+                    loss.summary()
+                );
+                return false;
+            }
+            let with_eol = normalize_eol_for_write(&final_text, eol);
+            let bytes = enc.encode_with_bom(&with_eol, utf16_bom);
+            let effective_expected = expected_for_write.as_ref().or(cur_disk_snapshot.as_ref());
+            match crag_core::atomic_write_checked(&target_path, effective_expected, &bytes) {
+                Ok(snap) => Some(snap),
+                Err(err) => {
+                    self.runtime.status_msg = format!(
+                        "Failed to apply diff changes to {}: {err}",
+                        target_path.display()
+                    );
+                    return false;
+                }
+            }
+        };
+
+        if let Some(diff) = self.diff_merge.diff_tabs.get_mut(&did) {
+            if let Some((is_left, _, _)) = baseline_info {
+                if merged_concurrent {
+                    if is_left {
+                        diff.left_buf
+                            .replace_all_text(&final_text, &mut diff.left_view.carets);
+                    } else {
+                        diff.right_buf
+                            .replace_all_text(&final_text, &mut diff.right_view.carets);
+                    }
+                    diff.recompute_diff_and_folds();
+                }
+                if is_left {
+                    diff.target_left_disk_snapshot = saved_disk_snapshot;
+                } else {
+                    diff.target_right_disk_snapshot = saved_disk_snapshot;
+                }
+                diff.mark_side_saved(is_left);
+            } else {
+                diff.target_right_disk_snapshot = saved_disk_snapshot;
+                diff.mark_saved();
+            }
+        }
+        self.refresh_git_state();
+        self.runtime.status_msg = if merged_concurrent {
+            format!(
+                "Merged non-overlapping diff changes into {}",
+                target_path.display()
+            )
+        } else {
+            format!("Applied diff changes to {}", target_path.display())
+        };
+        true
+    }
+
+    fn configure_left_file_target(
+        &mut self,
+        did: DiffTabId,
+        left_path: &Path,
+        left_disk_snap: Option<crag_core::DiskSnapshot>,
+        left_target_baseline: Option<String>,
+        existed_dirty: bool,
+    ) {
+        if let Some(diff) = self.diff_merge.diff_tabs.get_mut(&did) {
+            diff.target_left_path = Some(left_path.to_path_buf());
+            diff.target_left_disk_snapshot = left_disk_snap;
+            diff.left_buf.path = Some(left_path.to_path_buf());
+            if !existed_dirty {
+                diff.saved_left_version = diff.left_buf.version;
+                diff.base_left_text = diff.left_buf.text();
+                diff.target_left_baseline = left_target_baseline;
+            }
+        }
+    }
+
+    pub(crate) fn open_compare_files(&mut self, p1: &Path, p2: &Path) -> DiffTabId {
+        let left_target_baseline = self.snapshot_target_text(p1);
+        let right_target_baseline = self.snapshot_target_text(p2);
+        let t1 = left_target_baseline.as_deref().unwrap_or("");
+        let t2 = right_target_baseline.as_deref().unwrap_or("");
+        let n1 = p1
+            .file_name()
+            .map_or_default(|s| s.to_string_lossy().into_owned());
+        let n2 = p2
+            .file_name()
+            .map_or_default(|s| s.to_string_lossy().into_owned());
+        let c1 = crag_core::canonicalize_loose(p1);
+        let c2 = crag_core::canonicalize_loose(p2);
+        let dedup_key = format!("compare:{}:{}", c1.display(), c2.display());
+        let existed_dirty = self
+            .diff_merge
+            .diff_tabs
+            .values()
+            .find(|d| d.dedup_key.as_deref() == Some(dedup_key.as_str()))
+            .is_some_and(DiffTabState::is_dirty);
+        let did = self.open_diff_tab_inner(
+            DiffTabSpec {
+                dedup_key: Some(dedup_key),
+                tab_title: format!("{n1} vs {n2}"),
+                tooltip: format!("Compare {} vs {}", p1.display(), p2.display()),
+                left: DiffPaneSpec {
+                    label: n1,
+                    text: t1,
+                    editable: true,
+                },
+                right: DiffPaneSpec {
+                    label: n2,
+                    text: t2,
+                    editable: true,
+                },
+                target_right_path: Some(p2.to_path_buf()),
+            },
+            Some(right_target_baseline.as_deref()),
+        );
+        let left_disk_snap = crag_core::DiskSnapshot::capture_from_path(p1)
+            .ok()
+            .flatten();
+        self.configure_left_file_target(
+            did,
+            p1,
+            left_disk_snap,
+            left_target_baseline,
+            existed_dirty,
+        );
+        did
+    }
+
+    pub(crate) fn open_compare_file_with_editor(&mut self, other_path: &Path) {
+        let left_target_baseline = self.snapshot_target_text(other_path);
+        let other_text = left_target_baseline.as_deref().unwrap_or("");
+        let other_name = other_path.file_name().map_or_else(
+            || other_path.display().to_string(),
+            |s| s.to_string_lossy().into_owned(),
+        );
+        let other_canon = crag_core::canonicalize_loose(other_path);
+        let left_disk_snap = crag_core::DiskSnapshot::capture_from_path(other_path)
+            .ok()
+            .flatten();
+        if let Some(bid) = self.active_buffer_id() {
+            if let Some(buf) = self.workspace.vfs.get(bid) {
+                let title = buf.title.clone();
+                let editor_text = buf.text();
+                let editor_path = buf.path.clone();
+                let ed_identity = match &editor_path {
+                    Some(p) => format!("path:{}", crag_core::canonicalize_loose(p).display()),
+                    None => format!("buf:{}", bid.0),
+                };
+                let dedup_key = format!("compare_ed:{}:{ed_identity}", other_canon.display());
+                let existed_dirty = self
+                    .diff_merge
+                    .diff_tabs
+                    .values()
+                    .find(|d| d.dedup_key.as_deref() == Some(dedup_key.as_str()))
+                    .is_some_and(DiffTabState::is_dirty);
+                let right_baseline = editor_path.is_some().then_some(editor_text.as_str());
+                let did = self.open_diff_tab_inner(
+                    DiffTabSpec {
+                        dedup_key: Some(dedup_key),
+                        tab_title: format!("{other_name} vs {title}"),
+                        tooltip: format!("Compare {} with Editor ({title})", other_path.display()),
+                        left: DiffPaneSpec {
+                            label: other_name,
+                            text: other_text,
+                            editable: true,
+                        },
+                        right: DiffPaneSpec {
+                            label: title,
+                            text: &editor_text,
+                            editable: true,
+                        },
+                        target_right_path: editor_path,
+                    },
+                    Some(right_baseline),
+                );
+                self.configure_left_file_target(
+                    did,
+                    other_path,
+                    left_disk_snap,
+                    left_target_baseline,
+                    existed_dirty,
+                );
+                return;
+            }
+        }
+        let dedup_key = format!("compare_ed:{}", other_canon.display());
+        let existed_dirty = self
+            .diff_merge
+            .diff_tabs
+            .values()
+            .find(|d| d.dedup_key.as_deref() == Some(dedup_key.as_str()))
+            .is_some_and(DiffTabState::is_dirty);
+        let did = self.open_diff_tab_inner(
+            DiffTabSpec {
+                dedup_key: Some(dedup_key),
+                tab_title: format!("{other_name} vs Scratch"),
+                tooltip: format!("Compare {} with Scratch", other_path.display()),
+                left: DiffPaneSpec {
+                    label: other_name,
+                    text: other_text,
+                    editable: true,
+                },
+                right: DiffPaneSpec {
+                    label: "Scratch".to_string(),
+                    text: "",
+                    editable: true,
+                },
+                target_right_path: None,
+            },
+            Some(None),
+        );
+        self.configure_left_file_target(
+            did,
+            other_path,
+            left_disk_snap,
+            left_target_baseline,
+            existed_dirty,
+        );
+    }
+
+    /// Remaps file and folder-prefix paths across all open diff and merge tabs after a project rename.
+    pub(in crate::app) fn rename_diff_and_merge_paths(&mut self, old_path: &Path, new_path: &Path) {
+        let old_canon = crag_core::canonicalize_loose(old_path);
+        let new_canon = crag_core::canonicalize_loose(new_path);
+        let old_canon_str = old_canon.display().to_string();
+        let new_canon_str = new_canon.display().to_string();
+        let old_raw_str = old_path.display().to_string();
+        let new_raw_str = new_path.display().to_string();
+        let project_root = self.workspace.project_root.as_deref();
+
+        for diff in self.diff_merge.diff_tabs.values_mut() {
+            let mut changed = false;
+            if let Some(ref lp) = diff.target_left_path.clone() {
+                if let Some(np) = remap_path_with_prefix(lp, &old_canon, &new_canon) {
+                    let old_name = lp
+                        .file_name()
+                        .map_or_default(|s| s.to_string_lossy().into_owned());
+                    let new_name = np
+                        .file_name()
+                        .map_or_default(|s| s.to_string_lossy().into_owned());
+                    if let Some(new_lbl) =
+                        remap_diff_pane_label(&diff.left_label, lp, &np, project_root)
+                    {
+                        diff.left_label = new_lbl;
+                    }
+                    if !old_name.is_empty() && old_name != new_name {
+                        diff.tab_title = diff.tab_title.replace(&old_name, &new_name);
+                    }
+                    diff.tooltip = diff
+                        .tooltip
+                        .replace(&lp.display().to_string(), &np.display().to_string());
+                    diff.target_left_path = Some(np.clone());
+                    diff.left_buf.path = Some(np);
+                    diff.clear_syntax_caches();
+                    changed = true;
+                }
+            }
+            if let Some(ref rp) = diff.target_right_path.clone() {
+                if let Some(np) = remap_path_with_prefix(rp, &old_canon, &new_canon) {
+                    let old_name = rp
+                        .file_name()
+                        .map_or_default(|s| s.to_string_lossy().into_owned());
+                    let new_name = np
+                        .file_name()
+                        .map_or_default(|s| s.to_string_lossy().into_owned());
+                    if let Some(new_lbl) =
+                        remap_diff_pane_label(&diff.right_label, rp, &np, project_root)
+                    {
+                        diff.right_label = new_lbl;
+                    }
+                    if !old_name.is_empty() && old_name != new_name {
+                        diff.tab_title = diff.tab_title.replace(&old_name, &new_name);
+                    }
+                    diff.tooltip = diff
+                        .tooltip
+                        .replace(&rp.display().to_string(), &np.display().to_string());
+                    diff.target_right_path = Some(np.clone());
+                    diff.right_buf.path = Some(np.clone());
+                    if diff.target_left_path.is_none() {
+                        diff.left_buf.path = Some(np);
+                    }
+                    diff.clear_syntax_caches();
+                    changed = true;
+                }
+            }
+            if let Some(ref hint) = diff.syntax_path_hint.clone() {
+                if let Some(np) = remap_path_with_prefix(hint, &old_canon, &new_canon) {
+                    diff.syntax_path_hint = Some(np);
+                }
+            }
+            if let Some(DiffFileSeries::WorkingTree { ref mut paths, .. }) = diff.nav_series {
+                for p in paths.iter_mut() {
+                    if let Some(np) = remap_path_with_prefix(p, &old_canon, &new_canon) {
+                        *p = np;
+                    }
+                }
+            }
+            if changed {
+                if let Some(ref mut key) = diff.dedup_key {
+                    *key = remap_dedup_key(
+                        key,
+                        &old_canon_str,
+                        &new_canon_str,
+                        &old_raw_str,
+                        &new_raw_str,
+                    );
+                }
+            }
+        }
+
+        for m in self.diff_merge.merge_tabs.values_mut() {
+            let mut changed = false;
+            if let Some(ref tp) = m.target_output_path.clone() {
+                if let Some(np) = remap_path_with_prefix(tp, &old_canon, &new_canon) {
+                    let old_name = tp
+                        .file_name()
+                        .map_or_default(|s| s.to_string_lossy().into_owned());
+                    let new_name = np
+                        .file_name()
+                        .map_or_default(|s| s.to_string_lossy().into_owned());
+                    m.target_output_path = Some(np.clone());
+                    m.left_buf.path = Some(np.clone());
+                    m.center_buf.path = Some(np.clone());
+                    m.right_buf.path = Some(np.clone());
+                    if !old_name.is_empty() && old_name != new_name {
+                        m.tab_title = format!("Merge: {new_name}");
+                    }
+                    m.tooltip = m
+                        .tooltip
+                        .replace(&tp.display().to_string(), &np.display().to_string());
+                    changed = true;
+                }
+            }
+            if let Some(root) = project_root {
+                let rel_abs = root.join(&m.rel_path);
+                if let Some(np) = remap_path_with_prefix(&rel_abs, &old_canon, &new_canon) {
+                    if let Ok(new_rel) = np.strip_prefix(root) {
+                        let new_rel_str = new_rel.to_string_lossy().replace('\\', "/");
+                        m.tooltip = m.tooltip.replace(&m.rel_path, &new_rel_str);
+                        m.rel_path = new_rel_str;
+                        if let Some(fname) = np.file_name() {
+                            m.tab_title = format!("Merge: {}", fname.to_string_lossy());
+                        }
+                        m.left_buf.path = Some(np.clone());
+                        m.center_buf.path = Some(np.clone());
+                        m.right_buf.path = Some(np);
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                if let Some(ref mut key) = m.dedup_key {
+                    *key = remap_dedup_key(
+                        key,
+                        &old_canon_str,
+                        &new_canon_str,
+                        &old_raw_str,
+                        &new_raw_str,
+                    );
+                }
+            }
+        }
+    }
+
+    pub(crate) fn step_diff_series(&mut self, did: DiffTabId, delta: isize) {
+        let Some(diff) = self.diff_merge.diff_tabs.get(&did) else {
+            return;
+        };
+        if diff.is_dirty() {
+            self.runtime.status_msg =
+                "Apply or revert unsaved diff edits before switching files".to_string();
+            return;
+        }
+        let Some(series) = diff.nav_series.clone() else {
+            return;
+        };
+        let Some(new_idx) = step_series_index(series.index(), series.len(), delta) else {
+            return;
+        };
+        match series {
+            DiffFileSeries::WorkingTree { paths, .. } => {
+                let target = paths[new_idx].clone();
+                let working = self
+                    .workspace
+                    .vfs
+                    .id_for_path(&target)
+                    .and_then(|id| self.workspace.vfs.get(id).map(TextBuffer::text))
+                    .unwrap_or_else(|| Self::read_text_auto_lf(&target));
+                let head = self
+                    .vcs
+                    .git
+                    .as_ref()
+                    .and_then(|g| g.head_file_content(&target))
+                    .unwrap_or_default();
+                let fname = target.file_name().map_or_else(
+                    || target.display().to_string(),
+                    |s| s.to_string_lossy().into_owned(),
+                );
+                let rel_lbl = self
+                    .workspace
+                    .project_root
+                    .as_deref()
+                    .and_then(|r| target.strip_prefix(r).ok())
+                    .map_or_else(|| fname.clone(), |p| p.to_string_lossy().replace('\\', "/"));
+                let staged = self
+                    .vcs
+                    .git
+                    .as_ref()
+                    .map_or_default(|g| g.staged_hunk_ids(&target, &working));
+                if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
+                    let dedup_key = Some(format!("git_head:{}", target.display()));
+                    d.refresh_if_clean(DiffTabSpec {
+                        dedup_key: dedup_key.clone(),
+                        tab_title: format!("Diff: {fname}"),
+                        tooltip: format!("Git Diff — {rel_lbl} (HEAD vs Working)"),
+                        left: DiffPaneSpec {
+                            label: "HEAD".to_string(),
+                            text: &head,
+                            editable: false,
+                        },
+                        right: DiffPaneSpec {
+                            label: rel_lbl,
+                            text: &working,
+                            editable: true,
+                        },
+                        target_right_path: Some(target),
+                    });
+                    d.is_working_tree_git_diff = true;
+                    d.staged_hunk_ids = staged;
+                    d.dedup_key = dedup_key;
+                    d.pending_scroll_to_first_hunk = true;
+                    d.nav_series = Some(DiffFileSeries::WorkingTree {
+                        paths,
+                        index: new_idx,
+                    });
+                }
+            }
+            DiffFileSeries::Commit { oid, rel_paths, .. } => {
+                let rel = rel_paths[new_idx].clone();
+                let diff_data = self
+                    .vcs
+                    .git
+                    .as_ref()
+                    .and_then(|g| g.commit_file_diff_details(&oid, &rel).ok());
+                if let Some(d_info) = diff_data {
+                    let short_oid = &oid[..7.min(oid.len())];
+                    let fname = Path::new(&rel)
+                        .file_name()
+                        .map_or_else(|| rel.clone(), |s| s.to_string_lossy().into_owned());
+                    let (left_label, tooltip) = commit_diff_pane_labels(
+                        short_oid,
+                        &rel,
+                        d_info.old_path.as_deref(),
+                        d_info.is_merge_first_parent,
+                    );
+                    if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
+                        let dedup_key = Some(format!("commit:{oid}:{rel}"));
+                        d.refresh_if_clean(DiffTabSpec {
+                            dedup_key: dedup_key.clone(),
+                            tab_title: format!("Diff: {fname} ({short_oid})"),
+                            tooltip,
+                            left: DiffPaneSpec {
+                                label: left_label,
+                                text: &d_info.old_text,
+                                editable: false,
+                            },
+                            right: DiffPaneSpec {
+                                label: short_oid.to_string(),
+                                text: &d_info.new_text,
+                                editable: false,
+                            },
+                            target_right_path: None,
+                        });
+                        d.is_working_tree_git_diff = false;
+                        d.staged_hunk_ids.clear();
+                        d.dedup_key = dedup_key;
+                        d.syntax_path_hint = Some(PathBuf::from(&rel));
+                        d.pending_scroll_to_first_hunk = true;
+                        d.nav_series = Some(DiffFileSeries::Commit {
+                            oid,
+                            rel_paths,
+                            index: new_idx,
+                        });
+                    }
+                }
+            }
+        }
+    }
+}

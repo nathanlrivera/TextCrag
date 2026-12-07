@@ -1,0 +1,840 @@
+use super::*;
+use crag_core::{BufferId, KeymapPreset};
+use crag_syntax::analyze_document;
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2};
+
+#[test]
+fn editor_viewport_keyboard_editing_navigation_escape_and_readonly() {
+    let ctx = crate::theme::test_egui_ctx();
+    let cfg = AppConfig::default();
+    let pal = test_pal(false);
+    let mut buf = TextBuffer::from_str(
+        BufferId(10),
+        "edit.rs",
+        "fn alpha_beta() {\n    let x = 1;\n    let y = 2;\n}\n",
+    );
+    let mut view = EditorViewState::default();
+    let mut t = 1.0;
+
+    let run_evs = |events: Vec<Event>,
+                   buf: &mut TextBuffer,
+                   view: &mut EditorViewState,
+                   t: &mut f64|
+     -> EditorViewportOutcome {
+        *t += 0.1;
+        let snap = analyze_document(LanguageId::Rust, &buf.text(), buf.version);
+        let mut out = EditorViewportOutcome::default();
+        let _ = ctx.run(raw(events, *t), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let vp = EditorViewportContext {
+                    cfg: &cfg,
+                    keymap: test_keymap(),
+                    pal: &pal,
+                    snap: &snap,
+                    gutter_hunks: &[],
+                    blame_lines: &[],
+                    diff_overlay: None,
+                    is_focused: true,
+                    allow_input: true,
+                    compact_embed: false,
+                };
+                out = show_editor_viewport(ui, "kbd_vp", buf, view, &vp);
+            });
+        });
+        out
+    };
+
+    // Text insertion & control-only text ignored
+    let o = run_evs(
+        vec![Event::Text("\x01".into())],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(!o.edited);
+    let o = run_evs(
+        vec![Event::Text("// hi".into())],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(o.edited);
+    assert!(buf.text().starts_with("// hi"));
+
+    // Enter, Tab, Shift+Tab, Backspace, Ctrl+Backspace, Delete, Ctrl+Delete
+    let o = run_evs(
+        vec![key_ev(Key::Enter, Modifiers::NONE)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(o.edited);
+    let o = run_evs(
+        vec![key_ev(Key::Tab, Modifiers::NONE)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(o.edited);
+    let focused_after_tab = ctx.memory(egui::Memory::focused);
+    let wants_kb_after_tab = ctx.wants_keyboard_input();
+    let o = run_evs(
+        vec![key_ev(Key::Tab, Modifiers::SHIFT)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(
+        o.edited,
+        "Shift+Tab failed: focused_after_tab={focused_after_tab:?}, wants_kb_after_tab={wants_kb_after_tab}, buf={:?}",
+        buf.text()
+    );
+    let o = run_evs(
+        vec![key_ev(Key::Backspace, Modifiers::NONE)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(o.edited);
+    let o = run_evs(
+        vec![key_ev(Key::Backspace, Modifiers::CTRL)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(o.edited);
+    let o = run_evs(
+        vec![key_ev(Key::Delete, Modifiers::NONE)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(o.edited);
+    let o = run_evs(
+        vec![key_ev(Key::Delete, Modifiers::CTRL)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(o.edited);
+
+    // Navigation keys with/without Ctrl & Shift
+    for (k, m) in [
+        (Key::ArrowRight, Modifiers::NONE),
+        (Key::ArrowRight, Modifiers::CTRL),
+        (Key::ArrowLeft, Modifiers::NONE),
+        (Key::ArrowLeft, Modifiers::CTRL),
+        (Key::ArrowDown, Modifiers::NONE),
+        (Key::ArrowUp, Modifiers::NONE),
+        (Key::End, Modifiers::NONE),
+        (Key::Home, Modifiers::NONE),
+        (Key::End, Modifiers::CTRL),
+        (Key::Home, Modifiers::CTRL),
+        (Key::PageDown, Modifiers::SHIFT),
+        (Key::PageUp, Modifiers::SHIFT),
+    ] {
+        let o = run_evs(vec![key_ev(k, m)], &mut buf, &mut view, &mut t);
+        assert!(o.caret_moved);
+    }
+
+    // Escape precedence chain: vcs_popup -> multi-caret -> find_bar
+    view.active_vcs_popup_hunk = Some(99);
+    view.carets = CaretSet::from_carets(vec![Caret::point(0), Caret::point(5)], 0, false);
+    view.find_bar.open = true;
+
+    run_evs(
+        vec![key_ev(Key::Escape, Modifiers::NONE)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(view.active_vcs_popup_hunk.is_none());
+    run_evs(
+        vec![key_ev(Key::Escape, Modifiers::NONE)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(!view.carets.is_multi());
+    run_evs(
+        vec![key_ev(Key::Escape, Modifiers::NONE)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(!view.find_bar.open);
+
+    // Read-only buffer blocks typing
+    buf.read_only = true;
+    let snap_before = buf.text();
+    let o = run_evs(
+        vec![Event::Text("nope".into())],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(!o.edited);
+    assert_eq!(buf.text(), snap_before);
+}
+
+#[test]
+fn editor_viewport_pointer_clicks_drags_rect_select_and_scroll() {
+    let ctx = crate::theme::test_egui_ctx();
+    let cfg = AppConfig::default();
+    let pal = test_pal(false);
+    let mut buf = TextBuffer::from_str(
+        BufferId(11),
+        "mouse.rs",
+        "fn hello_world() {\n    let alpha = 10;\n    let beta = 20;\n    let gamma = 30;\n}\n",
+    );
+    let snap = analyze_document(LanguageId::Rust, &buf.text(), buf.version);
+    let mut view = EditorViewState::default();
+    let mut t = 1.0;
+
+    let run_step = |events: Vec<Event>,
+                    buf: &mut TextBuffer,
+                    view: &mut EditorViewState,
+                    t: &mut f64|
+     -> (egui::FullOutput, EditorViewportOutcome) {
+        *t += 0.05;
+        let mut out = EditorViewportOutcome::default();
+        let full = ctx.run(raw(events, *t), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let vp = EditorViewportContext {
+                    cfg: &cfg,
+                    keymap: test_keymap(),
+                    pal: &pal,
+                    snap: &snap,
+                    gutter_hunks: &[],
+                    blame_lines: &[],
+                    diff_overlay: None,
+                    is_focused: true,
+                    allow_input: true,
+                    compact_embed: false,
+                };
+                out = show_editor_viewport(ui, "mouse_vp", buf, view, &vp);
+            });
+        });
+        (full, out)
+    };
+
+    let (f0, _) = run_step(vec![], &mut buf, &mut view, &mut t);
+    let word_pos = find_text(&f0, "hello_world").expect("hello_world text");
+
+    // Plain click
+    let (_, o) = run_step(
+        click_evs(word_pos, PointerButton::Primary, Modifiers::NONE),
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(o.clicked_focus);
+    assert!(o.caret_moved);
+
+    // Alt+Shift+Click -> adds second caret
+    t += 0.6;
+    let alpha_pos = find_text(&f0, "alpha").expect("alpha");
+    let alt_shift = Modifiers {
+        alt: true,
+        shift: true,
+        ..Modifiers::NONE
+    };
+    let (_, _) = run_step(
+        click_evs(alpha_pos, PointerButton::Primary, alt_shift),
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(view.carets.is_multi());
+
+    // Shift+Click -> extends selection
+    t += 0.6;
+    let (_, _) = run_step(
+        click_evs(alpha_pos, PointerButton::Primary, Modifiers::SHIFT),
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+
+    // Double-click selects word, Triple-click selects line
+    t += 0.6;
+    let (_, _) = run_step(
+        click_evs(alpha_pos, PointerButton::Primary, Modifiers::NONE),
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    let (_, o_dbl) = run_step(
+        click_evs(alpha_pos, PointerButton::Primary, Modifiers::NONE),
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(o_dbl.caret_moved);
+    let (_, o_tri) = run_step(
+        click_evs(alpha_pos, PointerButton::Primary, Modifiers::NONE),
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(o_tri.caret_moved);
+
+    // Normal drag selection
+    t += 0.6;
+    let beta_pos = find_text(&f0, "beta").expect("beta");
+    let _ = run_step(
+        vec![
+            Event::PointerMoved(alpha_pos),
+            Event::PointerButton {
+                pos: alpha_pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    let _ = run_step(
+        vec![Event::PointerMoved(beta_pos)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    let _ = run_step(
+        vec![Event::PointerButton {
+            pos: beta_pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+
+    // Alt+Drag rectangular selection
+    t += 0.6;
+    let gamma_pos = find_text(&f0, "gamma").expect("gamma");
+    let _ = run_step(
+        vec![
+            Event::PointerMoved(alpha_pos),
+            Event::PointerButton {
+                pos: alpha_pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::ALT,
+            },
+        ],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    let _ = run_step(
+        vec![Event::PointerMoved(gamma_pos)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    let _ = run_step(
+        vec![Event::PointerButton {
+            pos: gamma_pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::ALT,
+        }],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+
+    // Mouse wheel vertical, Shift+wheel horizontal, and direct horizontal scroll
+    let _ = run_step(
+        vec![
+            Event::PointerMoved(alpha_pos),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::new(-15.0, -40.0),
+                modifiers: Modifiers::NONE,
+            },
+        ],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    let _ = run_step(
+        vec![
+            Event::PointerMoved(alpha_pos),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::new(0.0, -25.0),
+                modifiers: Modifiers::SHIFT,
+            },
+        ],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(view.scroll_x > 0.0);
+}
+
+#[test]
+fn editor_viewport_blocks_alt_and_ctrl_stray_text_but_preserves_altgr_and_plain_digits() {
+    let ctx = crate::theme::test_egui_ctx();
+    let cfg = AppConfig::default();
+    let pal = test_pal(false);
+    let mut buf = TextBuffer::from_str(BufferId(991), "test.txt", "abc");
+    let mut view = EditorViewState::default();
+    let mut t = 1.0_f64;
+
+    let run_evs = |mods: Modifiers,
+                   events: Vec<Event>,
+                   buf: &mut TextBuffer,
+                   view: &mut EditorViewState,
+                   t: &mut f64|
+     -> EditorViewportOutcome {
+        *t += 0.2;
+        let snap = analyze_document(LanguageId::PlainLog, &buf.text(), buf.version);
+        let mut out = EditorViewportOutcome::default();
+        let mut r = raw(events, *t);
+        r.modifiers = mods;
+        let _ = ctx.run(r, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let vp = EditorViewportContext {
+                    cfg: &cfg,
+                    keymap: test_keymap(),
+                    pal: &pal,
+                    snap: &snap,
+                    gutter_hunks: &[],
+                    blame_lines: &[],
+                    diff_overlay: None,
+                    is_focused: true,
+                    allow_input: true,
+                    compact_embed: false,
+                };
+                out = show_editor_viewport(ui, "alt_guard_vp", buf, view, &vp);
+            });
+        });
+        out
+    };
+
+    // Unbound Alt+5 (non-macOS) and Ctrl+1 must NOT insert stray digits
+    #[cfg(not(target_os = "macos"))]
+    {
+        let o_alt = run_evs(
+            Modifiers::ALT,
+            vec![key_ev(Key::Num5, Modifiers::ALT), Event::Text("5".into())],
+            &mut buf,
+            &mut view,
+            &mut t,
+        );
+        assert!(!o_alt.edited);
+        assert_eq!(buf.text(), "abc");
+    }
+
+    let o_ctrl = run_evs(
+        Modifiers::CTRL,
+        vec![key_ev(Key::Num1, Modifiers::CTRL), Event::Text("1".into())],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(!o_ctrl.edited);
+    assert_eq!(buf.text(), "abc");
+
+    // Windows/Linux AltGr (ctrl && alt) must still insert composed characters like '@'
+    let altgr = Modifiers {
+        ctrl: true,
+        alt: true,
+        ..Default::default()
+    };
+    let o_altgr = run_evs(
+        altgr,
+        vec![key_ev(Key::Q, altgr), Event::Text("@".into())],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(o_altgr.edited);
+    assert_eq!(buf.text(), "@abc");
+
+    // Unmodified digits type normally
+    let o_plain = run_evs(
+        Modifiers::NONE,
+        vec![
+            key_ev(Key::Num1, Modifiers::NONE),
+            Event::Text("1".into()),
+            key_ev(Key::Num2, Modifiers::NONE),
+            Event::Text("2".into()),
+        ],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(o_plain.edited);
+    assert_eq!(buf.text(), "@12abc");
+}
+
+#[test]
+fn regression_context_menu_uses_active_keymap_registry_shortcuts() {
+    let ctx = crate::test_support::make_ctx();
+    let mut cfg = AppConfig {
+        keymap_preset: KeymapPreset::Standard,
+        ..AppConfig::default()
+    };
+    cfg.custom_shortcuts
+        .insert("FormatJson".into(), "Ctrl+Shift+J".into());
+    let pal = test_pal(false);
+    let keymap = KeymapRegistry::from_preset(cfg.keymap_preset, &cfg.custom_shortcuts);
+    let mut buf = TextBuffer::from_str(BufferId(910), "ctx.json", "{\"a\": 1}\n");
+    let snap = analyze_document(LanguageId::Json, &buf.text(), buf.version);
+    let mut view = EditorViewState::default();
+
+    let run_vp = |events: Vec<Event>, t: f64, buf: &mut TextBuffer, view: &mut EditorViewState| {
+        ctx.run(raw(events, t), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let vp = EditorViewportContext {
+                    cfg: &cfg,
+                    keymap: &keymap,
+                    pal: &pal,
+                    snap: &snap,
+                    gutter_hunks: &[],
+                    blame_lines: &[],
+                    diff_overlay: None,
+                    is_focused: true,
+                    allow_input: true,
+                    compact_embed: false,
+                };
+                let _ = show_editor_viewport(ui, "ctx_keymap_labels", buf, view, &vp);
+            });
+        })
+    };
+
+    let _ = run_vp(vec![], 1.0, &mut buf, &mut view);
+    let _ = run_vp(
+        click_evs(
+            Pos2::new(260.0, 60.0),
+            PointerButton::Secondary,
+            Modifiers::NONE,
+        ),
+        1.1,
+        &mut buf,
+        &mut view,
+    );
+    let out = run_vp(vec![], 1.2, &mut buf, &mut view);
+    let mut texts = Vec::new();
+    collect_texts(&out.shapes, &mut texts);
+    assert!(
+        texts.iter().any(|(t, _)| t.contains("Ctrl+Shift+J")),
+        "context menu must display custom shortcut from active KeymapRegistry; texts={texts:?}"
+    );
+}
+
+#[test]
+fn regression_mouse_wheel_scroll_clamp_matches_frame_clamp_0_4() {
+    let ctx = crate::test_support::make_ctx();
+    let cfg = AppConfig::default();
+    let pal = test_pal(false);
+    let text: String = (0..120).map(|i| format!("line {i}\n")).collect();
+    let mut buf = TextBuffer::from_str(BufferId(911), "wheel.rs", &text);
+    let snap = analyze_document(LanguageId::Rust, &buf.text(), buf.version);
+    let mut view = EditorViewState::default();
+
+    let run_vp = |events: Vec<Event>, t: f64, buf: &mut TextBuffer, view: &mut EditorViewState| {
+        let _ = ctx.run(raw(events, t), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let vp = EditorViewportContext {
+                    cfg: &cfg,
+                    keymap: test_keymap(),
+                    pal: &pal,
+                    snap: &snap,
+                    gutter_hunks: &[],
+                    blame_lines: &[],
+                    diff_overlay: None,
+                    is_focused: true,
+                    allow_input: true,
+                    compact_embed: false,
+                };
+                let _ = show_editor_viewport(ui, "wheel_clamp", buf, view, &vp);
+            });
+        });
+    };
+
+    run_vp(vec![], 1.0, &mut buf, &mut view);
+    // Scroll massively past EOF using mouse wheel
+    run_vp(
+        vec![
+            Event::PointerMoved(Pos2::new(300.0, 200.0)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::new(0.0, -50_000.0),
+                modifiers: Modifiers::NONE,
+            },
+        ],
+        1.1,
+        &mut buf,
+        &mut view,
+    );
+    let wheel_clamped = view.scroll_y;
+    assert!(wheel_clamped > 0.0);
+
+    // Setting scroll_y way past EOF on the next frame without wheel must clamp to the EXACT same limit
+    view.scroll_y = 999_999.0;
+    run_vp(vec![], 1.2, &mut buf, &mut view);
+    assert!(
+        (view.scroll_y - wheel_clamped).abs() < 1e-3,
+        "wheel clamp ({wheel_clamped}) and frame clamp ({}) must match (0.4)",
+        view.scroll_y
+    );
+}
+
+#[test]
+fn macos_editor_navigation_and_deletion_shortcuts() {
+    use crate::widgets::editor_viewport::keyboard_and_menus::{
+        handle_editor_keyboard_for_platform, EditorKeyboardCtx,
+    };
+    use crate::widgets::editor_viewport::layout::VisibleLines;
+
+    let ctx = crate::theme::test_egui_ctx();
+    let cfg = AppConfig {
+        subword_navigation: false,
+        smart_keys: false,
+        ..AppConfig::default()
+    };
+    let mut buf = TextBuffer::from_str(
+        BufferId(920),
+        "mac_nav.rs",
+        "alpha beta gamma\nsecond line here\nthird line",
+    );
+    let mut view = EditorViewState::default();
+    let mut t = 1.0;
+
+    let cmd = Modifiers {
+        mac_cmd: true,
+        command: true,
+        ..Default::default()
+    };
+    let cmd_shift = Modifiers { shift: true, ..cmd };
+    let opt = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    let opt_shift = Modifiers { shift: true, ..opt };
+
+    let mac_keymap = KeymapRegistry::from_preset_for_platform(
+        KeymapPreset::Standard,
+        true,
+        &cfg.custom_shortcuts,
+    );
+    let run_mac =
+        |events: Vec<Event>, buf: &mut TextBuffer, view: &mut EditorViewState, t: &mut f64| {
+            *t += 0.1;
+            let visible = VisibleLines::Unfolded(buf.rope.len_lines());
+            let kctx = EditorKeyboardCtx {
+                cfg: &cfg,
+                keymap: &mac_keymap,
+                viewport_h: 400.0,
+                line_height: 20.0,
+                visible_lines: &visible,
+                wrap_layout: None,
+                tab_width: 4,
+            };
+            let mut outcome = EditorViewportOutcome::default();
+            let _ = ctx.run(raw(events, *t), |ctx| {
+                handle_editor_keyboard_for_platform(ctx, &kctx, buf, view, &mut outcome, true);
+            });
+            outcome
+        };
+
+    // Option+Right / Option+Left word navigation and Option+Shift+Right word selection
+    run_mac(
+        vec![key_ev(Key::ArrowRight, opt)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert_eq!(view.carets.primary().head, 5); // end of "alpha"
+    run_mac(
+        vec![key_ev(Key::ArrowRight, opt_shift)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert_eq!(view.carets.primary().range(), (5, 6)); // whitespace boundary before "beta"
+    run_mac(
+        vec![key_ev(Key::ArrowRight, opt_shift)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert_eq!(view.carets.primary().range(), (5, 10)); // " beta"
+    run_mac(
+        vec![key_ev(Key::ArrowLeft, opt)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert_eq!(view.carets.primary().head, 6); // start of "beta"
+
+    // Cmd+Right / Cmd+Left line end / start, Cmd+Shift+Left select to line start
+    run_mac(
+        vec![key_ev(Key::ArrowRight, cmd)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert_eq!(view.carets.primary().head, 16); // end of line 0
+    run_mac(
+        vec![key_ev(Key::ArrowLeft, cmd)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert_eq!(view.carets.primary().head, 0);
+    run_mac(
+        vec![key_ev(Key::ArrowRight, cmd)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    run_mac(
+        vec![key_ev(Key::ArrowLeft, cmd_shift)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert_eq!(view.carets.primary().range(), (0, 16));
+
+    // Cmd+Down / Cmd+Up doc end / start and Cmd+Shift+Down select to doc end
+    run_mac(
+        vec![key_ev(Key::ArrowDown, cmd)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert_eq!(view.carets.primary().head, buf.len_chars());
+    run_mac(vec![key_ev(Key::ArrowUp, cmd)], &mut buf, &mut view, &mut t);
+    assert_eq!(view.carets.primary().head, 0);
+    run_mac(
+        vec![key_ev(Key::ArrowDown, cmd_shift)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert_eq!(view.carets.primary().range(), (0, buf.len_chars()));
+
+    // Option+Backspace (word delete backward), Option+Delete (word delete forward), Cmd+Backspace (delete to line start)
+    view.carets = CaretSet::single(16); // end of "alpha beta gamma"
+    let o1 = run_mac(
+        vec![key_ev(Key::Backspace, opt)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(o1.edited);
+    assert_eq!(buf.line_text_no_nl(0), "alpha beta ");
+
+    view.carets = CaretSet::single(0);
+    let o2 = run_mac(vec![key_ev(Key::Delete, opt)], &mut buf, &mut view, &mut t);
+    assert!(o2.edited);
+    assert_eq!(buf.line_text_no_nl(0), " beta ");
+
+    // Move to end of line 1 ("second line here") and press Cmd+Backspace
+    let line1_end = buf.rope.line_to_char(1) + buf.line_len_chars_no_nl(1);
+    view.carets = CaretSet::single(line1_end);
+    let o3 = run_mac(
+        vec![key_ev(Key::Backspace, cmd)],
+        &mut buf,
+        &mut view,
+        &mut t,
+    );
+    assert!(o3.edited);
+    assert_eq!(buf.line_text_no_nl(1), "");
+    assert_eq!(buf.line_text_no_nl(0), " beta ");
+
+    // Under ClassicIdeMacOS (where Cmd+Backspace is bound to ActionId::DeleteLine),
+    // handle_editor_keyboard_for_platform must not also run delete_to_line_start.
+    let classic_cfg = AppConfig {
+        keymap_preset: KeymapPreset::ClassicIdeMacOS,
+        ..AppConfig::default()
+    };
+    let classic_keymap = KeymapRegistry::from_preset_for_platform(
+        KeymapPreset::ClassicIdeMacOS,
+        true,
+        &classic_cfg.custom_shortcuts,
+    );
+    let mut classic_buf = TextBuffer::from_str(BufferId(921), "c.rs", "first line\nsecond");
+    let mut classic_view = EditorViewState {
+        carets: CaretSet::single(5),
+        ..EditorViewState::default()
+    };
+    t += 0.1;
+    let visible = VisibleLines::Unfolded(classic_buf.rope.len_lines());
+    let kctx = EditorKeyboardCtx {
+        cfg: &classic_cfg,
+        keymap: &classic_keymap,
+        viewport_h: 400.0,
+        line_height: 20.0,
+        visible_lines: &visible,
+        wrap_layout: None,
+        tab_width: 4,
+    };
+    let mut o4 = EditorViewportOutcome::default();
+    let _ = ctx.run(raw(vec![key_ev(Key::Backspace, cmd)], t), |ctx| {
+        handle_editor_keyboard_for_platform(
+            ctx,
+            &kctx,
+            &mut classic_buf,
+            &mut classic_view,
+            &mut o4,
+            true,
+        );
+    });
+    assert!(!o4.edited);
+    assert_eq!(classic_buf.text(), "first line\nsecond");
+
+    // Under Standard macOS with a custom Cmd+Backspace override, handle_editor_keyboard_for_platform
+    // must likewise defer to the threaded KeymapRegistry instead of running delete_to_line_start.
+    let mut custom_cfg = AppConfig {
+        keymap_preset: KeymapPreset::Standard,
+        ..AppConfig::default()
+    };
+    custom_cfg
+        .custom_shortcuts
+        .insert("DeleteLine".into(), "Cmd+Backspace".into());
+    let custom_keymap = KeymapRegistry::from_preset_for_platform(
+        KeymapPreset::Standard,
+        true,
+        &custom_cfg.custom_shortcuts,
+    );
+    let mut custom_buf = TextBuffer::from_str(BufferId(922), "u.rs", "first line\nsecond");
+    let mut custom_view = EditorViewState {
+        carets: CaretSet::single(5),
+        ..EditorViewState::default()
+    };
+    t += 0.1;
+    let visible_custom = VisibleLines::Unfolded(custom_buf.rope.len_lines());
+    let custom_kctx = EditorKeyboardCtx {
+        cfg: &custom_cfg,
+        keymap: &custom_keymap,
+        viewport_h: 400.0,
+        line_height: 20.0,
+        visible_lines: &visible_custom,
+        wrap_layout: None,
+        tab_width: 4,
+    };
+    let mut o5 = EditorViewportOutcome::default();
+    let _ = ctx.run(raw(vec![key_ev(Key::Backspace, cmd)], t), |ctx| {
+        handle_editor_keyboard_for_platform(
+            ctx,
+            &custom_kctx,
+            &mut custom_buf,
+            &mut custom_view,
+            &mut o5,
+            true,
+        );
+    });
+    assert!(!o5.edited);
+    assert_eq!(custom_buf.text(), "first line\nsecond");
+}

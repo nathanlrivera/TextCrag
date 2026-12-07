@@ -1,0 +1,33 @@
+<!-- Copyright 2026 Nathan Rivera. Code licensed under the MIT License; the TextCrag name and logo are trademarks — see TRADEMARKS.md. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 100" width="440" height="100" role="img" aria-label="TextCrag — Rock-solid text editing">
+  <defs>
+    <linearGradient id="bm-light-plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#292F37"/>
+      <stop offset="100%" stop-color="#171A1E"/>
+    </linearGradient>
+    <linearGradient id="bm-light-rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#525E6E"/>
+      <stop offset="100%" stop-color="#343C46"/>
+    </linearGradient>
+    <linearGradient id="bm-light-left" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#74BAFF"/>
+      <stop offset="100%" stop-color="#4A88C7"/>
+    </linearGradient>
+    <linearGradient id="bm-light-right" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0%" stop-color="#436F9E"/>
+      <stop offset="100%" stop-color="#27415E"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(10, 10) scale(0.625)">
+    <rect x="2" y="2" width="124" height="124" rx="26" fill="url(#bm-light-plate)" stroke="url(#bm-light-rim)" stroke-width="2.4"/>
+    <path d="M 40.5 66 L 58 19 L 58 107 L 14 107 L 29.5 61 Z" fill="url(#bm-light-left)"/>
+    <path d="M 90 55 L 99.5 50 L 114 107 L 70 107 L 70 31 Z" fill="url(#bm-light-right)"/>
+    <rect x="50" y="14" width="28" height="6" rx="2" fill="#E6F1FF"/>
+    <rect x="61.4" y="17" width="5.2" height="94" fill="#E6F1FF"/>
+    <rect x="50" y="108" width="28" height="6" rx="2" fill="#E6F1FF"/>
+  </g>
+  <text x="178" y="54" text-anchor="end" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif" font-size="38" font-weight="400" letter-spacing="-0.6" fill="#4A4E52">Text</text>
+  <rect x="186" y="22" width="3" height="36" rx="1.5" fill="#4A88C7"/>
+  <text x="197" y="54" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif" font-size="38" font-weight="700" letter-spacing="-0.6" fill="#181A1C">Crag</text>
+  <text x="106" y="78" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif" font-size="14.5" font-weight="500" fill="#2470B3">Rock-solid text editing.</text>
+</svg>

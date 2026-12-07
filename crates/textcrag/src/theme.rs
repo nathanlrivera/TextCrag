@@ -1,0 +1,1035 @@
+//! `TextCrag` UI Theme & Styling:
+//! Basalt Monolith (default), Graphite Slate, Limestone Light, High Contrast, `HiDPI` `UiMetrics`,
+//! crisp flat chrome styling, and font loading.
+
+use crag_core::{AppConfig, ThemeKind};
+use crag_vcs::FileVcsStatus;
+use egui::{
+    Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, Style, TextStyle,
+    Visuals,
+};
+use std::sync::Arc;
+
+/// Scaled layout and typography metrics driven by `AppConfig::ui_font_size` (default `15.0`),
+/// keeping UI chrome crisp and legible on 4K/HiDPI screens independently of editor code `font_size`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct UiMetrics {
+    pub(crate) scale: f32,
+    pub(crate) font_xs: f32,
+    pub(crate) font_sm: f32,
+    pub(crate) font_md: f32,
+    pub(crate) font_lg: f32,
+    pub(crate) menu_bar_h: f32,
+    pub(crate) nav_bar_h: f32,
+    pub(crate) status_bar_h: f32,
+    pub(crate) stripe_w: f32,
+    pub(crate) header_h: f32,
+    pub(crate) tab_h: f32,
+    pub(crate) row_h: f32,
+    pub(crate) icon_sz: f32,
+}
+
+impl UiMetrics {
+    pub(crate) fn from_ui_font_size(ui_font_size: f32) -> Self {
+        let md = ui_font_size.clamp(11.0, 24.0).round();
+        let scale = (md / 15.0).clamp(0.8, 1.75);
+        Self {
+            scale,
+            font_xs: (md - 3.0).max(11.0),
+            font_sm: (md - 1.0).max(12.0),
+            font_md: md,
+            font_lg: md + 2.0,
+            menu_bar_h: (32.0 * scale).round().max(28.0),
+            nav_bar_h: (32.0 * scale).round().max(28.0),
+            status_bar_h: (28.0 * scale).round().max(24.0),
+            stripe_w: (36.0 * scale).round().max(32.0),
+            header_h: (32.0 * scale).round().max(28.0),
+            tab_h: (34.0 * scale).round().max(30.0),
+            row_h: (26.0 * scale).round().max(22.0),
+            icon_sz: (16.0 * scale).round().clamp(14.0, 24.0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ThemePalette {
+    pub(crate) is_light: bool,
+    pub(crate) m: UiMetrics,
+    pub(crate) chrome_bg: Color32,
+    pub(crate) panel_bg: Color32,
+    pub(crate) header_unfocused: Color32,
+    pub(crate) header_focused: Color32, // Focused header fill (`#34504F` teal-slate in Graphite Slate)
+    pub(crate) border_dark: Color32,
+    pub(crate) border_light: Color32,
+    pub(crate) stripe_bg: Color32,
+    pub(crate) stripe_hover: Color32,
+    pub(crate) tab_inactive: Color32,
+    pub(crate) tab_hover: Color32,
+    pub(crate) tab_active: Color32,
+    pub(crate) tab_underline: Color32, // Active tab underline accent bar
+    pub(crate) editor_bg: Color32,
+    pub(crate) caret_row_bg: Color32,
+    pub(crate) gutter_bg: Color32,
+    pub(crate) gutter_border: Color32,
+    pub(crate) line_num: Color32,
+    pub(crate) line_num_active: Color32,
+    pub(crate) selection_bg: Color32,
+    pub(crate) tree_sel_focused: Color32,
+    pub(crate) tree_sel_unfocused: Color32,
+    pub(crate) caret_color: Color32,
+    pub(crate) match_brace_bg: Color32,
+    pub(crate) search_match_bg: Color32,
+    pub(crate) search_active_bg: Color32,
+    pub(crate) ident_usage_bg: Color32,
+    pub(crate) indent_guide: Color32,
+    pub(crate) indent_guide_active: Color32,
+    pub(crate) text_primary: Color32,
+    pub(crate) text_bright: Color32,
+    pub(crate) text_muted: Color32,
+    pub(crate) text_accent: Color32,
+    pub(crate) vcs_added: Color32,
+    pub(crate) vcs_modified: Color32,
+    pub(crate) vcs_deleted: Color32,
+    pub(crate) vcs_conflict: Color32,
+    pub(crate) vcs_ignored: Color32,
+    pub(crate) diff_add_bg: Color32,
+    pub(crate) diff_mod_bg: Color32,
+    pub(crate) diff_del_bg: Color32,
+    pub(crate) diff_conflict_bg: Color32,
+    pub(crate) diff_inline_add: Color32,
+    pub(crate) diff_inline_mod: Color32,
+    pub(crate) error_color: Color32,
+    pub(crate) warn_color: Color32,
+    pub(crate) ok_green: Color32,
+    pub(crate) folder_color: Color32,
+    pub(crate) button_bg: Color32,
+    pub(crate) button_primary_bg: Color32,
+}
+
+impl ThemePalette {
+    pub(crate) fn for_theme(theme: ThemeKind, ui_font_size: f32) -> Self {
+        let m = UiMetrics::from_ui_font_size(ui_font_size);
+        match theme {
+            ThemeKind::GraphiteSlate => Self {
+                is_light: false,
+                m,
+                chrome_bg: Color32::from_rgb(0x34, 0x38, 0x3D),
+                panel_bg: Color32::from_rgb(0x34, 0x38, 0x3D),
+                header_unfocused: Color32::from_rgb(0x34, 0x38, 0x3D),
+                header_focused: Color32::from_rgb(0x34, 0x50, 0x4F),
+                border_dark: Color32::from_rgb(0x22, 0x25, 0x29),
+                border_light: Color32::from_rgb(0x4E, 0x54, 0x5C),
+                stripe_bg: Color32::from_rgb(0x34, 0x38, 0x3D),
+                stripe_hover: Color32::from_rgb(0x42, 0x47, 0x4E),
+                tab_inactive: Color32::from_rgb(0x34, 0x38, 0x3D),
+                tab_hover: Color32::from_rgb(0x3E, 0x43, 0x49),
+                tab_active: Color32::from_rgb(0x46, 0x4C, 0x54),
+                tab_underline: Color32::from_rgb(0x4F, 0xA3, 0xA5),
+                editor_bg: Color32::from_rgb(0x24, 0x27, 0x2B),
+                caret_row_bg: Color32::from_rgb(0x2C, 0x30, 0x36),
+                gutter_bg: Color32::from_rgb(0x29, 0x2C, 0x31),
+                gutter_border: Color32::from_rgb(0x45, 0x4A, 0x52),
+                line_num: Color32::from_rgb(0x66, 0x6D, 0x75),
+                line_num_active: Color32::from_rgb(0xB4, 0xBA, 0xC1),
+                selection_bg: Color32::from_rgb(0x30, 0x52, 0x5A),
+                tree_sel_focused: Color32::from_rgb(0x2F, 0x72, 0x76),
+                tree_sel_unfocused: Color32::from_rgb(0x2F, 0x3A, 0x3E),
+                caret_color: Color32::from_rgb(0xE3, 0xD3, 0xB5),
+                match_brace_bg: Color32::from_rgb(0x31, 0x4A, 0x52),
+                search_match_bg: Color32::from_rgb(0x2B, 0x54, 0x40),
+                search_active_bg: Color32::from_rgb(0x1F, 0x61, 0x38),
+                ident_usage_bg: Color32::from_rgb(0x2E, 0x3D, 0x4A),
+                indent_guide: Color32::from_rgb(0x3A, 0x3F, 0x46),
+                indent_guide_active: Color32::from_rgb(0x56, 0x5E, 0x66),
+                text_primary: Color32::from_rgb(0xC6, 0xC9, 0xCC),
+                text_bright: Color32::WHITE,
+                text_muted: Color32::from_rgb(0x8C, 0x8F, 0x92),
+                text_accent: Color32::from_rgb(0x62, 0xB6, 0xB4),
+                vcs_added: Color32::from_rgb(0x5B, 0xA8, 0x70),
+                vcs_modified: Color32::from_rgb(0x74, 0xA9, 0xCF),
+                vcs_deleted: Color32::from_rgb(0x8A, 0x8A, 0x8A),
+                vcs_conflict: Color32::from_rgb(0xE8, 0x68, 0x68),
+                vcs_ignored: Color32::from_rgb(0x80, 0x80, 0x80),
+                diff_add_bg: Color32::from_rgba_unmultiplied(0x29, 0x44, 0x36, 175),
+                diff_mod_bg: Color32::from_rgba_unmultiplied(0x2B, 0x3C, 0x55, 175),
+                diff_del_bg: Color32::from_rgba_unmultiplied(0x58, 0x28, 0x2C, 185),
+                diff_conflict_bg: Color32::from_rgba_unmultiplied(0x5E, 0x2B, 0x2B, 190),
+                diff_inline_add: Color32::from_rgba_unmultiplied(0x44, 0x71, 0x52, 220),
+                diff_inline_mod: Color32::from_rgba_unmultiplied(0x38, 0x55, 0x70, 220),
+                error_color: Color32::from_rgb(0xD4, 0x4E, 0x4E),
+                warn_color: Color32::from_rgb(0xCE, 0x9B, 0x2C),
+                ok_green: Color32::from_rgb(0x52, 0xAD, 0x6E),
+                folder_color: Color32::from_rgb(0xC7, 0x9F, 0x5B),
+                button_bg: Color32::from_rgb(0x44, 0x4A, 0x51),
+                button_primary_bg: Color32::from_rgb(0x2F, 0x66, 0x68),
+            },
+            ThemeKind::BasaltMonolith => Self {
+                is_light: false,
+                m,
+                chrome_bg: Color32::from_rgb(0x1E, 0x21, 0x24),
+                panel_bg: Color32::from_rgb(0x1B, 0x1E, 0x21),
+                header_unfocused: Color32::from_rgb(0x1E, 0x21, 0x24),
+                header_focused: Color32::from_rgb(0x25, 0x3D, 0x57),
+                border_dark: Color32::from_rgb(0x11, 0x13, 0x15),
+                border_light: Color32::from_rgb(0x3E, 0x44, 0x4C),
+                stripe_bg: Color32::from_rgb(0x1B, 0x1E, 0x21),
+                stripe_hover: Color32::from_rgb(0x2A, 0x2F, 0x36),
+                tab_inactive: Color32::from_rgb(0x1B, 0x1E, 0x21),
+                tab_hover: Color32::from_rgb(0x24, 0x29, 0x2F),
+                tab_active: Color32::from_rgb(0x25, 0x2A, 0x31),
+                tab_underline: Color32::from_rgb(0x6C, 0xB2, 0xF7),
+                editor_bg: Color32::from_rgb(0x16, 0x18, 0x1B),
+                caret_row_bg: Color32::from_rgb(0x1E, 0x22, 0x27),
+                gutter_bg: Color32::from_rgb(0x19, 0x1C, 0x20),
+                gutter_border: Color32::from_rgb(0x2B, 0x30, 0x37),
+                line_num: Color32::from_rgb(0x54, 0x5D, 0x68),
+                line_num_active: Color32::from_rgb(0xB8, 0xC7, 0xD9),
+                selection_bg: Color32::from_rgb(0x23, 0x41, 0x66),
+                tree_sel_focused: Color32::from_rgb(0x2B, 0x5B, 0x9E),
+                tree_sel_unfocused: Color32::from_rgb(0x1E, 0x2B, 0x3A),
+                caret_color: Color32::from_rgb(0xE6, 0xF1, 0xFF),
+                match_brace_bg: Color32::from_rgb(0x2B, 0x4C, 0x59),
+                search_match_bg: Color32::from_rgb(0x23, 0x4A, 0x38),
+                search_active_bg: Color32::from_rgb(0x1C, 0x63, 0x3A),
+                ident_usage_bg: Color32::from_rgb(0x24, 0x34, 0x47),
+                indent_guide: Color32::from_rgb(0x24, 0x28, 0x2E),
+                indent_guide_active: Color32::from_rgb(0x3E, 0x4A, 0x59),
+                text_primary: Color32::from_rgb(0xD4, 0xDC, 0xE6),
+                text_bright: Color32::from_rgb(0xF2, 0xF7, 0xFF),
+                text_muted: Color32::from_rgb(0x7D, 0x87, 0x94),
+                text_accent: Color32::from_rgb(0x6C, 0xB2, 0xF7),
+                vcs_added: Color32::from_rgb(0x5F, 0xB8, 0x78),
+                vcs_modified: Color32::from_rgb(0x6C, 0xB2, 0xF7),
+                vcs_deleted: Color32::from_rgb(0x7D, 0x87, 0x94),
+                vcs_conflict: Color32::from_rgb(0xFF, 0x6E, 0x6B),
+                vcs_ignored: Color32::from_rgb(0x63, 0x6C, 0x76),
+                diff_add_bg: Color32::from_rgba_unmultiplied(0x1E, 0x3D, 0x2B, 185),
+                diff_mod_bg: Color32::from_rgba_unmultiplied(0x1E, 0x34, 0x50, 185),
+                diff_del_bg: Color32::from_rgba_unmultiplied(0x52, 0x22, 0x28, 195),
+                diff_conflict_bg: Color32::from_rgba_unmultiplied(0x56, 0x22, 0x26, 195),
+                diff_inline_add: Color32::from_rgba_unmultiplied(0x2E, 0x68, 0x44, 225),
+                diff_inline_mod: Color32::from_rgba_unmultiplied(0x2C, 0x52, 0x7A, 225),
+                error_color: Color32::from_rgb(0xE0, 0x52, 0x52),
+                warn_color: Color32::from_rgb(0xD9, 0xA5, 0x28),
+                ok_green: Color32::from_rgb(0x56, 0xB8, 0x70),
+                folder_color: Color32::from_rgb(0x6F, 0xA3, 0xD6),
+                button_bg: Color32::from_rgb(0x28, 0x2D, 0x33),
+                button_primary_bg: Color32::from_rgb(0x2E, 0x58, 0x88),
+            },
+            ThemeKind::LimestoneLight => Self {
+                is_light: true,
+                m,
+                chrome_bg: Color32::from_rgb(0xF4, 0xF5, 0xF7),
+                panel_bg: Color32::from_rgb(0xF4, 0xF5, 0xF7),
+                header_unfocused: Color32::from_rgb(0xEA, 0xEC, 0xEF),
+                header_focused: Color32::from_rgb(0xD8, 0xE6, 0xF5),
+                border_dark: Color32::from_rgb(0xC9, 0xC9, 0xC9),
+                border_light: Color32::from_rgb(0xD1, 0xD1, 0xD1),
+                stripe_bg: Color32::from_rgb(0xEF, 0xF1, 0xF4),
+                stripe_hover: Color32::from_rgb(0xE5, 0xE9, 0xEF),
+                tab_inactive: Color32::from_rgb(0xF4, 0xF5, 0xF7),
+                tab_hover: Color32::from_rgb(0xE6, 0xE6, 0xE6),
+                tab_active: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                tab_underline: Color32::from_rgb(0x2F, 0x74, 0xBA),
+                editor_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                caret_row_bg: Color32::from_rgb(0xF5, 0xF8, 0xFC),
+                gutter_bg: Color32::from_rgb(0xF4, 0xF5, 0xF7),
+                gutter_border: Color32::from_rgb(0xD4, 0xD4, 0xD4),
+                line_num: Color32::from_rgb(0x99, 0x99, 0x99),
+                line_num_active: Color32::from_rgb(0x2B, 0x2B, 0x2B),
+                selection_bg: Color32::from_rgb(0xB8, 0xDA, 0xFF),
+                tree_sel_focused: Color32::from_rgb(0x26, 0x75, 0xBF),
+                tree_sel_unfocused: Color32::from_rgb(0xD4, 0xD4, 0xD4),
+                caret_color: Color32::from_rgb(0x00, 0x00, 0x00),
+                match_brace_bg: Color32::from_rgb(0x99, 0xCC, 0xBB),
+                search_match_bg: Color32::from_rgb(0xFF, 0xF0, 0x99),
+                search_active_bg: Color32::from_rgb(0xF7, 0xBE, 0x5C),
+                ident_usage_bg: Color32::from_rgb(0xE4, 0xED, 0xF6),
+                indent_guide: Color32::from_rgb(0xEB, 0xEB, 0xEB),
+                indent_guide_active: Color32::from_rgb(0xB8, 0xB8, 0xB8),
+                text_primary: Color32::from_rgb(0x1E, 0x1E, 0x1E),
+                text_bright: Color32::from_rgb(0x11, 0x11, 0x11),
+                text_muted: Color32::from_rgb(0x6E, 0x6E, 0x6E),
+                text_accent: Color32::from_rgb(0x24, 0x70, 0xB3),
+                vcs_added: Color32::from_rgb(0x1F, 0x7A, 0x3A),
+                vcs_modified: Color32::from_rgb(0x00, 0x52, 0xA4),
+                vcs_deleted: Color32::from_rgb(0x6C, 0x6C, 0x6C),
+                vcs_conflict: Color32::from_rgb(0xD6, 0x27, 0x28),
+                vcs_ignored: Color32::from_rgb(0x8A, 0x90, 0x99),
+                diff_add_bg: Color32::from_rgba_unmultiplied(0xBE, 0xE6, 0xBE, 160),
+                diff_mod_bg: Color32::from_rgba_unmultiplied(0xC2, 0xD8, 0xF2, 160),
+                diff_del_bg: Color32::from_rgba_unmultiplied(0xF6, 0xC6, 0xCB, 185),
+                diff_conflict_bg: Color32::from_rgba_unmultiplied(0xF5, 0xB7, 0xB1, 180),
+                diff_inline_add: Color32::from_rgba_unmultiplied(0x8E, 0xD0, 0x8E, 210),
+                diff_inline_mod: Color32::from_rgba_unmultiplied(0x9C, 0xC2, 0xEC, 210),
+                error_color: Color32::from_rgb(0xD6, 0x27, 0x28),
+                warn_color: Color32::from_rgb(0xC2, 0x8A, 0x00),
+                ok_green: Color32::from_rgb(0x38, 0x9E, 0x4E),
+                folder_color: Color32::from_rgb(0xD9, 0xA3, 0x43),
+                button_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                button_primary_bg: Color32::from_rgb(0x40, 0x83, 0xC9),
+            },
+            ThemeKind::HighContrast => Self {
+                is_light: false,
+                m,
+                chrome_bg: Color32::from_rgb(0x00, 0x00, 0x00),
+                panel_bg: Color32::from_rgb(0x08, 0x08, 0x08),
+                header_unfocused: Color32::from_rgb(0x10, 0x10, 0x10),
+                header_focused: Color32::from_rgb(0x00, 0x40, 0x80),
+                border_dark: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                border_light: Color32::from_rgb(0xB0, 0xB0, 0xB0),
+                stripe_bg: Color32::from_rgb(0x00, 0x00, 0x00),
+                stripe_hover: Color32::from_rgb(0x20, 0x20, 0x20),
+                tab_inactive: Color32::from_rgb(0x00, 0x00, 0x00),
+                tab_hover: Color32::from_rgb(0x22, 0x22, 0x22),
+                tab_active: Color32::from_rgb(0x18, 0x18, 0x18),
+                tab_underline: Color32::from_rgb(0x1A, 0xEB, 0xFF),
+                editor_bg: Color32::from_rgb(0x00, 0x00, 0x00),
+                caret_row_bg: Color32::from_rgb(0x16, 0x16, 0x16),
+                gutter_bg: Color32::from_rgb(0x06, 0x06, 0x06),
+                gutter_border: Color32::from_rgb(0x88, 0x88, 0x88),
+                line_num: Color32::from_rgb(0xB0, 0xB0, 0xB0),
+                line_num_active: Color32::from_rgb(0xFF, 0xFF, 0x00),
+                selection_bg: Color32::from_rgb(0x00, 0x55, 0xAA),
+                tree_sel_focused: Color32::from_rgb(0x00, 0x55, 0xCC),
+                tree_sel_unfocused: Color32::from_rgb(0x33, 0x33, 0x33),
+                caret_color: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                match_brace_bg: Color32::from_rgb(0x00, 0x66, 0x44),
+                search_match_bg: Color32::from_rgb(0x66, 0x55, 0x00),
+                search_active_bg: Color32::from_rgb(0x00, 0x77, 0x22),
+                ident_usage_bg: Color32::from_rgb(0x22, 0x33, 0x22),
+                indent_guide: Color32::from_rgb(0x44, 0x44, 0x44),
+                indent_guide_active: Color32::from_rgb(0xAA, 0xAA, 0xAA),
+                text_primary: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                text_bright: Color32::WHITE,
+                text_muted: Color32::from_rgb(0xC0, 0xC0, 0xC0),
+                text_accent: Color32::from_rgb(0x1A, 0xEB, 0xFF),
+                vcs_added: Color32::from_rgb(0x54, 0xFF, 0x78),
+                vcs_modified: Color32::from_rgb(0x55, 0xCC, 0xFF),
+                vcs_deleted: Color32::from_rgb(0xC0, 0xC0, 0xC0),
+                vcs_conflict: Color32::from_rgb(0xFF, 0x55, 0x55),
+                vcs_ignored: Color32::from_rgb(0x88, 0x88, 0x88),
+                diff_add_bg: Color32::from_rgba_unmultiplied(0x00, 0x66, 0x22, 180),
+                diff_mod_bg: Color32::from_rgba_unmultiplied(0x00, 0x44, 0x88, 180),
+                diff_del_bg: Color32::from_rgba_unmultiplied(0x88, 0x11, 0x22, 200),
+                diff_conflict_bg: Color32::from_rgba_unmultiplied(0x88, 0x00, 0x00, 200),
+                diff_inline_add: Color32::from_rgba_unmultiplied(0x00, 0x99, 0x33, 220),
+                diff_inline_mod: Color32::from_rgba_unmultiplied(0x00, 0x66, 0xCC, 220),
+                error_color: Color32::from_rgb(0xFF, 0x44, 0x44),
+                warn_color: Color32::from_rgb(0xFF, 0xEE, 0x33),
+                ok_green: Color32::from_rgb(0x44, 0xFF, 0x66),
+                folder_color: Color32::from_rgb(0xFF, 0xCC, 0x44),
+                button_bg: Color32::from_rgb(0x18, 0x18, 0x18),
+                button_primary_bg: Color32::from_rgb(0x00, 0x55, 0xAA),
+            },
+        }
+    }
+
+    pub(crate) fn row_fg(is_sel: bool, focused: bool, base: Color32) -> Color32 {
+        if is_sel && focused {
+            Color32::WHITE
+        } else {
+            base
+        }
+    }
+
+    pub(crate) fn row_muted_fg(&self, is_sel: bool, focused: bool) -> Color32 {
+        if is_sel && focused {
+            Color32::from_gray(228)
+        } else {
+            self.text_muted
+        }
+    }
+
+    pub(crate) fn header_fg(&self, focused: bool) -> Color32 {
+        if focused && !self.is_light {
+            Color32::WHITE
+        } else {
+            self.text_primary
+        }
+    }
+
+    pub(crate) fn header_icon_fg(&self, focused: bool, hovered: bool) -> Color32 {
+        if hovered {
+            self.text_bright
+        } else if focused && !self.is_light {
+            Color32::from_gray(235)
+        } else {
+            self.text_muted
+        }
+    }
+
+    pub(crate) fn contrast_fg_on(bg: Color32) -> Color32 {
+        let lum = (299u32 * bg.r() as u32 + 587u32 * bg.g() as u32 + 114u32 * bg.b() as u32) / 1000;
+        if lum > 160 {
+            Color32::from_rgb(0x14, 0x14, 0x14)
+        } else {
+            Color32::WHITE
+        }
+    }
+
+    pub(crate) fn vcs_color(&self, status: FileVcsStatus) -> Color32 {
+        match status {
+            FileVcsStatus::Clean => self.text_primary,
+            FileVcsStatus::Modified | FileVcsStatus::Renamed => self.vcs_modified,
+            FileVcsStatus::Added | FileVcsStatus::Untracked => self.vcs_added,
+            FileVcsStatus::Deleted => self.vcs_deleted,
+            FileVcsStatus::Conflicted => self.vcs_conflict,
+            FileVcsStatus::Ignored => self.vcs_ignored,
+        }
+    }
+
+    pub(crate) fn graph_lane_color(idx: usize) -> Color32 {
+        const LANES: [Color32; 8] = [
+            Color32::from_rgb(0x54, 0x99, 0xE0), // Glacier blue
+            Color32::from_rgb(0x58, 0xB0, 0x74), // Emerald
+            Color32::from_rgb(0xDE, 0x87, 0x42), // Amber
+            Color32::from_rgb(0xA6, 0x7E, 0xD4), // Amethyst
+            Color32::from_rgb(0xE0, 0xB8, 0x53), // Ochre
+            Color32::from_rgb(0x4A, 0xB5, 0xB0), // Seafoam
+            Color32::from_rgb(0xD9, 0x68, 0x74), // Rose
+            Color32::from_rgb(0x8E, 0xA2, 0xE6), // Periwinkle
+        ];
+        LANES[idx % LANES.len()]
+    }
+}
+
+/// Canonical editor line height shared across `EditorViewport`, diff/merge views,
+/// and `scroll_to_line` jumps.
+pub(crate) fn editor_line_height(cfg: &AppConfig) -> f32 {
+    let font_size = cfg.font_size.clamp(9.0, 32.0);
+    (font_size * cfg.line_spacing).round().max(font_size + 2.0)
+}
+
+/// Renders a crisp bordered dialog push button (`OK`, `Cancel`, `Commit`, `Refactor`).
+pub(crate) fn dialog_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    primary: bool,
+    pal: &ThemePalette,
+) -> egui::Response {
+    let fill = if primary {
+        pal.button_primary_bg
+    } else {
+        pal.button_bg
+    };
+    let text_col = if primary {
+        Color32::WHITE
+    } else {
+        pal.text_primary
+    };
+    let stroke = if primary {
+        Stroke::new(1.0_f32, pal.tab_underline)
+    } else {
+        Stroke::new(1.0_f32, pal.border_light)
+    };
+    let font = FontId::proportional(pal.m.font_md);
+    let lbl_w = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, text_col)
+        .size()
+        .x;
+    let min_w = (lbl_w + (28.0 * pal.m.scale).round()).max((84.0 * pal.m.scale).round());
+    let btn_h = (pal.m.row_h + 2.0).round();
+    ui.add(
+        egui::Button::new(
+            egui::RichText::new(label)
+                .size(pal.m.font_md)
+                .color(text_col),
+        )
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(3))
+        .min_size(egui::vec2(min_w, btn_h)),
+    )
+}
+
+/// Renders a crisp compact inline/toolbar toggle or action button.
+pub(crate) fn compact_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    active: bool,
+    pal: &ThemePalette,
+) -> egui::Response {
+    let enabled = ui.is_enabled();
+    let font = FontId::proportional(pal.m.font_sm);
+    let text_col = if !enabled {
+        pal.text_muted
+    } else if active {
+        Color32::WHITE
+    } else {
+        pal.text_primary
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, text_col);
+    let h = pal.m.row_h.max(24.0);
+    let w = (galley.size().x + (18.0 * pal.m.scale).round()).max(h);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    let fill = if !enabled {
+        pal.chrome_bg
+    } else if active {
+        pal.tree_sel_focused
+    } else if resp.hovered() {
+        pal.stripe_hover
+    } else {
+        pal.button_bg
+    };
+    let stroke = if !enabled {
+        Stroke::new(1.0_f32, pal.border_dark)
+    } else if active || resp.hovered() {
+        Stroke::new(1.0_f32, pal.tab_underline)
+    } else {
+        Stroke::new(1.0_f32, pal.border_light)
+    };
+    ui.painter().rect_filled(rect, 3.0, fill);
+    ui.painter()
+        .rect_stroke(rect, 3.0, stroke, egui::StrokeKind::Inside);
+    ui.painter().galley(
+        egui::pos2(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        Color32::TRANSPARENT,
+    );
+    resp
+}
+
+/// Display label for the built-in embedded code font in Settings.
+pub(crate) const BUILTIN_EDITOR_FONT_LABEL: &str = "IBM Plex Mono (Built-in)";
+
+/// Builds the verified cross-platform set of 4 embedded fonts:
+/// `IBM Plex Sans` (proportional UI), `IBM Plex Mono` (built-in default code font),
+/// `Noto Sans Symbols 2` (geometric & technical symbols), and `Noto Emoji` (monochrome emoji).
+pub(crate) fn embedded_font_definitions() -> FontDefinitions {
+    static BASE_FONTS: std::sync::OnceLock<FontDefinitions> = std::sync::OnceLock::new();
+    BASE_FONTS
+        .get_or_init(|| {
+            let mut fonts = FontDefinitions::empty();
+
+            // Proportional UI font: bundled IBM Plex Sans.
+            let ui_font =
+                FontData::from_static(include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf"))
+                    .tweak(egui::FontTweak {
+                        scale: 1.0,
+                        y_offset_factor: 0.0,
+                        y_offset: 0.0,
+                        baseline_offset_factor: 0.0,
+                    });
+            fonts
+                .font_data
+                .insert("ibm_plex_sans".to_owned(), Arc::new(ui_font));
+
+            // Default monospace code font: bundled IBM Plex Mono.
+            // IBM Plex Mono has taller internal leading above caps (0.327 em vs 0.275 em descent),
+            // so -0.035 centers cap height optically inside row boxes while keeping descenders inside.
+            let mono_font =
+                FontData::from_static(include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf"))
+                    .tweak(egui::FontTweak {
+                        y_offset_factor: -0.035,
+                        ..egui::FontTweak::default()
+                    });
+            fonts
+                .font_data
+                .insert("ibm_plex_mono".to_owned(), Arc::new(mono_font));
+
+            // Cross-platform geometric & technical symbol fallback.
+            fonts.font_data.insert(
+                "noto_sans_symbols_2".to_owned(),
+                Arc::new(FontData::from_static(include_bytes!(
+                    "../assets/fonts/NotoSansSymbols2-Regular.ttf"
+                ))),
+            );
+
+            // Cross-platform monochrome emoji fallback.
+            fonts.font_data.insert(
+                "noto_emoji".to_owned(),
+                Arc::new(
+                    FontData::from_static(include_bytes!("../assets/fonts/NotoEmoji-Regular.ttf"))
+                        .tweak(egui::FontTweak {
+                            scale: 0.81,
+                            ..egui::FontTweak::default()
+                        }),
+                ),
+            );
+
+            fonts.families.insert(
+                FontFamily::Proportional,
+                vec![
+                    "ibm_plex_sans".to_owned(),
+                    "noto_sans_symbols_2".to_owned(),
+                    "noto_emoji".to_owned(),
+                ],
+            );
+            fonts.families.insert(
+                FontFamily::Monospace,
+                vec![
+                    "ibm_plex_mono".to_owned(),
+                    "noto_sans_symbols_2".to_owned(),
+                    "noto_emoji".to_owned(),
+                ],
+            );
+
+            fonts
+        })
+        .clone()
+}
+
+#[derive(Debug, Clone)]
+struct SystemMonoFace {
+    family: String,
+    source: fontdb::Source,
+    index: u32,
+}
+
+fn system_mono_faces() -> &'static [SystemMonoFace] {
+    static FACES: std::sync::OnceLock<Vec<SystemMonoFace>> = std::sync::OnceLock::new();
+    FACES
+        .get_or_init(|| {
+            let mut db = fontdb::Database::new();
+            db.load_system_fonts();
+
+            type MonoFaceScore = (bool, bool, i32, u32);
+            let mut best_by_key: std::collections::HashMap<
+                String,
+                (MonoFaceScore, SystemMonoFace),
+            > = std::collections::HashMap::new();
+
+            for face in db.faces() {
+                if !face.monospaced {
+                    continue;
+                }
+                let Some(raw_name) = face.families.first().map(|(n, _)| n.trim()) else {
+                    continue;
+                };
+                if raw_name.is_empty() || raw_name.starts_with('.') {
+                    continue;
+                }
+                let score = (
+                    face.style != fontdb::Style::Normal,
+                    face.stretch != fontdb::Stretch::Normal,
+                    (i32::from(face.weight.0) - 400).abs(),
+                    face.index,
+                );
+                let key = raw_name.to_ascii_lowercase();
+                let replace = best_by_key
+                    .get(&key)
+                    .is_none_or(|(prev_score, _)| score < *prev_score);
+                if replace {
+                    best_by_key.insert(
+                        key,
+                        (
+                            score,
+                            SystemMonoFace {
+                                family: raw_name.to_owned(),
+                                source: face.source.clone(),
+                                index: face.index,
+                            },
+                        ),
+                    );
+                }
+            }
+
+            let mut list: Vec<SystemMonoFace> = best_by_key.into_values().map(|(_, f)| f).collect();
+            list.sort_by(|a, b| {
+                a.family
+                    .to_ascii_lowercase()
+                    .cmp(&b.family.to_ascii_lowercase())
+                    .then_with(|| a.family.cmp(&b.family))
+            });
+            list
+        })
+        .as_slice()
+}
+
+/// Returns the sorted list of installed Regular system monospace font families discovered via `fontdb`.
+pub(crate) fn available_system_mono_fonts() -> Vec<String> {
+    system_mono_faces()
+        .iter()
+        .map(|f| f.family.clone())
+        .collect()
+}
+
+fn load_system_mono_font_data(family: &str) -> Option<FontData> {
+    let trimmed = family.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let face = system_mono_faces()
+        .iter()
+        .find(|f| f.family.eq_ignore_ascii_case(trimmed))?;
+    let bytes: Vec<u8> = match &face.source {
+        fontdb::Source::File(path) => std::fs::read(path).ok()?,
+        fontdb::Source::Binary(data) | fontdb::Source::SharedFile(_, data) => {
+            data.as_ref().as_ref().to_vec()
+        }
+    };
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut data = FontData::from_owned(bytes);
+    data.index = face.index;
+    // Consolas has a top-heavy cap box (0.104 em top vs 0.257 em bottom), so +0.075 centers
+    // it optically inside its own cell.
+    if trimmed.eq_ignore_ascii_case("consolas") {
+        data = data.tweak(egui::FontTweak {
+            y_offset_factor: 0.075,
+            ..egui::FontTweak::default()
+        });
+    }
+    Some(data)
+}
+
+fn load_fallback_font_file(
+    path: &std::path::Path,
+    index: u32,
+    scale: f32,
+) -> Option<Arc<FontData>> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut data = FontData::from_owned(bytes);
+    data.index = index;
+    if (scale - 1.0).abs() > f32::EPSILON {
+        data = data.tweak(egui::FontTweak {
+            scale,
+            ..egui::FontTweak::default()
+        });
+    }
+    Some(Arc::new(data))
+}
+
+fn load_first_fallback_font(
+    candidates: &[(std::path::PathBuf, u32)],
+    scale: f32,
+) -> Option<Arc<FontData>> {
+    for (path, index) in candidates {
+        if let Some(font) = load_fallback_font_file(path, *index, scale) {
+            return Some(font);
+        }
+    }
+    None
+}
+
+/// Discovers and caches OS CJK and modern emoji fallback fonts once per process using direct
+/// system font paths (avoiding expensive full `fontdb` scans on startup) so non-Latin scripts
+/// such as Japanese (`日本語`) and modern Unicode emoji (`🧗`) render cleanly alongside the
+/// embedded `IBM Plex` + `Noto` stack.
+fn system_unicode_fallback_fonts() -> &'static [(String, Arc<FontData>)] {
+    static FALLBACKS: std::sync::OnceLock<Vec<(String, Arc<FontData>)>> =
+        std::sync::OnceLock::new();
+    FALLBACKS
+        .get_or_init(|| {
+            let mut out = Vec::new();
+
+            #[cfg(target_os = "windows")]
+            {
+                let fonts_dir = std::env::var_os("SystemRoot")
+                    .or_else(|| std::env::var_os("WINDIR"))
+                    .map_or_else(
+                        || std::path::PathBuf::from(r"C:\Windows\Fonts"),
+                        |root| std::path::PathBuf::from(root).join("Fonts"),
+                    );
+                let jp = [
+                    (fonts_dir.join("YuGothR.ttc"), 0),
+                    (fonts_dir.join("YuGothM.ttc"), 0),
+                    (fonts_dir.join("meiryo.ttc"), 0),
+                    (fonts_dir.join("msgothic.ttc"), 0),
+                ];
+                if let Some(f) = load_first_fallback_font(&jp, 1.0) {
+                    out.push(("sys_cjk_jp".to_owned(), f));
+                }
+                let sc = [
+                    (fonts_dir.join("msyh.ttc"), 0),
+                    (fonts_dir.join("simsun.ttc"), 0),
+                    (fonts_dir.join("msjh.ttc"), 0),
+                ];
+                if let Some(f) = load_first_fallback_font(&sc, 1.0) {
+                    out.push(("sys_cjk_sc".to_owned(), f));
+                }
+                let kr = [
+                    (fonts_dir.join("malgun.ttf"), 0),
+                    (fonts_dir.join("gulim.ttc"), 0),
+                ];
+                if let Some(f) = load_first_fallback_font(&kr, 1.0) {
+                    out.push(("sys_cjk_kr".to_owned(), f));
+                }
+                let emoji = [
+                    (fonts_dir.join("seguiemj.ttf"), 0),
+                    (fonts_dir.join("seguisym.ttf"), 0),
+                ];
+                if let Some(f) = load_first_fallback_font(&emoji, 0.85) {
+                    out.push(("sys_emoji".to_owned(), f));
+                }
+            }
+
+            #[cfg(target_os = "macos")]
+            {
+                let jp = [
+                    (
+                        std::path::PathBuf::from("/System/Library/Fonts/Hiragino Sans GB.ttc"),
+                        0,
+                    ),
+                    (
+                        std::path::PathBuf::from("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc"),
+                        0,
+                    ),
+                    (
+                        std::path::PathBuf::from("/System/Library/Fonts/PingFang.ttc"),
+                        0,
+                    ),
+                ];
+                if let Some(f) = load_first_fallback_font(&jp, 1.0) {
+                    out.push(("sys_cjk_jp".to_owned(), f));
+                }
+                let kr = [(
+                    std::path::PathBuf::from("/System/Library/Fonts/AppleSDGothicNeo.ttc"),
+                    0,
+                )];
+                if let Some(f) = load_first_fallback_font(&kr, 1.0) {
+                    out.push(("sys_cjk_kr".to_owned(), f));
+                }
+            }
+
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            {
+                let cjk = [
+                    (
+                        std::path::PathBuf::from(
+                            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                        ),
+                        0,
+                    ),
+                    (
+                        std::path::PathBuf::from(
+                            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+                        ),
+                        0,
+                    ),
+                    (
+                        std::path::PathBuf::from(
+                            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+                        ),
+                        0,
+                    ),
+                    (
+                        std::path::PathBuf::from("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"),
+                        0,
+                    ),
+                    (
+                        std::path::PathBuf::from(
+                            "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+                        ),
+                        0,
+                    ),
+                ];
+                if let Some(f) = load_first_fallback_font(&cjk, 1.0) {
+                    out.push(("sys_cjk_jp".to_owned(), f));
+                }
+                let emoji = [
+                    (
+                        std::path::PathBuf::from(
+                            "/usr/share/fonts/truetype/ancient-scripts/Symbola_hint.ttf",
+                        ),
+                        0,
+                    ),
+                    (
+                        std::path::PathBuf::from(
+                            "/usr/share/fonts/truetype/ancient-scripts/Symbola.ttf",
+                        ),
+                        0,
+                    ),
+                ];
+                if let Some(f) = load_first_fallback_font(&emoji, 0.85) {
+                    out.push(("sys_emoji".to_owned(), f));
+                }
+            }
+
+            out
+        })
+        .as_slice()
+}
+
+fn append_system_unicode_fallbacks(fonts: &mut FontDefinitions) {
+    let fallbacks = system_unicode_fallback_fonts();
+    if fallbacks.is_empty() {
+        return;
+    }
+    for (name, data) in fallbacks {
+        fonts.font_data.insert(name.clone(), Arc::clone(data));
+    }
+    for family in [FontFamily::Proportional, FontFamily::Monospace] {
+        if let Some(list) = fonts.families.get_mut(&family) {
+            for (name, _) in fallbacks {
+                if !list.iter().any(|existing| existing == name) {
+                    list.push(name.clone());
+                }
+            }
+        }
+    }
+}
+
+/// Builds `FontDefinitions` for the app, optionally overriding the primary `Monospace` code font
+/// with an installed system monospace family while preserving embedded symbols/emoji and OS
+/// CJK/Unicode fallback chains. Returns `(definitions, used_custom_font)`.
+pub(crate) fn build_app_font_definitions(editor_font_family: &str) -> (FontDefinitions, bool) {
+    let mut fonts = embedded_font_definitions();
+    let trimmed = editor_font_family.trim();
+    let used_custom = if trimmed.is_empty() {
+        false
+    } else if let Some(data) = load_system_mono_font_data(trimmed) {
+        fonts
+            .font_data
+            .insert("user_editor_mono".to_owned(), Arc::new(data));
+        fonts.families.insert(
+            FontFamily::Monospace,
+            vec![
+                "user_editor_mono".to_owned(),
+                "ibm_plex_mono".to_owned(),
+                "noto_sans_symbols_2".to_owned(),
+                "noto_emoji".to_owned(),
+            ],
+        );
+        true
+    } else {
+        false
+    };
+    append_system_unicode_fallbacks(&mut fonts);
+    (fonts, used_custom)
+}
+
+/// Synchronizes `egui`'s active font stack with `editor_font_family`, caching the applied key
+/// on `ctx` so unchanged frames are an O(1) no-op and changes apply live without restart.
+pub(crate) fn sync_app_fonts(ctx: &egui::Context, editor_font_family: &str) {
+    let trimmed = editor_font_family.trim();
+    let font_key_id = egui::Id::new("textcrag_editor_font_key");
+    if ctx.data(|d| d.get_temp::<String>(font_key_id).as_deref() == Some(trimmed)) {
+        return;
+    }
+    let (fonts, _) = build_app_font_definitions(trimmed);
+    ctx.set_fonts(fonts);
+    ctx.data_mut(|d| d.insert_temp(font_key_id, trimmed.to_owned()));
+}
+
+#[cfg(test)]
+pub(crate) fn test_egui_ctx() -> egui::Context {
+    let ctx = egui::Context::default();
+    sync_app_fonts(&ctx, "");
+    ctx
+}
+
+/// Installs the embedded `IBM Plex Sans` + `IBM Plex Mono` + Noto font stack along with cached
+/// OS CJK and modern emoji fallback fonts into `egui`.
+pub(crate) fn install_app_fonts(ctx: &egui::Context) {
+    sync_app_fonts(ctx, "");
+}
+
+/// Applies `TextCrag` flat chrome styling, `HiDPI` `UiMetrics` typography,
+/// and theme palette colors globally (Basalt Monolith, Graphite Slate, Limestone Light, High Contrast).
+pub(crate) fn apply_app_theme(ctx: &egui::Context, cfg: &AppConfig) -> ThemePalette {
+    sync_app_fonts(ctx, &cfg.editor_font_family);
+    let pal = ThemePalette::for_theme(cfg.theme, cfg.ui_font_size);
+    let style_key: (u8, u32, u32) = (
+        cfg.theme as u8,
+        (cfg.ui_font_size * 10.0).round() as u32,
+        (ctx.pixels_per_point() * 100.0).round() as u32,
+    );
+    let key_id = egui::Id::new("textcrag_theme_style_key");
+    if ctx.data(|d| d.get_temp::<(u8, u32, u32)>(key_id) == Some(style_key)) {
+        return pal;
+    }
+    let mut style: Style = (*ctx.style()).clone();
+
+    style.text_styles = [
+        (TextStyle::Heading, FontId::proportional(pal.m.font_lg)),
+        (TextStyle::Body, FontId::proportional(pal.m.font_md)),
+        (TextStyle::Button, FontId::proportional(pal.m.font_md)),
+        (TextStyle::Small, FontId::proportional(pal.m.font_sm)),
+        (
+            TextStyle::Monospace,
+            FontId::monospace((pal.m.font_md - 1.0).max(12.0)),
+        ),
+    ]
+    .into();
+
+    style.spacing.item_spacing = egui::vec2(6.0, 3.0);
+    style.spacing.window_margin = egui::Margin::same(8);
+    style.spacing.button_padding = egui::vec2(8.0, 4.0);
+    style.spacing.menu_margin = egui::Margin::symmetric(0, 5);
+    style.spacing.menu_spacing = 2.0;
+    style.spacing.indent = (16.0 * pal.m.scale).round();
+    style.spacing.interact_size = egui::vec2(24.0, (pal.m.row_h - 4.0).max(20.0));
+    // Dialogs & popups snap open instantaneously at 100% opacity (no ghosted fade-in)
+    style.animation_time = 0.0;
+
+    let mut vis = if cfg.theme == ThemeKind::LimestoneLight {
+        Visuals::light()
+    } else {
+        Visuals::dark()
+    };
+
+    vis.panel_fill = pal.chrome_bg;
+    vis.window_fill = pal.chrome_bg;
+    vis.extreme_bg_color = pal.editor_bg;
+    vis.faint_bg_color = pal.caret_row_bg;
+    vis.window_corner_radius = CornerRadius::same(4);
+    vis.menu_corner_radius = CornerRadius::same(4);
+    vis.window_stroke = Stroke::new(1.0_f32, pal.border_light);
+    vis.selection.bg_fill = pal.tree_sel_focused;
+    vis.selection.stroke = Stroke::new(1.0_f32, pal.text_accent);
+    vis.override_text_color = Some(pal.text_primary);
+
+    // Noninteractive separators / frames
+    vis.widgets.noninteractive.bg_fill = pal.chrome_bg;
+    vis.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal.border_dark);
+    vis.widgets.noninteractive.corner_radius = CornerRadius::same(0);
+    vis.widgets.noninteractive.expansion = 0.0;
+
+    // Flat UI controls: crisp 1px borders & fills for Checkboxes, Sliders,
+    // ComboBoxes, TextEdits, and Buttons (menu bar explicitly uses `button_frame = false` so it stays flat).
+    vis.widgets.inactive.bg_fill = pal.button_bg;
+    vis.widgets.inactive.weak_bg_fill = pal.button_bg;
+    vis.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, pal.border_light);
+    vis.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, pal.text_primary);
+    vis.widgets.inactive.corner_radius = CornerRadius::same(3);
+    vis.widgets.inactive.expansion = 0.0;
+
+    // Crisp hover feedback (no outward expansion that clips against ScrollArea / child clip rects)
+    vis.widgets.hovered.bg_fill = pal.stripe_hover;
+    vis.widgets.hovered.weak_bg_fill = pal.stripe_hover;
+    vis.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, pal.tab_underline);
+    vis.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, pal.text_primary);
+    vis.widgets.hovered.corner_radius = CornerRadius::same(3);
+    vis.widgets.hovered.expansion = 0.0;
+
+    // Active / pressed state
+    vis.widgets.active.bg_fill = pal.tree_sel_focused;
+    vis.widgets.active.weak_bg_fill = pal.tree_sel_focused;
+    vis.widgets.active.bg_stroke = Stroke::new(1.0_f32, pal.tab_underline);
+    vis.widgets.active.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
+    vis.widgets.active.corner_radius = CornerRadius::same(3);
+    vis.widgets.active.expansion = 0.0;
+
+    // Open menu / combobox / active header highlight (focused steel-blue fill)
+    vis.widgets.open.bg_fill = pal.header_focused;
+    vis.widgets.open.weak_bg_fill = pal.tree_sel_focused;
+    vis.widgets.open.bg_stroke = Stroke::new(1.0_f32, pal.tab_underline);
+    vis.widgets.open.fg_stroke = Stroke::new(1.0_f32, pal.header_fg(true));
+    vis.widgets.open.corner_radius = CornerRadius::same(3);
+    vis.widgets.open.expansion = 0.0;
+
+    style.visuals = vis;
+    ctx.set_style(style);
+    ctx.data_mut(|d| d.insert_temp(key_id, style_key));
+
+    // Sync the native OS window frame / Windows titlebar to match the active dark or light theme
+    let sys_theme = if pal.is_light {
+        egui::SystemTheme::Light
+    } else {
+        egui::SystemTheme::Dark
+    };
+    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(sys_theme));
+    pal
+}
