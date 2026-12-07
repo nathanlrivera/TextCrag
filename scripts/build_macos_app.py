@@ -123,22 +123,31 @@ def min_macos_version_for_targets(targets: list[str]) -> str:
 
 
 def _parse_macos_version(version: str) -> tuple[int, int, int]:
-    if not MACOS_VERSION_RE.fullmatch(version):
+    cleaned = version.strip()
+    if not MACOS_VERSION_RE.fullmatch(cleaned):
         raise ValueError(
             f"Invalid macOS deployment target version {version!r}; "
             "expected numeric X, X.Y, or X.Y.Z."
         )
-    parts = [int(p) for p in version.split(".")]
+    parts = [int(p) for p in cleaned.split(".")]
     while len(parts) < 3:
         parts.append(0)
     return (parts[0], parts[1], parts[2])
+
+
+def _normalize_macos_version(version: str) -> str:
+    """Canonicalize a macOS version string to `X.Y` (when patch == 0) or `X.Y.Z`."""
+    major, minor, patch = _parse_macos_version(version)
+    if patch == 0:
+        return f"{major}.{minor}"
+    return f"{major}.{minor}.{patch}"
 
 
 def effective_min_macos_version(
     targets: list[str],
     deployment_target_override: str | None = None,
 ) -> str:
-    """Return the effective minimum macOS version, clamping overrides at the target floor."""
+    """Return the canonical minimum macOS version, clamping overrides at the target floor."""
     base = min_macos_version_for_targets(targets)
     if deployment_target_override is None:
         return base
@@ -146,7 +155,7 @@ def effective_min_macos_version(
     if not cleaned:
         return base
     if _parse_macos_version(cleaned) > _parse_macos_version(base):
-        return cleaned
+        return _normalize_macos_version(cleaned)
     return base
 
 
@@ -346,7 +355,7 @@ def build_info_plist(
 ) -> bytes:
     """Build valid XML `Info.plist` bytes for `TextCrag.app`."""
     validate_bundle_id(bundle_id)
-    _parse_macos_version(min_macos_version)
+    normalized_min_ver = _normalize_macos_version(min_macos_version)
     cf_bundle_version = normalize_cf_bundle_version(version)
     # `CFBundleDocumentTypes` is intentionally omitted until macOS `kAEOpenDocuments` /
     # `application:openURLs:` handling is wired up (`winit 0.30.13` does not implement it).
@@ -362,7 +371,7 @@ def build_info_plist(
         "CFBundleShortVersionString": version,
         "CFBundleVersion": cf_bundle_version,
         "LSApplicationCategoryType": "public.app-category.developer-tools",
-        "LSMinimumSystemVersion": min_macos_version,
+        "LSMinimumSystemVersion": normalized_min_ver,
         "NSHighResolutionCapable": True,
         "NSHumanReadableCopyright": COPYRIGHT_TEXT,
         "NSPrincipalClass": "NSApplication",
@@ -915,9 +924,16 @@ def default_cli_bin_dir() -> Path:
     return Path("/usr/local/bin")
 
 
-def format_skip_build_install_command(args: argparse.Namespace, out_dir: Path) -> str:
+def format_skip_build_install_command(
+    args: argparse.Namespace,
+    out_dir: Path,
+    deployment_target: str | None = None,
+) -> str:
     """Format a `--skip-build --install` follow-up command matching the current invocation."""
-    parts = ["python3", "scripts/build_macos_app.py"]
+    parts: list[str] = []
+    if deployment_target is not None and deployment_target.strip():
+        parts.append(f"MACOSX_DEPLOYMENT_TARGET={_normalize_macos_version(deployment_target)}")
+    parts.extend(["python3", "scripts/build_macos_app.py"])
     if args.universal:
         parts.append("--universal")
     elif args.target:
@@ -1127,7 +1143,12 @@ def main() -> int:
             f'  ln -sf "{installed}/Contents/MacOS/{EXECUTABLE_NAME}" "{bin_dir}/{EXECUTABLE_NAME}"'
         )
     else:
-        skip_cmd = format_skip_build_install_command(args, out_dir)
+        custom_deploy = (
+            effective_min_ver
+            if effective_min_ver != min_macos_version_for_targets(expected_targets)
+            else None
+        )
+        skip_cmd = format_skip_build_install_command(args, out_dir, deployment_target=custom_deploy)
         if dmg_path is not None:
             print(
                 f'\nOpen "{dmg_path}" and drag {APP_BUNDLE_NAME} into /Applications (or ~/Applications),\n'

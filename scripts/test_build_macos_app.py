@@ -676,6 +676,12 @@ class BuildMacosAppTests(unittest.TestCase):
         self.assertIn("--profile debug", cmd)
         self.assertIn("--release-notices", cmd)
         self.assertIn("--install", cmd)
+        self.assertNotIn("MACOSX_DEPLOYMENT_TARGET=", cmd)
+
+        cmd_with_deploy = bma.format_skip_build_install_command(
+            ns, bma.ROOT / "target" / "macos", deployment_target=" 13.5 "
+        )
+        self.assertTrue(cmd_with_deploy.startswith("MACOSX_DEPLOYMENT_TARGET=13.5 python3 "))
 
     def test_build_cargo_binary_sets_macosx_deployment_target_and_respects_override(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -811,12 +817,20 @@ class BuildMacosAppTests(unittest.TestCase):
             self.assertEqual(bma.effective_min_macos_version(x64, blank), "10.15")
             self.assertEqual(bma.effective_min_macos_version(univ, blank), "10.15")
 
-        # Padded higher override normalizes whitespace
+        # Padded higher override normalizes whitespace & canonicalizes X / leading zeros
         self.assertEqual(bma.effective_min_macos_version(arm64, " 13.5 "), "13.5")
         self.assertEqual(bma.effective_min_macos_version(x64, " 13.5 "), "13.5")
         self.assertEqual(bma.effective_min_macos_version(univ, " 13.5.1 "), "13.5.1")
-        self.assertEqual(bma.effective_min_macos_version(arm64, "14"), "14")
+        self.assertEqual(bma.effective_min_macos_version(arm64, "14"), "14.0")
+        self.assertEqual(bma.effective_min_macos_version(arm64, "11.01"), "11.1")
+        self.assertEqual(bma.effective_min_macos_version(arm64, "014.0"), "14.0")
+        self.assertEqual(bma.effective_min_macos_version(arm64, "12.00"), "12.0")
+        self.assertEqual(bma.effective_min_macos_version(arm64, "14.0.0"), "14.0")
         self.assertEqual(bma.effective_min_macos_version(x64, "11.0"), "11.0")
+
+        # build_info_plist canonicalizes bare/leading-zero min_macos_version directly
+        plist_canon = plistlib.loads(bma.build_info_plist(self.version, min_macos_version="014"))
+        self.assertEqual(plist_canon["LSMinimumSystemVersion"], "14.0")
 
         # Lower or equal overrides clamp to base floor
         self.assertEqual(bma.effective_min_macos_version(arm64, "10.15"), "11.0")
@@ -868,6 +882,24 @@ class BuildMacosAppTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(RuntimeError, "LSMinimumSystemVersion"):
                 bma.verify_macos_app_bundle(app, self.version, arm64)
+
+            app_single = bma.assemble_macos_app(
+                binary=fake_bin,
+                out_dir=tmp / "out_14",
+                version=self.version,
+                expected_targets=arm64,
+                icns_path=fake_icns,
+                sign_identity=None,
+                min_macos_version="14",
+            )
+            plist_14 = plistlib.loads((app_single / "Contents" / "Info.plist").read_bytes())
+            self.assertEqual(plist_14["LSMinimumSystemVersion"], "14.0")
+            bma.verify_macos_app_bundle(
+                app_single,
+                self.version,
+                arm64,
+                min_macos_version="14.0",
+            )
 
             # main() propagates padded MACOSX_DEPLOYMENT_TARGET to Info.plist
             main_out = tmp / "main_out"
