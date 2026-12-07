@@ -2487,7 +2487,14 @@ fn follow_tail_dismissed_conflict_verifies_off_render_thread_on_autosave() {
         Some(Instant::now() - Duration::from_secs(10));
 
     // Trigger initial conflict (V1) via background worker and dismiss it via "Keep Memory".
+    let orig_mtime = std::fs::metadata(&log_path).unwrap().modified().unwrap();
     std::fs::write(&log_path, "EXT_V1!\n").unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&log_path)
+        .unwrap()
+        .set_modified(orig_mtime + Duration::from_secs(2))
+        .unwrap();
     let v1_mtime = std::fs::metadata(&log_path).unwrap().modified().unwrap();
     app.runtime.last_fs_poll = Instant::now() - Duration::from_secs(5);
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));

@@ -123,12 +123,12 @@ fn editor_viewport_keyboard_editing_navigation_escape_and_readonly() {
     );
     assert!(o.edited);
 
-    // Navigation keys with/without Ctrl & Shift
+    // Navigation keys with/without word-nav modifier & Shift
     for (k, m) in [
         (Key::ArrowRight, Modifiers::NONE),
-        (Key::ArrowRight, Modifiers::CTRL),
+        (Key::ArrowRight, word_mod),
         (Key::ArrowLeft, Modifiers::NONE),
-        (Key::ArrowLeft, Modifiers::CTRL),
+        (Key::ArrowLeft, word_mod),
         (Key::ArrowDown, Modifiers::NONE),
         (Key::ArrowUp, Modifiers::NONE),
         (Key::End, Modifiers::NONE),
