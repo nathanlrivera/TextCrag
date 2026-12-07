@@ -78,6 +78,7 @@ impl TextCragApp {
         for act in dispatched {
             self.execute_action(ctx, act);
         }
+        self.commit_unfocused_diff_inline_edits(ctx);
 
         #[cfg(any(target_os = "macos", test))]
         self.sync_macos_native_chrome(ctx);
@@ -1334,6 +1335,7 @@ impl TextCragApp {
                     }
 
                     let avail = ui.available_rect_before_wrap();
+                    self.commit_unfocused_diff_inline_edits(ctx);
                     let any_modal_open = self.any_modal_open();
                     let mut sctx = SplitRenderCtx {
                         branch_path: Vec::new(),
@@ -1376,5 +1378,26 @@ impl TextCragApp {
                     );
                 }
             });
+    }
+
+    /// Commits active Unified inline edits on every diff tab that is not currently the focused
+    /// editor tab, while preserving live drafts whenever a modal dialog is open.
+    fn commit_unfocused_diff_inline_edits(&mut self, ctx: &egui::Context) {
+        if self.any_modal_open() {
+            return;
+        }
+        let focused_diff_id = if self.panels.focus == FocusTarget::Editor {
+            self.active_diff_tab_id()
+        } else {
+            None
+        };
+        for (&did, diff) in &mut self.diff_merge.diff_tabs {
+            if Some(did) != focused_diff_id
+                && diff.editing_unified_line.is_some()
+                && diff.commit_unified_inline_edit()
+            {
+                ctx.request_repaint();
+            }
+        }
     }
 }

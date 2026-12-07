@@ -367,6 +367,10 @@ impl DiffTabState {
             pal,
         ) && count > 0
         {
+            if self.commit_unified_inline_edit() {
+                self.recompute_diff_and_folds();
+                ui.ctx().request_repaint();
+            }
             out.clicked_focus = true;
             self.step_diff_hunk(-1, line_height);
         }
@@ -379,41 +383,49 @@ impl DiffTabState {
             pal,
         ) && count > 0
         {
+            if self.commit_unified_inline_edit() {
+                self.recompute_diff_and_folds();
+                ui.ctx().request_repaint();
+            }
             out.clicked_focus = true;
             self.step_diff_hunk(1, line_height);
         }
 
         // Optional Previous / Next File series stepper (`◀ 1/N ▶`)
-        if let Some(ref series) = self.nav_series {
-            if !series.is_empty() && series.len() > 1 {
-                paint_toolbar_separator(ui, toolbar_h, pal);
-                if icon_button(
-                    ui,
-                    UiIcon::Back,
-                    pal.text_primary,
-                    None,
-                    format_series_step_tooltip(false, cfg!(target_os = "macos")),
-                    pal,
-                ) {
-                    out.step_series = Some(-1);
-                    out.clicked_focus = true;
-                }
-                ui.label(
-                    egui::RichText::new(format!("{}/{}", series.index() + 1, series.len()))
-                        .size(pal.m.font_xs)
-                        .color(pal.text_muted),
-                );
-                if icon_button(
-                    ui,
-                    UiIcon::Forward,
-                    pal.text_primary,
-                    None,
-                    format_series_step_tooltip(true, cfg!(target_os = "macos")),
-                    pal,
-                ) {
-                    out.step_series = Some(1);
-                    out.clicked_focus = true;
-                }
+        let series_info = self
+            .nav_series
+            .as_ref()
+            .and_then(|s| (!s.is_empty() && s.len() > 1).then_some((s.index(), s.len())));
+        if let Some((series_idx, series_len)) = series_info {
+            paint_toolbar_separator(ui, toolbar_h, pal);
+            if icon_button(
+                ui,
+                UiIcon::Back,
+                pal.text_primary,
+                None,
+                format_series_step_tooltip(false, cfg!(target_os = "macos")),
+                pal,
+            ) {
+                self.commit_unified_inline_edit();
+                out.step_series = Some(-1);
+                out.clicked_focus = true;
+            }
+            ui.label(
+                egui::RichText::new(format!("{}/{}", series_idx + 1, series_len))
+                    .size(pal.m.font_xs)
+                    .color(pal.text_muted),
+            );
+            if icon_button(
+                ui,
+                UiIcon::Forward,
+                pal.text_primary,
+                None,
+                format_series_step_tooltip(true, cfg!(target_os = "macos")),
+                pal,
+            ) {
+                self.commit_unified_inline_edit();
+                out.step_series = Some(1);
+                out.clicked_focus = true;
             }
         }
 
@@ -484,6 +496,7 @@ impl DiffTabState {
                 for &mode in DiffIgnoreMode::all() {
                     let sel = self.diff_opts.ignore == mode;
                     if menu_row(ui, Some(sel), mode.label(), "", pal) {
+                        self.commit_unified_inline_edit();
                         self.diff_opts.ignore = mode;
                         out.clicked_focus = true;
                         ui.close_menu();
@@ -509,6 +522,7 @@ impl DiffTabState {
                 for &mode in DiffHighlightMode::all() {
                     let sel = self.diff_opts.highlight == mode;
                     if menu_row(ui, Some(sel), mode.label(), "", pal) {
+                        self.commit_unified_inline_edit();
                         self.diff_opts.highlight = mode;
                         out.clicked_focus = true;
                         ui.close_menu();
@@ -528,6 +542,7 @@ impl DiffTabState {
             pill_h,
             pal,
         ) {
+            self.commit_unified_inline_edit();
             self.collapse_unchanged = !self.collapse_unchanged;
             out.clicked_focus = true;
         }
@@ -549,6 +564,7 @@ impl DiffTabState {
                 pill_h,
                 pal,
             ) {
+                self.commit_unified_inline_edit();
                 out.jump_to_source = Some(target);
                 out.clicked_focus = true;
             }
@@ -566,6 +582,7 @@ impl DiffTabState {
             pal,
             |ui| {
                 if menu_row(ui, Some(self.sync_scroll), "Synchronize Scrolling", "", pal) {
+                    self.commit_unified_inline_edit();
                     self.sync_scroll = !self.sync_scroll;
                     out.clicked_focus = true;
                     ui.close_menu();
@@ -577,6 +594,7 @@ impl DiffTabState {
                     "",
                     pal,
                 ) {
+                    self.commit_unified_inline_edit();
                     self.collapse_unchanged = !self.collapse_unchanged;
                     out.clicked_focus = true;
                     ui.close_menu();
@@ -592,24 +610,28 @@ impl DiffTabState {
                 menu_separator(ui, pal);
                 let ws = self.view_overrides.effective_show_whitespaces(cfg);
                 if menu_row(ui, Some(ws), "Show Whitespaces", "", pal) {
+                    self.commit_unified_inline_edit();
                     self.view_overrides.show_whitespaces = Some(!ws);
                     out.clicked_focus = true;
                     ui.close_menu();
                 }
                 let ln = self.view_overrides.effective_show_line_numbers(cfg);
                 if menu_row(ui, Some(ln), "Show Line Numbers", "", pal) {
+                    self.commit_unified_inline_edit();
                     self.view_overrides.show_line_numbers = Some(!ln);
                     out.clicked_focus = true;
                     ui.close_menu();
                 }
                 let ig = self.view_overrides.effective_show_indent_guides(cfg);
                 if menu_row(ui, Some(ig), "Show Indent Guides", "", pal) {
+                    self.commit_unified_inline_edit();
                     self.view_overrides.show_indent_guides = Some(!ig);
                     out.clicked_focus = true;
                     ui.close_menu();
                 }
                 let sw = self.view_overrides.effective_soft_wrap(cfg);
                 if menu_row(ui, Some(sw), "Soft Wrap", "", pal) {
+                    self.commit_unified_inline_edit();
                     self.view_overrides.soft_wrap = Some(!sw);
                     out.clicked_focus = true;
                     ui.close_menu();
@@ -638,13 +660,14 @@ impl DiffTabState {
             if self.is_working_tree_git_diff && count > 0 {
                 if let Some(target_path) = self.target_right_path.clone() {
                     let cur_idx = self.current_diff_idx.min(count - 1);
-                    let is_staged = self
+                    let cur_hunk_meta = self
                         .cached_diff
                         .changed_indices
                         .get(cur_idx)
                         .and_then(|&h_idx| self.cached_diff.hunks.get(h_idx))
-                        .map(|h| self.staged_hunk_ids.contains(&h.id));
-                    if let Some(is_staged) = is_staged {
+                        .map(|h| (h.id, h.left_start, h.left_end, h.right_start, h.right_end));
+                    if let Some((orig_id, l0, l1, r0, r1)) = cur_hunk_meta {
+                        let is_staged = self.staged_hunk_ids.contains(&orig_id);
                         let clicked_revert = compact_button(
                             ui,
                             if compact_tb { "Revert" } else { "Revert Hunk" },
@@ -683,29 +706,55 @@ impl DiffTabState {
                             )
                         };
                         if clicked_revert || clicked_unstage || clicked_stage {
-                            if self.commit_unified_inline_edit() {
+                            let edited_line = self.editing_unified_line.as_ref().map(|(l, _)| *l);
+                            let committed = self.commit_unified_inline_edit();
+                            if committed {
                                 self.recompute_diff_and_folds();
                                 ui.ctx().request_repaint();
                             }
-                            let fresh_count = self.cached_diff.changed_indices.len();
-                            if fresh_count > 0 {
-                                let fresh_idx = self.current_diff_idx.min(fresh_count - 1);
-                                if let Some(&h_idx) =
-                                    self.cached_diff.changed_indices.get(fresh_idx)
-                                {
-                                    if let Some(h) = self.cached_diff.hunks.get(h_idx) {
-                                        let sel = crag_vcs::HunkSelection::from_diff_hunk(
-                                            &self.left_buf.text(),
-                                            &self.right_buf.text(),
-                                            h,
-                                        );
-                                        if clicked_revert {
-                                            out.rollback_hunk = Some((target_path, sel));
-                                        } else if clicked_unstage {
-                                            out.unstage_hunk = Some((target_path, sel));
-                                        } else if clicked_stage {
-                                            out.stage_hunk = Some((target_path, sel));
-                                        }
+                            let target_h_idx = if committed {
+                                // Match the exact clicked hunk range after recomputation so newly
+                                // introduced/removed hunks never silently shift Stage/Unstage/Revert
+                                // onto an unrelated hunk.
+                                let found = self
+                                    .cached_diff
+                                    .changed_indices
+                                    .iter()
+                                    .enumerate()
+                                    .find_map(|(pos, &h_idx)| {
+                                        let h = self.cached_diff.hunks.get(h_idx)?;
+                                        ((h.left_start, h.left_end, h.right_start, h.right_end)
+                                            == (l0, l1, r0, r1))
+                                            .then_some((pos, h_idx))
+                                    });
+                                if let Some((pos, h_idx)) = found {
+                                    self.current_diff_idx = pos;
+                                    let edited_inside_hunk =
+                                        edited_line.is_some_and(|line| line >= r0 && line < r1);
+                                    if clicked_unstage && edited_inside_hunk {
+                                        None
+                                    } else {
+                                        Some(h_idx)
+                                    }
+                                } else {
+                                    None
+                                }
+                            } else {
+                                self.cached_diff.changed_indices.get(cur_idx).copied()
+                            };
+                            if let Some(h_idx) = target_h_idx {
+                                if let Some(h) = self.cached_diff.hunks.get(h_idx) {
+                                    let sel = crag_vcs::HunkSelection::from_diff_hunk(
+                                        &self.left_buf.text(),
+                                        &self.right_buf.text(),
+                                        h,
+                                    );
+                                    if clicked_revert {
+                                        out.rollback_hunk = Some((target_path, sel));
+                                    } else if clicked_unstage {
+                                        out.unstage_hunk = Some((target_path, sel));
+                                    } else if clicked_stage {
+                                        out.stage_hunk = Some((target_path, sel));
                                     }
                                 }
                             }

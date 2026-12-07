@@ -369,13 +369,6 @@ fn render_leaf_group(
                         && *deps.focus == FocusTarget::Editor
                         && !deps.any_modal_open;
                     if let Some(diff) = deps.diff_merge.diff_tabs.get_mut(&did) {
-                        if !is_focused
-                            && !deps.any_modal_open
-                            && diff.editing_unified_line.is_some()
-                            && diff.commit_unified_inline_edit()
-                        {
-                            ui.ctx().request_repaint();
-                        }
                         let d_out = diff.show_in_tab(
                             ui,
                             did.0,

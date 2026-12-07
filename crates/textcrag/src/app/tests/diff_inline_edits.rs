@@ -1,0 +1,252 @@
+use super::harness::*;
+use crate::app::split_canvas::SplitUiAction;
+use crate::app::*;
+use crate::popups::diff_and_merge::{DiffPaneSpec, DiffTabSpec};
+use crag_core::ActionId;
+use egui::Rect;
+
+#[test]
+fn unified_inline_edit_focus_commit_and_rollback_hunk_guards() {
+    let ctx = make_ctx();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("edit.txt");
+    std::fs::write(&file, "line1\nnew\nline3\n").unwrap();
+
+    let mut app = TextCragApp::new(None, None, None, true);
+    let did = app.open_diff_tab(DiffTabSpec {
+        dedup_key: Some("focus_rollback_guard".into()),
+        tab_title: "Diff: edit.txt".into(),
+        tooltip: "Diff".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: "line1\nold\nline3\n",
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "edit.txt".into(),
+            text: "line1\nnew\nline3\n",
+            editable: true,
+        },
+        target_right_path: Some(file.clone()),
+    });
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.unified_mode = true;
+        d.editing_unified_line = Some((0, "line1_modal_draft".into()));
+    }
+
+    // 1. Opening a modal suspends focus without destroying or committing the live inline draft.
+    app.modals.find_in_files.open = true;
+    let _ = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+    assert_eq!(
+        app.diff_merge.diff_tabs[&did].editing_unified_line,
+        Some((0, "line1_modal_draft".into())),
+        "opening a modal must preserve live Unified inline draft"
+    );
+
+    // 2. Closing modal & moving focus to a non-editor pane (e.g., Project tool window) commits the draft.
+    app.modals.find_in_files.open = false;
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Project);
+    let _ = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+    assert!(app.diff_merge.diff_tabs[&did]
+        .editing_unified_line
+        .is_none());
+    assert_eq!(
+        app.diff_merge.diff_tabs[&did].right_buf.text(),
+        "line1_modal_draft\nnew\nline3\n"
+    );
+
+    // 3. RollbackDiffHunk refuses when diff tab has unsaved changes (preserving right_buf + disk).
+    let sel = {
+        let d = &app.diff_merge.diff_tabs[&did];
+        let h = &d.cached_diff.hunks[d.cached_diff.changed_indices[0]];
+        crag_vcs::HunkSelection::from_diff_hunk(&d.left_buf.text(), &d.right_buf.text(), h)
+    };
+    let mut disp = Vec::new();
+    app.apply_split_ui_action(
+        SplitUiAction::RollbackDiffHunk(did, file.clone(), sel),
+        &mut disp,
+    );
+    assert!(app
+        .runtime
+        .status_msg
+        .contains("diff tab has unsaved changes"));
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "line1\nnew\nline3\n"
+    );
+    assert_eq!(
+        app.diff_merge.diff_tabs[&did].right_buf.text(),
+        "line1_modal_draft\nnew\nline3\n"
+    );
+
+    // 4. Clean diff tab with a no-op editing_unified_line succeeds rollback and clears the draft.
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.right_buf
+            .replace_all_text("line1\nnew\nline3\n", &mut d.right_view.carets);
+        d.mark_saved();
+        d.recompute_diff_and_folds();
+        d.editing_unified_line = Some((0, "line1".into()));
+    }
+    let clean_sel = {
+        let d = &app.diff_merge.diff_tabs[&did];
+        let h = &d.cached_diff.hunks[d.cached_diff.changed_indices[0]];
+        crag_vcs::HunkSelection::from_diff_hunk(&d.left_buf.text(), &d.right_buf.text(), h)
+    };
+    app.apply_split_ui_action(
+        SplitUiAction::RollbackDiffHunk(did, file.clone(), clean_sel),
+        &mut disp,
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "line1\nold\nline3\n"
+    );
+    assert!(app.diff_merge.diff_tabs[&did]
+        .editing_unified_line
+        .is_none());
+}
+
+#[test]
+fn split_diff_tab_preserves_unified_inline_edit_and_same_group_tab_switch_commits() {
+    let ctx = make_ctx();
+    let dir = tempfile::tempdir().unwrap();
+    let other_file = dir.path().join("other.rs");
+    std::fs::write(&other_file, "fn other() {}\n").unwrap();
+    let diff_file = dir.path().join("target.rs");
+    std::fs::write(&diff_file, "alpha_row\nbeta_row\n").unwrap();
+
+    let mut app = TextCragApp::new(None, None, None, true);
+    app.open_file_at(&other_file, Some(0), Some(0));
+    let did = app.open_diff_tab(DiffTabSpec {
+        dedup_key: Some("split_inline_diff".into()),
+        tab_title: "Diff: target.rs".into(),
+        tooltip: "Diff".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: "alpha_old\nbeta_row\n",
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "target.rs".into(),
+            text: "alpha_row\nbeta_row\n",
+            editable: true,
+        },
+        target_right_path: Some(diff_file),
+    });
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.unified_mode = true;
+    }
+
+    // Split right so two split panes share the same TabKind::Diff(did).
+    app.execute_action(&ctx, ActionId::SplitRight);
+    let mut group_ids = Vec::new();
+    app.workspace.splits.group_ids(&mut group_ids);
+    assert_eq!(group_ids.len(), 2);
+    let left_gid = group_ids[0];
+    let right_gid = group_ids[1];
+
+    // 1. Focus left split pane, click alpha_row in left pane -> must stay open across frames
+    //    even while the right unfocused split renders the same DiffTabId.
+    app.workspace.active_group_id = left_gid;
+    app.panels.focus = FocusTarget::Editor;
+    let settled = run_frame(&ctx, &mut app, make_raw(1400.0, 800.0));
+    let mut alpha_rects = Vec::new();
+    for cs in &settled.shapes {
+        collect_text_rects(&cs.shape, &mut alpha_rects);
+    }
+    let mut alphas: Vec<Rect> = alpha_rects
+        .into_iter()
+        .filter(|(t, _)| t.contains("alpha_row"))
+        .map(|(_, r)| r)
+        .collect();
+    alphas.sort_by(|a, b| a.min.x.total_cmp(&b.min.x));
+    assert!(
+        alphas.len() >= 2,
+        "expected alpha_row rendered in both split panes, found {alphas:?}"
+    );
+
+    let _ = send_click(&ctx, &mut app, alphas[0].center(), 1400.0, 800.0);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 800.0));
+    assert_eq!(
+        app.diff_merge.diff_tabs[&did].editing_unified_line,
+        Some((0, "alpha_row".into())),
+        "left split pane must keep editing_unified_line open across frames"
+    );
+
+    // Mutate the live draft, then click beta_row in the RIGHT split pane -> commits line 0
+    // and keeps line 1 open in the right pane across subsequent frames.
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.editing_unified_line = Some((0, "alpha_left_edit".into()));
+    }
+    let mid_out = run_frame(&ctx, &mut app, make_raw(1400.0, 800.0));
+    let mut beta_rects = Vec::new();
+    for cs in &mid_out.shapes {
+        collect_text_rects(&cs.shape, &mut beta_rects);
+    }
+    let mut betas: Vec<Rect> = beta_rects
+        .into_iter()
+        .filter(|(t, _)| t.contains("beta_row"))
+        .map(|(_, r)| r)
+        .collect();
+    betas.sort_by(|a, b| a.min.x.total_cmp(&b.min.x));
+    assert!(betas.len() >= 2);
+
+    let _ = send_click(
+        &ctx,
+        &mut app,
+        betas.last().unwrap().center(),
+        1400.0,
+        800.0,
+    );
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 800.0));
+    assert_eq!(app.workspace.active_group_id, right_gid);
+    assert_eq!(
+        app.diff_merge.diff_tabs[&did].right_buf.text(),
+        "alpha_left_edit\nbeta_row\n",
+        "clicking beta_row in right split pane must commit prior draft from left pane"
+    );
+    assert_eq!(
+        app.diff_merge.diff_tabs[&did].editing_unified_line,
+        Some((1, "beta_row".into())),
+        "right split pane must keep editing_unified_line open even though left pane renders first"
+    );
+
+    // 2. Switching away from the diff tab in the SAME split group via NextTab commits the draft.
+    // Unsplit the active right pane so left_gid holds [other.rs, Diff: target.rs], then NextTab.
+    app.execute_action(&ctx, ActionId::Unsplit);
+    app.workspace.active_group_id = left_gid;
+    app.panels.focus = FocusTarget::Editor;
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.editing_unified_line = Some((1, "beta_tab_switch_edit".into()));
+    }
+    app.execute_action(&ctx, ActionId::NextTab);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 800.0));
+    assert!(
+        app.diff_merge.diff_tabs[&did]
+            .editing_unified_line
+            .is_none(),
+        "NextTab away from Unified diff tab must commit active inline edit"
+    );
+    assert_eq!(
+        app.diff_merge.diff_tabs[&did].right_buf.text(),
+        "alpha_left_edit\nbeta_tab_switch_edit\n"
+    );
+
+    // 3. Clicking the sibling tab header in the same split group commits on the same frame.
+    app.execute_action(&ctx, ActionId::NextTab);
+    let tab_frame = run_frame(&ctx, &mut app, make_raw(1400.0, 800.0));
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.editing_unified_line = Some((1, "beta_header_click_edit".into()));
+    }
+    let other_tab_rect = find_text_rect(&tab_frame, "other.rs").expect("other.rs tab header");
+    let _ = send_click(&ctx, &mut app, other_tab_rect.center(), 1400.0, 800.0);
+    assert!(
+        app.diff_merge.diff_tabs[&did]
+            .editing_unified_line
+            .is_none(),
+        "clicking sibling tab header must commit active inline edit on the same frame"
+    );
+    assert_eq!(
+        app.diff_merge.diff_tabs[&did].right_buf.text(),
+        "alpha_left_edit\nbeta_header_click_edit\n"
+    );
+}

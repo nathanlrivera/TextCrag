@@ -725,15 +725,20 @@ impl DiffTabState {
             }
             if let Some((next_idx, next_txt)) = start_edit_line {
                 self.editing_unified_line = Some((next_idx, next_txt));
+                out.clicked_focus = true;
+                ui.ctx().request_repaint();
             }
         } else if let Some((r_idx, txt)) = start_edit_line {
             if self.commit_unified_inline_edit() {
                 ui.ctx().request_repaint();
             }
             self.editing_unified_line = Some((r_idx, txt));
+            out.clicked_focus = true;
+            ui.ctx().request_repaint();
         }
 
         if let Some((h_idx, left_to_right)) = apply_action {
+            out.clicked_focus = true;
             if self.apply_hunk(h_idx, left_to_right, append_mod) {
                 ui.ctx().request_repaint();
             }
