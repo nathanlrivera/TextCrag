@@ -369,6 +369,13 @@ fn render_leaf_group(
                         && *deps.focus == FocusTarget::Editor
                         && !deps.any_modal_open;
                     if let Some(diff) = deps.diff_merge.diff_tabs.get_mut(&did) {
+                        if !is_focused
+                            && !deps.any_modal_open
+                            && diff.editing_unified_line.is_some()
+                            && diff.commit_unified_inline_edit()
+                        {
+                            ui.ctx().request_repaint();
+                        }
                         let d_out = diff.show_in_tab(
                             ui,
                             did.0,
@@ -1003,14 +1010,22 @@ impl TextCragApp {
                 }
                 let diff_info = self.diff_merge.diff_tabs.get(&did).map(|d| {
                     (
+                        d.is_dirty(),
                         d.left_buf.text(),
                         d.target_right_disk_snapshot.clone(),
                         d.diff_opts,
                     )
                 });
-                let Some((head_text, expected_snap, diff_opts)) = diff_info else {
+                let Some((diff_dirty, head_text, expected_snap, diff_opts)) = diff_info else {
                     return;
                 };
+                if diff_dirty {
+                    self.runtime.status_msg = format!(
+                        "Revert hunk failed for {}: diff tab has unsaved changes; apply changes first",
+                        p.display()
+                    );
+                    return;
+                }
                 if let Err(err) = crag_core::validate_disk_snapshot(&p, expected_snap.as_ref()) {
                     if matches!(err, crag_core::CheckedWriteError::ExternalChange { .. }) {
                         if let Some(bid) = self.workspace.vfs.id_for_path(&p) {
@@ -1089,6 +1104,7 @@ impl TextCragApp {
                         g.staged_hunk_ids_for_diff(&p, &rolled_text, diff_opts)
                     });
                 if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
+                    d.editing_unified_line = None;
                     d.right_buf
                         .replace_all_text(&rolled_text, &mut d.right_view.carets);
                     d.target_right_disk_snapshot = Some(new_snap);

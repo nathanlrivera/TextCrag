@@ -794,7 +794,7 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
         "unfocused Unified inline edit must not steal keyboard focus from foreground modals"
     );
 
-    // Out-of-bounds editing_unified_line must not mark tab dirty
+    // Out-of-bounds AND trailing-newline phantom-line editing_unified_line must not mark tab dirty
     let mut oob_st = DiffTabState::new(DiffTabSpec {
         dedup_key: None,
         tab_title: "oob.rs".into(),
@@ -811,9 +811,92 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
         },
         target_right_path: Some(PathBuf::from("oob.rs")),
     });
+    assert_eq!(oob_st.right_buf.len_lines(), 2); // ropey phantom line 1 after '\n'
+    oob_st.editing_unified_line = Some((1, "phantom_draft".into()));
+    assert!(
+        !oob_st.is_dirty(),
+        "trailing-newline phantom line index must not mark tab dirty"
+    );
+    assert!(oob_st.collect_pending_saves().is_empty());
+    assert!(
+        !oob_st.commit_unified_inline_edit(),
+        "committing trailing-newline phantom line must report false (no modification)"
+    );
     oob_st.editing_unified_line = Some((999, "orphan".into()));
     assert!(!oob_st.is_dirty());
     assert!(oob_st.collect_pending_saves().is_empty());
+
+    // apply_hunk on an unrelated hunk must commit active Unified inline edit instead of dropping it
+    let mut hunk_st = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "hunk_commit.rs".into(),
+        tooltip: "tip".into(),
+        left: DiffPaneSpec {
+            label: "L".into(),
+            text: "same\nold_second\n",
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "R".into(),
+            text: "same\nnew_second\n",
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("hunk_commit.rs")),
+    });
+    hunk_st.unified_mode = true;
+    hunk_st.editing_unified_line = Some((0, "same_edited_inline".into()));
+    let changed_hunk_idx = hunk_st.cached_diff.changed_indices[0];
+    assert!(hunk_st.apply_hunk(changed_hunk_idx, true, false));
+    assert!(hunk_st.editing_unified_line.is_none());
+    assert_eq!(hunk_st.right_buf.text(), "same_edited_inline\nold_second\n");
+
+    // Clicking another editable line while active inline draft is scrolled out / unfocused must
+    // commit the previous draft instead of overwriting and discarding it.
+    let mut click_st = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "click_commit.rs".into(),
+        tooltip: "tip".into(),
+        left: DiffPaneSpec {
+            label: "L".into(),
+            text: "line_zero\nline_one\n",
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "R".into(),
+            text: "line_zero\nline_one\n",
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("click_commit.rs")),
+    });
+    click_st.unified_mode = true;
+    click_st.editing_unified_line = Some((0, "line_zero_draft".into()));
+    let click_ctx = make_ctx();
+    let _ = click_ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = click_st.show_in_tab(ui, 1, 1, false, &cfg, test_keymap(), &pal);
+        });
+    });
+    let first_out = click_ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = click_st.show_in_tab(ui, 1, 1, false, &cfg, test_keymap(), &pal);
+        });
+    });
+    let line_one_pos =
+        crate::test_support::find_text_pos(&first_out, "line_one").expect("line_one row");
+    let _ = click_ctx.run(
+        raw(crate::test_support::click_at(line_one_pos), 1280.0, 800.0),
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = click_st.show_in_tab(ui, 1, 1, false, &cfg, test_keymap(), &pal);
+            });
+        },
+    );
+    assert!(
+        click_st.right_buf.text().starts_with("line_zero_draft\n"),
+        "clicking line_one while unfocused must commit line_zero_draft first, got {:?}",
+        click_st.right_buf.text()
+    );
+    assert_eq!(click_st.editing_unified_line, Some((1, "line_one".into())));
 
     // swap_sides must commit active Unified inline edit before swapping so draft is preserved
     multi_st.swap_sides();

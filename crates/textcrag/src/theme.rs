@@ -355,12 +355,12 @@ impl ThemePalette {
                 vcs_deleted: Color32::from_rgb(0x57, 0x5D, 0x6B),
                 vcs_conflict: Color32::from_rgb(0xB9, 0x1C, 0x1C),
                 vcs_ignored: Color32::from_rgb(0x8A, 0x90, 0x99),
-                diff_add_bg: Color32::from_rgba_unmultiplied(0xBE, 0xE6, 0xBE, 155),
-                diff_mod_bg: Color32::from_rgba_unmultiplied(0xC2, 0xD8, 0xF2, 155),
-                diff_del_bg: Color32::from_rgba_unmultiplied(0xF6, 0xC6, 0xCB, 180),
-                diff_conflict_bg: Color32::from_rgba_unmultiplied(0xF5, 0xB7, 0xB1, 180),
-                diff_inline_add: Color32::from_rgba_unmultiplied(0x8E, 0xD0, 0x8E, 210),
-                diff_inline_mod: Color32::from_rgba_unmultiplied(0x9C, 0xC2, 0xEC, 210),
+                diff_add_bg: Color32::from_rgb(0xDC, 0xF5, 0xE2),
+                diff_mod_bg: Color32::from_rgb(0xDD, 0xEB, 0xFB),
+                diff_del_bg: Color32::from_rgb(0xFC, 0xE2, 0xE5),
+                diff_conflict_bg: Color32::from_rgb(0xFD, 0xD8, 0xDB),
+                diff_inline_add: Color32::from_rgb(0xAB, 0xE6, 0xBA),
+                diff_inline_mod: Color32::from_rgb(0xB4, 0xD4, 0xFA),
                 error_color: Color32::from_rgb(0xB9, 0x1C, 0x1C),
                 warn_color: Color32::from_rgb(0x9E, 0x47, 0x07),
                 ok_green: Color32::from_rgb(0x14, 0x72, 0x36),
@@ -2021,8 +2021,47 @@ mod tests {
 
             // `Color32` stores premultiplied sRGB channels blended via `GL_ONE, GL_ONE_MINUS_SRC_ALPHA`
             // (`bg.blend(fg)`), matching `egui_glow` pixel output exactly.
+            let max_rgb_delta = |a: Color32, b: Color32| -> u8 {
+                a.r()
+                    .abs_diff(b.r())
+                    .max(a.g().abs_diff(b.g()))
+                    .max(a.b().abs_diff(b.b()))
+            };
             let add_line_bg = pal.editor_bg.blend(pal.diff_add_bg);
             let mod_line_bg = pal.editor_bg.blend(pal.diff_mod_bg);
+            let del_line_bg = pal.editor_bg.blend(pal.diff_del_bg);
+            let conflict_line_bg = pal.editor_bg.blend(pal.diff_conflict_bg);
+            for (name, bg) in [
+                ("diff_add_bg", add_line_bg),
+                ("diff_mod_bg", mod_line_bg),
+                ("diff_del_bg", del_line_bg),
+                ("diff_conflict_bg", conflict_line_bg),
+            ] {
+                let delta = max_rgb_delta(bg, pal.editor_bg);
+                assert!(
+                    delta >= 18,
+                    "{theme:?}: blended {name} ({bg:?}) is too close to editor_bg ({:?}) (max delta {delta} < 18)",
+                    pal.editor_bg
+                );
+            }
+            for (name, inline_bg, line_bg) in [
+                (
+                    "diff_inline_add",
+                    add_line_bg.blend(pal.diff_inline_add),
+                    add_line_bg,
+                ),
+                (
+                    "diff_inline_mod",
+                    mod_line_bg.blend(pal.diff_inline_mod),
+                    mod_line_bg,
+                ),
+            ] {
+                let delta = max_rgb_delta(inline_bg, line_bg);
+                assert!(
+                    delta >= 14,
+                    "{theme:?}: blended {name} ({inline_bg:?}) is too close to line bg ({line_bg:?}) (max delta {delta} < 14)"
+                );
+            }
             for (hl_name, hl_bg) in [
                 (
                     "search_active_bg",

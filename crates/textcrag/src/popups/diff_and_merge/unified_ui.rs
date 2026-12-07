@@ -6,8 +6,7 @@
 
 use super::paint::paint_apply_arrow;
 use super::two_way_model::{
-    replace_single_line_in_buf, safe_line_cow_no_nl, unified_unchanged_line_cow, DiffTabOutput,
-    DiffTabState, UnifiedRowKind,
+    safe_line_cow_no_nl, unified_unchanged_line_cow, DiffTabOutput, DiffTabState, UnifiedRowKind,
 };
 use crate::theme::ThemePalette;
 use crate::widgets::editor_viewport::{
@@ -720,24 +719,24 @@ impl DiffTabState {
         if cancel_edit {
             self.editing_unified_line = None;
         } else if let Some((r_idx, new_txt)) = commit_edit_line {
-            if r_idx < self.right_buf.len_lines() {
-                let old_txt = self.right_buf.line_cow_no_nl(r_idx);
-                if new_txt != old_txt.as_ref() {
-                    replace_single_line_in_buf(
-                        &mut self.right_buf,
-                        &mut self.right_view,
-                        r_idx,
-                        &new_txt,
-                    );
-                }
+            self.editing_unified_line = Some((r_idx, new_txt));
+            if self.commit_unified_inline_edit() {
+                ui.ctx().request_repaint();
             }
-            self.editing_unified_line = None;
+            if let Some((next_idx, next_txt)) = start_edit_line {
+                self.editing_unified_line = Some((next_idx, next_txt));
+            }
         } else if let Some((r_idx, txt)) = start_edit_line {
+            if self.commit_unified_inline_edit() {
+                ui.ctx().request_repaint();
+            }
             self.editing_unified_line = Some((r_idx, txt));
         }
 
         if let Some((h_idx, left_to_right)) = apply_action {
-            self.apply_hunk(h_idx, left_to_right, append_mod);
+            if self.apply_hunk(h_idx, left_to_right, append_mod) {
+                ui.ctx().request_repaint();
+            }
         }
 
         if scroll_resp.inner_rect.contains(

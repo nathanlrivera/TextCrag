@@ -636,32 +636,26 @@ impl DiffTabState {
                 }
             }
             if self.is_working_tree_git_diff && count > 0 {
-                if let Some(ref target_path) = self.target_right_path {
+                if let Some(target_path) = self.target_right_path.clone() {
                     let cur_idx = self.current_diff_idx.min(count - 1);
-                    if let Some(&h_idx) = self.cached_diff.changed_indices.get(cur_idx) {
-                        if let Some(h) = self.cached_diff.hunks.get(h_idx) {
-                            let is_staged = self.staged_hunk_ids.contains(&h.id);
-                            if compact_button(
-                                ui,
-                                if compact_tb { "Revert" } else { "Revert Hunk" },
-                                false,
-                                pal,
-                            )
-                            .on_hover_text("Revert current hunk to HEAD")
-                            .clicked()
-                            {
-                                out.rollback_hunk = Some((
-                                    target_path.clone(),
-                                    crag_vcs::HunkSelection::from_diff_hunk(
-                                        &self.left_buf.text(),
-                                        &self.right_buf.text(),
-                                        h,
-                                    ),
-                                ));
-                                out.clicked_focus = true;
-                            }
-                            if is_staged {
-                                if compact_button(
+                    let is_staged = self
+                        .cached_diff
+                        .changed_indices
+                        .get(cur_idx)
+                        .and_then(|&h_idx| self.cached_diff.hunks.get(h_idx))
+                        .map(|h| self.staged_hunk_ids.contains(&h.id));
+                    if let Some(is_staged) = is_staged {
+                        let clicked_revert = compact_button(
+                            ui,
+                            if compact_tb { "Revert" } else { "Revert Hunk" },
+                            false,
+                            pal,
+                        )
+                        .on_hover_text("Revert current hunk to HEAD")
+                        .clicked();
+                        let (clicked_unstage, clicked_stage) = if is_staged {
+                            (
+                                compact_button(
                                     ui,
                                     if compact_tb {
                                         "Unstage"
@@ -672,37 +666,50 @@ impl DiffTabState {
                                     pal,
                                 )
                                 .on_hover_text("Unstage current hunk from Git index")
-                                .clicked()
+                                .clicked(),
+                                false,
+                            )
+                        } else {
+                            (
+                                false,
+                                compact_button(
+                                    ui,
+                                    if compact_tb { "Stage" } else { "Stage Hunk" },
+                                    true,
+                                    pal,
+                                )
+                                .on_hover_text("Stage current hunk into Git index")
+                                .clicked(),
+                            )
+                        };
+                        if clicked_revert || clicked_unstage || clicked_stage {
+                            if self.commit_unified_inline_edit() {
+                                self.recompute_diff_and_folds();
+                                ui.ctx().request_repaint();
+                            }
+                            let fresh_count = self.cached_diff.changed_indices.len();
+                            if fresh_count > 0 {
+                                let fresh_idx = self.current_diff_idx.min(fresh_count - 1);
+                                if let Some(&h_idx) =
+                                    self.cached_diff.changed_indices.get(fresh_idx)
                                 {
-                                    out.unstage_hunk = Some((
-                                        target_path.clone(),
-                                        crag_vcs::HunkSelection::from_diff_hunk(
+                                    if let Some(h) = self.cached_diff.hunks.get(h_idx) {
+                                        let sel = crag_vcs::HunkSelection::from_diff_hunk(
                                             &self.left_buf.text(),
                                             &self.right_buf.text(),
                                             h,
-                                        ),
-                                    ));
-                                    out.clicked_focus = true;
+                                        );
+                                        if clicked_revert {
+                                            out.rollback_hunk = Some((target_path, sel));
+                                        } else if clicked_unstage {
+                                            out.unstage_hunk = Some((target_path, sel));
+                                        } else if clicked_stage {
+                                            out.stage_hunk = Some((target_path, sel));
+                                        }
+                                    }
                                 }
-                            } else if compact_button(
-                                ui,
-                                if compact_tb { "Stage" } else { "Stage Hunk" },
-                                true,
-                                pal,
-                            )
-                            .on_hover_text("Stage current hunk into Git index")
-                            .clicked()
-                            {
-                                out.stage_hunk = Some((
-                                    target_path.clone(),
-                                    crag_vcs::HunkSelection::from_diff_hunk(
-                                        &self.left_buf.text(),
-                                        &self.right_buf.text(),
-                                        h,
-                                    ),
-                                ));
-                                out.clicked_focus = true;
                             }
+                            out.clicked_focus = true;
                         }
                     }
                 }
@@ -781,8 +788,10 @@ impl DiffTabState {
         // Re-sync if a toolbar control changed diff_opts or collapse_unchanged this frame
         if self.last_diff_opts != self.diff_opts
             || self.last_collapse_unchanged != self.collapse_unchanged
+            || self.last_versions != (self.left_buf.version, self.right_buf.version)
         {
             self.recompute_diff_and_folds();
+            ui.ctx().request_repaint();
         }
 
         let eff_left_edit = self.left_editable && !self.disable_editing;

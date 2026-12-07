@@ -899,24 +899,37 @@ impl DiffTabState {
         }
     }
 
+    /// Number of editable logical lines matching [`replace_single_line_in_text`] (excludes
+    /// `ropey`'s trailing phantom empty line after a final `\n`).
+    pub(super) fn editable_right_line_count(&self) -> usize {
+        let total = self.right_buf.len_lines();
+        let chars = self.right_buf.len_chars();
+        if chars > 0 && self.right_buf.rope.char(chars - 1) == '\n' {
+            total.saturating_sub(1)
+        } else {
+            total
+        }
+    }
+
     fn has_dirty_unified_inline_edit(&self) -> bool {
+        let editable_lines = self.editable_right_line_count();
         self.right_editable
             && !self.disable_editing
             && self
                 .editing_unified_line
                 .as_ref()
                 .is_some_and(|(line, draft)| {
-                    *line < self.right_buf.len_lines()
-                        && self.right_buf.line_cow_no_nl(*line) != draft.as_str()
+                    *line < editable_lines && self.right_buf.line_cow_no_nl(*line) != draft.as_str()
                 })
     }
 
     fn right_text_for_save(&self) -> String {
         let base = self.right_buf.text();
+        let editable_lines = self.editable_right_line_count();
         if let Some((line, ref draft)) = self.editing_unified_line {
             if self.right_editable
                 && !self.disable_editing
-                && line < self.right_buf.len_lines()
+                && line < editable_lines
                 && self.right_buf.line_cow_no_nl(line) != draft.as_str()
             {
                 return replace_single_line_in_text(&base, line, draft);
@@ -931,14 +944,15 @@ impl DiffTabState {
         let Some((line, draft)) = self.editing_unified_line.take() else {
             return false;
         };
-        if !self.right_editable || self.disable_editing || line >= self.right_buf.len_lines() {
+        if !self.right_editable || self.disable_editing || line >= self.editable_right_line_count()
+        {
             return false;
         }
-        let changed = self.right_buf.line_cow_no_nl(line) != draft.as_str();
-        if changed {
+        let before_ver = self.right_buf.version;
+        if self.right_buf.line_cow_no_nl(line) != draft.as_str() {
             replace_single_line_in_buf(&mut self.right_buf, &mut self.right_view, line, &draft);
         }
-        changed
+        self.right_buf.version != before_ver
     }
 
     pub(crate) fn is_dirty(&self) -> bool {
@@ -1116,7 +1130,7 @@ impl DiffTabState {
         let Some(h) = self.cached_diff.hunks.get(h_idx).cloned() else {
             return false;
         };
-        self.editing_unified_line = None;
+        self.commit_unified_inline_edit();
         if left_to_right {
             let updated =
                 apply_hunk_left_to_right(&self.left_buf.text(), &self.right_buf.text(), &h, append);
