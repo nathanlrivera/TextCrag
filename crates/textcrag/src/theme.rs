@@ -2019,43 +2019,31 @@ mod tests {
                 "{theme:?}: hyperlink text_accent on popup_bg contrast {link_cr:.2} < {min_req:.1}"
             );
 
-            fn composite_over(fg: Color32, bg: Color32) -> Color32 {
-                let a = f32::from(fg.a()) / 255.0;
-                let blend = |f: u8, b: u8| -> u8 {
-                    (f32::from(f) * a + f32::from(b) * (1.0 - a)).round() as u8
-                };
-                Color32::from_rgb(
-                    blend(fg.r(), bg.r()),
-                    blend(fg.g(), bg.g()),
-                    blend(fg.b(), bg.b()),
-                )
-            }
-            let add_line_bg = composite_over(pal.diff_add_bg, pal.editor_bg);
-            let mod_line_bg = composite_over(pal.diff_mod_bg, pal.editor_bg);
+            // `Color32` stores premultiplied sRGB channels blended via `GL_ONE, GL_ONE_MINUS_SRC_ALPHA`
+            // (`bg.blend(fg)`), matching `egui_glow` pixel output exactly.
+            let add_line_bg = pal.editor_bg.blend(pal.diff_add_bg);
+            let mod_line_bg = pal.editor_bg.blend(pal.diff_mod_bg);
             for (hl_name, hl_bg) in [
                 (
                     "search_active_bg",
-                    composite_over(pal.search_active_bg, pal.editor_bg),
+                    pal.editor_bg.blend(pal.search_active_bg),
                 ),
-                (
-                    "search_match_bg",
-                    composite_over(pal.search_match_bg, pal.editor_bg),
-                ),
+                ("search_match_bg", pal.editor_bg.blend(pal.search_match_bg)),
                 (
                     "diff_inline_add_over_editor",
-                    composite_over(pal.diff_inline_add, pal.editor_bg),
+                    pal.editor_bg.blend(pal.diff_inline_add),
                 ),
                 (
                     "diff_inline_add_over_line",
-                    composite_over(pal.diff_inline_add, add_line_bg),
+                    add_line_bg.blend(pal.diff_inline_add),
                 ),
                 (
                     "diff_inline_mod_over_editor",
-                    composite_over(pal.diff_inline_mod, pal.editor_bg),
+                    pal.editor_bg.blend(pal.diff_inline_mod),
                 ),
                 (
                     "diff_inline_mod_over_line",
-                    composite_over(pal.diff_inline_mod, mod_line_bg),
+                    mod_line_bg.blend(pal.diff_inline_mod),
                 ),
             ] {
                 let cr = ThemePalette::contrast_ratio(pal.text_primary, hl_bg);

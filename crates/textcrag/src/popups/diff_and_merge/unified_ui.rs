@@ -24,6 +24,7 @@ pub(super) struct UnifiedViewerCtx<'a> {
     pub(super) body_rect: Rect,
     pub(super) tab_id: u64,
     pub(super) group_id: u64,
+    pub(super) is_focused: bool,
     pub(super) pane_cfg: &'a AppConfig,
     pub(super) l_snap: &'a SyntaxSnapshot,
     pub(super) r_snap: &'a SyntaxSnapshot,
@@ -37,6 +38,7 @@ pub(super) struct UnifiedViewerCtx<'a> {
 struct UnifiedRowLayout<'a> {
     group_id: u64,
     tab_id: u64,
+    is_focused: bool,
     pane_cfg: &'a AppConfig,
     pal: &'a ThemePalette,
     font_id: &'a FontId,
@@ -236,26 +238,49 @@ fn paint_unified_visual_row(
                 Pos2::new(code_x - 2.0, rect.min.y + 1.0),
                 Pos2::new((rect.max.x - 6.0).max(code_x + 120.0), rect.max.y - 1.0),
             );
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(edit_rect));
-            let te_resp = child.add_sized(
-                edit_rect.size(),
-                egui::TextEdit::singleline(edit_buf)
-                    .id(ui
-                        .id()
-                        .with(("uni_edit", layout.group_id, layout.tab_id, *edit_r)))
-                    .font(layout.font_id.clone())
-                    .frame(true)
-                    .desired_width(edit_rect.width()),
-            );
-            if !te_resp.has_focus() && !te_resp.lost_focus() {
-                te_resp.request_focus();
-            }
-            let enter_pressed = ui.input(|i| i.key_pressed(Key::Enter));
-            let esc_pressed = ui.input(|i| i.key_pressed(Key::Escape));
-            if esc_pressed {
-                *ev.cancel_edit = true;
-            } else if enter_pressed || te_resp.lost_focus() {
-                *ev.commit_edit = Some((*edit_r, edit_buf.clone()));
+            if layout.is_focused {
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(edit_rect));
+                let te_resp = child.add_sized(
+                    edit_rect.size(),
+                    egui::TextEdit::singleline(edit_buf)
+                        .id(ui
+                            .id()
+                            .with(("uni_edit", layout.group_id, layout.tab_id, *edit_r)))
+                        .font(layout.font_id.clone())
+                        .frame(true)
+                        .desired_width(edit_rect.width()),
+                );
+                if !te_resp.has_focus() && !te_resp.lost_focus() {
+                    te_resp.request_focus();
+                }
+                let enter_pressed = ui.input(|i| i.key_pressed(Key::Enter));
+                let esc_pressed = ui.input(|i| i.key_pressed(Key::Escape));
+                if esc_pressed {
+                    *ev.cancel_edit = true;
+                } else if enter_pressed || te_resp.lost_focus() {
+                    *ev.commit_edit = Some((*edit_r, edit_buf.clone()));
+                }
+            } else {
+                // Keep the live inline draft visible without stealing focus from foreground
+                // modals or reacting to modal Escape/Enter key presses.
+                let rad = f32::from(pal.control_radius).min(4.0);
+                painter.rect_filled(edit_rect, rad, pal.surface_raised);
+                painter.rect_stroke(
+                    edit_rect,
+                    rad,
+                    Stroke::new(1.0_f32, pal.border_control),
+                    egui::StrokeKind::Inside,
+                );
+                let text_clip = edit_rect
+                    .shrink2(Vec2::new(4.0, 0.0))
+                    .intersect(ui.clip_rect());
+                painter.with_clip_rect(text_clip).text(
+                    Pos2::new(edit_rect.min.x + 4.0, edit_rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    edit_buf.as_str(),
+                    layout.font_id.clone(),
+                    pal.text_primary,
+                );
             }
         }
         return;
@@ -442,6 +467,7 @@ impl DiffTabState {
         let row_layout = UnifiedRowLayout {
             group_id: view.group_id,
             tab_id: view.tab_id,
+            is_focused: view.is_focused,
             pane_cfg,
             pal,
             font_id: &font_id,

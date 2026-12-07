@@ -899,16 +899,51 @@ impl DiffTabState {
         }
     }
 
-    pub(crate) fn is_dirty(&self) -> bool {
-        let unified_inline_dirty = self.target_right_path.is_some()
-            && self.right_editable
+    fn has_dirty_unified_inline_edit(&self) -> bool {
+        self.right_editable
             && !self.disable_editing
             && self
                 .editing_unified_line
                 .as_ref()
                 .is_some_and(|(line, draft)| {
-                    self.right_buf.line_cow_no_nl(*line) != draft.as_str()
-                });
+                    *line < self.right_buf.len_lines()
+                        && self.right_buf.line_cow_no_nl(*line) != draft.as_str()
+                })
+    }
+
+    fn right_text_for_save(&self) -> String {
+        let base = self.right_buf.text();
+        if let Some((line, ref draft)) = self.editing_unified_line {
+            if self.right_editable
+                && !self.disable_editing
+                && line < self.right_buf.len_lines()
+                && self.right_buf.line_cow_no_nl(line) != draft.as_str()
+            {
+                return replace_single_line_in_text(&base, line, draft);
+            }
+        }
+        base
+    }
+
+    /// Commits any active Unified inline edit into `right_buf` and clears `editing_unified_line`.
+    /// Returns `true` when `right_buf` was modified.
+    pub(crate) fn commit_unified_inline_edit(&mut self) -> bool {
+        let Some((line, draft)) = self.editing_unified_line.take() else {
+            return false;
+        };
+        if !self.right_editable || self.disable_editing || line >= self.right_buf.len_lines() {
+            return false;
+        }
+        let changed = self.right_buf.line_cow_no_nl(line) != draft.as_str();
+        if changed {
+            replace_single_line_in_buf(&mut self.right_buf, &mut self.right_view, line, &draft);
+        }
+        changed
+    }
+
+    pub(crate) fn is_dirty(&self) -> bool {
+        let unified_inline_dirty =
+            self.target_right_path.is_some() && self.has_dirty_unified_inline_edit();
         let right_dirty = self.target_right_path.is_some()
             && self.right_editable
             && self.right_buf.version != self.saved_right_version;
@@ -932,8 +967,11 @@ impl DiffTabState {
             }
         }
         if let Some(ref p) = self.target_right_path {
-            if self.right_editable && self.right_buf.version != self.saved_right_version {
-                out.push((p.clone(), self.right_buf.text()));
+            if self.right_editable
+                && (self.right_buf.version != self.saved_right_version
+                    || self.has_dirty_unified_inline_edit())
+            {
+                out.push((p.clone(), self.right_text_for_save()));
             }
         }
         out
@@ -952,7 +990,7 @@ impl DiffTabState {
         }
         if let Some(ref p) = self.target_right_path {
             if self.right_editable {
-                out.push((p.clone(), self.right_buf.text()));
+                out.push((p.clone(), self.right_text_for_save()));
             }
         }
         out
@@ -1012,6 +1050,7 @@ impl DiffTabState {
     /// restores the Git staging orientation cleanly (dropping stale `staged_hunk_ids` if either
     /// buffer was edited while swapped).
     pub(crate) fn swap_sides(&mut self) {
+        self.commit_unified_inline_edit();
         std::mem::swap(&mut self.left_label, &mut self.right_label);
         std::mem::swap(&mut self.left_buf, &mut self.right_buf);
         std::mem::swap(&mut self.left_view, &mut self.right_view);
@@ -1455,13 +1494,7 @@ pub(super) fn map_scroll_across_diff(
     )
 }
 
-pub(super) fn replace_single_line_in_buf(
-    buf: &mut TextBuffer,
-    view: &mut EditorViewState,
-    line_idx: usize,
-    new_line: &str,
-) {
-    let text = buf.text();
+fn replace_single_line_in_text(text: &str, line_idx: usize, new_line: &str) -> String {
     let ends_nl = text.ends_with('\n');
     let mut lines: Vec<String> = if text.is_empty() {
         vec![String::new()]
@@ -1477,6 +1510,21 @@ pub(super) fn replace_single_line_in_buf(
         if ends_nl {
             updated.push('\n');
         }
+        updated
+    } else {
+        text.to_string()
+    }
+}
+
+pub(super) fn replace_single_line_in_buf(
+    buf: &mut TextBuffer,
+    view: &mut EditorViewState,
+    line_idx: usize,
+    new_line: &str,
+) {
+    let text = buf.text();
+    let updated = replace_single_line_in_text(&text, line_idx, new_line);
+    if updated != text {
         buf.replace_all_text(&updated, &mut view.carets);
     }
 }

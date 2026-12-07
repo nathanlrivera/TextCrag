@@ -1714,7 +1714,9 @@ impl TextCragApp {
                                 .collect();
                             dirty_dids.sort_by_key(|d| d.0);
                             for did in dirty_dids {
-                                if !self.save_tab_kind(TabKind::Diff(did)) {
+                                if !self.save_tab_kind(TabKind::Diff(did))
+                                    || self.tab_needs_close_confirm(TabKind::Diff(did))
+                                {
                                     all_saved = false;
                                     break;
                                 }
@@ -1753,9 +1755,10 @@ impl TextCragApp {
         match kind {
             TabKind::Buffer(bid) => self.save_buffer_by_id(bid),
             TabKind::Diff(did) => {
-                let pending = self.diff_merge.diff_tabs.get(&did).map_or_default(
-                    crate::popups::diff_and_merge::DiffTabState::collect_pending_saves,
-                );
+                let pending = self.diff_merge.diff_tabs.get_mut(&did).map_or_default(|d| {
+                    d.commit_unified_inline_edit();
+                    d.collect_pending_saves()
+                });
                 let mut ok = true;
                 for (path, txt) in pending {
                     if !self.apply_diff_changes(did, path, txt) {

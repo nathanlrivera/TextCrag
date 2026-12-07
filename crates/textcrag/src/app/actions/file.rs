@@ -60,9 +60,10 @@ impl TextCragApp {
                         self.resolve_merge_tab(mid, rel, target, resolved);
                     }
                 } else if let Some(did) = self.active_diff_tab_id() {
-                    let pending = self.diff_merge.diff_tabs.get(&did).map_or_default(
-                        crate::popups::diff_and_merge::DiffTabState::collect_pending_saves,
-                    );
+                    let pending = self.diff_merge.diff_tabs.get_mut(&did).map_or_default(|d| {
+                        d.commit_unified_inline_edit();
+                        d.collect_pending_saves()
+                    });
                     for (path, txt) in pending {
                         self.apply_diff_changes(did, path, txt);
                     }
@@ -89,9 +90,10 @@ impl TextCragApp {
                 let mut extra_saved = 0usize;
                 let mut extra_err: Option<String> = None;
                 for did in dirty_dids {
-                    let pending = self.diff_merge.diff_tabs.get(&did).map_or_default(
-                        crate::popups::diff_and_merge::DiffTabState::collect_pending_saves,
-                    );
+                    let pending = self.diff_merge.diff_tabs.get_mut(&did).map_or_default(|d| {
+                        d.commit_unified_inline_edit();
+                        d.collect_pending_saves()
+                    });
                     for (path, txt) in pending {
                         if self.apply_diff_changes(did, path, txt) {
                             extra_saved += 1;

@@ -754,4 +754,72 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
             "F7 must not jump hunks while inline Unified TextEdit is open"
         );
     }
+
+    // collect_pending_saves & collect_all_editable_saves must include active inline Unified draft
+    // even before commit_unified_inline_edit() is called (preventing Save / Exit->Save data loss).
+    let pending_inline = multi_st.collect_pending_saves();
+    assert_eq!(pending_inline.len(), 1);
+    assert!(
+        pending_inline[0].1.starts_with("A edited inline\n"),
+        "collect_pending_saves must include uncommitted Unified inline edit, got {:?}",
+        pending_inline[0].1
+    );
+    let all_inline = multi_st.collect_all_editable_saves();
+    assert_eq!(all_inline, pending_inline);
+
+    // When unfocused (e.g. a foreground modal is open), Unified inline edit must NOT steal focus
+    // and pressing Escape to dismiss the modal must NOT cancel/destroy the live draft.
+    let modal_id = egui::Id::new("foreground_modal_input");
+    let _ = ctx.run(
+        raw(
+            vec![super::key_ev(Key::Escape, Modifiers::NONE)],
+            1280.0,
+            800.0,
+        ),
+        |ctx| {
+            ctx.memory_mut(|m| m.request_focus(modal_id));
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = multi_st.show_in_tab(ui, 1, 1, false, &cfg, test_keymap(), &pal);
+            });
+        },
+    );
+    assert_eq!(
+        multi_st.editing_unified_line,
+        Some((0, "A edited inline".to_string())),
+        "Escape while diff tab is unfocused (modal open) must not destroy Unified inline edit"
+    );
+    assert_eq!(
+        ctx.memory(egui::Memory::focused),
+        Some(modal_id),
+        "unfocused Unified inline edit must not steal keyboard focus from foreground modals"
+    );
+
+    // Out-of-bounds editing_unified_line must not mark tab dirty
+    let mut oob_st = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "oob.rs".into(),
+        tooltip: "tip".into(),
+        left: DiffPaneSpec {
+            label: "L".into(),
+            text: "a\n",
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "R".into(),
+            text: "b\n",
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("oob.rs")),
+    });
+    oob_st.editing_unified_line = Some((999, "orphan".into()));
+    assert!(!oob_st.is_dirty());
+    assert!(oob_st.collect_pending_saves().is_empty());
+
+    // swap_sides must commit active Unified inline edit before swapping so draft is preserved
+    multi_st.swap_sides();
+    assert!(multi_st.editing_unified_line.is_none());
+    assert!(
+        multi_st.left_buf.text().starts_with("A edited inline\n"),
+        "swap_sides must commit Unified inline edit before swapping buffers"
+    );
 }

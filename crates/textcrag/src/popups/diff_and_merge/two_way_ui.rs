@@ -459,8 +459,8 @@ impl DiffTabState {
             ui.painter()
                 .text(r.center(), egui::Align2::CENTER_CENTER, label, font, col);
             if resp.clicked() {
+                self.commit_unified_inline_edit();
                 self.unified_mode = unified_val;
-                self.editing_unified_line = None;
                 out.clicked_focus = true;
             }
         }
@@ -582,10 +582,10 @@ impl DiffTabState {
                     ui.close_menu();
                 }
                 if menu_row(ui, Some(self.disable_editing), "Disable Editing", "", pal) {
-                    self.disable_editing = !self.disable_editing;
-                    if self.disable_editing {
-                        self.editing_unified_line = None;
+                    if !self.disable_editing {
+                        self.commit_unified_inline_edit();
                     }
+                    self.disable_editing = !self.disable_editing;
                     out.clicked_focus = true;
                     ui.close_menu();
                 }
@@ -630,6 +630,7 @@ impl DiffTabState {
                     .on_hover_text(format_diff_save_tooltip(keymap))
                     .clicked()
                 {
+                    self.commit_unified_inline_edit();
                     out.apply_changes = self.collect_all_editable_saves();
                     out.clicked_focus = true;
                 }
@@ -802,6 +803,7 @@ impl DiffTabState {
                 body_rect,
                 tab_id,
                 group_id,
+                is_focused,
                 pane_cfg: &pane_cfg,
                 l_snap: &l_snap,
                 r_snap: &r_snap,
