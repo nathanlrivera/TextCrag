@@ -10,7 +10,7 @@ use self::model::{
     active_match_count, clamp_selection_and_exclusions, step_selection, toggle_excluded,
     FindDisplayRow, FindRowIndex,
 };
-use crate::theme::{compact_button, ThemePalette};
+use crate::theme::{compact_button, paint_list_row_bg, ThemePalette};
 use crate::widgets::find_preview::{render_find_preview, FindInFilesScopeTab, FindPreviewState};
 use crate::widgets::icons::{icon_button, paint_file_icon, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::menu_row;
@@ -477,29 +477,15 @@ impl FindResultsState {
             focused,
             pal,
         } = *spec;
-        let pill = if pal.is_high_contrast {
-            rect
-        } else {
-            rect.shrink2(egui::vec2(6.0, 0.5))
-        };
-        let pill_rad = if pal.is_high_contrast {
-            egui::CornerRadius::ZERO
-        } else {
-            egui::CornerRadius::same(pal.control_radius)
-        };
-        if is_sel {
-            ui.painter().rect_filled(
-                pill,
-                pill_rad,
-                if focused {
-                    pal.tree_sel_focused
-                } else {
-                    pal.tree_sel_unfocused
-                },
-            );
-        } else if hovered {
-            ui.painter().rect_filled(pill, pill_rad, pal.stripe_hover);
-        }
+        paint_list_row_bg(
+            ui.painter(),
+            rect,
+            egui::vec2(6.0, 0.5),
+            is_sel,
+            focused,
+            hovered,
+            pal,
+        );
 
         let text_x = rect.min.x + (32.0 * pal.m.scale).round();
         let clip_r = Rect::from_min_max(

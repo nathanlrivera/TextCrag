@@ -1,5 +1,5 @@
 //! Recursive Editor Splits (`SplitRight`, `SplitDown`, `Unsplit`, `ChangeOrientation`)
-//! and flat rectangular Editor Tabs (3px active bottom bar, VCS colors,
+//! and Editor Tabs (1.5px active bottom indicator bar, 3px in High Contrast, VCS colors,
 //! Pin icon, LRU tab limit eviction, `Alt+Click ×` Close Others, `Middle-Click` Close, Tab Placement `None`..`Top`).
 
 use crate::app::CachedBufferLanguage;
@@ -555,6 +555,8 @@ pub(crate) struct TabBarAction {
 pub(crate) struct TabBarContext<'a> {
     pub(crate) group: &'a TabGroup,
     pub(crate) is_active_group: bool,
+    pub(crate) is_top_left: bool,
+    pub(crate) is_top_right: bool,
     pub(crate) show_dirty_asterisk: bool,
     pub(crate) vfs: &'a WorkspaceVfs,
     pub(crate) cached_languages: &'a HashMap<BufferId, CachedBufferLanguage>,
@@ -564,7 +566,7 @@ pub(crate) struct TabBarContext<'a> {
     pub(crate) pal: &'a ThemePalette,
 }
 
-/// Renders the flat rectangular Editor Tab Strip with 3px active bottom indicator bar.
+/// Renders the Editor Tab Strip with a 1.5px active bottom indicator bar (3px in High Contrast).
 pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction {
     let group = ctx.group;
     let is_active_group = ctx.is_active_group;
@@ -599,8 +601,19 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
         .fill(egui::Color32::TRANSPARENT)
         .show(ui, |ui| {
             let strip_r = ui.max_rect();
-            if pal.inset_gap <= 0.0 {
-                ui.painter().rect_filled(strip_r, 0.0, strip_bg);
+            if pal.inset_gap <= 0.0 || strip_bg != pal.editor_bg {
+                let card_rad = if pal.inset_radius > 0.0 {
+                    (pal.inset_radius as u8).saturating_sub(1)
+                } else {
+                    0
+                };
+                let strip_corner = egui::CornerRadius {
+                    nw: if ctx.is_top_left { card_rad } else { 0 },
+                    ne: if ctx.is_top_right { card_rad } else { 0 },
+                    sw: 0,
+                    se: 0,
+                };
+                ui.painter().rect_filled(strip_r, strip_corner, strip_bg);
             }
             ui.painter().line_segment(
                 [
@@ -721,8 +734,20 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                     font_regular.clone()
                 };
                 let galley = ui.painter().layout_no_wrap(label, font, text_col);
-                let tab_w =
-                    (16.0 + icon_sz + 8.0 + galley.size().x + 12.0 + close_sz + 10.0).max(126.0);
+                let hc_dot_extra = if pal.is_high_contrast && is_dirty {
+                    10.0
+                } else {
+                    0.0
+                };
+                let tab_w = (16.0
+                    + icon_sz
+                    + 8.0
+                    + galley.size().x
+                    + 12.0
+                    + hc_dot_extra
+                    + close_sz
+                    + 10.0)
+                    .max(126.0);
                 let x_min = total_w;
                 let x_max = total_w + tab_w;
                 total_w = x_max;
@@ -790,16 +815,30 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                             .allocate_exact_size(egui::vec2(tab_w, tab_h), Sense::click_and_drag());
                         tab_rects.push((idx, rect));
 
+                        let close_rect = Rect::from_min_size(
+                            Pos2::new(
+                                rect.max.x - close_sz - 10.0,
+                                rect.center().y - close_sz * 0.5,
+                            ),
+                            egui::vec2(close_sz, close_sz),
+                        );
+                        let close_resp = ui.interact(
+                            close_rect,
+                            ui.id().with(("tab_x", group.id, idx)),
+                            Sense::click(),
+                        );
+                        let tab_hovered = resp.hovered() || close_resp.hovered();
+
                         let bg = if dragging_idx == Some(idx) {
                             pal.tab_hover
                         } else if is_active {
                             pal.tab_active
-                        } else if resp.hovered() {
+                        } else if tab_hovered {
                             pal.tab_hover
                         } else {
                             egui::Color32::TRANSPARENT
                         };
-                        let tab_corner = if idx == 0 && pal.inset_radius > 0.0 {
+                        let tab_corner = if idx == 0 && ctx.is_top_left && pal.inset_radius > 0.0 {
                             egui::CornerRadius {
                                 nw: (pal.inset_radius as u8).saturating_sub(1),
                                 ne: 0,
@@ -881,23 +920,8 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                         );
 
                         // Close `×` vector button (`Alt+Click ×` closes all OTHER tabs!)
-                        // Shows a clean 6px Glacier Blue dirty dot when modified and not hovered.
-                        let close_rect = Rect::from_min_size(
-                            Pos2::new(
-                                rect.max.x - close_sz - 10.0,
-                                rect.center().y - close_sz * 0.5,
-                            ),
-                            egui::vec2(close_sz, close_sz),
-                        );
-                        let close_resp = ui.interact(
-                            close_rect,
-                            ui.id().with(("tab_x", group.id, idx)),
-                            Sense::click(),
-                        );
-                        let show_close = pal.is_high_contrast
-                            || close_resp.hovered()
-                            || resp.hovered()
-                            || (is_active && !is_dirty);
+                        // Shows a clean 6px Glacier Blue dirty dot when modified and not hovered,
+                        // while keeping `×` permanently visible beside the dirty dot in High Contrast.
                         if close_resp.hovered() {
                             ui.painter().rect_filled(
                                 close_rect,
@@ -905,13 +929,33 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                                 pal.stripe_hover,
                             );
                         }
-                        if is_dirty && !close_resp.hovered() && !resp.hovered() {
+                        if pal.is_high_contrast {
+                            if is_dirty {
+                                ui.painter().circle_filled(
+                                    Pos2::new(close_rect.min.x - 6.0, close_rect.center().y),
+                                    3.0,
+                                    pal.tab_underline,
+                                );
+                            }
+                            let x_col = if close_resp.hovered() || is_active || tab_hovered {
+                                pal.text_bright
+                            } else {
+                                pal.text_primary
+                            };
+                            paint_icon(
+                                ui.painter(),
+                                close_rect.center(),
+                                (icon_sz - 4.0).max(11.0),
+                                UiIcon::Close,
+                                x_col,
+                            );
+                        } else if is_dirty && !tab_hovered {
                             ui.painter()
                                 .circle_filled(close_rect.center(), 3.0, pal.tab_underline);
-                        } else if show_close {
+                        } else if tab_hovered || (is_active && !is_dirty) {
                             let x_col = if close_resp.hovered() {
                                 pal.text_bright
-                            } else if is_active || resp.hovered() {
+                            } else if is_active || tab_hovered {
                                 pal.text_muted
                             } else {
                                 pal.text_muted.gamma_multiply(0.72)

@@ -479,7 +479,8 @@ fn tool_window_bodies_and_git_branches_full_outcomes() {
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     let right_click_commit_main = |app: &mut TextCragApp| {
         let out = run_frame(&ctx, app, make_raw(1400.0, 900.0));
-        let max_x = app.panels.left_panel_width + 44.0;
+        let pal = ThemePalette::for_theme(app.cfg.theme, app.cfg.ui_font_size);
+        let max_x = app.panels.left_panel_width + pal.m.stripe_w;
         let r = find_text_rect_where(&out, "main.rs", |rect| rect.min.x < max_x)
             .expect("CommitPane main.rs row");
         send_right_click(&ctx, app, r.center(), 1400.0, 900.0)
@@ -843,14 +844,44 @@ fn tool_window_header_project_options_hide_compare_rerun_and_confirm_modals() {
             .min_by(|a, b| a.min.y.total_cmp(&b.min.y))
     }
     .expect("Project panel header title");
-    let btn_sz = (pal.m.header_h - 6.0).clamp(22.0, 28.0);
-    let right_pad = (10.0 * pal.m.scale).round();
-    let gap = (5.0 * pal.m.scale).round();
-    let left_hide_pos = Pos2::new(
-        left_panel_right - right_pad - btn_sz * 0.5,
-        proj_hdr_r.center().y,
+    let proj_hdr_rect = egui::Rect::from_min_max(
+        Pos2::new(pal.m.stripe_w, proj_hdr_r.center().y - pal.m.header_h * 0.5),
+        Pos2::new(
+            left_panel_right,
+            proj_hdr_r.center().y + pal.m.header_h * 0.5,
+        ),
     );
-    let gear_pos = Pos2::new(left_hide_pos.x - gap - btn_sz, proj_hdr_r.center().y);
+    let hdr_layout =
+        crate::widgets::tool_window::compute_tool_header_layout(proj_hdr_rect, true, false, &pal);
+    let left_hide_pos = hdr_layout.hide_r.center();
+    let gear_pos = hdr_layout.gear_r.center();
+
+    // Real pointer clicks on Project header New File & New Directory buttons
+    let _ = send_click(
+        &ctx,
+        &mut app,
+        hdr_layout.new_file_r.center(),
+        1400.0,
+        900.0,
+    );
+    assert!(
+        matches!(
+            app.panels.project_tree.file_op_modal,
+            Some(FileOpModal::NewFile { .. })
+        ),
+        "clicking New File button in Project header must open NewFile modal"
+    );
+    app.panels.project_tree.file_op_modal = None;
+
+    let _ = send_click(&ctx, &mut app, hdr_layout.new_dir_r.center(), 1400.0, 900.0);
+    assert!(
+        matches!(
+            app.panels.project_tree.file_op_modal,
+            Some(FileOpModal::NewDir { .. })
+        ),
+        "clicking New Directory button in Project header must open NewDir modal"
+    );
+    app.panels.project_tree.file_op_modal = None;
 
     let prev_compact = app.cfg.compact_folders;
     let gear_menu = send_click(&ctx, &mut app, gear_pos, 1400.0, 900.0);
@@ -930,6 +961,17 @@ fn tool_window_header_project_options_hide_compare_rerun_and_confirm_modals() {
         "expected Compare With... in ProjectTree menu"
     );
     assert!(app.active_diff_tab_id().is_some());
+    app.execute_action(&ctx, ActionId::CloseTab);
+
+    app.panels.project_tree.selected = vec![canon_main.clone(), canon_lib.clone()];
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let cmp_layout =
+        crate::widgets::tool_window::compute_tool_header_layout(proj_hdr_rect, true, true, &pal);
+    let _ = send_click(&ctx, &mut app, cmp_layout.compare_r.center(), 1400.0, 900.0);
+    assert!(
+        app.active_diff_tab_id().is_some(),
+        "clicking Compare Selected button in Project header must open a 2-way Diff tab"
+    );
     app.execute_action(&ctx, ActionId::CloseTab);
 
     app.panels.project_tree.selected = vec![canon_main, canon_lib];
@@ -1021,7 +1063,13 @@ fn tool_window_header_project_options_hide_compare_rerun_and_confirm_modals() {
         r.min.x > pal.m.stripe_w && r.min.y > 400.0 && r.max.y < 860.0
     })
     .expect("Find bottom panel header title");
-    let bot_hide_pos = Pos2::new(1400.0 - right_pad - btn_sz * 0.5, find_hdr_r.center().y);
+    let bot_hdr_rect = egui::Rect::from_min_max(
+        Pos2::new(pal.m.stripe_w, find_hdr_r.center().y - pal.m.header_h * 0.5),
+        Pos2::new(1400.0, find_hdr_r.center().y + pal.m.header_h * 0.5),
+    );
+    let bot_layout =
+        crate::widgets::tool_window::compute_tool_header_layout(bot_hdr_rect, false, false, &pal);
+    let bot_hide_pos = bot_layout.hide_r.center();
     let _ = send_click(&ctx, &mut app, bot_hide_pos, 1400.0, 900.0);
     assert!(
         app.panels.open_bottom_tw.is_none(),
@@ -1768,4 +1816,73 @@ fn replace_in_files_preserves_malformed_utf8_bom_and_utf16_closed_files() {
         "expected skip reason for malformed encoding, got: {}",
         app.runtime.status_msg
     );
+}
+
+#[test]
+fn settings_dialog_keymap_changes_and_cancel_rollback_bump_keymap_revision() {
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(None, None, None, true);
+    app.cfg.keymap_preset = crag_core::KeymapPreset::Standard;
+    app.keymap = KeymapRegistry::from_preset(app.cfg.keymap_preset, &app.cfg.custom_shortcuts);
+
+    // 1. Open Settings -> Keymap and switch preset from Standard to ClassicIdeWindowsLinux -> bumps revision
+    let rev0 = app.runtime.keymap_revision;
+    app.execute_action(&ctx, ActionId::Settings);
+    app.modals.settings_dialog.section = crate::popups::settings_dialog::SettingsSection::Keymap;
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    let target_preset = crag_core::KeymapPreset::ClassicIdeWindowsLinux;
+    assert!(
+        click_label(
+            &ctx,
+            &mut app,
+            crag_core::KeymapPreset::Standard.label(),
+            1400.0,
+            900.0,
+        ),
+        "expected Keymap Preset combo showing Standard"
+    );
+    assert!(
+        click_label(&ctx, &mut app, target_preset.label(), 1400.0, 900.0),
+        "expected {} option in Keymap Preset dropdown",
+        target_preset.label()
+    );
+    assert_eq!(app.cfg.keymap_preset, target_preset);
+    let rev1 = app.runtime.keymap_revision;
+    assert!(
+        rev1 > rev0,
+        "switching keymap preset in Settings must bump keymap_revision ({rev0} -> {rev1})"
+    );
+
+    // 2. Clicking Cancel rolls back keymap_preset to Standard AND bumps keymap_revision again
+    assert!(click_label(&ctx, &mut app, "Cancel", 1400.0, 900.0));
+    assert!(!app.modals.settings_dialog.open);
+    assert_eq!(app.cfg.keymap_preset, crag_core::KeymapPreset::Standard);
+    let rev2 = app.runtime.keymap_revision;
+    assert!(
+        rev2 > rev1,
+        "canceling Settings after a live keymap edit must bump keymap_revision on rollback ({rev1} -> {rev2})"
+    );
+
+    // 3. Re-open Settings -> Keymap, click Reset Custom after adding a custom shortcut -> bumps revision
+    app.cfg
+        .custom_shortcuts
+        .insert(format!("{:?}", ActionId::Save), "Ctrl+Alt+S".into());
+    app.keymap = KeymapRegistry::from_preset(app.cfg.keymap_preset, &app.cfg.custom_shortcuts);
+    app.execute_action(&ctx, ActionId::Settings);
+    app.modals.settings_dialog.section = crate::popups::settings_dialog::SettingsSection::Keymap;
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let rev3 = app.runtime.keymap_revision;
+    assert!(
+        click_label(&ctx, &mut app, "Reset Custom", 1400.0, 900.0),
+        "expected Reset Custom button in Keymap tab"
+    );
+    assert!(app.cfg.custom_shortcuts.is_empty());
+    let rev4 = app.runtime.keymap_revision;
+    assert!(
+        rev4 > rev3,
+        "resetting custom shortcuts in Settings must bump keymap_revision ({rev3} -> {rev4})"
+    );
+    assert!(click_label(&ctx, &mut app, "OK", 1400.0, 900.0));
+    assert!(!app.modals.settings_dialog.open);
 }

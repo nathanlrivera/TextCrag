@@ -6,7 +6,9 @@ mod index;
 
 use self::index::{CachedSearchResults, SearchAllIndex};
 use crate::popups::code_popups::clicked_outside_window;
-use crate::theme::{font_ui_medium, paint_modal_scrim, paint_shortcut_keycaps, ThemePalette};
+use crate::theme::{
+    font_ui_medium, paint_list_row_bg, paint_modal_scrim, paint_shortcut_keycaps, ThemePalette,
+};
 use crate::widgets::icons::{icon_button, paint_file_icon, paint_icon, UiIcon};
 use crag_core::{ActionId, AppConfig, KeymapPreset, KeymapRegistry, ThemeKind};
 use crag_syntax::{LanguageId, WorkspaceIndex};
@@ -244,17 +246,24 @@ impl SearchAllState {
                             );
 
                             let mut tabs_w = 0.0_f32;
-                            let tab_font = FontId::proportional(pal.m.font_xs);
                             for &t in SearchAllTab::all() {
+                                let tab_font = if self.tab == t {
+                                    font_ui_medium(pal.m.font_xs)
+                                } else {
+                                    FontId::proportional(pal.m.font_xs)
+                                };
                                 let g = ui.painter().layout_no_wrap(
                                     t.label().to_string(),
-                                    tab_font.clone(),
+                                    tab_font,
                                     pal.text_muted,
                                 );
                                 tabs_w += g.size().x + 18.0 + 5.0;
                             }
-                            let right_w = tabs_w + pal.m.row_h + 24.0;
-                            let input_w = (ui.available_width() - right_w).max(120.0);
+                            let close_w = pal.m.row_h.max((pal.m.icon_sz + 12.0).round());
+                            let right_w = tabs_w + close_w + 22.0;
+                            let avail_w = ui.available_width();
+                            let min_input_w = 48.0_f32.min((avail_w * 0.4).max(32.0));
+                            let input_w = (avail_w - right_w).max(min_input_w);
 
                             let resp = ui.add(
                                 egui::TextEdit::singleline(&mut self.query)
@@ -450,14 +459,15 @@ fn render_result_row(
     if is_sel && scroll_into_view {
         resp.scroll_to_me(None);
     }
-    let pill = rect.shrink2(Vec2::new(8.0, 1.0));
-    let pill_rad = CornerRadius::same(pal.control_radius);
-    if is_sel {
-        ui.painter()
-            .rect_filled(pill, pill_rad, pal.tree_sel_focused);
-    } else if resp.hovered() {
-        ui.painter().rect_filled(pill, pill_rad, pal.stripe_hover);
-    }
+    paint_list_row_bg(
+        ui.painter(),
+        rect,
+        Vec2::new(8.0, 1.0),
+        is_sel,
+        true,
+        resp.hovered(),
+        pal,
+    );
 
     let main_col = pal.row_fg(is_sel, true, pal.text_primary);
     let sub_col = pal.row_muted_fg(is_sel, true);
@@ -569,22 +579,33 @@ fn render_result_row(
                 );
                 let track_col = if *on {
                     pal.tab_underline
+                } else if pal.is_high_contrast {
+                    Color32::from_rgb(0x18, 0x18, 0x18)
                 } else if pal.is_light {
                     Color32::from_gray(195)
                 } else {
                     Color32::from_gray(75)
                 };
                 ui.painter().rect_filled(pill_rect, pill_h * 0.5, track_col);
+                if pal.is_high_contrast {
+                    ui.painter().rect_stroke(
+                        pill_rect,
+                        pill_h * 0.5,
+                        Stroke::new(1.0_f32, Color32::WHITE),
+                        egui::StrokeKind::Inside,
+                    );
+                }
                 let thumb_r = (pill_h * 0.5 - 2.0).max(4.0);
                 let thumb_x = if *on {
                     pill_rect.max.x - pill_h * 0.5
                 } else {
                     pill_rect.min.x + pill_h * 0.5
                 };
+                let thumb_col = ThemePalette::contrast_fg_on(track_col);
                 ui.painter().circle_filled(
                     Pos2::new(thumb_x, pill_rect.center().y),
                     thumb_r,
-                    Color32::WHITE,
+                    thumb_col,
                 );
                 (pill_rect.min.x - 12.0).max(text_x + 30.0)
             } else if !shortcut.is_empty() {

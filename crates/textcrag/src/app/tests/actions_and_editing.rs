@@ -180,11 +180,11 @@ fn every_action_id_file_tabs_tool_windows_and_toggles() {
     exec!(ActionId::ToggleStatusBar);
     exec!(ActionId::ToggleLineNumbers);
     exec!(ActionId::ZoomInUi);
-    assert_eq!(app.cfg.ui_font_size, 16.0);
+    assert_eq!(app.cfg.ui_font_size, 15.0);
     exec!(ActionId::ZoomOutUi);
-    assert_eq!(app.cfg.ui_font_size, 15.0);
+    assert_eq!(app.cfg.ui_font_size, 14.0);
     exec!(ActionId::ResetUiZoom);
-    assert_eq!(app.cfg.ui_font_size, 15.0);
+    assert_eq!(app.cfg.ui_font_size, 14.0);
     exec!(ActionId::OpenKeymapReference);
     assert!(
         app.modals.settings_dialog.open

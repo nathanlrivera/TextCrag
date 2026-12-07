@@ -4,7 +4,7 @@ mod about;
 
 pub(crate) use about::AboutDialog;
 
-use crate::theme::{font_ui_medium, paint_modal_scrim, ThemePalette};
+use crate::theme::{font_ui_medium, keep_popups_above_modal, paint_modal_scrim, ThemePalette};
 use crate::widgets::icons::{paint_icon, UiIcon};
 use egui::{Color32, CornerRadius, FontId, Margin, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
@@ -185,6 +185,9 @@ impl<'a> ModalDialog<'a> {
                     });
             });
 
+        if let Some(ref wr) = win_resp {
+            keep_popups_above_modal(ctx, wr.response.layer_id, false);
+        }
         ModalOutcome {
             dismissed,
             window_rect: win_resp.map(|ir| ir.response.rect),

@@ -360,10 +360,20 @@ fn commit_graph_selection_files_context_menu_and_branch_tag_modals() {
             "New Branch from Commit..." => {
                 assert!(st.modal_new_branch_oid.is_some());
                 st.modal_new_branch_oid = None;
+                let _ = ctx.run(raw_with(vec![]), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        st.show(ui, true, &pal);
+                    });
+                });
             }
             "New Tag..." => {
                 assert!(st.modal_new_tag_oid.is_some());
                 st.modal_new_tag_oid = None;
+                let _ = ctx.run(raw_with(vec![]), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        st.show(ui, true, &pal);
+                    });
+                });
             }
             _ => unreachable!(),
         }
@@ -645,4 +655,98 @@ fn format_commit_timestamp_matches_utc_boundaries_and_invalid_inputs() {
     assert_eq!(format_commit_timestamp(1_709_164_800), "2024-02-29 00:00");
     assert_eq!(format_commit_timestamp(i64::MIN), "");
     assert_eq!(format_commit_timestamp(i64::MAX), "");
+}
+
+#[test]
+fn git_log_ref_badges_respect_author_date_bound_and_hc_remote_contrast() {
+    // 1. High Contrast RemoteBranch badge contrast must pass WCAG AAA (>= 7:1)
+    let hc_pal = ThemePalette::for_theme(ThemeKind::HighContrast, 14.0);
+    let remote_bg = ref_badge_accent(RefKind::RemoteBranch, &hc_pal);
+    let remote_fg = ThemePalette::contrast_fg_on(remote_bg);
+    let ratio = ThemePalette::contrast_ratio(remote_fg, remote_bg);
+    assert!(
+        ratio >= 7.0,
+        "HighContrast RemoteBranch badge contrast {ratio:.2}:1 must pass WCAG AAA (>= 7.0)"
+    );
+
+    // 2. Many long ref badges in a narrow Git Log pane never overlap Author/Date or bleed right
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 14.0);
+    let mut rows = sample_graph_rows();
+    rows[0].author = "Ada Lovelace".into();
+    rows[0].refs = vec![
+        RefBadge {
+            name: "HEAD -> feature/very-long-branch-name".into(),
+            kind: RefKind::Head,
+        },
+        RefBadge {
+            name: "origin/feature/very-long-branch-name".into(),
+            kind: RefKind::RemoteBranch,
+        },
+        RefBadge {
+            name: "release/v2026.12.07-candidate".into(),
+            kind: RefKind::Tag,
+        },
+        RefBadge {
+            name: "backup/extra-long-local-ref".into(),
+            kind: RefKind::LocalBranch,
+        },
+    ];
+    let mut st = GitLogPaneState {
+        rows,
+        selected_idx: 0,
+        ..GitLogPaneState::default()
+    };
+
+    let out = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(720.0, 420.0))),
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    st.show(ui, true, &pal);
+                });
+        },
+    );
+
+    fn collect_texts(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+        match shape {
+            egui::Shape::Text(ts) => {
+                out.push((
+                    ts.galley.text().to_owned(),
+                    Rect::from_min_size(ts.pos, ts.galley.size()),
+                ));
+            }
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    collect_texts(s, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut texts = Vec::new();
+    for cs in &out.shapes {
+        collect_texts(&cs.shape, &mut texts);
+    }
+
+    let author_r = texts
+        .iter()
+        .find(|(t, r)| t.contains("Ada Lovelace") && r.min.x < 460.0)
+        .map(|(_, r)| *r)
+        .expect("Author column text must render in left commit graph pane");
+
+    // Every ref badge text on the same row must end strictly left of Author's min.x
+    for (txt, r) in &texts {
+        if (r.center().y - author_r.center().y).abs() < 10.0 && r.min.x < author_r.min.x {
+            assert!(
+                r.max.x <= author_r.min.x - 4.0,
+                "row text '{txt}' ({r:?}) overlapped Author column ({author_r:?})"
+            );
+        }
+    }
 }

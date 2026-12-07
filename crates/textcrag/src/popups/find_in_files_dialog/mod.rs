@@ -6,7 +6,10 @@ mod model;
 
 use self::model::{FindInFilesModel, SEARCH_FETCH_LIMIT};
 use crate::popups::code_popups::dialog_frame;
-use crate::theme::{compact_button, dialog_button, ThemePalette};
+use crate::theme::{
+    compact_button, dialog_button, keep_popups_above_modal, paint_list_row_bg, paint_modal_scrim,
+    ThemePalette,
+};
 pub(crate) use crate::widgets::find_preview::FindInFilesScopeTab;
 use crate::widgets::find_preview::{
     build_search_scope, collect_open_map, render_find_preview, FindPreviewState,
@@ -371,6 +374,7 @@ impl FindInFilesDialog {
             "Find in Files"
         };
 
+        paint_modal_scrim(ctx, "find_in_files", pal);
         let safe_screen = ctx.screen_rect().shrink(16.0);
         let max_inner_w = (safe_screen.width() - 40.0).max(360.0);
         let max_inner_h = (safe_screen.height() - 104.0).max(240.0);
@@ -389,6 +393,7 @@ impl FindInFilesDialog {
         });
         let mut win = egui::Window::new(title)
             .id(egui::Id::new(("find_in_files_v2", dpi_epoch)))
+            .order(egui::Order::Foreground)
             .frame(dialog_frame(ctx, pal))
             .fade_in(false)
             .collapsible(false)
@@ -755,13 +760,15 @@ impl FindInFilesDialog {
                                     Vec2::new(ui.available_width().max(260.0), row_h),
                                     Sense::click(),
                                 );
-                                let pill = rect.shrink2(Vec2::new(6.0, 0.5));
-                                let pill_rad = egui::CornerRadius::same(pal.control_radius);
-                                if is_sel {
-                                    ui.painter().rect_filled(pill, pill_rad, pal.tree_sel_focused);
-                                } else if resp.hovered() {
-                                    ui.painter().rect_filled(pill, pill_rad, pal.stripe_hover);
-                                }
+                                paint_list_row_bg(
+                                    ui.painter(),
+                                    rect,
+                                    Vec2::new(6.0, 0.5),
+                                    is_sel,
+                                    true,
+                                    resp.hovered(),
+                                    pal,
+                                );
 
                                 let lang = LanguageId::detect(Some(m.path.as_path()), "");
                                 paint_file_icon(
@@ -880,6 +887,9 @@ impl FindInFilesDialog {
             }
         });
 
+        if let Some(ref wr) = win_resp {
+            keep_popups_above_modal(ctx, wr.response.layer_id, false);
+        }
         self.last_window_rect = win_resp.map(|r| r.response.rect);
 
         if close {

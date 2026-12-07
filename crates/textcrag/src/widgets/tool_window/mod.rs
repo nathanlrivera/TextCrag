@@ -13,10 +13,169 @@ mod tests;
 
 /// Project-specific view toggles and inline header actions surfaced on the `Project` panel header.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct ProjectViewOptions {
+pub(crate) struct ProjectViewOptions<'a> {
     pub(crate) compact_folders: bool,
     pub(crate) always_select_open_file: bool,
     pub(crate) show_compare: bool,
+    pub(crate) new_file_shortcut: &'a str,
+    pub(crate) new_dir_shortcut: &'a str,
+    pub(crate) compare_shortcut: &'a str,
+}
+
+/// Pure geometry layout for a docked tool-window header bar.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ToolHeaderLayout {
+    pub(crate) left_pad: f32,
+    pub(crate) ic_sz: f32,
+    pub(crate) icon_gap: f32,
+    pub(crate) act_ic_sz: f32,
+    pub(crate) hide_r: Rect,
+    pub(crate) gear_r: Rect,
+    pub(crate) new_dir_r: Rect,
+    pub(crate) new_file_r: Rect,
+    pub(crate) compare_r: Rect,
+    pub(crate) title_right_edge: f32,
+}
+
+/// Computes non-overlapping header button geometry for any panel width (down to `min_left_w = 160px`).
+pub(crate) fn compute_tool_header_layout(
+    rect: Rect,
+    has_project_opts: bool,
+    show_compare: bool,
+    pal: &ThemePalette,
+) -> ToolHeaderLayout {
+    let scale = pal.m.scale;
+    let btn_count: f32 = if !has_project_opts {
+        1.0
+    } else if show_compare {
+        5.0
+    } else {
+        4.0
+    };
+    let base_btn_sz = (pal.m.header_h - 10.0).clamp(20.0, 26.0);
+    let base_right_pad = (8.0 * scale).round();
+    let base_gap = (4.0 * scale).round();
+    let min_title_area = (66.0 * scale.min(1.1)).round();
+    let normal_btns_w =
+        base_right_pad + btn_count * base_btn_sz + (btn_count - 1.0) * base_gap + 4.0;
+
+    let (left_pad, ic_sz, icon_gap, right_pad, gap, btn_sz) = if rect.width() - normal_btns_w
+        >= min_title_area
+    {
+        (
+            (12.0 * scale).round(),
+            (pal.m.icon_sz - 2.0).max(12.0),
+            8.0_f32,
+            base_right_pad,
+            base_gap,
+            base_btn_sz,
+        )
+    } else {
+        let right_pad = 4.0_f32;
+        let btns_budget = (rect.width() - min_title_area - right_pad - 2.0).max(btn_count * 14.0);
+        let gap = if btn_count >= 5.0 && btns_budget < 92.0 {
+            1.0
+        } else {
+            2.0
+        };
+        let btn_sz = ((btns_budget - (btn_count - 1.0) * gap) / btn_count)
+            .floor()
+            .clamp(15.0, base_btn_sz);
+        (6.0_f32, 12.0_f32, 4.0_f32, right_pad, gap, btn_sz)
+    };
+
+    let act_ic_sz = (pal.m.icon_sz - 2.0).clamp(11.0, (btn_sz - 4.0).max(11.0));
+    let cy = rect.center().y;
+    let hide_r = Rect::from_center_size(
+        Pos2::new(rect.max.x - right_pad - btn_sz * 0.5, cy),
+        Vec2::splat(btn_sz),
+    );
+    let gear_r = Rect::from_center_size(
+        Pos2::new(hide_r.min.x - gap - btn_sz * 0.5, cy),
+        Vec2::splat(btn_sz),
+    );
+    let new_dir_r = Rect::from_center_size(
+        Pos2::new(gear_r.min.x - gap - btn_sz * 0.5, cy),
+        Vec2::splat(btn_sz),
+    );
+    let new_file_r = Rect::from_center_size(
+        Pos2::new(new_dir_r.min.x - gap - btn_sz * 0.5, cy),
+        Vec2::splat(btn_sz),
+    );
+    let compare_r = Rect::from_center_size(
+        Pos2::new(new_file_r.min.x - gap - btn_sz * 0.5, cy),
+        Vec2::splat(btn_sz),
+    );
+    let title_right_edge = if !has_project_opts {
+        hide_r.min.x
+    } else if show_compare {
+        compare_r.min.x
+    } else {
+        new_file_r.min.x
+    };
+
+    ToolHeaderLayout {
+        left_pad,
+        ic_sz,
+        icon_gap,
+        act_ic_sz,
+        hide_r,
+        gear_r,
+        new_dir_r,
+        new_file_r,
+        compare_r,
+        title_right_edge,
+    }
+}
+
+fn format_shortcut_tooltip(base: &str, shortcut: &str) -> String {
+    let trimmed = shortcut.trim();
+    if trimmed.is_empty() {
+        base.to_owned()
+    } else {
+        format!("{base} ({trimmed})")
+    }
+}
+
+fn truncate_galley_to_width(
+    painter: &egui::Painter,
+    text: &str,
+    font: FontId,
+    color: egui::Color32,
+    max_w: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let full = painter.layout_no_wrap(text.to_owned(), font.clone(), color);
+    if full.size().x <= max_w + 0.5 {
+        return full;
+    }
+    let char_indices: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+    let mut lo = 0usize;
+    let mut hi = char_indices.len();
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let end = if mid == char_indices.len() {
+            text.len()
+        } else {
+            char_indices[mid]
+        };
+        let mut cand = String::with_capacity(end + 3);
+        cand.push_str(&text[..end]);
+        cand.push('…');
+        if painter.layout_no_wrap(cand, font.clone(), color).size().x <= max_w + 0.5 {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let end = if lo == char_indices.len() {
+        text.len()
+    } else {
+        char_indices[lo]
+    };
+    let mut display = String::with_capacity(end + 3);
+    display.push_str(&text[..end]);
+    display.push('…');
+    painter.layout_no_wrap(display, font, color)
 }
 
 #[derive(Default)]
@@ -36,7 +195,7 @@ pub(crate) fn paint_tool_window_header(
     tw: ToolWindowId,
     focused: bool,
     extra_subtitle: Option<&str>,
-    project_opts: Option<ProjectViewOptions>,
+    project_opts: Option<ProjectViewOptions<'_>>,
     pal: &ThemePalette,
 ) -> ToolHeaderAction {
     let mut act = ToolHeaderAction::default();
@@ -66,48 +225,29 @@ pub(crate) fn paint_tool_window_header(
     let title_col = pal.header_fg(focused);
     let icon_col = pal.header_icon_fg(focused, false);
 
-    // Crisp tool-window icon + title on the left
-    let ic_sz = (pal.m.icon_sz - 2.0).max(12.0);
-    let act_ic_sz = (pal.m.icon_sz - 2.0).max(13.0);
-    let left_pad = (12.0 * pal.m.scale).round();
-    let ic_center = Pos2::new(rect.min.x + left_pad + ic_sz * 0.5, rect.center().y);
+    let layout = compute_tool_header_layout(
+        rect,
+        project_opts.is_some(),
+        project_opts.is_some_and(|po| po.show_compare),
+        pal,
+    );
+    let ic_sz = layout.ic_sz;
+    let act_ic_sz = layout.act_ic_sz;
+    let ic_center = Pos2::new(rect.min.x + layout.left_pad + ic_sz * 0.5, rect.center().y);
     paint_icon(ui.painter(), ic_center, ic_sz, tw.icon(), icon_col);
 
-    // Right-aligned square vector action buttons:
-    // `[Compare?] [NewFile] [NewDir] [Gear] [Hide]` — keeping Gear & Hide right-anchored.
-    let btn_sz = (pal.m.header_h - 6.0).clamp(22.0, 28.0);
-    let right_pad = (10.0 * pal.m.scale).round();
-    let gap = (5.0 * pal.m.scale).round();
-    let hide_r = Rect::from_center_size(
-        Pos2::new(rect.max.x - right_pad - btn_sz * 0.5, rect.center().y),
-        Vec2::splat(btn_sz),
-    );
-    let gear_r = Rect::from_center_size(
-        Pos2::new(hide_r.min.x - gap - btn_sz * 0.5, rect.center().y),
-        Vec2::splat(btn_sz),
-    );
-    let new_dir_r = Rect::from_center_size(
-        Pos2::new(gear_r.min.x - gap - btn_sz * 0.5, rect.center().y),
-        Vec2::splat(btn_sz),
-    );
-    let new_file_r = Rect::from_center_size(
-        Pos2::new(new_dir_r.min.x - gap - btn_sz * 0.5, rect.center().y),
-        Vec2::splat(btn_sz),
-    );
-    let compare_r = Rect::from_center_size(
-        Pos2::new(new_file_r.min.x - gap - btn_sz * 0.5, rect.center().y),
-        Vec2::splat(btn_sz),
-    );
-    let title_right_edge = match project_opts {
-        Some(po) if po.show_compare => compare_r.min.x,
-        Some(_) => new_file_r.min.x,
-        None => hide_r.min.x,
-    };
+    let hide_r = layout.hide_r;
+    let gear_r = layout.gear_r;
+    let new_dir_r = layout.new_dir_r;
+    let new_file_r = layout.new_file_r;
+    let compare_r = layout.compare_r;
+    let title_right_edge = layout.title_right_edge;
 
     let title_str = tw.title().to_string();
+    let title_clip_max_x = (title_right_edge - 4.0).max(rect.min.x);
     let title_clip = Rect::from_min_max(
         Pos2::new(rect.min.x, rect.min.y),
-        Pos2::new((title_right_edge - 6.0).max(rect.min.x + 40.0), rect.max.y),
+        Pos2::new(title_clip_max_x, rect.max.y),
     );
     let clip_painter = ui
         .painter()
@@ -119,38 +259,51 @@ pub(crate) fn paint_tool_window_header(
     };
     let title_galley = clip_painter.layout_no_wrap(title_str, title_font, title_col);
     let title_pos = Pos2::new(
-        ic_center.x + ic_sz * 0.5 + 8.0,
+        ic_center.x + ic_sz * 0.5 + layout.icon_gap,
         (rect.center().y - title_galley.size().y * 0.5).round(),
     );
     let title_w = title_galley.size().x;
     clip_painter.galley(title_pos, title_galley, title_col);
 
-    // Context (project name / branch) rendered as a quiet bordered chip after the title.
+    // Context (project name / branch) rendered as a quiet bordered chip after the title,
+    // cleanly truncated inside its own intact border (and hidden when the header is too tight).
     if let Some(sub) = extra_subtitle.filter(|s| !s.is_empty()) {
-        let chip_font = FontId::proportional(pal.m.font_xs);
-        let chip_text_col = pal.text_muted;
-        let chip_galley = clip_painter.layout_no_wrap(sub.to_string(), chip_font, chip_text_col);
-        let pad_x = (8.0 * pal.m.scale).round();
-        let chip_h = (chip_galley.size().y + 6.0).round();
-        let chip_rect = Rect::from_min_size(
-            Pos2::new(
-                (title_pos.x + title_w + 8.0).round(),
-                (rect.center().y - chip_h * 0.5).round(),
-            ),
-            Vec2::new(chip_galley.size().x + pad_x * 2.0, chip_h),
-        );
-        clip_painter.rect_filled(chip_rect, CornerRadius::same(4), pal.chip_bg);
-        clip_painter.rect_stroke(
-            chip_rect,
-            CornerRadius::same(4),
-            Stroke::new(1.0_f32, pal.chip_border),
-            egui::StrokeKind::Inside,
-        );
-        let chip_text_pos = Pos2::new(
-            chip_rect.min.x + pad_x,
-            (chip_rect.center().y - chip_galley.size().y * 0.5).round(),
-        );
-        clip_painter.galley(chip_text_pos, chip_galley, chip_text_col);
+        let chip_start_x = (title_pos.x + title_w + 8.0).round();
+        let max_chip_w = (title_right_edge - 6.0 - chip_start_x).floor();
+        if max_chip_w >= 26.0 {
+            let chip_font = FontId::proportional(pal.m.font_xs);
+            let chip_text_col = pal.text_muted;
+            let pad_x = (7.0 * pal.m.scale).round().min((max_chip_w * 0.25).floor());
+            let max_text_w = (max_chip_w - pad_x * 2.0).max(8.0);
+            let chip_galley =
+                truncate_galley_to_width(ui.painter(), sub, chip_font, chip_text_col, max_text_w);
+            let chip_h = (chip_galley.size().y + 6.0).round();
+            let chip_w = (chip_galley.size().x + pad_x * 2.0).min(max_chip_w);
+            let chip_rect = Rect::from_min_size(
+                Pos2::new(chip_start_x, (rect.center().y - chip_h * 0.5).round()),
+                Vec2::new(chip_w, chip_h),
+            );
+            clip_painter.rect_filled(chip_rect, CornerRadius::same(4), pal.chip_bg);
+            clip_painter.rect_stroke(
+                chip_rect,
+                CornerRadius::same(4),
+                Stroke::new(1.0_f32, pal.chip_border),
+                egui::StrokeKind::Inside,
+            );
+            let chip_inner_clip = chip_rect
+                .shrink2(Vec2::new(pad_x.max(2.0), 0.0))
+                .intersect(title_clip)
+                .intersect(ui.clip_rect());
+            let chip_text_pos = Pos2::new(
+                chip_rect.min.x + pad_x,
+                (chip_rect.center().y - chip_galley.size().y * 0.5).round(),
+            );
+            ui.painter().with_clip_rect(chip_inner_clip).galley(
+                chip_text_pos,
+                chip_galley,
+                chip_text_col,
+            );
+        }
     }
 
     let hover_bg = pal.stripe_hover;
@@ -180,13 +333,14 @@ pub(crate) fn paint_tool_window_header(
 
     // Project Panel inline creation / compare actions & Options Gear button
     if let Some(po) = project_opts {
+        let new_dir_tip = format_shortcut_tooltip("New Directory", po.new_dir_shortcut);
         let new_dir_resp = ui
             .interact(
                 new_dir_r,
                 ui.id().with(("tw_new_dir", tw.title())),
                 Sense::click(),
             )
-            .on_hover_text("New Directory");
+            .on_hover_text(new_dir_tip);
         if new_dir_resp.hovered() {
             ui.painter().rect_filled(new_dir_r, btn_rad, hover_bg);
         }
@@ -201,13 +355,14 @@ pub(crate) fn paint_tool_window_header(
             act.clicked_new_dir = true;
         }
 
+        let new_file_tip = format_shortcut_tooltip("New File", po.new_file_shortcut);
         let new_file_resp = ui
             .interact(
                 new_file_r,
                 ui.id().with(("tw_new_file", tw.title())),
                 Sense::click(),
             )
-            .on_hover_text("New File (Alt+Insert)");
+            .on_hover_text(new_file_tip);
         if new_file_resp.hovered() {
             ui.painter().rect_filled(new_file_r, btn_rad, hover_bg);
         }
@@ -223,13 +378,14 @@ pub(crate) fn paint_tool_window_header(
         }
 
         if po.show_compare {
+            let cmp_tip = format_shortcut_tooltip("Compare Selected Files", po.compare_shortcut);
             let cmp_resp = ui
                 .interact(
                     compare_r,
                     ui.id().with(("tw_compare", tw.title())),
                     Sense::click(),
                 )
-                .on_hover_text("Compare Selected Files (Ctrl+D)");
+                .on_hover_text(cmp_tip);
             if cmp_resp.hovered() {
                 ui.painter().rect_filled(compare_r, btn_rad, hover_bg);
             }

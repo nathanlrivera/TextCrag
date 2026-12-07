@@ -9,8 +9,8 @@ use egui::{Event, Modifiers, PointerButton, RawInput, Rect};
 #[test]
 fn status_bar_all_widgets_menus_and_caret_modes() {
     let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 400.0));
-    let pal = ThemePalette::for_theme(ThemeKind::GraphiteSlate, 15.0);
     let mut cfg = AppConfig::default();
+    let pal = ThemePalette::for_theme(ThemeKind::GraphiteSlate, cfg.ui_font_size);
 
     let mut buf = TextBuffer::from_str(BufferId(1), "demo.rs", "hello world\nsecond line\nthird\n");
     buf.editorconfig_active = true;

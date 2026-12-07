@@ -13,7 +13,10 @@ use std::sync::Arc;
 /// Named `egui::FontFamily` for `IBM Plex Sans Medium` (500 weight) used on active tabs,
 /// panel/dialog headings, selected rows, and primary CTA buttons.
 pub(crate) fn ui_medium_family() -> FontFamily {
-    FontFamily::Name(Arc::from("ui_medium"))
+    static UI_MEDIUM_FAMILY: std::sync::OnceLock<Arc<str>> = std::sync::OnceLock::new();
+    FontFamily::Name(Arc::clone(
+        UI_MEDIUM_FAMILY.get_or_init(|| Arc::from("ui_medium")),
+    ))
 }
 
 /// Returns a Medium-weight proportional UI [`FontId`] at `size`.
@@ -21,8 +24,8 @@ pub(crate) fn font_ui_medium(size: f32) -> FontId {
     FontId::new(size, ui_medium_family())
 }
 
-/// Scaled layout and typography metrics driven by `AppConfig::ui_font_size` (default `15.0`),
-/// producing a crisp ~14px modern UI chrome scale that adapts cleanly to 4K/HiDPI screens.
+/// Scaled layout and typography metrics driven by `AppConfig::ui_font_size` (default `14.0`),
+/// producing a crisp 14px modern UI chrome scale that adapts cleanly to 4K/HiDPI screens.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct UiMetrics {
     pub(crate) scale: f32,
@@ -42,7 +45,7 @@ pub(crate) struct UiMetrics {
 
 impl UiMetrics {
     pub(crate) fn from_ui_font_size(ui_font_size: f32) -> Self {
-        let md = (ui_font_size - 1.0).clamp(11.0, 24.0).round();
+        let md = ui_font_size.clamp(11.0, 24.0).round();
         let scale = (md / 14.0).clamp(0.8, 1.75);
         Self {
             scale,
@@ -183,7 +186,7 @@ impl ThemePalette {
                 caret_row_bg: Color32::from_rgb(0x2A, 0x2E, 0x34),
                 gutter_bg: Color32::from_rgb(0x24, 0x27, 0x2B),
                 gutter_border: Color32::from_rgb(0x2E, 0x32, 0x39),
-                line_num: Color32::from_rgb(0x66, 0x6D, 0x75),
+                line_num: Color32::from_rgb(0x7C, 0x84, 0x8E),
                 line_num_active: Color32::from_rgb(0xB8, 0xBE, 0xC6),
                 selection_bg: Color32::from_rgb(0x30, 0x52, 0x5A),
                 tree_sel_focused: Color32::from_rgb(0x32, 0x37, 0x40),
@@ -246,8 +249,8 @@ impl ThemePalette {
                 rail_badge_bg: Color32::from_rgb(0x19, 0x1B, 0x21),
                 rail_badge_fg: Color32::from_rgb(0x9A, 0x9F, 0xA8),
                 tab_inactive: Color32::from_rgb(0x11, 0x12, 0x16),
-                tab_hover: Color32::from_rgb(0x18, 0x1A, 0x20),
-                tab_active: Color32::from_rgb(0x18, 0x1A, 0x20),
+                tab_hover: Color32::from_rgb(0x16, 0x18, 0x1E),
+                tab_active: Color32::from_rgb(0x1C, 0x1F, 0x26),
                 tab_underline: Color32::from_rgb(0x5B, 0x9C, 0xF6),
                 accent_soft: Color32::from_rgb(0x1A, 0x29, 0x42),
                 accent_border: Color32::from_rgb(0x34, 0x57, 0x8A),
@@ -257,7 +260,7 @@ impl ThemePalette {
                 caret_row_bg: Color32::from_rgb(0x17, 0x19, 0x1F),
                 gutter_bg: Color32::from_rgb(0x11, 0x12, 0x16),
                 gutter_border: Color32::from_rgb(0x1B, 0x1D, 0x23),
-                line_num: Color32::from_rgb(0x4F, 0x53, 0x5E),
+                line_num: Color32::from_rgb(0x6D, 0x72, 0x80),
                 line_num_active: Color32::from_rgb(0xC8, 0xCC, 0xD4),
                 selection_bg: Color32::from_rgb(0x1F, 0x36, 0x54),
                 tree_sel_focused: Color32::from_rgb(0x1F, 0x22, 0x2A),
@@ -319,9 +322,9 @@ impl ThemePalette {
                 rail_pill_active: Color32::from_rgb(0xE3, 0xE6, 0xEC),
                 rail_badge_bg: Color32::from_rgb(0xE4, 0xE6, 0xEB),
                 rail_badge_fg: Color32::from_rgb(0x4B, 0x55, 0x63),
-                tab_inactive: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-                tab_hover: Color32::from_rgb(0xF4, 0xF5, 0xF8),
-                tab_active: Color32::from_rgb(0xF6, 0xF7, 0xFA),
+                tab_inactive: Color32::from_rgb(0xEC, 0xEE, 0xF2),
+                tab_hover: Color32::from_rgb(0xF3, 0xF5, 0xF8),
+                tab_active: Color32::from_rgb(0xFF, 0xFF, 0xFF),
                 tab_underline: Color32::from_rgb(0x25, 0x63, 0xEB),
                 accent_soft: Color32::from_rgb(0xEB, 0xF2, 0xFE),
                 accent_border: Color32::from_rgb(0x93, 0xB8, 0xF8),
@@ -331,7 +334,7 @@ impl ThemePalette {
                 caret_row_bg: Color32::from_rgb(0xF5, 0xF7, 0xFB),
                 gutter_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
                 gutter_border: Color32::from_rgb(0xEB, 0xED, 0xF1),
-                line_num: Color32::from_rgb(0x9C, 0xA3, 0xAF),
+                line_num: Color32::from_rgb(0x76, 0x7E, 0x8C),
                 line_num_active: Color32::from_rgb(0x1F, 0x29, 0x37),
                 selection_bg: Color32::from_rgb(0xC2, 0xDC, 0xFF),
                 tree_sel_focused: Color32::from_rgb(0xE5, 0xE8, 0xEE),
@@ -513,12 +516,48 @@ impl ThemePalette {
         }
     }
 
+    /// WCAG 2.1 relative luminance (`0.0` black ..= `1.0` white).
+    pub(crate) fn relative_luminance(c: Color32) -> f32 {
+        fn channel(v: u8) -> f32 {
+            let s = f32::from(v) / 255.0;
+            if s <= 0.03928 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+        let la = Self::relative_luminance(a);
+        let lb = Self::relative_luminance(b);
+        let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    /// Selects a high-contrast foreground (`#000000` or `#FFFFFF`) guaranteed to pass
+    /// WCAG AA (>= 4.5:1) against any opaque background color `bg`.
     pub(crate) fn contrast_fg_on(bg: Color32) -> Color32 {
-        let lum = (299u32 * bg.r() as u32 + 587u32 * bg.g() as u32 + 114u32 * bg.b() as u32) / 1000;
-        if lum > 160 {
-            Color32::from_rgb(0x14, 0x14, 0x14)
+        if Self::relative_luminance(bg) > 0.1833 {
+            Color32::BLACK
         } else {
             Color32::WHITE
+        }
+    }
+
+    /// Primary button hover fill preserving WCAG AA contrast (>= 4.5:1, and AAA >= 7:1 in High Contrast)
+    /// against [`ThemePalette::contrast_fg_on`].
+    pub(crate) fn button_primary_hover_bg(&self) -> Color32 {
+        if self.is_high_contrast {
+            self.tab_underline
+        } else if self.is_light {
+            Color32::from_rgb(0x1D, 0x4E, 0xD8)
+        } else if self.button_primary_bg == Color32::from_rgb(0x2B, 0x62, 0xB8) {
+            Color32::from_rgb(0x36, 0x72, 0xCF)
+        } else {
+            Color32::from_rgb(0x3A, 0x7C, 0x7E)
         }
     }
 
@@ -555,16 +594,77 @@ pub(crate) fn editor_line_height(cfg: &AppConfig) -> f32 {
     (font_size * cfg.line_spacing).round().max(font_size + 2.0)
 }
 
-/// Paints a non-interactive translucent backdrop scrim on `Order::Middle` behind floating
-/// `Order::Foreground` modals and the Command Palette without creating stateful `Area` layers.
+/// Paints a unified selection or hover background pill for list/tree rows,
+/// using full-bleed sharp rectangles in High Contrast mode and inset rounded pills otherwise.
+pub(crate) fn paint_list_row_bg(
+    painter: &egui::Painter,
+    rect: Rect,
+    inset: egui::Vec2,
+    selected: bool,
+    focused: bool,
+    hovered: bool,
+    pal: &ThemePalette,
+) {
+    let fill = if selected {
+        if focused {
+            pal.tree_sel_focused
+        } else {
+            pal.tree_sel_unfocused
+        }
+    } else if hovered {
+        pal.stripe_hover
+    } else {
+        return;
+    };
+    let (pill, rad) = if pal.is_high_contrast {
+        (rect, CornerRadius::ZERO)
+    } else {
+        (rect.shrink2(inset), CornerRadius::same(pal.control_radius))
+    };
+    painter.rect_filled(pill, rad, fill);
+}
+
+/// Paints an interactive translucent backdrop scrim on `Order::Middle` behind floating
+/// `Order::Foreground` modals and the Command Palette, absorbing background pointer clicks.
 pub(crate) fn paint_modal_scrim(ctx: &egui::Context, id_salt: &str, pal: &ThemePalette) {
     let screen = ctx.screen_rect();
-    let layer = egui::LayerId::new(
-        egui::Order::Middle,
-        egui::Id::new(("textcrag_scrim", id_salt)),
-    );
-    ctx.layer_painter(layer)
-        .rect_filled(screen, 0.0, pal.scrim_bg);
+    let resp = egui::Area::new(egui::Id::new(("textcrag_scrim", id_salt)))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .movable(false)
+        .interactable(true)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
+            ui.painter().rect_filled(rect, 0.0, pal.scrim_bg);
+        });
+    ctx.move_to_top(resp.response.layer_id);
+}
+
+/// Raises any visible `Order::Foreground` dropdown/menu popup above a foreground modal `Window`
+/// so re-opened `ComboBox`es and `menu_button` submenus are never occluded when clicking inside
+/// the modal triggers `Window::move_to_top`.
+pub(crate) fn keep_popups_above_modal(
+    ctx: &egui::Context,
+    modal_layer: egui::LayerId,
+    force_raise_siblings: bool,
+) {
+    if !force_raise_siblings && !ctx.memory(egui::Memory::any_popup_open) {
+        return;
+    }
+    let popup_layers: Vec<egui::LayerId> = ctx.memory(|m| {
+        m.areas()
+            .visible_layer_ids()
+            .into_iter()
+            .filter(|lid| {
+                lid.order == egui::Order::Foreground
+                    && *lid != modal_layer
+                    && (force_raise_siblings || m.is_popup_open(lid.id))
+            })
+            .collect()
+    });
+    for lid in popup_layers {
+        ctx.move_to_top(lid);
+    }
 }
 
 /// Paints a subtle 1px top inner specular edge inside an elevated button or card.
@@ -612,34 +712,93 @@ fn display_keycap_token(part: &str, is_macos: bool) -> &str {
     }
 }
 
+const KEYCAP_GAP: f32 = 4.0;
+const KEYCAP_PAD_X: f32 = 6.0;
+const KEYCAP_CHORD_SEP: &str = "·";
+const KEYCAP_CHORD_GAP: f32 = 5.0;
+
+/// Splits a single shortcut chord on `+` while preserving a literal `+` key
+/// (e.g., `"Cmd+Alt++"` -> `["Cmd", "Alt", "+"]`, `"+"` -> `["+"]`).
+fn parse_shortcut_chord_tokens(raw: &str) -> Vec<&str> {
+    let chord = raw.trim();
+    if chord.is_empty() {
+        return Vec::new();
+    }
+    if chord == "+" {
+        return vec!["+"];
+    }
+    let (prefix, trailing_plus) = if let Some(before_last) = chord.strip_suffix('+') {
+        if let Some(stripped) = before_last.trim_end().strip_suffix('+') {
+            (stripped, true)
+        } else {
+            (chord, false)
+        }
+    } else {
+        (chord, false)
+    };
+    let mut tokens: Vec<&str> = prefix
+        .split('+')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    if trailing_plus {
+        tokens.push("+");
+    }
+    tokens
+}
+
+/// Splits multi-chord shortcut labels (joined by `"; "`) into formatted per-chord keycap tokens.
+fn format_shortcut_keycap_chords(shortcut: &str, is_macos: bool) -> Vec<Vec<&str>> {
+    shortcut
+        .split(';')
+        .map(|raw| {
+            parse_shortcut_chord_tokens(raw)
+                .into_iter()
+                .map(|tok| display_keycap_token(tok, is_macos))
+                .collect::<Vec<_>>()
+        })
+        .filter(|tokens| !tokens.is_empty())
+        .collect()
+}
+
 /// Measures the total horizontal pixel width required by [`paint_shortcut_keycaps`].
 pub(crate) fn measure_shortcut_keycaps_width(
     painter: &egui::Painter,
     shortcut: &str,
     pal: &ThemePalette,
 ) -> f32 {
-    let parts: Vec<&str> = shortcut.split('+').filter(|p| !p.is_empty()).collect();
-    if parts.is_empty() {
+    let chords = format_shortcut_keycap_chords(shortcut, cfg!(target_os = "macos"));
+    if chords.is_empty() {
         return 0.0;
     }
     let font = FontId::monospace((pal.m.font_xs - 0.5).max(10.5));
-    let is_macos = cfg!(target_os = "macos");
-    let gap = 4.0_f32;
-    let pad_x = 6.0_f32;
+    let sep_w = if chords.len() > 1 {
+        painter
+            .layout_no_wrap(KEYCAP_CHORD_SEP.to_owned(), font.clone(), pal.text_muted)
+            .size()
+            .x
+    } else {
+        0.0
+    };
     let mut total = 0.0_f32;
-    for (idx, part) in parts.iter().enumerate() {
-        let label = display_keycap_token(part, is_macos);
-        let g = painter.layout_no_wrap(label.to_string(), font.clone(), pal.text_muted);
-        total += (g.size().x + pad_x * 2.0).max(20.0);
-        if idx + 1 < parts.len() {
-            total += gap;
+    for (c_idx, chord) in chords.iter().enumerate() {
+        for (t_idx, label) in chord.iter().enumerate() {
+            let g = painter.layout_no_wrap((*label).to_owned(), font.clone(), pal.text_muted);
+            total += (g.size().x + KEYCAP_PAD_X * 2.0).max(20.0);
+            if t_idx + 1 < chord.len() {
+                total += KEYCAP_GAP;
+            }
+        }
+        if c_idx + 1 < chords.len() {
+            total += KEYCAP_CHORD_GAP + sep_w + KEYCAP_CHORD_GAP;
         }
     }
     total
 }
 
-/// Paints right-aligned recessed keyboard shortcut keycap pills (splitting `+` chords like `Ctrl+P`
-/// into individual `4px`-rounded badges) and returns the leftmost `x` occupied.
+/// Paints right-aligned recessed keyboard shortcut keycap pills (splitting `"; "` multi-chords
+/// with a muted `·` separator and preserving literal `+` keys like `Cmd+Alt++`), returning the
+/// leftmost `x` occupied.
 pub(crate) fn paint_shortcut_keycaps(
     painter: &egui::Painter,
     right_x: f32,
@@ -650,40 +809,54 @@ pub(crate) fn paint_shortcut_keycaps(
     if shortcut.is_empty() {
         return right_x;
     }
-    let parts: Vec<&str> = shortcut.split('+').filter(|p| !p.is_empty()).collect();
-    if parts.is_empty() {
+    let chords = format_shortcut_keycap_chords(shortcut, cfg!(target_os = "macos"));
+    if chords.is_empty() {
         return right_x;
     }
     let font = FontId::monospace((pal.m.font_xs - 0.5).max(10.5));
-    let is_macos = cfg!(target_os = "macos");
     let mut cursor_x = right_x;
-    let gap = 4.0_f32;
-    let pad_x = 6.0_f32;
-    for part in parts.iter().rev() {
-        let label = display_keycap_token(part, is_macos);
-        let g = painter.layout_no_wrap(label.to_string(), font.clone(), pal.text_muted);
-        let cap_w = (g.size().x + pad_x * 2.0).max(20.0);
-        let cap_h = (g.size().y + 5.0).max(18.0);
-        let r = Rect::from_min_size(
-            Pos2::new(cursor_x - cap_w, (center_y - cap_h * 0.5).round()),
-            egui::vec2(cap_w, cap_h),
-        );
-        painter.rect_filled(r, CornerRadius::same(4), pal.chip_bg);
-        painter.rect_stroke(
-            r,
-            CornerRadius::same(4),
-            Stroke::new(1.0_f32, pal.chip_border),
-            egui::StrokeKind::Inside,
-        );
-        painter.galley(
-            Pos2::new(
-                (r.center().x - g.size().x * 0.5).round(),
-                (r.center().y - g.size().y * 0.5).round(),
-            ),
-            g,
-            Color32::TRANSPARENT,
-        );
-        cursor_x = r.min.x - gap;
+    for (c_idx, chord) in chords.iter().enumerate().rev() {
+        for (t_idx, label) in chord.iter().enumerate().rev() {
+            let g = painter.layout_no_wrap((*label).to_owned(), font.clone(), pal.text_muted);
+            let cap_w = (g.size().x + KEYCAP_PAD_X * 2.0).max(20.0);
+            let cap_h = (g.size().y + 5.0).max(18.0);
+            let r = Rect::from_min_size(
+                Pos2::new(cursor_x - cap_w, (center_y - cap_h * 0.5).round()),
+                egui::vec2(cap_w, cap_h),
+            );
+            painter.rect_filled(r, CornerRadius::same(4), pal.chip_bg);
+            painter.rect_stroke(
+                r,
+                CornerRadius::same(4),
+                Stroke::new(1.0_f32, pal.chip_border),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(
+                Pos2::new(
+                    (r.center().x - g.size().x * 0.5).round(),
+                    (r.center().y - g.size().y * 0.5).round(),
+                ),
+                g,
+                Color32::TRANSPARENT,
+            );
+            cursor_x = if t_idx > 0 {
+                r.min.x - KEYCAP_GAP
+            } else {
+                r.min.x
+            };
+        }
+        if c_idx > 0 {
+            let sep_g =
+                painter.layout_no_wrap(KEYCAP_CHORD_SEP.to_owned(), font.clone(), pal.text_muted);
+            let sep_w = sep_g.size().x;
+            cursor_x -= KEYCAP_CHORD_GAP + sep_w;
+            painter.galley(
+                Pos2::new(cursor_x.round(), (center_y - sep_g.size().y * 0.5).round()),
+                sep_g,
+                Color32::TRANSPARENT,
+            );
+            cursor_x -= KEYCAP_CHORD_GAP;
+        }
     }
     cursor_x
 }
@@ -695,43 +868,55 @@ pub(crate) fn dialog_button(
     primary: bool,
     pal: &ThemePalette,
 ) -> egui::Response {
+    let enabled = ui.is_enabled();
     let font = if primary {
         font_ui_medium(pal.m.font_sm)
     } else {
         FontId::proportional(pal.m.font_sm)
     };
-    let text_col = if primary {
-        Color32::WHITE
-    } else {
-        pal.text_primary
-    };
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_string(), font, text_col);
+        .layout_no_wrap(label.to_string(), font, Color32::PLACEHOLDER);
     let min_w = (galley.size().x + (32.0 * pal.m.scale).round()).max((88.0 * pal.m.scale).round());
     let btn_h = (pal.m.row_h + 4.0).round();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(min_w, btn_h), egui::Sense::click());
-    let fill = if primary {
-        if resp.hovered() {
-            pal.tab_underline
+    let hovered = enabled && resp.hovered();
+    let fill = if !enabled {
+        pal.chrome_bg
+    } else if primary {
+        if hovered {
+            pal.button_primary_hover_bg()
         } else {
             pal.button_primary_bg
         }
-    } else if resp.hovered() {
+    } else if hovered {
         pal.stripe_hover
     } else {
         pal.surface_raised
     };
-    let stroke = if primary {
+    let text_col = if !enabled {
+        pal.text_muted
+    } else if primary {
+        ThemePalette::contrast_fg_on(fill)
+    } else if hovered {
+        pal.text_bright
+    } else {
+        pal.text_primary
+    };
+    let stroke = if !enabled {
+        Stroke::new(1.0_f32, pal.border_hairline)
+    } else if primary {
         Stroke::new(1.0_f32, pal.accent_border)
-    } else if resp.hovered() {
+    } else if hovered {
         Stroke::new(1.0_f32, pal.tab_underline)
     } else {
         Stroke::new(1.0_f32, pal.border_control)
     };
     let rad = f32::from(pal.control_radius);
     ui.painter().rect_filled(rect, rad, fill);
-    paint_top_inner_highlight(ui.painter(), rect, rad, pal);
+    if enabled {
+        paint_top_inner_highlight(ui.painter(), rect, rad, pal);
+    }
     ui.painter()
         .rect_stroke(rect, rad, stroke, egui::StrokeKind::Inside);
     ui.painter().galley(
@@ -740,7 +925,7 @@ pub(crate) fn dialog_button(
             (rect.center().y - galley.size().y * 0.5).round(),
         ),
         galley,
-        Color32::TRANSPARENT,
+        text_col,
     );
     resp
 }
@@ -1274,7 +1459,7 @@ pub(crate) fn install_app_fonts(ctx: &egui::Context) {
     sync_app_fonts(ctx, "");
 }
 
-/// Applies `TextCrag` flat chrome styling, `HiDPI` `UiMetrics` typography,
+/// Applies `TextCrag` Inverted-L chrome styling, `HiDPI` `UiMetrics` typography,
 /// and theme palette colors globally (Basalt Monolith, Graphite Slate, Limestone Light, High Contrast).
 pub(crate) fn apply_app_theme(ctx: &egui::Context, cfg: &AppConfig) -> ThemePalette {
     sync_app_fonts(ctx, &cfg.editor_font_family);
@@ -1329,7 +1514,7 @@ pub(crate) fn apply_app_theme(ctx: &egui::Context, cfg: &AppConfig) -> ThemePale
     vis.extreme_bg_color = pal.editor_bg;
     vis.faint_bg_color = pal.caret_row_bg;
     vis.window_corner_radius = pop_rad;
-    vis.menu_corner_radius = CornerRadius::same(pal.control_radius + 2);
+    vis.menu_corner_radius = CornerRadius::same((pal.control_radius + 2).min(pal.popup_radius));
     vis.window_stroke = Stroke::new(1.0_f32, pal.border_control);
     vis.window_shadow = shadow;
     vis.popup_shadow = shadow;
@@ -1394,4 +1579,287 @@ pub(crate) fn apply_app_theme(ctx: &egui::Context, cfg: &AppConfig) -> ThemePale
     };
     ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(sys_theme));
     pal
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crag_core::{ActionId, KeymapPreset, KeymapRegistry};
+    use std::collections::HashMap;
+
+    #[test]
+    fn ui_medium_family_reuses_cached_arc_without_reallocating() {
+        let a = ui_medium_family();
+        let b = ui_medium_family();
+        match (a, b) {
+            (FontFamily::Name(na), FontFamily::Name(nb)) => {
+                assert!(
+                    Arc::ptr_eq(&na, &nb),
+                    "ui_medium_family must reuse cached Arc"
+                );
+                assert_eq!(&*na, "ui_medium");
+            }
+            other => panic!("expected named ui_medium font family, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ui_metrics_covers_11_to_24_without_dead_zone_and_matches_default_14() {
+        let mut prev_md = 0.0_f32;
+        for sz in 11..=24 {
+            let m = UiMetrics::from_ui_font_size(sz as f32);
+            assert_eq!(m.font_md, sz as f32);
+            assert!(
+                m.font_md > prev_md,
+                "UiMetrics font_md must strictly increase across 11..=24"
+            );
+            prev_md = m.font_md;
+        }
+        let default_m = UiMetrics::from_ui_font_size(AppConfig::default().ui_font_size);
+        assert_eq!(default_m.font_md, 14.0);
+        assert!((default_m.scale - 1.0).abs() < f32::EPSILON);
+        let max_m = UiMetrics::from_ui_font_size(24.0);
+        assert_eq!(max_m.font_md, 24.0);
+        assert!(max_m.scale > 1.7);
+    }
+
+    #[test]
+    fn shortcut_keycaps_preserve_plus_and_split_multi_chords_macos_and_non_macos() {
+        assert_eq!(format_shortcut_keycap_chords("+", false), vec![vec!["+"]]);
+        assert_eq!(format_shortcut_keycap_chords("+", true), vec![vec!["+"]]);
+        assert_eq!(
+            format_shortcut_keycap_chords("Cmd+Shift++", true),
+            vec![vec!["⌘", "⇧", "+"]]
+        );
+        assert_eq!(
+            format_shortcut_keycap_chords("", false),
+            Vec::<Vec<&str>>::new()
+        );
+
+        let overrides = HashMap::new();
+        let std_mac =
+            KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &overrides);
+        let std_win =
+            KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, false, &overrides);
+
+        // ZoomInUi: literal `+` preserved on both platforms
+        assert_eq!(
+            format_shortcut_keycap_chords(&std_mac.shortcut_label(ActionId::ZoomInUi), true),
+            vec![vec!["⌥", "⌘", "+"]]
+        );
+        assert_eq!(
+            format_shortcut_keycap_chords(&std_win.shortcut_label(ActionId::ZoomInUi), false),
+            vec![vec!["Ctrl", "Alt", "+"]]
+        );
+
+        // ExpandRegion: literal `+` preserved on both platforms
+        assert_eq!(
+            format_shortcut_keycap_chords(&std_mac.shortcut_label(ActionId::ExpandRegion), true),
+            vec![vec!["⌘", "+"]]
+        );
+        assert_eq!(
+            format_shortcut_keycap_chords(&std_win.shortcut_label(ActionId::ExpandRegion), false),
+            vec![vec!["Ctrl", "+"]]
+        );
+
+        // Redo: multi-chord `; ` split cleanly without fusing tokens
+        assert_eq!(
+            format_shortcut_keycap_chords(&std_mac.shortcut_label(ActionId::Redo), true),
+            vec![vec!["⌘", "⇧", "Z"], vec!["⌘", "Y"]]
+        );
+        assert_eq!(
+            format_shortcut_keycap_chords(&std_win.shortcut_label(ActionId::Redo), false),
+            vec![vec!["Ctrl", "Y"], vec!["Ctrl", "Shift", "Z"]]
+        );
+
+        // ToggleProjectPanel: multi-chord `; ` split cleanly on both platforms
+        assert_eq!(
+            format_shortcut_keycap_chords(
+                &std_mac.shortcut_label(ActionId::ToggleProjectPanel),
+                true
+            ),
+            vec![vec!["⌘", "B"], vec!["⌘", "1"]]
+        );
+        assert_eq!(
+            format_shortcut_keycap_chords(
+                &std_win.shortcut_label(ActionId::ToggleProjectPanel),
+                false
+            ),
+            vec![vec!["Ctrl", "B"], vec!["Alt", "1"]]
+        );
+
+        // NextTab: multi-chord on macOS, single chord on non-macOS
+        assert_eq!(
+            format_shortcut_keycap_chords(&std_mac.shortcut_label(ActionId::NextTab), true),
+            vec![vec!["⌘", "⇧", "]"], vec!["⌘", "PageDown"]]
+        );
+        assert_eq!(
+            format_shortcut_keycap_chords(&std_win.shortcut_label(ActionId::NextTab), false),
+            vec![vec!["Ctrl", "PageDown"]]
+        );
+
+        // Verify measure_shortcut_keycaps_width matches paint_shortcut_keycaps span exactly
+        let ctx = test_egui_ctx();
+        let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 14.0);
+        let samples = [
+            std_mac.shortcut_label(ActionId::ZoomInUi),
+            std_win.shortcut_label(ActionId::ExpandRegion),
+            std_mac.shortcut_label(ActionId::Redo),
+            std_win.shortcut_label(ActionId::ToggleProjectPanel),
+            std_mac.shortcut_label(ActionId::NextTab),
+        ];
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                for sc in &samples {
+                    let measured = measure_shortcut_keycaps_width(ui.painter(), sc, &pal);
+                    assert!(measured > 0.0, "expected positive width for {sc}");
+                    let right_x = 400.0;
+                    let left_x = paint_shortcut_keycaps(ui.painter(), right_x, 20.0, sc, &pal);
+                    assert!(
+                        ((right_x - left_x) - measured).abs() < 0.01,
+                        "painted span ({}) must match measured width ({measured}) for {sc}",
+                        right_x - left_x
+                    );
+                }
+            });
+        });
+    }
+
+    #[test]
+    fn wcag_theme_contrast_tab_distinction_and_hc_radii_invariants() {
+        for &theme in ThemeKind::all() {
+            let pal = ThemePalette::for_theme(theme, 14.0);
+            let min_primary = if pal.is_high_contrast { 7.0 } else { 4.5 };
+
+            let norm_bg = pal.button_primary_bg;
+            let norm_fg = ThemePalette::contrast_fg_on(norm_bg);
+            let norm_cr = ThemePalette::contrast_ratio(norm_fg, norm_bg);
+            assert!(
+                norm_cr >= min_primary,
+                "{theme:?} primary button normal contrast {norm_cr:.2} < {min_primary}"
+            );
+
+            let hover_bg = pal.button_primary_hover_bg();
+            let hover_fg = ThemePalette::contrast_fg_on(hover_bg);
+            let hover_cr = ThemePalette::contrast_ratio(hover_fg, hover_bg);
+            assert!(
+                hover_cr >= min_primary,
+                "{theme:?} primary button hover contrast {hover_cr:.2} < {min_primary}"
+            );
+
+            assert_ne!(
+                pal.tab_hover, pal.tab_active,
+                "{theme:?} tab_hover must be visually distinct from tab_active"
+            );
+
+            let line_num_cr = ThemePalette::contrast_ratio(pal.line_num, pal.gutter_bg);
+            assert!(
+                line_num_cr >= 3.8,
+                "{theme:?} line_num contrast {line_num_cr:.2} too low"
+            );
+        }
+
+        let light = ThemePalette::for_theme(ThemeKind::LimestoneLight, 14.0);
+        assert_ne!(light.tab_inactive, light.editor_bg);
+        assert_eq!(light.tab_active, light.editor_bg);
+
+        // Verify HighContrast menu_corner_radius never exceeds popup_radius
+        let ctx = test_egui_ctx();
+        let hc_cfg = AppConfig {
+            theme: ThemeKind::HighContrast,
+            ..Default::default()
+        };
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let pal = apply_app_theme(ctx, &hc_cfg);
+            let menu_r = ctx.style().visuals.menu_corner_radius;
+            assert!(
+                menu_r.nw <= pal.popup_radius
+                    && menu_r.ne <= pal.popup_radius
+                    && menu_r.sw <= pal.popup_radius
+                    && menu_r.se <= pal.popup_radius,
+                "HighContrast menu_corner_radius {menu_r:?} exceeds popup_radius {}",
+                pal.popup_radius
+            );
+        });
+    }
+
+    #[test]
+    fn dialog_button_respects_disabled_state_and_hc_hover_contrast() {
+        let ctx = test_egui_ctx();
+        let pal = ThemePalette::for_theme(ThemeKind::HighContrast, 14.0);
+        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 200.0));
+        let mut btn_rect = Rect::NOTHING;
+
+        // First frame: render enabled primary + disabled primary buttons
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    btn_rect = dialog_button(ui, "OK", true, &pal).rect;
+                    ui.add_enabled_ui(false, |ui| {
+                        let _ = dialog_button(ui, "Disabled", true, &pal);
+                    });
+                });
+            },
+        );
+        // Hover over enabled primary button in HighContrast -> text must be dark on cyan fill
+        let out_hover = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![egui::Event::PointerMoved(btn_rect.center())],
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = dialog_button(ui, "OK", true, &pal);
+                    ui.add_enabled_ui(false, |ui| {
+                        let _ = dialog_button(ui, "Disabled", true, &pal);
+                    });
+                });
+            },
+        );
+        assert!(out.shapes.len() > 2);
+        let ok_color = out_hover.shapes.iter().find_map(|cs| {
+            fn walk(s: &egui::Shape, needle: &str) -> Option<Color32> {
+                match s {
+                    egui::Shape::Text(ts) if ts.galley.text() == needle => Some(ts.fallback_color),
+                    egui::Shape::Vec(v) => v.iter().find_map(|c| walk(c, needle)),
+                    _ => None,
+                }
+            }
+            walk(&cs.shape, "OK")
+        });
+        assert_eq!(
+            ok_color,
+            Some(Color32::BLACK),
+            "HighContrast primary hover must render dark text on bright cyan fill"
+        );
+        let disabled_color = out_hover.shapes.iter().find_map(|cs| {
+            fn walk(s: &egui::Shape, needle: &str) -> Option<Color32> {
+                match s {
+                    egui::Shape::Text(ts) if ts.galley.text() == needle => Some(ts.fallback_color),
+                    egui::Shape::Vec(v) => v.iter().find_map(|c| walk(c, needle)),
+                    _ => None,
+                }
+            }
+            walk(&cs.shape, "Disabled")
+        });
+        assert_ne!(
+            disabled_color,
+            Some(Color32::WHITE),
+            "Disabled dialog_button must not render full-brightness primary text"
+        );
+        assert_ne!(
+            disabled_color,
+            Some(Color32::BLACK),
+            "Disabled dialog_button must not render active inverted text"
+        );
+        assert!(
+            disabled_color.is_some_and(|c| c.r() < 200 && c.g() < 200 && c.b() < 200),
+            "Disabled dialog_button must render muted text, got {disabled_color:?}"
+        );
+    }
 }

@@ -53,10 +53,22 @@ impl TextCragApp {
             ToolWindowId::GitLog => self.vcs.cached_branch.clone(),
             _ => None,
         };
+        let (new_file_sc, new_dir_sc, compare_sc) = if tw == ToolWindowId::Project {
+            (
+                self.keymap.shortcut_label(ActionId::NewFile),
+                self.keymap.shortcut_label(ActionId::NewDirectory),
+                self.keymap.shortcut_label(ActionId::CompareFiles),
+            )
+        } else {
+            (String::new(), String::new(), String::new())
+        };
         let project_opts = (tw == ToolWindowId::Project).then_some(ProjectViewOptions {
             compact_folders: self.cfg.compact_folders,
             always_select_open_file: self.cfg.always_select_open_file,
             show_compare: self.panels.project_tree.selected.len() == 2,
+            new_file_shortcut: &new_file_sc,
+            new_dir_shortcut: &new_dir_sc,
+            compare_shortcut: &compare_sc,
         });
         let hdr = paint_tool_window_header(ui, tw, focused, sub.as_deref(), project_opts, pal);
         if hdr.clicked_focus {
@@ -187,6 +199,8 @@ impl TextCragApp {
                 }
                 if act.focus_editor {
                     self.panels.focus = FocusTarget::Editor;
+                } else if act.focus_tree {
+                    self.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Project);
                 }
             }
             ToolWindowId::Find => {
@@ -798,11 +812,14 @@ impl TextCragApp {
         }
 
         // Settings / Preferences (`Ctrl+Alt+S`)
-        if self
-            .modals
-            .settings_dialog
-            .show(ctx, &mut self.cfg, &mut self.keymap, pal)
-        {
+        let settings_out =
+            self.modals
+                .settings_dialog
+                .show(ctx, &mut self.cfg, &mut self.keymap, pal);
+        if settings_out.keymap_changed {
+            self.runtime.keymap_revision = self.runtime.keymap_revision.wrapping_add(1);
+        }
+        if settings_out.changed {
             self.save_config();
         }
 

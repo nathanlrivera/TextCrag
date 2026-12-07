@@ -13,7 +13,10 @@ use self::model::KeymapConflictChecker;
 use self::model::{matches_filter, SettingsDraft};
 
 use crate::popups::code_popups::{dialog_frame, popup_search_box};
-use crate::theme::{compact_button, dialog_button, font_ui_medium, ThemePalette};
+use crate::theme::{
+    compact_button, dialog_button, font_ui_medium, keep_popups_above_modal, paint_list_row_bg,
+    paint_modal_scrim, ThemePalette,
+};
 use crate::widgets::icons::{paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::menu_row;
 use crag_core::{ActionId, AppConfig, KeyChord, KeymapRegistry, ThemeKind, TrimWhitespaceMode};
@@ -65,7 +68,7 @@ impl SettingsSection {
                 "editor general smart keys subword camelcase snakecase soft wrap highlight"
             }
             SettingsSection::EditorTabs => {
-                "editor tabs tab limit lru modified asterisk"
+                "editor tabs tab limit lru mark modified indicator asterisk dot"
             }
             SettingsSection::EditorFont => {
                 "editor font family typeface monospace code size line height spacing hard wrap guide column line numbers indent guides whitespaces gutter"
@@ -108,19 +111,29 @@ fn app_config_eq(a: &AppConfig, b: &AppConfig) -> bool {
     SettingsDraft::configs_equal(a, b)
 }
 
+/// Result returned by a single frame of [`SettingsDialog::show`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SettingsDialogOutcome {
+    /// `true` when any setting changed or was confirmed/reverted and config should be saved.
+    pub(crate) changed: bool,
+    /// `true` when `cfg.keymap_preset` or `cfg.custom_shortcuts` changed (including live edits,
+    /// OK/Apply confirmation, or Cancel rollback) so native menu bindings must resync.
+    pub(crate) keymap_changed: bool,
+}
+
 impl SettingsDialog {
-    /// Returns `true` if settings/keymap changed and should be saved & re-applied.
+    /// Renders the Settings dialog and reports whether settings and/or keymap bindings changed.
     pub(crate) fn show(
         &mut self,
         ctx: &egui::Context,
         cfg: &mut AppConfig,
         keymap: &mut KeymapRegistry,
         pal: &ThemePalette,
-    ) -> bool {
+    ) -> SettingsDialogOutcome {
         if !self.open {
             self.was_open = false;
             self.backup_cfg = None;
-            return false;
+            return SettingsDialogOutcome::default();
         }
         let just_opened = !self.was_open;
         if just_opened {
@@ -129,6 +142,7 @@ impl SettingsDialog {
         }
 
         let mut changed = false;
+        let mut keymap_changed = false;
         let mut close = false;
         let mut cancel = false;
 
@@ -136,12 +150,14 @@ impl SettingsDialog {
         if self.listening_find_shortcut || self.rebinding_action.is_some() {
             if self.capture_keymap_shortcut(ctx, cfg, keymap) {
                 changed = true;
+                keymap_changed = true;
             }
         } else if ctx.input(|i| i.key_pressed(Key::Escape)) {
             cancel = true;
             close = true;
         }
 
+        paint_modal_scrim(ctx, "settings_dialog", pal);
         // Clamp strictly inside the active viewport so Settings ALWAYS fits on screen (including 4K @ 200-250% DPI).
         let safe_screen = ctx.screen_rect().shrink(16.0);
         let max_inner_w = (safe_screen.width() - 40.0).max(320.0);
@@ -161,6 +177,7 @@ impl SettingsDialog {
         });
         let mut win = egui::Window::new("Settings")
             .id(egui::Id::new(("settings_modal_v2", dpi_epoch)))
+            .order(egui::Order::Foreground)
             .frame(dialog_frame(ctx, pal))
             .fade_in(false)
             .collapsible(false)
@@ -321,6 +338,7 @@ impl SettingsDialog {
             if self.section == SettingsSection::Keymap {
                 if self.show_keymap_tab(&mut right_ui, cfg, keymap, pal) {
                     changed = true;
+                    keymap_changed = true;
                 }
             } else {
                 let scroll_h = right_ui.available_height().max(60.0);
@@ -388,6 +406,14 @@ impl SettingsDialog {
             let is_dirty = SettingsDraft::is_dirty(self.backup_cfg.as_ref(), cfg);
             footer_ui.add_enabled_ui(is_dirty, |ui| {
                 if dialog_button(ui, "Apply", false, pal).clicked() {
+                    if self.backup_cfg.as_ref().is_some_and(|b| {
+                        b.keymap_preset != cfg.keymap_preset
+                            || b.custom_shortcuts != cfg.custom_shortcuts
+                    }) {
+                        *keymap =
+                            KeymapRegistry::from_preset(cfg.keymap_preset, &cfg.custom_shortcuts);
+                        keymap_changed = true;
+                    }
                     self.backup_cfg = Some(cfg.clone());
                     changed = true;
                 }
@@ -397,16 +423,31 @@ impl SettingsDialog {
                 close = true;
             }
             if dialog_button(&mut footer_ui, "OK", true, pal).clicked() {
+                if self.backup_cfg.as_ref().is_some_and(|b| {
+                    b.keymap_preset != cfg.keymap_preset
+                        || b.custom_shortcuts != cfg.custom_shortcuts
+                }) {
+                    *keymap = KeymapRegistry::from_preset(cfg.keymap_preset, &cfg.custom_shortcuts);
+                    keymap_changed = true;
+                }
                 self.backup_cfg = None;
                 changed = true;
                 close = true;
             }
         });
 
+        if let Some(ref wr) = win_resp {
+            keep_popups_above_modal(ctx, wr.response.layer_id, false);
+        }
         self.last_window_rect = win_resp.map(|r| r.response.rect);
 
         if cancel {
             if let Some(prev) = self.backup_cfg.take() {
+                if prev.keymap_preset != cfg.keymap_preset
+                    || prev.custom_shortcuts != cfg.custom_shortcuts
+                {
+                    keymap_changed = true;
+                }
                 SettingsDraft::restore_backup(prev, cfg, keymap);
                 changed = true;
             }
@@ -418,7 +459,10 @@ impl SettingsDialog {
             self.rebinding_action = None;
             self.conflict_notice = None;
         }
-        changed
+        SettingsDialogOutcome {
+            changed,
+            keymap_changed,
+        }
     }
 }
 
@@ -588,15 +632,15 @@ fn show_appearance_section(
             if ui
                 .add(
                     egui::Slider::new(&mut cfg.ui_font_size, 11.0..=24.0)
-                        .step_by(0.5)
+                        .step_by(1.0)
                         .suffix(" px"),
                 )
                 .changed()
             {
                 changed = true;
             }
-            if compact_button(ui, "Reset (15)", false, pal).clicked() {
-                cfg.ui_font_size = 15.0;
+            if compact_button(ui, "Reset (14)", false, pal).clicked() {
+                cfg.ui_font_size = 14.0;
                 changed = true;
             }
         });
@@ -698,14 +742,14 @@ fn show_editor_tabs_section(ui: &mut egui::Ui, cfg: &mut AppConfig, q: &str) -> 
             }
         });
     }
-    if matches_filter(q, "editor tabs mark modified asterisk") {
+    if matches_filter(q, "editor tabs mark modified indicator asterisk dot") {
         ui.add_space(8.0);
         ui.separator();
         ui.add_space(6.0);
         if ui
             .checkbox(
                 &mut cfg.show_modified_asterisk,
-                "Mark modified tabs with asterisk (*)",
+                "Show modified indicator on tabs",
             )
             .changed()
         {
@@ -797,7 +841,7 @@ fn show_editor_font_section(
         egui::Frame::NONE
             .fill(pal.editor_bg)
             .stroke(Stroke::new(1.0_f32, pal.border_dark))
-            .corner_radius(CornerRadius::same(3))
+            .corner_radius(CornerRadius::same(pal.control_radius))
             .inner_margin(egui::Margin::symmetric(8, 5))
             .show(ui, |ui| {
                 ui.add(
@@ -925,14 +969,15 @@ fn paint_tree_item(
     let w = ui.available_width().max(100.0);
     let row_h = (pal.m.row_h + 2.0).round();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::click());
-    let pill = rect.shrink2(Vec2::new(4.0, 1.0));
-    let pill_rad = CornerRadius::same(pal.control_radius);
-    if selected {
-        ui.painter()
-            .rect_filled(pill, pill_rad, pal.tree_sel_focused);
-    } else if resp.hovered() {
-        ui.painter().rect_filled(pill, pill_rad, pal.stripe_hover);
-    }
+    paint_list_row_bg(
+        ui.painter(),
+        rect,
+        Vec2::new(4.0, 1.0),
+        selected,
+        true,
+        resp.hovered(),
+        pal,
+    );
     let matched = !query_lower.is_empty()
         && (sec.tree_label().to_ascii_lowercase().contains(query_lower)
             || sec.search_keywords().contains(query_lower));

@@ -233,7 +233,7 @@ impl Default for AppConfig {
 
             editor_font_family: String::new(),
             font_size: 14.0,
-            ui_font_size: 15.0,
+            ui_font_size: 14.0,
             line_spacing: 1.25,
             show_line_numbers: true,
             show_indent_guides: true,

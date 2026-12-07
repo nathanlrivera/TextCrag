@@ -116,7 +116,7 @@ fn settings_dialog_all_six_sections_toggles_apply_cancel_and_ok() {
 
     // Closed state
     let _ = ctx.run(raw(vec![]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert!(!changed);
     assert!(dlg.backup_cfg.is_none());
@@ -143,20 +143,20 @@ fn settings_dialog_all_six_sections_toggles_apply_cancel_and_ok() {
     ] {
         let p = find_text(&f_sys, needle).expect(needle);
         let _ = ctx.run(raw(click_evs(p)), |ctx| {
-            changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+            changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
         });
         assert!(changed, "expected change clicking {needle}");
     }
     let trim_combo = find_exact(&f_sys, cfg.trim_trailing_whitespace.label()).expect("trim combo");
     let _ = ctx.run(raw(click_evs(trim_combo)), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     let f_trim = ctx.run(raw(vec![]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     if let Some(all_opt) = find_exact(&f_trim, TrimWhitespaceMode::All.label()) {
         let _ = ctx.run(raw(click_evs(all_opt)), |ctx| {
-            changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+            changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
         });
         assert_eq!(cfg.trim_trailing_whitespace, TrimWhitespaceMode::All);
     }
@@ -164,33 +164,33 @@ fn settings_dialog_all_six_sections_toggles_apply_cancel_and_ok() {
     // Click Appearance in left tree (with hover first)
     let app_tree = find_exact(&f_sys, "Appearance").expect("Appearance tree item");
     let _ = ctx.run(raw(vec![Event::PointerMoved(app_tree)]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     let _ = ctx.run(raw(click_evs(app_tree)), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert_eq!(dlg.section, SettingsSection::Appearance);
 
     let f_app = ctx.run(raw(vec![]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     // Reset UI font size button + theme combo + checkboxes
-    let reset_btn = find_exact(&f_app, "Reset (15)").expect("Reset (15)");
+    let reset_btn = find_exact(&f_app, "Reset (14)").expect("Reset (14)");
     let _ = ctx.run(raw(click_evs(reset_btn)), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
-    assert!((cfg.ui_font_size - 15.0).abs() < 0.01);
+    assert!((cfg.ui_font_size - 14.0).abs() < 0.01);
 
     let theme_combo = find_exact(&f_app, cfg.theme.label()).expect("theme combo");
     let _ = ctx.run(raw(click_evs(theme_combo)), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     let f_th = ctx.run(raw(vec![]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     if let Some(lt) = find_exact(&f_th, ThemeKind::LimestoneLight.label()) {
         let _ = ctx.run(raw(click_evs(lt)), |ctx| {
-            changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+            changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
         });
         assert_eq!(cfg.theme, ThemeKind::LimestoneLight);
     }
@@ -202,11 +202,11 @@ fn settings_dialog_all_six_sections_toggles_apply_cancel_and_ok() {
         "Reveal Active File in Tree",
     ] {
         let f_cur = ctx.run(raw(vec![]), |ctx| {
-            changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+            changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
         });
         if let Some(p) = find_text(&f_cur, needle) {
             let _ = ctx.run(raw(click_evs(p)), |ctx| {
-                changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+                changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
             });
         }
     }
@@ -214,11 +214,11 @@ fn settings_dialog_all_six_sections_toggles_apply_cancel_and_ok() {
     // EditorGeneral section
     let gen_tree = find_exact(&f_sys, "General").expect("General tree item");
     let _ = ctx.run(raw(click_evs(gen_tree)), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert_eq!(dlg.section, SettingsSection::EditorGeneral);
     let f_gen = ctx.run(raw(vec![]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     for needle in [
         "Smart Keys",
@@ -228,7 +228,7 @@ fn settings_dialog_all_six_sections_toggles_apply_cancel_and_ok() {
     ] {
         if let Some(p) = find_text(&f_gen, needle) {
             let _ = ctx.run(raw(click_evs(p)), |ctx| {
-                changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+                changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
             });
         }
     }
@@ -236,26 +236,26 @@ fn settings_dialog_all_six_sections_toggles_apply_cancel_and_ok() {
     // EditorTabs section
     let tabs_tree = find_exact(&f_sys, "Editor Tabs").expect("Editor Tabs tree item");
     let _ = ctx.run(raw(click_evs(tabs_tree)), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert_eq!(dlg.section, SettingsSection::EditorTabs);
     let f_tabs = ctx.run(raw(vec![]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
-    if let Some(ast) = find_text(&f_tabs, "asterisk") {
+    if let Some(ast) = find_text(&f_tabs, "modified indicator") {
         let _ = ctx.run(raw(click_evs(ast)), |ctx| {
-            changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+            changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
         });
     }
 
     // EditorFont section
     let font_tree = find_exact(&f_sys, "Font & Gutter").expect("Font & Gutter tree item");
     let _ = ctx.run(raw(click_evs(font_tree)), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert_eq!(dlg.section, SettingsSection::EditorFont);
     let f_font = ctx.run(raw(vec![]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     for needle in [
         "Show Line Numbers",
@@ -265,18 +265,18 @@ fn settings_dialog_all_six_sections_toggles_apply_cancel_and_ok() {
     ] {
         if let Some(p) = find_text(&f_font, needle) {
             let _ = ctx.run(raw(click_evs(p)), |ctx| {
-                changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+                changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
             });
         }
     }
 
     // Click Apply -> updates backup_cfg, stays open
     let f_apply = ctx.run(raw(vec![]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     let apply_btn = find_exact(&f_apply, "Apply").expect("Apply button");
     let _ = ctx.run(raw(click_evs(apply_btn)), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert!(changed);
     assert!(dlg.open);
@@ -287,7 +287,7 @@ fn settings_dialog_all_six_sections_toggles_apply_cancel_and_ok() {
     cfg.window_width = 1920.0;
     let cancel_btn = find_exact(&f_apply, "Cancel").expect("Cancel button");
     let _ = ctx.run(raw(click_evs(cancel_btn)), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert!(!dlg.open);
     assert_eq!(cfg.soft_wrap, saved_soft_wrap);
@@ -296,12 +296,12 @@ fn settings_dialog_all_six_sections_toggles_apply_cancel_and_ok() {
     // Reopen, mutate, click OK -> keeps mutated value
     dlg.open = true;
     let f_ok = ctx.run(raw(vec![]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     cfg.soft_wrap = !saved_soft_wrap;
     let ok_btn = find_exact(&f_ok, "OK").expect("OK button");
     let _ = ctx.run(raw(click_evs(ok_btn)), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert!(!dlg.open);
     assert_eq!(cfg.soft_wrap, !saved_soft_wrap);
@@ -324,39 +324,39 @@ fn settings_dialog_keymap_search_find_by_key_rebind_reset_and_escape() {
     // Switch Keymap Preset combo
     let preset_combo = find_exact(&f_km, cfg.keymap_preset.label()).expect("keymap preset");
     let _ = ctx.run(raw(click_evs(preset_combo)), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     let f_kp = ctx.run(raw(vec![]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     if let Some(mac_opt) = find_exact(&f_kp, KeymapPreset::ClassicIdeMacOS.label()) {
         let _ = ctx.run(raw(click_evs(mac_opt)), |ctx| {
-            changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+            changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
         });
         assert_eq!(cfg.keymap_preset, KeymapPreset::ClassicIdeMacOS);
     }
 
     // Click "Search by Shortcut" -> Escape cancels listening
     let f_km2 = ctx.run(raw(vec![]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     let find_btn = find_exact(&f_km2, "Search by Shortcut").expect("Find Shortcut");
     let _ = ctx.run(raw(click_evs(find_btn)), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert!(dlg.listening_find_shortcut);
     let _ = ctx.run(raw(vec![key_ev(Key::Escape, Modifiers::NONE)]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert!(!dlg.listening_find_shortcut);
     assert!(dlg.open);
 
     // Click "Search by Shortcut" -> press Ctrl+S sets found_shortcut_filter
     let _ = ctx.run(raw(click_evs(find_btn)), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     let f_filtered = ctx.run(raw(vec![key_ev(Key::S, Modifiers::CTRL)]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert!(dlg.found_shortcut_filter.is_some());
     assert!(!dlg.listening_find_shortcut);
@@ -366,20 +366,20 @@ fn settings_dialog_keymap_search_find_by_key_rebind_reset_and_escape() {
     dlg.found_shortcut_filter = None;
     dlg.keymap_filter = "save".into();
     let f_search = ctx.run(raw(vec![]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     let rebind_pos = find_exact(&f_search, "Rebind").expect("Rebind button");
     let _ = ctx.run(raw(vec![Event::PointerMoved(rebind_pos)]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     let _ = ctx.run(raw(click_evs(rebind_pos)), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert!(dlg.rebinding_action.is_some());
 
     // Render frame while rebinding (shows "Listening..." and warning banner)
     let f_reb = ctx.run(raw(vec![]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert!(find_exact(&f_reb, "Listening...").is_some());
 
@@ -394,7 +394,7 @@ fn settings_dialog_keymap_search_find_by_key_rebind_reset_and_escape() {
             },
         )]),
         |ctx| {
-            changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+            changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
         },
     );
     assert!(dlg.rebinding_action.is_none());
@@ -402,17 +402,17 @@ fn settings_dialog_keymap_search_find_by_key_rebind_reset_and_escape() {
 
     // Click "Reset Custom" button
     let f_rc = ctx.run(raw(vec![]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     let reset_custom = find_exact(&f_rc, "Reset Custom").expect("Reset Custom");
     let _ = ctx.run(raw(click_evs(reset_custom)), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert!(cfg.custom_shortcuts.is_empty());
 
     // Escape cancels & restores backup_cfg (preset reverts to the default Standard preset)
     let _ = ctx.run(raw(vec![key_ev(Key::Escape, Modifiers::NONE)]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert!(!dlg.open);
     assert_eq!(cfg.keymap_preset, KeymapPreset::platform_default());
@@ -593,7 +593,7 @@ fn settings_dialog_sidebar_search_auto_switches_section_and_filters_subsections(
     dlg.backup_cfg = None;
     let mut changed = true;
     let _ = ctx.run(raw(vec![key_ev(Key::Escape, Modifiers::NONE)]), |ctx| {
-        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
     assert!(!dlg.open);
     assert!(!changed);
@@ -628,7 +628,7 @@ fn settings_dialog_drag_values_slider_confirm_exit_and_font_dropdown() {
                 key_ev(Key::Enter, Modifiers::NONE),
             ]),
             |c| {
-                changed = dlg.show(c, cfg, keymap, &pal);
+                changed = dlg.show(c, cfg, keymap, &pal).changed;
             },
         );
         changed
@@ -639,7 +639,7 @@ fn settings_dialog_drag_values_slider_confirm_exit_and_font_dropdown() {
     let confirm_pos = find_text(&f_sys, "Confirm before exiting").expect("confirm exit checkbox");
     let mut changed = false;
     let _ = ctx.run(raw(click_evs(confirm_pos)), |c| {
-        changed = dlg.show(c, &mut cfg, &mut keymap, &pal);
+        changed = dlg.show(c, &mut cfg, &mut keymap, &pal).changed;
     });
     assert!(changed);
     assert!(cfg.confirm_exit);
@@ -658,8 +658,8 @@ fn settings_dialog_drag_values_slider_confirm_exit_and_font_dropdown() {
     // 2. Appearance: UI Font Size Slider value edit
     dlg.section = SettingsSection::Appearance;
     let (f_app, _) = settle(&ctx, |c| dlg.show(c, &mut cfg, &mut keymap, &pal));
-    let slider_val_pos = find_text(&f_app, "15 px")
-        .or_else(|| find_text(&f_app, "15.0 px"))
+    let slider_val_pos = find_text(&f_app, "14 px")
+        .or_else(|| find_text(&f_app, "14.0 px"))
         .expect("UI font size slider value");
     assert!(edit_numeric_widget(
         &ctx,
@@ -702,7 +702,7 @@ fn settings_dialog_drag_values_slider_confirm_exit_and_font_dropdown() {
     if let Some(first_sys) = sys_fonts.first() {
         let opt_pos = find_exact(&f_font_menu, first_sys).expect("first system mono font option");
         let _ = ctx.run(raw(click_evs(opt_pos)), |c| {
-            changed = dlg.show(c, &mut cfg, &mut keymap, &pal);
+            changed = dlg.show(c, &mut cfg, &mut keymap, &pal).changed;
         });
         assert!(changed);
         assert_eq!(cfg.editor_font_family, *first_sys);
@@ -719,7 +719,7 @@ fn settings_dialog_drag_values_slider_confirm_exit_and_font_dropdown() {
         let builtin_opt =
             find_exact(&f_reopen, crate::theme::BUILTIN_EDITOR_FONT_LABEL).expect("builtin option");
         let _ = ctx.run(raw(click_evs(builtin_opt)), |c| {
-            changed = dlg.show(c, &mut cfg, &mut keymap, &pal);
+            changed = dlg.show(c, &mut cfg, &mut keymap, &pal).changed;
         });
         assert!(changed);
         assert!(cfg.editor_font_family.is_empty());
@@ -734,7 +734,7 @@ fn settings_dialog_drag_values_slider_confirm_exit_and_font_dropdown() {
             .next_back()
             .expect("builtin menu row");
         let _ = ctx.run(raw(click_evs(builtin_row)), |c| {
-            changed = dlg.show(c, &mut cfg, &mut keymap, &pal);
+            changed = dlg.show(c, &mut cfg, &mut keymap, &pal).changed;
         });
         assert!(changed);
     }

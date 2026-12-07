@@ -337,9 +337,9 @@ impl TextCragApp {
                 self.runtime.status_msg = format!("UI Font Size: {:.0} px", self.cfg.ui_font_size);
             }
             ActionId::ResetUiZoom => {
-                self.cfg.ui_font_size = 15.0;
+                self.cfg.ui_font_size = 14.0;
                 self.save_config();
-                self.runtime.status_msg = "Reset UI Font Size to 15 px".into();
+                self.runtime.status_msg = "Reset UI Font Size to 14 px".into();
             }
             _ => {}
         }

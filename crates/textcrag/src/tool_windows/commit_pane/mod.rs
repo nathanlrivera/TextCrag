@@ -9,7 +9,7 @@ mod tests;
 
 pub(crate) use model::{CommitStagingModel, TriState};
 
-use crate::theme::{compact_button, font_ui_medium, ThemePalette};
+use crate::theme::{compact_button, font_ui_medium, paint_list_row_bg, ThemePalette};
 use crate::widgets::icons::{icon_button, paint_file_icon, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator};
 use crag_syntax::LanguageId;
@@ -137,7 +137,7 @@ impl CommitPaneState {
     fn render_toolbar(&mut self, ui: &mut Ui, pal: &ThemePalette, outcome: &mut CommitPaneOutcome) {
         let tb_resp = egui::Frame::NONE
             .fill(Color32::TRANSPARENT)
-            .inner_margin(egui::Margin::symmetric(12, 8))
+            .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 let paint_vsep = |ui: &mut Ui| {
                     let (sr, _) = ui.allocate_exact_size(
@@ -153,7 +153,7 @@ impl CommitPaneState {
                     );
                 };
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().item_spacing.x = 4.0;
                     let all_state = self.model.all_tri_state();
                     let has_files = !self.model.files.is_empty();
                     let whole_index_op = self.model.whole_index_op_label();
@@ -185,9 +185,7 @@ impl CommitPaneState {
                     ) {
                         self.model.set_all_checked(all_state != TriState::Checked);
                     }
-                    ui.add_space(2.0);
                     paint_vsep(ui);
-                    ui.add_space(2.0);
                     if icon_button(
                         ui,
                         UiIcon::Refresh,
@@ -199,15 +197,13 @@ impl CommitPaneState {
                         outcome.refresh_requested = true;
                     }
                     if let Some(sel_idx) = self.model.selected_index() {
-                        ui.add_space(2.0);
                         paint_vsep(ui);
-                        ui.add_space(2.0);
                         if icon_button(
                             ui,
                             UiIcon::DiffArrows,
                             pal.text_accent,
                             Some("Diff"),
-                            "Show Diff (Ctrl+D)",
+                            "Show Diff",
                             pal,
                         ) {
                             outcome.open_diff = Some(self.model.files[sel_idx].clone());
@@ -725,29 +721,15 @@ impl CommitPaneState {
                 row_resp.scroll_to_me(None);
             }
 
-            let pill = if pal.is_high_contrast {
-                row_r
-            } else {
-                row_r.shrink2(Vec2::new(8.0, 1.0))
-            };
-            let pill_rad = if pal.is_high_contrast {
-                CornerRadius::ZERO
-            } else {
-                CornerRadius::same(pal.control_radius)
-            };
-            if is_selected {
-                ui.painter().rect_filled(
-                    pill,
-                    pill_rad,
-                    if focused {
-                        pal.tree_sel_focused
-                    } else {
-                        pal.tree_sel_unfocused
-                    },
-                );
-            } else if row_resp.hovered() {
-                ui.painter().rect_filled(pill, pill_rad, pal.stripe_hover);
-            }
+            paint_list_row_bg(
+                ui.painter(),
+                row_r,
+                Vec2::new(8.0, 1.0),
+                is_selected,
+                focused,
+                row_resp.hovered(),
+                pal,
+            );
 
             // Crisp scaled painted checkbox
             let cb_sz = (14.0 * pal.m.scale).round();

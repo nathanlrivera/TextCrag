@@ -14,7 +14,7 @@ use self::model::{
     row_has_straight_dot_edge, short_oid, step_selection, CommitMetaCache,
 };
 use crate::popups::code_popups::{paint_modal_footer, ModalDialog};
-use crate::theme::{dialog_button, font_ui_medium, ThemePalette};
+use crate::theme::{dialog_button, font_ui_medium, paint_list_row_bg, ThemePalette};
 use crate::widgets::icons::{icon_button, paint_file_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator, menu_submenu};
 use crag_syntax::LanguageId;
@@ -66,7 +66,15 @@ fn ref_badge_accent(kind: RefKind, pal: &ThemePalette) -> Color32 {
     match kind {
         RefKind::Head => pal.tab_underline,
         RefKind::LocalBranch => pal.vcs_added,
-        RefKind::RemoteBranch => Color32::from_rgb(0x9E, 0x8C, 0xE0),
+        RefKind::RemoteBranch => {
+            if pal.is_high_contrast {
+                Color32::from_rgb(0xB6, 0x9E, 0xFF)
+            } else if pal.is_light {
+                Color32::from_rgb(0x7E, 0x5B, 0xEF)
+            } else {
+                Color32::from_rgb(0xA6, 0x8E, 0xF5)
+            }
+        }
         RefKind::Tag => pal.warn_color,
     }
 }
@@ -331,29 +339,15 @@ impl GitLogPaneState {
                                 if is_sel && nav_scroll_needed {
                                     resp.scroll_to_me(None);
                                 }
-                                let pill = if pal.is_high_contrast {
-                                    rect
-                                } else {
-                                    rect.shrink2(egui::vec2(8.0, 1.5))
-                                };
-                                let pill_rad = if pal.is_high_contrast {
-                                    CornerRadius::ZERO
-                                } else {
-                                    CornerRadius::same(pal.control_radius)
-                                };
-                                if is_sel {
-                                    ui.painter().rect_filled(
-                                        pill,
-                                        pill_rad,
-                                        if focused {
-                                            pal.tree_sel_focused
-                                        } else {
-                                            pal.tree_sel_unfocused
-                                        },
-                                    );
-                                } else if resp.hovered() {
-                                    ui.painter().rect_filled(pill, pill_rad, pal.stripe_hover);
-                                }
+                                paint_list_row_bg(
+                                    ui.painter(),
+                                    rect,
+                                    egui::vec2(8.0, 1.5),
+                                    is_sel,
+                                    focused,
+                                    resp.hovered(),
+                                    pal,
+                                );
 
                                 let row = &self.rows[idx];
                                 Self::paint_graph_lanes(
@@ -364,16 +358,10 @@ impl GitLogPaneState {
                                     lane_spacing,
                                     pal,
                                 );
-                                let cur_x = Self::paint_ref_badges(
-                                    ui,
-                                    row,
-                                    rect,
-                                    lane_spacing,
-                                    is_sel,
-                                    pal,
-                                );
 
-                                // Right-aligned cached Author & Date (measured first so summary clips before it)
+                                // Measure Author & Date first so ref badges and summary share
+                                // a hard right stop bound and never overlap metadata or bleed
+                                // into Commit Details.
                                 let meta_txt = self.meta_cache.meta_for(idx, row);
                                 let meta_galley = ui.painter().layout_no_wrap(
                                     meta_txt.to_string(),
@@ -381,22 +369,36 @@ impl GitLogPaneState {
                                     pal.row_muted_fg(is_sel, focused),
                                 );
                                 let meta_min_x = rect.max.x - 14.0 - meta_galley.size().x;
-                                let mid_y = rect.center().y;
-                                ui.painter().galley(
-                                    Pos2::new(
-                                        meta_min_x,
-                                        (mid_y - meta_galley.size().y * 0.5).round(),
-                                    ),
-                                    meta_galley,
-                                    Color32::TRANSPARENT,
+                                let content_max_x = (meta_min_x - 10.0).min(rect.max.x - 10.0);
+                                let cur_x = Self::paint_ref_badges(
+                                    ui,
+                                    row,
+                                    rect,
+                                    lane_spacing,
+                                    content_max_x,
+                                    is_sel,
+                                    pal,
                                 );
 
-                                let clip_max_x = (meta_min_x - 10.0).max(cur_x);
+                                let mid_y = rect.center().y;
+                                ui.painter()
+                                    .with_clip_rect(rect.intersect(ui.clip_rect()))
+                                    .galley(
+                                        Pos2::new(
+                                            meta_min_x,
+                                            (mid_y - meta_galley.size().y * 0.5).round(),
+                                        ),
+                                        meta_galley,
+                                        Color32::TRANSPARENT,
+                                    );
+
+                                let clip_max_x = content_max_x.max(cur_x);
                                 if clip_max_x > cur_x + 4.0 {
                                     let summary_clip = Rect::from_min_max(
                                         Pos2::new(cur_x, rect.min.y),
                                         Pos2::new(clip_max_x, rect.max.y),
-                                    );
+                                    )
+                                    .intersect(ui.clip_rect());
                                     let sum_font = if is_sel && focused {
                                         font_ui_medium(pal.m.font_sm)
                                     } else {
@@ -555,6 +557,7 @@ impl GitLogPaneState {
         row: &CommitGraphRow,
         rect: Rect,
         lane_spacing: f32,
+        max_x: f32,
         is_sel: bool,
         pal: &ThemePalette,
     ) -> f32 {
@@ -562,77 +565,169 @@ impl GitLogPaneState {
         let mid_y = rect.center().y;
         let row_h = rect.height();
         let mut cur_x = graph_x0 + ((row.max_lanes.clamp(1, 6) - 1) as f32 * lane_spacing) + 12.0;
-        for badge in &row.refs {
+        if row.refs.is_empty() || cur_x >= max_x {
+            return cur_x.min(max_x);
+        }
+        let hard_clip = Rect::from_min_max(rect.min, Pos2::new(max_x.max(rect.min.x), rect.max.y))
+            .intersect(ui.clip_rect());
+        let badge_painter = ui.painter().with_clip_rect(hard_clip);
+        let mut painted_any = false;
+
+        for (b_idx, badge) in row.refs.iter().enumerate() {
+            let avail = max_x - cur_x;
+            if avail < 24.0 {
+                break;
+            }
             let accent = ref_badge_accent(badge.kind, pal);
             if pal.is_high_contrast {
                 let fg = ThemePalette::contrast_fg_on(accent);
-                let g = ui.painter().layout_no_wrap(
+                let g = badge_painter.layout_no_wrap(
                     badge.name.clone(),
                     FontId::proportional(pal.m.font_xs),
                     fg,
                 );
                 let bh = (g.size().y + 4.0).clamp(18.0, (row_h - 6.0).max(18.0));
-                let br = Rect::from_min_size(
-                    Pos2::new(cur_x, mid_y - bh * 0.5),
-                    egui::vec2(g.size().x + 14.0, bh),
-                );
-                ui.painter().rect_filled(br, CornerRadius::same(3), accent);
+                let natural_w = g.size().x + 14.0;
+                if natural_w > avail && b_idx > 0 {
+                    let rem = row.refs.len() - b_idx;
+                    let more_g = badge_painter.layout_no_wrap(
+                        format!("+{rem}"),
+                        FontId::proportional(pal.m.font_xs),
+                        pal.text_bright,
+                    );
+                    let more_w = more_g.size().x + 10.0;
+                    if more_w <= avail {
+                        let mr = Rect::from_min_size(
+                            Pos2::new(cur_x, mid_y - bh * 0.5),
+                            egui::vec2(more_w, bh),
+                        );
+                        badge_painter.rect_filled(mr, CornerRadius::same(3), pal.chip_bg);
+                        badge_painter.rect_stroke(
+                            mr,
+                            CornerRadius::same(3),
+                            Stroke::new(1.0_f32, pal.chip_border),
+                            egui::StrokeKind::Inside,
+                        );
+                        badge_painter.galley(
+                            Pos2::new(
+                                mr.min.x + 5.0,
+                                (mr.center().y - more_g.size().y * 0.5).round(),
+                            ),
+                            more_g,
+                            Color32::TRANSPARENT,
+                        );
+                        cur_x = mr.max.x + 4.0;
+                    }
+                    break;
+                }
+                let bw = natural_w.min(avail);
+                let br =
+                    Rect::from_min_size(Pos2::new(cur_x, mid_y - bh * 0.5), egui::vec2(bw, bh));
+                badge_painter.rect_filled(br, CornerRadius::same(3), accent);
                 if is_sel {
-                    ui.painter().rect_stroke(
+                    badge_painter.rect_stroke(
                         br,
                         CornerRadius::same(3),
                         Stroke::new(1.0_f32, Color32::WHITE),
                         egui::StrokeKind::Inside,
                     );
                 }
-                ui.painter().galley(
+                let text_clip = Rect::from_min_max(
+                    Pos2::new(br.min.x + 5.0, br.min.y),
+                    Pos2::new((br.max.x - 5.0).max(br.min.x + 5.0), br.max.y),
+                )
+                .intersect(hard_clip);
+                badge_painter.with_clip_rect(text_clip).galley(
                     Pos2::new(br.min.x + 7.0, (br.center().y - g.size().y * 0.5).round()),
                     g,
                     Color32::TRANSPARENT,
                 );
                 cur_x = br.max.x + 4.0;
+                painted_any = true;
+                if natural_w > avail {
+                    break;
+                }
             } else {
                 // Quiet bordered chip with a crisp 6px colored status dot
-                let g = ui.painter().layout_no_wrap(
+                let g = badge_painter.layout_no_wrap(
                     badge.name.clone(),
                     font_ui_medium(pal.m.font_xs),
                     pal.text_primary,
                 );
                 let dot_r = 2.8_f32;
                 let bh = (g.size().y + 6.0).clamp(20.0, (row_h - 8.0).max(20.0));
-                let bw = 8.0 + dot_r * 2.0 + 6.0 + g.size().x + 8.0;
+                let natural_w = 8.0 + dot_r * 2.0 + 6.0 + g.size().x + 8.0;
+                if natural_w > avail && b_idx > 0 {
+                    let rem = row.refs.len() - b_idx;
+                    let more_g = badge_painter.layout_no_wrap(
+                        format!("+{rem}"),
+                        font_ui_medium(pal.m.font_xs),
+                        pal.text_muted,
+                    );
+                    let more_w = more_g.size().x + 12.0;
+                    if more_w <= avail {
+                        let mr = Rect::from_min_size(
+                            Pos2::new(cur_x, (mid_y - bh * 0.5).round()),
+                            egui::vec2(more_w, bh),
+                        );
+                        badge_painter.rect_filled(mr, CornerRadius::same(5), pal.chip_bg);
+                        badge_painter.rect_stroke(
+                            mr,
+                            CornerRadius::same(5),
+                            Stroke::new(1.0_f32, pal.chip_border),
+                            egui::StrokeKind::Inside,
+                        );
+                        badge_painter.galley(
+                            Pos2::new(
+                                mr.min.x + 6.0,
+                                (mr.center().y - more_g.size().y * 0.5).round(),
+                            ),
+                            more_g,
+                            Color32::TRANSPARENT,
+                        );
+                        cur_x = mr.max.x + 6.0;
+                    }
+                    break;
+                }
+                let bw = natural_w.min(avail);
                 let br = Rect::from_min_size(
                     Pos2::new(cur_x, (mid_y - bh * 0.5).round()),
                     egui::vec2(bw, bh),
                 );
-                ui.painter()
-                    .rect_filled(br, CornerRadius::same(5), pal.chip_bg);
-                ui.painter().rect_stroke(
+                badge_painter.rect_filled(br, CornerRadius::same(5), pal.chip_bg);
+                badge_painter.rect_stroke(
                     br,
                     CornerRadius::same(5),
                     Stroke::new(1.0_f32, pal.chip_border),
                     egui::StrokeKind::Inside,
                 );
-                ui.painter().circle_filled(
+                badge_painter.circle_filled(
                     Pos2::new(br.min.x + 8.0 + dot_r, br.center().y),
                     dot_r,
                     accent,
                 );
-                ui.painter().galley(
-                    Pos2::new(
-                        br.min.x + 8.0 + dot_r * 2.0 + 6.0,
-                        (br.center().y - g.size().y * 0.5).round(),
-                    ),
+                let text_x = br.min.x + 8.0 + dot_r * 2.0 + 6.0;
+                let text_clip = Rect::from_min_max(
+                    Pos2::new(text_x, br.min.y),
+                    Pos2::new((br.max.x - 6.0).max(text_x), br.max.y),
+                )
+                .intersect(hard_clip);
+                badge_painter.with_clip_rect(text_clip).galley(
+                    Pos2::new(text_x, (br.center().y - g.size().y * 0.5).round()),
                     g,
                     Color32::TRANSPARENT,
                 );
                 cur_x = br.max.x + 6.0;
+                painted_any = true;
+                if natural_w > avail {
+                    break;
+                }
             }
         }
-        if !row.refs.is_empty() {
-            cur_x += 6.0;
+        if painted_any {
+            cur_x = (cur_x + 6.0).min(max_x);
         }
-        cur_x
+        cur_x.min(max_x)
     }
 
     fn render_commit_details(
@@ -720,18 +815,15 @@ impl GitLogPaneState {
                                 egui::vec2(ui.available_width().max(100.0), pal.m.row_h),
                                 Sense::click(),
                             );
-                            if resp.hovered() {
-                                let hover_r = if pal.is_high_contrast {
-                                    fr
-                                } else {
-                                    fr.shrink2(egui::vec2(8.0, 1.0))
-                                };
-                                ui.painter().rect_filled(
-                                    hover_r,
-                                    CornerRadius::same(pal.control_radius),
-                                    pal.stripe_hover,
-                                );
-                            }
+                            paint_list_row_bg(
+                                ui.painter(),
+                                fr,
+                                egui::vec2(8.0, 1.0),
+                                false,
+                                false,
+                                resp.hovered(),
+                                pal,
+                            );
                             let lang = LanguageId::detect(Some(Path::new(rel)), "");
                             let ic_c =
                                 Pos2::new(fr.min.x + 16.0 + pal.m.icon_sz * 0.5, fr.center().y);

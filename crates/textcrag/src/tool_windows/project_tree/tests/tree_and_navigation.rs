@@ -99,13 +99,40 @@ fn project_tree_compact_dirs_reveal_selection_compare_context_menus_and_shortcut
     );
     assert!(!st.expanded.contains(&canon_deep));
 
-    // Ctrl+click same directory must NOT duplicate it in `selected`
+    // Ctrl+click already-selected directory toggles it OFF without expanding,
+    // and Ctrl+click again selects it back without expanding or duplicating.
     let ctrl_dir = raw_with(click_at(
         dir_pos,
         egui::PointerButton::Primary,
         egui::Modifiers::CTRL,
     ));
-    let _ = run_tree_frame(&ctx, ctrl_dir, &mut st, &compact_ctx);
+    let (_, act_desel) = run_tree_frame(&ctx, ctrl_dir, &mut st, &compact_ctx);
+    assert!(act_desel.focus_tree);
+    assert!(st.selected.is_empty());
+    assert!(!st.expanded.contains(&canon_deep));
+
+    let ctrl_dir_again = raw_with(click_at(
+        dir_pos,
+        egui::PointerButton::Primary,
+        egui::Modifiers::CTRL,
+    ));
+    let (_, act_resel) = run_tree_frame(&ctx, ctrl_dir_again, &mut st, &compact_ctx);
+    assert!(act_resel.focus_tree);
+    assert_eq!(st.selected.len(), 1);
+    assert!(!st.expanded.contains(&canon_deep));
+
+    // Plain click on collapsed directory expands it and focuses tree.
+    let (_, act_exp) = run_tree_frame(
+        &ctx,
+        raw_with(click_at(
+            dir_pos,
+            egui::PointerButton::Primary,
+            egui::Modifiers::NONE,
+        )),
+        &mut st,
+        &compact_ctx,
+    );
+    assert!(act_exp.focus_tree);
     assert_eq!(st.selected.len(), 1);
     assert!(st.expanded.contains(&canon_deep));
 

@@ -527,3 +527,217 @@ fn project_tree_single_click_opens_file_in_main_pane_and_focuses_editor() {
     assert_eq!(switched_path, Some(crag_core::canonicalize_loose(&second)));
     assert_eq!(app.panels.focus, app::FocusTarget::Editor);
 }
+
+#[test]
+fn project_tree_click_a_modifier_click_b_then_compare_shortcut_opens_diff() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let first = dir.path().join("alpha.rs");
+    let second = dir.path().join("beta.rs");
+    std::fs::write(&first, "fn alpha() { let v = 1; }\n").unwrap();
+    std::fs::write(&second, "fn alpha() { let v = 2; }\n").unwrap();
+
+    let ctx = egui::Context::default();
+    init_app_context(&ctx);
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.panels.open_left_tw = Some(widgets::stripe::ToolWindowId::Project);
+    app.panels.focus = app::FocusTarget::ToolWindow(widgets::stripe::ToolWindowId::Project);
+
+    let out = ctx.run(test_support::raw_input(vec![]), |ctx| app.render_frame(ctx));
+    let alpha_pos = test_support::find_text_pos(&out, "alpha.rs").expect("alpha.rs row");
+    let beta_pos = test_support::find_text_pos(&out, "beta.rs").expect("beta.rs row");
+
+    let primary_mod = if cfg!(target_os = "macos") {
+        egui::Modifiers::MAC_CMD
+    } else {
+        egui::Modifiers::CTRL
+    };
+    let click_at = |pos: egui::Pos2, modifiers: egui::Modifiers| -> egui::RawInput {
+        test_support::raw_input(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers,
+            },
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers,
+            },
+        ])
+    };
+
+    // 1. Plain single-click A opens A and focuses Editor
+    let _ = ctx.run(click_at(alpha_pos, egui::Modifiers::NONE), |ctx| {
+        app.render_frame(ctx);
+    });
+    assert_eq!(app.panels.focus, app::FocusTarget::Editor);
+    assert_eq!(app.panels.project_tree.selected.len(), 1);
+
+    // 2. Cmd/Ctrl+Click B adds B to selection, keeps A open in editor, AND focuses Project tree
+    let _ = ctx.run(click_at(beta_pos, primary_mod), |ctx| {
+        app.render_frame(ctx);
+    });
+    assert_eq!(app.panels.project_tree.selected.len(), 2);
+    assert_eq!(
+        app.panels.focus,
+        app::FocusTarget::ToolWindow(widgets::stripe::ToolWindowId::Project),
+        "modifier+click in Project tree must focus the Project tree so Cmd/Ctrl+D compares selected files"
+    );
+    assert!(app.active_diff_tab_id().is_none());
+
+    // 3. Press Cmd/Ctrl+D (CompareFiles) -> opens 2-way Diff tab comparing alpha.rs and beta.rs!
+    let mut compare_raw = test_support::raw_input(vec![egui::Event::Key {
+        key: egui::Key::D,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: primary_mod,
+    }]);
+    compare_raw.modifiers = primary_mod;
+    let _ = ctx.run(compare_raw, |ctx| app.render_frame(ctx));
+
+    let did = app
+        .active_diff_tab_id()
+        .expect("Cmd/Ctrl+D with 2 selected files in focused Project tree must open a Diff tab");
+    let diff = app
+        .diff_merge
+        .diff_tabs
+        .get(&did)
+        .expect("diff tab state exists");
+    assert_eq!(diff.left_label, "alpha.rs");
+    assert_eq!(diff.right_label, "beta.rs");
+}
+
+#[test]
+fn project_tree_modifier_click_toggles_selection_without_opening_and_right_click_focuses() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let first = dir.path().join("alpha.rs");
+    let second = dir.path().join("beta.rs");
+    let sub = dir.path().join("subdir");
+    std::fs::write(&first, "fn alpha() {}\n").unwrap();
+    std::fs::write(&second, "fn beta() {}\n").unwrap();
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("nested.rs"), "fn nested() {}\n").unwrap();
+
+    let ctx = egui::Context::default();
+    init_app_context(&ctx);
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.panels.open_left_tw = Some(widgets::stripe::ToolWindowId::Project);
+    app.panels.focus = app::FocusTarget::Editor;
+
+    let out = ctx.run(test_support::raw_input(vec![]), |ctx| app.render_frame(ctx));
+    let alpha_pos = test_support::find_text_pos(&out, "alpha.rs").expect("alpha.rs row");
+    let beta_pos = test_support::find_text_pos(&out, "beta.rs").expect("beta.rs row");
+    let sub_pos = test_support::find_text_pos(&out, "subdir").expect("subdir row");
+
+    let primary_mod = if cfg!(target_os = "macos") {
+        egui::Modifiers::MAC_CMD
+    } else {
+        egui::Modifiers::CTRL
+    };
+    let click_btn = |pos: egui::Pos2, button: egui::PointerButton, modifiers: egui::Modifiers| {
+        test_support::raw_input(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button,
+                pressed: true,
+                modifiers,
+            },
+            egui::Event::PointerButton {
+                pos,
+                button,
+                pressed: false,
+                modifiers,
+            },
+        ])
+    };
+
+    // Click A -> opens A, selected=[A]
+    let _ = ctx.run(
+        click_btn(
+            alpha_pos,
+            egui::PointerButton::Primary,
+            egui::Modifiers::NONE,
+        ),
+        |ctx| app.render_frame(ctx),
+    );
+    assert_eq!(app.panels.project_tree.selected.len(), 1);
+    assert_eq!(app.panels.focus, app::FocusTarget::Editor);
+
+    // Cmd/Ctrl+Click B -> selected=[A, B], focus=Project
+    let _ = ctx.run(
+        click_btn(beta_pos, egui::PointerButton::Primary, primary_mod),
+        |ctx| app.render_frame(ctx),
+    );
+    assert_eq!(app.panels.project_tree.selected.len(), 2);
+    assert_eq!(
+        app.panels.focus,
+        app::FocusTarget::ToolWindow(widgets::stripe::ToolWindowId::Project)
+    );
+
+    // Cmd/Ctrl+Click B again -> toggles B OFF -> selected=[A]
+    let _ = ctx.run(
+        click_btn(beta_pos, egui::PointerButton::Primary, primary_mod),
+        |ctx| app.render_frame(ctx),
+    );
+    assert_eq!(
+        app.panels.project_tree.selected,
+        vec![crag_core::canonicalize_loose(&first)]
+    );
+
+    // Cmd/Ctrl+Click A -> toggles A OFF -> selected=[]
+    let _ = ctx.run(
+        click_btn(alpha_pos, egui::PointerButton::Primary, primary_mod),
+        |ctx| app.render_frame(ctx),
+    );
+    assert!(app.panels.project_tree.selected.is_empty());
+
+    // Cmd/Ctrl+Click B -> selects B alone WITHOUT opening B (active tab remains alpha.rs)
+    let _ = ctx.run(
+        click_btn(beta_pos, egui::PointerButton::Primary, primary_mod),
+        |ctx| app.render_frame(ctx),
+    );
+    assert_eq!(
+        app.panels.project_tree.selected,
+        vec![crag_core::canonicalize_loose(&second)]
+    );
+    let active_path = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .and_then(|b| b.path.as_ref())
+        .map(|p| crag_core::canonicalize_loose(p));
+    assert_eq!(active_path, Some(crag_core::canonicalize_loose(&first)));
+
+    // Cmd/Ctrl+Click subdir -> adds subdir to selection WITHOUT expanding it
+    let canon_sub = crag_core::canonicalize_loose(&sub);
+    assert!(!app.panels.project_tree.expanded.contains(&canon_sub));
+    let _ = ctx.run(
+        click_btn(sub_pos, egui::PointerButton::Primary, primary_mod),
+        |ctx| app.render_frame(ctx),
+    );
+    assert!(!app.panels.project_tree.expanded.contains(&canon_sub));
+    assert!(app.panels.project_tree.selected.contains(&canon_sub));
+
+    // Right-click alpha.rs while focus is Editor -> selects alpha.rs and focuses Project tree
+    app.panels.focus = app::FocusTarget::Editor;
+    let _ = ctx.run(
+        click_btn(
+            alpha_pos,
+            egui::PointerButton::Secondary,
+            egui::Modifiers::NONE,
+        ),
+        |ctx| app.render_frame(ctx),
+    );
+    assert_eq!(
+        app.panels.project_tree.selected,
+        vec![crag_core::canonicalize_loose(&first)]
+    );
+    assert_eq!(
+        app.panels.focus,
+        app::FocusTarget::ToolWindow(widgets::stripe::ToolWindowId::Project)
+    );
+}

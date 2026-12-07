@@ -52,7 +52,7 @@ pub(crate) fn paint_icon(painter: &Painter, center: Pos2, size: f32, icon: UiIco
     let thin = Stroke::new(thin_w, color);
 
     match icon {
-        UiIcon::Folder | UiIcon::FolderOpen | UiIcon::FolderPlus => {
+        UiIcon::Folder | UiIcon::FolderPlus => {
             // Crisp uniform 1.25px outline-only folder contour (no heavy filled blocks)
             let outline = vec![
                 p(-6.4, -4.8),
@@ -64,15 +64,27 @@ pub(crate) fn paint_icon(painter: &Painter, center: Pos2, size: f32, icon: UiIco
             ];
             painter.add(PathShape::closed_line(outline, s));
 
-            if icon == UiIcon::FolderOpen {
-                let flap = vec![p(-6.2, 5.0), p(-4.4, -0.6), p(6.8, -0.6), p(5.4, 5.0)];
-                painter.add(PathShape::line(flap, thin));
-            } else if icon == UiIcon::FolderPlus {
+            if icon == UiIcon::FolderPlus {
                 let cx = 1.4_f32;
                 let cy = 1.2_f32;
                 painter.line_segment([p(cx - 2.3, cy), p(cx + 2.3, cy)], s);
                 painter.line_segment([p(cx, cy - 2.3), p(cx, cy + 2.3)], s);
             }
+        }
+        UiIcon::FolderOpen => {
+            // Back folder silhouette stops cleanly at the top edge of the slanted front flap
+            // so interior edges never cross.
+            let back = vec![
+                p(-6.2, 5.0),
+                p(-6.2, -4.8),
+                p(-1.8, -4.8),
+                p(-0.2, -3.1),
+                p(5.2, -3.1),
+                p(5.2, -0.8),
+            ];
+            painter.add(PathShape::line(back, s));
+            let front_flap = vec![p(-6.2, 5.0), p(-4.2, -0.8), p(6.6, -0.8), p(4.8, 5.0)];
+            painter.add(PathShape::closed_line(front_flap, thin));
         }
         UiIcon::FilePlus => {
             let page = vec![
@@ -383,7 +395,7 @@ pub(crate) fn icon_button(
             .layout_no_wrap(l.to_string(), font, pal.text_primary)
     });
     let w = match &galley {
-        Some(g) => icon_sz + g.size().x + 28.0,
+        Some(g) => icon_sz + g.size().x + 20.0,
         None => h,
     };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
@@ -395,14 +407,14 @@ pub(crate) fn icon_button(
         );
     }
     let ic_center = match &galley {
-        Some(_) => Pos2::new(rect.min.x + 10.0 + icon_sz * 0.5, rect.center().y),
+        Some(_) => Pos2::new(rect.min.x + 7.0 + icon_sz * 0.5, rect.center().y),
         None => rect.center(),
     };
     paint_icon(ui.painter(), ic_center, icon_sz, icon, icon_color);
     if let Some(g) = galley {
         ui.painter().galley(
             Pos2::new(
-                rect.min.x + 18.0 + icon_sz,
+                rect.min.x + 13.0 + icon_sz,
                 rect.center().y - g.size().y * 0.5,
             ),
             g,

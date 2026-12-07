@@ -68,6 +68,8 @@ fn show_tab_bar_interactions_and_context_menu() {
                         &TabBarContext {
                             group: &empty_group,
                             is_active_group,
+                            is_top_left: true,
+                            is_top_right: true,
                             show_dirty_asterisk: true,
                             vfs: &vfs,
                             cached_languages: &HashMap::new(),
@@ -82,6 +84,8 @@ fn show_tab_bar_interactions_and_context_menu() {
                         &TabBarContext {
                             group: &group,
                             is_active_group,
+                            is_top_left: true,
+                            is_top_right: true,
                             show_dirty_asterisk: true,
                             vfs: &vfs,
                             cached_languages: &HashMap::new(),
@@ -113,6 +117,8 @@ fn show_tab_bar_interactions_and_context_menu() {
                             &TabBarContext {
                                 group: g,
                                 is_active_group: true,
+                                is_top_left: true,
+                                is_top_right: true,
                                 show_dirty_asterisk: true,
                                 vfs: &vfs,
                                 cached_languages: &HashMap::new(),
@@ -300,6 +306,8 @@ fn show_tab_bar_clean_merge_stale_merge_and_drag_reorder_lifecycle() {
                         &TabBarContext {
                             group: &mg_group,
                             is_active_group,
+                            is_top_left: true,
+                            is_top_right: true,
                             show_dirty_asterisk: true,
                             vfs: &vfs,
                             cached_languages: &HashMap::new(),
@@ -343,6 +351,8 @@ fn show_tab_bar_clean_merge_stale_merge_and_drag_reorder_lifecycle() {
                         &TabBarContext {
                             group: g,
                             is_active_group: true,
+                            is_top_left: true,
+                            is_top_right: true,
                             show_dirty_asterisk: true,
                             vfs: &vfs,
                             cached_languages: &HashMap::new(),
@@ -506,6 +516,8 @@ fn tab_strip_scrolls_newly_activated_tab_into_view() {
                         &TabBarContext {
                             group: g,
                             is_active_group: true,
+                            is_top_left: true,
+                            is_top_right: true,
                             show_dirty_asterisk: true,
                             vfs: &vfs,
                             cached_languages: &HashMap::new(),
@@ -566,6 +578,8 @@ fn tab_context_menu_omits_hardcoded_ctrl_f4() {
                     &TabBarContext {
                         group: &group,
                         is_active_group: true,
+                        is_top_left: true,
+                        is_top_right: true,
                         show_dirty_asterisk: true,
                         vfs: &vfs,
                         cached_languages: &cached_langs,
@@ -590,5 +604,228 @@ fn tab_context_menu_omits_hardcoded_ctrl_f4() {
     assert!(
         find_text_rect(&f_menu.shapes, "Ctrl+F4").is_none(),
         "tab context menu must not display hardcoded Ctrl+F4"
+    );
+}
+
+#[test]
+fn tab_bar_high_contrast_keeps_close_visible_hover_no_flicker_and_non_top_left_corner() {
+    let ctx = crate::theme::test_egui_ctx();
+    let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 200.0));
+    let mut vfs = WorkspaceVfs::default();
+    let b1 = vfs.new_untitled("dirty.rs", "fn a() {}\n");
+    let b2 = vfs.new_untitled("other.rs", "fn b() {}\n");
+    if let Some(buf) = vfs.get_mut(b1) {
+        buf.version += 1; // dirty
+    }
+    let diffs = HashMap::new();
+    let merges = HashMap::new();
+    let vcs = HashMap::new();
+    let mut group = TabGroup::new(88);
+    group.open_or_focus(b1, 1, 10, &vfs, &diffs, &merges);
+    group.open_or_focus(b2, 2, 10, &vfs, &diffs, &merges);
+    group.active_index = 0;
+
+    // 1. High Contrast keeps BOTH dirty dot and close `×` strokes visible on dirty tabs
+    let hc_pal = ThemePalette::for_theme(ThemeKind::HighContrast, 14.0);
+    let hc_out = ctx.run(
+        RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = show_tab_bar(
+                    ui,
+                    &TabBarContext {
+                        group: &group,
+                        is_active_group: true,
+                        is_top_left: true,
+                        is_top_right: true,
+                        show_dirty_asterisk: true,
+                        vfs: &vfs,
+                        cached_languages: &HashMap::new(),
+                        diff_tabs: &diffs,
+                        merge_tabs: &merges,
+                        vcs_statuses: &vcs,
+                        pal: &hc_pal,
+                    },
+                );
+            });
+        },
+    );
+    let dirty_rect = find_text_rect(&hc_out.shapes, "dirty.rs").expect("dirty.rs tab");
+    let mut found_dot = false;
+    let mut close_diagonals = 0usize;
+    fn inspect_hc(
+        shape: &egui::Shape,
+        row_y: f32,
+        dirty_max_x: f32,
+        found_dot: &mut bool,
+        close_diagonals: &mut usize,
+    ) {
+        match shape {
+            egui::Shape::Circle(c)
+                if (c.center.y - row_y).abs() < 12.0 && c.center.x > dirty_max_x =>
+            {
+                *found_dot = true;
+            }
+            egui::Shape::LineSegment { points, .. } => {
+                let [a, b] = *points;
+                if (a.y - row_y).abs() < 12.0
+                    && a.x > dirty_max_x
+                    && a.x < dirty_max_x + 48.0
+                    && (a.x - b.x).abs() > 3.0
+                    && (a.y - b.y).abs() > 3.0
+                {
+                    *close_diagonals += 1;
+                }
+            }
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    inspect_hc(s, row_y, dirty_max_x, found_dot, close_diagonals);
+                }
+            }
+            _ => {}
+        }
+    }
+    for cs in &hc_out.shapes {
+        inspect_hc(
+            &cs.shape,
+            dirty_rect.center().y,
+            dirty_rect.max.x,
+            &mut found_dot,
+            &mut close_diagonals,
+        );
+    }
+    assert!(
+        found_dot,
+        "High Contrast dirty tab must still paint dirty indicator dot"
+    );
+    assert!(
+        close_diagonals >= 2,
+        "High Contrast dirty tab must keep close `×` visible beside the dirty dot, got {close_diagonals} diagonals"
+    );
+
+    // 2. Hovering close `×` on an inactive tab preserves tab_hover background (no flicker)
+    //    AND `is_top_left: false` omits nw corner radius on tab 0.
+    let dark_pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 14.0);
+    let prime_out = ctx.run(
+        RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = show_tab_bar(
+                    ui,
+                    &TabBarContext {
+                        group: &group,
+                        is_active_group: true,
+                        is_top_left: false,
+                        is_top_right: true,
+                        show_dirty_asterisk: true,
+                        vfs: &vfs,
+                        cached_languages: &HashMap::new(),
+                        diff_tabs: &diffs,
+                        merge_tabs: &merges,
+                        vcs_statuses: &vcs,
+                        pal: &dark_pal,
+                    },
+                );
+            });
+        },
+    );
+    let other_rect = find_text_rect(&prime_out.shapes, "other.rs").expect("other.rs tab");
+    let icon_sz = dark_pal.m.icon_sz;
+    let close_sz = (icon_sz + 2.0).round();
+    let other_min_x = other_rect.min.x - (16.0 + icon_sz + 8.0);
+    let other_w = (16.0 + icon_sz + 8.0 + other_rect.width() + 12.0 + close_sz + 10.0).max(126.0);
+    let close_pos = Pos2::new(
+        other_min_x + other_w - close_sz * 0.5 - 10.0,
+        other_rect.center().y,
+    );
+
+    let hover_out = ctx.run(
+        RawInput {
+            screen_rect: Some(screen),
+            events: vec![Event::PointerMoved(close_pos)],
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = show_tab_bar(
+                    ui,
+                    &TabBarContext {
+                        group: &group,
+                        is_active_group: true,
+                        is_top_left: false,
+                        is_top_right: true,
+                        show_dirty_asterisk: true,
+                        vfs: &vfs,
+                        cached_languages: &HashMap::new(),
+                        diff_tabs: &diffs,
+                        merge_tabs: &merges,
+                        vcs_statuses: &vcs,
+                        pal: &dark_pal,
+                    },
+                );
+            });
+        },
+    );
+
+    let mut saw_tab_hover = false;
+    let mut tab0_has_nw_radius = false;
+    fn inspect_dark(
+        shape: &egui::Shape,
+        hover_col: egui::Color32,
+        active_col: egui::Color32,
+        other_min_x: f32,
+        saw_tab_hover: &mut bool,
+        tab0_has_nw_radius: &mut bool,
+    ) {
+        match shape {
+            egui::Shape::Rect(rs) => {
+                if rs.fill == hover_col
+                    && rs.rect.min.x >= other_min_x - 2.0
+                    && rs.rect.width() > 60.0
+                {
+                    *saw_tab_hover = true;
+                }
+                if rs.fill == active_col && rs.rect.min.x < other_min_x && rs.corner_radius.nw > 0 {
+                    *tab0_has_nw_radius = true;
+                }
+            }
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    inspect_dark(
+                        s,
+                        hover_col,
+                        active_col,
+                        other_min_x,
+                        saw_tab_hover,
+                        tab0_has_nw_radius,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    for cs in &hover_out.shapes {
+        inspect_dark(
+            &cs.shape,
+            dark_pal.tab_hover,
+            dark_pal.tab_active,
+            other_min_x,
+            &mut saw_tab_hover,
+            &mut tab0_has_nw_radius,
+        );
+    }
+    assert!(
+        saw_tab_hover,
+        "hovering close_rect on inactive tab must keep tab_hover background painted (no flicker)"
+    );
+    assert!(
+        !tab0_has_nw_radius,
+        "non-top-left split tab 0 must not round its nw corner"
     );
 }

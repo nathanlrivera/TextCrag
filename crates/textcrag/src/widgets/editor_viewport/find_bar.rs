@@ -156,6 +156,37 @@ fn short_filter_label(filter: LexicalContextFilter) -> &'static str {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct FindBarLayout {
+    card_w: f32,
+    inner_w: f32,
+    input_w: f32,
+    pad_x: i8,
+    item_gap: f32,
+    compact: bool,
+}
+
+fn compute_find_bar_layout(text_rect_w: f32, scale: f32) -> FindBarLayout {
+    let max_card_w = (text_rect_w - 8.0).max(240.0);
+    let card_w = (700.0 * scale).round().min(max_card_w);
+    let compact = card_w < (560.0 * scale);
+    let pad_x: i8 = if compact { 6 } else { 10 };
+    let inner_w = (card_w - f32::from(pad_x) * 2.0).max(0.0);
+    let t = ((card_w / scale - 320.0) / (680.0 - 320.0)).clamp(0.0, 1.0);
+    let input_w = ((64.0 + t * 66.0) * scale)
+        .round()
+        .min((inner_w - 64.0).max(56.0));
+    let item_gap = if compact { 2.0 } else { 4.0 };
+    FindBarLayout {
+        card_w,
+        inner_w,
+        input_w,
+        pad_x,
+        item_gap,
+        compact,
+    }
+}
+
 pub(super) fn render_find_replace_overlay(
     ui: &mut Ui,
     id_salt: &impl std::hash::Hash,
@@ -167,15 +198,11 @@ pub(super) fn render_find_replace_overlay(
 ) {
     let pal = ctx_data.pal;
     let lh = editor_line_height(ctx_data.cfg);
-    let max_card_w = (text_rect.width() - 12.0).max(240.0);
-    let card_w = (680.0 * pal.m.scale).round().min(max_card_w);
-    let compact = card_w < (620.0 * pal.m.scale);
-    let input_w = if compact {
-        (card_w * 0.125).clamp(64.0, (86.0 * pal.m.scale).round())
-    } else {
-        (card_w * 0.21).clamp(96.0, (148.0 * pal.m.scale).round())
-    };
-    let pad_x: i8 = if compact { 10 } else { 12 };
+    let layout = compute_find_bar_layout(text_rect.width(), pal.m.scale);
+    let card_w = layout.card_w;
+    let compact = layout.compact;
+    let input_w = layout.input_w;
+    let pad_x = layout.pad_x;
     let toggle_slot_w = pal.m.row_h.max((pal.m.icon_sz + 12.0).round());
     let anchor = Pos2::new(
         (text_rect.max.x - card_w - 6.0).max(text_rect.min.x + 4.0),
@@ -183,8 +210,9 @@ pub(super) fn render_find_replace_overlay(
     );
 
     let area_id = ui.id().with((id_salt, "find_overlay_card"));
+    let card_radius = (pal.control_radius + 2).min(pal.popup_radius);
     egui::Area::new(area_id)
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Middle)
         .fade_in(false)
         .fixed_pos(anchor)
         .constrain_to(text_rect.shrink(3.0))
@@ -193,18 +221,17 @@ pub(super) fn render_find_replace_overlay(
             egui::Frame::NONE
                 .fill(pal.popup_bg)
                 .stroke(Stroke::new(1.0_f32, pal.border_control))
-                .corner_radius(CornerRadius::same(pal.control_radius + 2))
+                .corner_radius(CornerRadius::same(card_radius))
                 .shadow(shadow)
                 .inner_margin(egui::Margin::symmetric(pad_x, 10))
                 .show(ui, |ui| {
-                    ui.set_width((card_w - f32::from(pad_x) * 2.0).max(240.0));
+                    ui.set_width(layout.inner_w);
                     ui.spacing_mut().item_spacing.y = 8.0;
                     let mut changed = false;
 
                     // Top row: Replace chevron, Find input, Cc/W/.* toggles, Sel, Filter popup, count, Prev/Next, Close
                     ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing =
-                            egui::vec2(if compact { 3.0 } else { 5.0 }, 8.0);
+                        ui.spacing_mut().item_spacing = egui::vec2(layout.item_gap, 8.0);
                         let chev = if view.find_bar.replace_mode {
                             UiIcon::ChevronDown
                         } else {
@@ -342,23 +369,30 @@ pub(super) fn render_find_replace_overlay(
                                     pal.text_primary,
                                 )
                             };
-                        let count_w = if view.find_bar.regex_error.is_some() {
-                            (104.0 * pal.m.scale).round()
-                        } else if compact {
-                            (40.0 * pal.m.scale).round()
+                        let count_galley = ui.painter().layout_no_wrap(
+                            count_txt,
+                            FontId::proportional(pal.m.font_sm),
+                            count_col,
+                        );
+                        let min_count_w = (36.0 * pal.m.scale).round();
+                        let max_count_w = if view.find_bar.regex_error.is_some() {
+                            (124.0 * pal.m.scale).round()
                         } else {
-                            (48.0 * pal.m.scale).round()
+                            (84.0 * pal.m.scale).round()
                         };
+                        let count_w =
+                            (count_galley.size().x.ceil() + 4.0).clamp(min_count_w, max_count_w);
                         let (cnt_r, _) = ui
                             .allocate_exact_size(egui::vec2(count_w, pal.m.row_h), Sense::hover());
                         ui.painter()
                             .with_clip_rect(cnt_r.intersect(ui.clip_rect()))
-                            .text(
-                                Pos2::new(cnt_r.min.x + 2.0, cnt_r.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                count_txt,
-                                FontId::proportional(pal.m.font_sm),
-                                count_col,
+                            .galley(
+                                Pos2::new(
+                                    cnt_r.min.x + 2.0,
+                                    (cnt_r.center().y - count_galley.size().y * 0.5).round(),
+                                ),
+                                count_galley,
+                                egui::Color32::TRANSPARENT,
                             );
 
                         if icon_button(
@@ -405,8 +439,7 @@ pub(super) fn render_find_replace_overlay(
                     // Second row (when Replace mode is expanded)
                     if view.find_bar.replace_mode {
                         ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing =
-                                egui::vec2(if compact { 3.0 } else { 5.0 }, 8.0);
+                            ui.spacing_mut().item_spacing = egui::vec2(layout.item_gap, 8.0);
                             ui.allocate_exact_size(
                                 egui::vec2(toggle_slot_w, pal.m.row_h),
                                 Sense::hover(),
@@ -530,4 +563,45 @@ pub(super) fn render_find_replace_overlay(
                     }
                 });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_bar_layout_scales_smoothly_without_cliff_and_never_overflows_card() {
+        let mut prev_input_w = 0.0_f32;
+        for w in (240..=760).step_by(2) {
+            let l = compute_find_bar_layout(w as f32, 1.0);
+            assert!(
+                l.inner_w <= l.card_w - f32::from(l.pad_x) * 2.0 + 0.01,
+                "inner_w {} overflowed card_w {} (pad_x={}) at text_rect_w={w}",
+                l.inner_w,
+                l.card_w,
+                l.pad_x
+            );
+            assert!(
+                l.input_w >= prev_input_w,
+                "input_w dropped from {prev_input_w} to {} at text_rect_w={w}",
+                l.input_w
+            );
+            if prev_input_w > 0.0 {
+                assert!(
+                    (l.input_w - prev_input_w).abs() <= 4.0,
+                    "input_w jumped sharply from {prev_input_w} to {} at text_rect_w={w}",
+                    l.input_w
+                );
+            }
+            prev_input_w = l.input_w;
+        }
+        let l619 = compute_find_bar_layout(631.0, 1.0);
+        let l620 = compute_find_bar_layout(632.0, 1.0);
+        assert!(
+            (l620.input_w - l619.input_w).abs() <= 2.0,
+            "no compact cliff near 620px: {} vs {}",
+            l619.input_w,
+            l620.input_w
+        );
+    }
 }

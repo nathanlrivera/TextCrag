@@ -213,6 +213,7 @@ fn editor_font_family_defaults_empty_and_roundtrips_toml() {
     let default_cfg = AppConfig::default();
     assert!(default_cfg.editor_font_family.is_empty());
     assert_eq!(default_cfg.font_size, 14.0);
+    assert_eq!(default_cfg.ui_font_size, 14.0);
 
     // Legacy TOML without editor_font_family deserializes cleanly to empty string (built-in)
     let legacy: AppConfig = toml::from_str("font_size = 15.0\n").unwrap();

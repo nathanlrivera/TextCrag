@@ -19,8 +19,11 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-const BASALT_BG: [u8; 4] = [0x0B, 0x0C, 0x0E, 0xFF];
-const LIMESTONE_BG: [u8; 4] = [0xF3, 0xF4, 0xF6, 0xFF];
+fn theme_shell_bg_rgba(theme: ThemeKind) -> [u8; 4] {
+    crate::theme::ThemePalette::for_theme(theme, 14.0)
+        .shell_bg
+        .to_array()
+}
 const SHOWCASE_WORKSPACE_STATUS: &str = "Opened workspace: ~/projects/TextCrag";
 
 fn set_neutral_showcase_status(app: &mut TextCragApp) {
@@ -301,6 +304,7 @@ fn populate_showcase_commit_pane(app: &mut TextCragApp, root: &Path) {
                 .collect(),
         },
     ]);
+    app.panels.commit_pane.selected_rel = Some("crates/textcrag/src/theme.rs".into());
     app.panels.commit_pane.message =
         "Review agent changes: refine intra-line diff contrast & hunk staging".into();
 }
@@ -840,13 +844,17 @@ fn generate_readme_screenshots() {
     app.open_project_folder(root.clone(), true);
     set_neutral_showcase_status(&mut app);
 
+    let basalt_bg = theme_shell_bg_rgba(ThemeKind::BasaltMonolith);
+    let limestone_bg = theme_shell_bg_rgba(ThemeKind::LimestoneLight);
+    let high_contrast_bg = theme_shell_bg_rgba(ThemeKind::HighContrast);
+
     let basalt_line = std::fs::read_to_string(&theme_rs)
         .ok()
         .and_then(|src| {
             src.lines()
                 .position(|l| l.contains("ThemeKind::BasaltMonolith => Self"))
         })
-        .unwrap_or(165);
+        .unwrap_or(0);
     if cargo_toml.is_file() {
         app.open_file_at(&cargo_toml, Some(0), Some(0));
     }
@@ -908,7 +916,7 @@ fn generate_readme_screenshots() {
             &textures,
             (lw, lh),
             ppp_png,
-            BASALT_BG,
+            basalt_bg,
             &out_dir.join("hero-editor-git-log.png"),
         );
     }
@@ -929,7 +937,7 @@ fn generate_readme_screenshots() {
             &textures,
             (lw, lh),
             ppp_png,
-            BASALT_BG,
+            basalt_bg,
             &out_dir.join("diff-and-commit.png"),
         );
     }
@@ -954,7 +962,7 @@ fn generate_readme_screenshots() {
     }
 
     app.execute_action(&ctx, crag_core::ActionId::SplitRight);
-    app.open_file_at(&theme_rs, Some(152), Some(0));
+    app.open_file_at(&theme_rs, Some(basalt_line), Some(0));
     if let Some(g) = app
         .workspace
         .splits
@@ -983,7 +991,7 @@ fn generate_readme_screenshots() {
             &textures,
             (lw, lh),
             ppp_png,
-            BASALT_BG,
+            basalt_bg,
             &out_dir.join("log-filter-and-search.png"),
         );
     }
@@ -1017,7 +1025,7 @@ fn generate_readme_screenshots() {
                 &textures,
                 (lw, lh),
                 ppp_png,
-                BASALT_BG,
+                basalt_bg,
                 &out_dir.join("search-all-dark.png"),
             );
         }
@@ -1034,7 +1042,7 @@ fn generate_readme_screenshots() {
                 &textures,
                 (lw, lh),
                 ppp_png,
-                BASALT_BG,
+                basalt_bg,
                 &out_dir.join("settings-dark.png"),
             );
         }
@@ -1049,10 +1057,44 @@ fn generate_readme_screenshots() {
                 &textures,
                 (lw, lh),
                 ppp_png,
-                LIMESTONE_BG,
+                limestone_bg,
                 &out_dir.join("hero-limestone-light.png"),
             );
         }
+
+        // Extra 4: High Contrast Search All (verifies toggles, scrim, dirty tab ×, HC badges)
+        app.cfg.theme = ThemeKind::HighContrast;
+        app.modals.search_all.open_with(SearchAllTab::All);
+        app.modals.search_all.query = "theme".into();
+        if let Some(out) = pump_frames(&mut app, &ctx, &inp_png, &mut textures, &mut t, 4) {
+            rasterize_egui_png(
+                &ctx,
+                out,
+                &textures,
+                (lw, lh),
+                ppp_png,
+                high_contrast_bg,
+                &out_dir.join("high-contrast-search-all.png"),
+            );
+        }
+        app.modals.search_all.open = false;
+
+        // Extra 5: High Contrast Settings (verifies dialog buttons, scrim, slider)
+        app.modals.settings_dialog.open = true;
+        app.modals.settings_dialog.section =
+            crate::popups::settings_dialog::SettingsSection::Appearance;
+        if let Some(out) = pump_frames(&mut app, &ctx, &inp_png, &mut textures, &mut t, 4) {
+            rasterize_egui_png(
+                &ctx,
+                out,
+                &textures,
+                (lw, lh),
+                ppp_png,
+                high_contrast_bg,
+                &out_dir.join("high-contrast-settings.png"),
+            );
+        }
+        app.modals.settings_dialog.open = false;
         return;
     }
 
@@ -1079,7 +1121,7 @@ fn generate_readme_screenshots() {
         set_neutral_showcase_status(app);
         if let Some(out) = pump_frames(app, &ctx, &inp_gif, &mut gif_textures, &mut t, 3) {
             let (_, _, rgba) =
-                rasterize_egui_rgba(&ctx, out, &gif_textures, (lw, lh), ppp_gif, BASALT_BG);
+                rasterize_egui_rgba(&ctx, out, &gif_textures, (lw, lh), ppp_gif, basalt_bg);
             captured_frames.push((rgba, delay_cs));
         }
     };
@@ -1087,7 +1129,7 @@ fn generate_readme_screenshots() {
     // Frame 1: Commit pane + theme.rs open
     app.panels.open_left_tw = Some(widgets::stripe::ToolWindowId::Commit);
     app.panels.open_bottom_tw = None;
-    app.open_file_at(&theme_rs, Some(165), Some(0));
+    app.open_file_at(&theme_rs, Some(basalt_line), Some(0));
     record_step(&mut app, 140);
 
     // Frame 2: Side-by-side Diff tab
@@ -1146,7 +1188,7 @@ fn generate_readme_screenshots() {
     record_step(&mut app, 95);
 
     // Frames 7-9: Search All fuzzy jump progression
-    app.open_file_at(&theme_rs, Some(165), Some(0));
+    app.open_file_at(&theme_rs, Some(basalt_line), Some(0));
     app.modals.search_all.open_with(SearchAllTab::All);
     app.modals.search_all.query = "th".into();
     record_step(&mut app, 30);
@@ -1154,7 +1196,7 @@ fn generate_readme_screenshots() {
     app.modals.search_all.query = "theme".into();
     record_step(&mut app, 35);
 
-    app.modals.search_all.query = "theme.rs:166".into();
+    app.modals.search_all.query = format!("theme.rs:{}", basalt_line + 1);
     record_step(&mut app, 85);
 
     // Frame 10: Close Search All, show unfiltered log

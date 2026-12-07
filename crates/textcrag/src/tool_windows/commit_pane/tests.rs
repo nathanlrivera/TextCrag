@@ -900,3 +900,69 @@ fn cherry_pick_in_progress_enforces_whole_index_commit_mode() {
         "expected cherry-pick whole-index banner in Commit pane"
     );
 }
+
+#[test]
+fn commit_pane_toolbar_fits_select_all_refresh_and_diff_within_280px() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 14.0);
+    let mut st = pane_with(|m| {
+        m.sync_files(sample_entries());
+        m.selected_rel = Some("src/app.rs".into());
+    });
+
+    let panel_w = 280.0_f32;
+    let out = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(panel_w, 600.0))),
+            focused: true,
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    let _ = st.show(
+                        ui,
+                        &CommitPaneContext {
+                            focused: true,
+                            pal: &pal,
+                        },
+                    );
+                });
+        },
+    );
+
+    fn find_text_rect_exact(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Rect> {
+        fn walk(shape: &egui::Shape, needle: &str) -> Option<Rect> {
+            match shape {
+                egui::Shape::Text(ts) => {
+                    if ts.galley.text().trim() == needle {
+                        Some(Rect::from_min_size(ts.pos, ts.galley.size()))
+                    } else {
+                        None
+                    }
+                }
+                egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, needle)),
+                _ => None,
+            }
+        }
+        shapes.iter().find_map(|cs| walk(&cs.shape, needle))
+    }
+
+    let sel_r = find_text_rect_exact(&out.shapes, "Select All")
+        .expect("Select All must render in 280px Commit toolbar");
+    let ref_r = find_text_rect_exact(&out.shapes, "Refresh")
+        .expect("Refresh must render in 280px Commit toolbar");
+    let diff_r = find_text_rect_exact(&out.shapes, "Diff")
+        .expect("Diff must render in 280px Commit toolbar");
+
+    assert!(
+        sel_r.max.x < ref_r.min.x && ref_r.max.x < diff_r.min.x,
+        "toolbar controls must lay out left-to-right without overlap: Select All={sel_r:?}, Refresh={ref_r:?}, Diff={diff_r:?}"
+    );
+    assert!(
+        diff_r.max.x <= panel_w - 6.0,
+        "Diff button text (max.x={:.1}) must fit inside default 280px sidebar with padding",
+        diff_r.max.x
+    );
+}

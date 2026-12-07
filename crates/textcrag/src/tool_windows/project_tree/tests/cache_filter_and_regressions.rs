@@ -187,7 +187,8 @@ fn project_tree_sort_tiebreak_deep_filter_unfocused_dir_ctrl_clicks_and_root_men
     assert!(st.selected.contains(&canon_parent));
     assert!(st.selected.contains(&canon_sub_match));
 
-    // Ctrl+click an already-selected file does NOT duplicate it in `selected`
+    // Ctrl+click toggles an already-selected file OFF, and a second Ctrl+click re-selects it
+    // without duplicates.
     let canon_a = crag_core::canonicalize_loose(&f_a);
     st.selected = vec![canon_a.clone()];
     let (out_files, _) = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &tctx);
@@ -198,6 +199,16 @@ fn project_tree_sort_tiebreak_deep_filter_unfocused_dir_ctrl_clicks_and_root_men
         egui::Modifiers::CTRL,
     ));
     let _ = run_tree_frame(&ctx, ctrl_file, &mut st, &tctx);
+    assert!(
+        st.selected.is_empty(),
+        "Ctrl+click on an already-selected file must toggle it off"
+    );
+    let ctrl_file_again = raw_with(click_at(
+        a_pos,
+        egui::PointerButton::Primary,
+        egui::Modifiers::CTRL,
+    ));
+    let _ = run_tree_frame(&ctx, ctrl_file_again, &mut st, &tctx);
     assert_eq!(st.selected, vec![canon_a]);
 
     // Right-click on the root directory row (depth == 0) omits Rename/Delete

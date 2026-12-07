@@ -1180,3 +1180,116 @@ fn default_editor_font_renders_japanese_and_climbing_emoji_and_preserves_utf8_on
     app.execute_action(&ctx, crag_core::ActionId::Save);
     assert_eq!(std::fs::read_to_string(&p).unwrap(), content);
 }
+
+#[test]
+fn ui_medium_family_resolves_glyphs_and_rasterizes_distinct_medium_weight() {
+    let ctx = egui::Context::default();
+    init_app_context(&ctx);
+    let _ = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(480.0, 96.0),
+            )),
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.label("probe");
+            });
+        },
+    );
+
+    let medium_font = theme::font_ui_medium(14.0);
+    let required_glyphs = ['A', 'g', '0', '✓', '⚠', '▾', '→', '🚀', '©'];
+    ctx.fonts(|f| {
+        for ch in required_glyphs {
+            assert!(
+                f.has_glyph(&medium_font, ch),
+                "ui_medium_family missing glyph U+{:04X} ({ch})",
+                ch as u32
+            );
+        }
+    });
+
+    // Also verify pure embedded stack covers ui_medium_family without host OS fonts
+    let pure_ctx = theme::test_egui_ctx();
+    let _ = pure_ctx.run(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(480.0, 96.0),
+            )),
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.label("probe");
+            });
+        },
+    );
+    pure_ctx.fonts(|f| {
+        for ch in required_glyphs {
+            assert!(
+                f.has_glyph(&medium_font, ch),
+                "pure embedded ui_medium_family missing glyph U+{:04X} ({ch})",
+                ch as u32
+            );
+        }
+    });
+
+    // Software-rasterize identical heading text in Medium vs Regular Proportional and verify
+    // visible ink AND distinct glyph strokes (proving ibm_plex_sans_medium is loaded & active).
+    let sample = "Project Commit Diff ✓ →";
+    let render_family = |family: egui::FontFamily| -> (usize, Vec<u8>) {
+        let mut textures = std::collections::HashMap::new();
+        let mut out = egui::FullOutput::default();
+        for _ in 0..2 {
+            out = pure_ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(420.0, 72.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE.fill(egui::Color32::BLACK))
+                        .show(ctx, |ui| {
+                            ui.label(
+                                egui::RichText::new(sample)
+                                    .font(egui::FontId::new(20.0, family.clone()))
+                                    .color(egui::Color32::WHITE),
+                            );
+                        });
+                },
+            );
+            update_test_textures(&mut textures, &out.textures_delta);
+        }
+        let (_w, _h, rgba) =
+            rasterize_egui_rgba(&pure_ctx, out, &textures, (420, 72), 1.0, [0, 0, 0, 255]);
+        let lit = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[0] > 32 || px[1] > 32 || px[2] > 32)
+            .count();
+        (lit, rgba)
+    };
+
+    let (medium_lit, medium_rgba) = render_family(theme::ui_medium_family());
+    let (regular_lit, regular_rgba) = render_family(egui::FontFamily::Proportional);
+    assert!(
+        medium_lit > 200,
+        "expected visible rasterized ink for ui_medium_family, got {medium_lit}"
+    );
+    assert!(
+        medium_lit > regular_lit,
+        "Medium weight ({medium_lit} lit px) should carry slightly more ink than Regular ({regular_lit} lit px)"
+    );
+    assert_ne!(
+        medium_rgba, regular_rgba,
+        "ui_medium_family must rasterize ibm_plex_sans_medium rather than falling back identically to Regular"
+    );
+}

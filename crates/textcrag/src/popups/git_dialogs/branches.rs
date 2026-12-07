@@ -4,7 +4,9 @@ use super::model::BranchTreeModel;
 use crate::popups::code_popups::{
     clicked_outside_window, paint_popup_header, popup_frame, popup_search_box,
 };
-use crate::theme::{compact_button, ThemePalette};
+use crate::theme::{
+    compact_button, keep_popups_above_modal, paint_list_row_bg, paint_modal_scrim, ThemePalette,
+};
 use crate::widgets::icons::{paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::menu_row;
 use crag_vcs::BranchInfo;
@@ -76,9 +78,12 @@ impl BranchesPopup {
             }
         }
 
+        paint_modal_scrim(ctx, "git_branches", pal);
         let safe_screen = ctx.screen_rect().shrink(12.0);
         let max_w = (safe_screen.width() - 20.0).max(260.0);
+        let mut any_submenu_open = false;
         let win_resp = egui::Window::new("Git Branches")
+            .order(egui::Order::Foreground)
             .title_bar(false)
             .fade_in(false)
             .collapsible(false)
@@ -172,13 +177,15 @@ impl BranchesPopup {
                                                 if is_sel && nav_scroll {
                                                     resp.scroll_to_me(Some(egui::Align::Center));
                                                 }
-                                                if is_sel || resp.hovered() {
-                                                    ui.painter().rect_filled(
-                                                        rect,
-                                                        0.0,
-                                                        pal.stripe_hover,
-                                                    );
-                                                }
+                                                paint_list_row_bg(
+                                                    ui.painter(),
+                                                    rect,
+                                                    Vec2::new(6.0, 0.5),
+                                                    false,
+                                                    true,
+                                                    is_sel || resp.hovered(),
+                                                    pal,
+                                                );
                                                 if paint_branch_row_contents(
                                                     ui, rect, b, false, false, pal,
                                                 ) {
@@ -240,8 +247,11 @@ impl BranchesPopup {
                                                                 vis.widgets.open.fg_stroke =
                                                                     Stroke::NONE;
 
+                                                                let mut row_menu_open = false;
                                                                 let inner =
                                                                     ui.menu_button(&b.name, |ui| {
+                                                                        row_menu_open = true;
+                                                                        any_submenu_open = true;
                                                                         ui.style_mut().wrap_mode =
                                                                             None;
                                                                         ui.style_mut()
@@ -284,7 +294,8 @@ impl BranchesPopup {
                                                                     });
                                                                 (
                                                                     inner.response,
-                                                                    inner.inner.is_some(),
+                                                                    row_menu_open
+                                                                        || inner.inner.is_some(),
                                                                 )
                                                             },
                                                         )
@@ -295,16 +306,20 @@ impl BranchesPopup {
                                                 if is_sel && nav_scroll {
                                                     resp.scroll_to_me(Some(egui::Align::Center));
                                                 }
+                                                if is_open {
+                                                    any_submenu_open = true;
+                                                }
                                                 let highlighted =
                                                     is_sel || resp.hovered() || is_open;
-                                                if highlighted {
-                                                    let pill = resp.rect.shrink2(Vec2::new(6.0, 0.5));
-                                                    ui.painter().rect_filled(
-                                                        pill,
-                                                        egui::CornerRadius::same(pal.control_radius),
-                                                        pal.tree_sel_focused,
-                                                    );
-                                                }
+                                                paint_list_row_bg(
+                                                    ui.painter(),
+                                                    resp.rect,
+                                                    Vec2::new(6.0, 0.5),
+                                                    highlighted,
+                                                    true,
+                                                    false,
+                                                    pal,
+                                                );
                                                 if paint_branch_row_contents(
                                                     ui,
                                                     resp.rect,
@@ -333,14 +348,15 @@ impl BranchesPopup {
                                                 resp.scroll_to_me(Some(egui::Align::Center));
                                             }
                                             let highlighted = is_sel || resp.hovered();
-                                            if highlighted {
-                                                let pill = rect.shrink2(Vec2::new(6.0, 0.5));
-                                                ui.painter().rect_filled(
-                                                    pill,
-                                                    egui::CornerRadius::same(pal.control_radius),
-                                                    pal.tree_sel_focused,
-                                                );
-                                            }
+                                            paint_list_row_bg(
+                                                ui.painter(),
+                                                rect,
+                                                Vec2::new(6.0, 0.5),
+                                                highlighted,
+                                                true,
+                                                false,
+                                                pal,
+                                            );
                                             let clipped = paint_branch_row_contents(
                                                 ui,
                                                 rect,
@@ -363,7 +379,8 @@ impl BranchesPopup {
             });
 
         if let Some(wr) = win_resp {
-            if clicked_outside_window(ctx, wr.response.rect, just_opened) {
+            keep_popups_above_modal(ctx, wr.response.layer_id, any_submenu_open);
+            if clicked_outside_window(ctx, wr.response.rect, just_opened || any_submenu_open) {
                 close = true;
             }
         }

@@ -10,12 +10,12 @@ mod tests;
 pub(crate) use modals::FileOpModal;
 
 use self::model::{file_name_lossy, TreeModel, TreeNavKey, TreeRow};
-use crate::theme::{font_ui_medium, ThemePalette};
+use crate::theme::{font_ui_medium, paint_list_row_bg, ThemePalette};
 use crate::widgets::icons::{paint_file_icon, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator};
 use crate::widgets::quick_filter::QuickFilterState;
 use crag_vcs::FileVcsStatus;
-use egui::{CornerRadius, FontId, Key, Pos2, Rect, Ui};
+use egui::{FontId, Key, Pos2, Rect, Ui};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -43,6 +43,7 @@ pub(crate) struct ProjectTreeOutcome {
     pub(crate) renamed_file: Option<(PathBuf, PathBuf)>,
     pub(crate) deleted_file: Option<(PathBuf, String)>,
     pub(crate) focus_editor: bool,
+    pub(crate) focus_tree: bool,
     pub(crate) refresh_git: bool,
 }
 
@@ -65,6 +66,7 @@ enum RowAction {
     },
     FileOpen(PathBuf),
     FileMultiSelect(PathBuf),
+    RightClickSelect(PathBuf),
     OpenModal(FileOpModal),
 }
 
@@ -154,6 +156,21 @@ impl ProjectTreeState {
     fn open_file_op(&mut self, modal: FileOpModal) {
         self.file_op_error = None;
         self.file_op_modal = Some(modal);
+    }
+
+    fn toggle_selected_path(&mut self, path: PathBuf) {
+        let mut removed = false;
+        self.selected.retain(|p| {
+            if self.model.canonicalize_cached(p) == path {
+                removed = true;
+                false
+            } else {
+                true
+            }
+        });
+        if !removed {
+            self.selected.push(path);
+        }
     }
 
     fn handle_keyboard_shortcuts(
@@ -299,17 +316,16 @@ impl ProjectTreeState {
                     multi_select,
                     was_open,
                 } => {
+                    outcome.focus_tree = true;
                     if multi_select {
-                        if !self.selected.contains(&path) {
-                            self.selected.push(path.clone());
-                        }
+                        self.toggle_selected_path(path);
                     } else {
                         self.selected = vec![path.clone()];
-                    }
-                    if was_open && !self.quick_filter.is_active() {
-                        self.model.remove_expanded_dir(&path, &mut self.expanded);
-                    } else {
-                        self.expanded.insert(path);
+                        if was_open && !self.quick_filter.is_active() {
+                            self.model.remove_expanded_dir(&path, &mut self.expanded);
+                        } else {
+                            self.expanded.insert(path);
+                        }
                     }
                 }
                 RowAction::FileOpen(path) => {
@@ -317,12 +333,18 @@ impl ProjectTreeState {
                     outcome.open_file = Some(path);
                 }
                 RowAction::FileMultiSelect(path) => {
-                    if !self.selected.contains(&path) {
-                        self.selected.push(path);
+                    self.toggle_selected_path(path);
+                    outcome.focus_tree = true;
+                }
+                RowAction::RightClickSelect(path) => {
+                    if !canon_selected.contains(&path) {
+                        self.selected = vec![path];
                     }
+                    outcome.focus_tree = true;
                 }
                 RowAction::OpenModal(modal) => {
                     self.open_file_op(modal);
+                    outcome.focus_tree = true;
                 }
             }
         }
@@ -358,26 +380,15 @@ impl ProjectTreeState {
         if is_sel && nav_scroll_needed {
             resp.scroll_to_me(None);
         }
-        let pill = if pal.is_high_contrast {
-            rect
-        } else {
-            rect.shrink2(egui::vec2(8.0, 1.0))
-        };
-        let pill_rad = if pal.is_high_contrast {
-            CornerRadius::ZERO
-        } else {
-            CornerRadius::same(pal.control_radius)
-        };
-        if is_sel {
-            let bg = if focused {
-                pal.tree_sel_focused
-            } else {
-                pal.tree_sel_unfocused
-            };
-            ui.painter().rect_filled(pill, pill_rad, bg);
-        } else if resp.hovered() {
-            ui.painter().rect_filled(pill, pill_rad, pal.stripe_hover);
-        }
+        paint_list_row_bg(
+            ui.painter(),
+            rect,
+            egui::vec2(8.0, 1.0),
+            is_sel,
+            focused,
+            resp.hovered(),
+            pal,
+        );
 
         let chev_x = rect.min.x + 16.0 + indent;
         paint_icon(
@@ -433,6 +444,8 @@ impl ProjectTreeState {
                     .input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd),
                 was_open: row.is_open,
             };
+        } else if resp.secondary_clicked() {
+            action = RowAction::RightClickSelect(row.path.clone());
         }
         resp.context_menu(|ui| {
             if menu_row(ui, None, "New File...", "Alt+Insert", pal) {
@@ -495,26 +508,15 @@ impl ProjectTreeState {
         if is_sel && nav_scroll_needed {
             resp.scroll_to_me(None);
         }
-        let pill = if pal.is_high_contrast {
-            rect
-        } else {
-            rect.shrink2(egui::vec2(8.0, 1.0))
-        };
-        let pill_rad = if pal.is_high_contrast {
-            CornerRadius::ZERO
-        } else {
-            CornerRadius::same(pal.control_radius)
-        };
-        if is_sel {
-            let bg = if focused {
-                pal.tree_sel_focused
-            } else {
-                pal.tree_sel_unfocused
-            };
-            ui.painter().rect_filled(pill, pill_rad, bg);
-        } else if resp.hovered() {
-            ui.painter().rect_filled(pill, pill_rad, pal.stripe_hover);
-        }
+        paint_list_row_bg(
+            ui.painter(),
+            rect,
+            egui::vec2(8.0, 1.0),
+            is_sel,
+            focused,
+            resp.hovered(),
+            pal,
+        );
 
         // Crisp folded-corner file icon aligned with directory icon column
         let icon_x = rect.min.x + 16.0 + indent + (16.0 * pal.m.scale).round();
@@ -552,8 +554,10 @@ impl ProjectTreeState {
             ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd);
         if multi_select && resp.clicked() {
             action = RowAction::FileMultiSelect(row.path.clone());
-        } else if resp.clicked() || resp.double_clicked() {
+        } else if resp.clicked() && !resp.double_clicked() {
             action = RowAction::FileOpen(row.path.clone());
+        } else if resp.secondary_clicked() {
+            action = RowAction::RightClickSelect(row.path.clone());
         }
 
         resp.context_menu(|ui| {

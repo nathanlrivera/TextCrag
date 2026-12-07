@@ -429,9 +429,13 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
                     ui.close_menu();
                 }
                 menu_separator(ui, pal);
+                let lang_max_h = (320.0 * pal.m.scale).min(
+                    (ui.ctx().screen_rect().height() - pal.m.status_bar_h - pal.m.row_h - 44.0)
+                        .max(120.0),
+                );
                 egui::ScrollArea::vertical()
                     .id_salt("status_lang_picker_scroll")
-                    .max_height(320.0 * pal.m.scale)
+                    .max_height(lang_max_h)
                     .show(ui, |ui| {
                         for &lang in LanguageId::all() {
                             let is_cur = buf

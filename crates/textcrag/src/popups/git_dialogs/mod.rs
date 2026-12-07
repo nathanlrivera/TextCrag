@@ -14,7 +14,7 @@ pub(crate) use branches::BranchesPopup;
 use model::BranchTreeModel;
 
 use crate::popups::code_popups::dialog_frame;
-use crate::theme::{dialog_button, ThemePalette};
+use crate::theme::{dialog_button, paint_list_row_bg, paint_modal_scrim, ThemePalette};
 use crate::widgets::icons::{paint_icon, UiIcon};
 use crag_vcs::{CommitGraphRow, StashEntry};
 use egui::{Color32, FontId, Key, Margin, Pos2, Rect, Sense, Stroke, Vec2};
@@ -37,9 +37,11 @@ impl PushDialog {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             close = true;
         }
+        paint_modal_scrim(ctx, "git_push", pal);
         let safe_screen = ctx.screen_rect().shrink(12.0);
         let max_w = (safe_screen.width() - 20.0).max(260.0);
         egui::Window::new("Push Commits")
+            .order(egui::Order::Foreground)
             .frame(dialog_frame(ctx, pal))
             .fade_in(false)
             .collapsible(false)
@@ -179,9 +181,11 @@ impl UpdateProjectDialog {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             close = true;
         }
+        paint_modal_scrim(ctx, "git_update", pal);
         let safe_screen = ctx.screen_rect().shrink(12.0);
         let max_w = (safe_screen.width() - 20.0).max(260.0);
         egui::Window::new("Pull")
+            .order(egui::Order::Foreground)
             .frame(dialog_frame(ctx, pal))
             .fade_in(false)
             .collapsible(false)
@@ -264,9 +268,11 @@ impl StashDialog {
         } else {
             "Stash Changes"
         };
+        paint_modal_scrim(ctx, "git_stash", pal);
         let safe_screen = ctx.screen_rect().shrink(12.0);
         let max_w = (safe_screen.width() - 20.0).max(260.0);
         egui::Window::new(title)
+            .order(egui::Order::Foreground)
             .frame(dialog_frame(ctx, pal))
             .fade_in(false)
             .collapsible(false)
@@ -336,22 +342,15 @@ impl StashDialog {
                                                 Vec2::new(w, row_h),
                                                 Sense::click(),
                                             );
-                                            let pill = rect.shrink2(Vec2::new(6.0, 0.5));
-                                            let pill_rad =
-                                                egui::CornerRadius::same(pal.control_radius);
-                                            if is_sel {
-                                                ui.painter().rect_filled(
-                                                    pill,
-                                                    pill_rad,
-                                                    pal.tree_sel_focused,
-                                                );
-                                            } else if resp.hovered() {
-                                                ui.painter().rect_filled(
-                                                    pill,
-                                                    pill_rad,
-                                                    pal.stripe_hover,
-                                                );
-                                            }
+                                            paint_list_row_bg(
+                                                ui.painter(),
+                                                rect,
+                                                Vec2::new(6.0, 0.5),
+                                                is_sel,
+                                                true,
+                                                resp.hovered(),
+                                                pal,
+                                            );
                                             ui.painter().text(
                                                 Pos2::new(rect.min.x + 12.0, rect.center().y),
                                                 egui::Align2::LEFT_CENTER,

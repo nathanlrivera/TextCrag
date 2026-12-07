@@ -91,12 +91,41 @@ pub(super) fn collect_active_buffer_tabs(node: &SplitNode, out: &mut Vec<(Buffer
     }
 }
 
+#[derive(Clone, Copy)]
+struct SplitEdgeFlags {
+    at_top: bool,
+    at_left: bool,
+    at_right: bool,
+}
+
 pub(super) fn render_split_node(
     ui: &mut Ui,
     rect: Rect,
     node: &mut SplitNode,
     deps: &mut SplitCanvasDeps<'_>,
     sctx: &mut SplitRenderCtx<'_>,
+) {
+    render_split_node_inner(
+        ui,
+        rect,
+        node,
+        deps,
+        sctx,
+        SplitEdgeFlags {
+            at_top: true,
+            at_left: true,
+            at_right: true,
+        },
+    );
+}
+
+fn render_split_node_inner(
+    ui: &mut Ui,
+    rect: Rect,
+    node: &mut SplitNode,
+    deps: &mut SplitCanvasDeps<'_>,
+    sctx: &mut SplitRenderCtx<'_>,
+    edges: SplitEdgeFlags,
 ) {
     match node {
         SplitNode::Branch {
@@ -106,13 +135,13 @@ pub(super) fn render_split_node(
             right,
         } => {
             if *horizontal {
-                render_horizontal_branch(ui, rect, *ratio, (left, right), deps, sctx);
+                render_horizontal_branch(ui, rect, *ratio, (left, right), deps, sctx, edges);
             } else {
-                render_vertical_branch(ui, rect, *ratio, (left, right), deps, sctx);
+                render_vertical_branch(ui, rect, *ratio, (left, right), deps, sctx, edges);
             }
         }
         SplitNode::Leaf(group) => {
-            render_leaf_group(ui, rect, group, deps, sctx);
+            render_leaf_group(ui, rect, group, deps, sctx, edges);
         }
     }
 }
@@ -124,6 +153,7 @@ fn render_horizontal_branch(
     children: (&mut SplitNode, &mut SplitNode),
     deps: &mut SplitCanvasDeps<'_>,
     sctx: &mut SplitRenderCtx<'_>,
+    edges: SplitEdgeFlags,
 ) {
     let (left, right) = children;
     let pal = sctx.pal;
@@ -133,7 +163,17 @@ fn render_horizontal_branch(
     let rr = Rect::from_min_max(Pos2::new(split_x + 1.0, rect.min.y), rect.max);
 
     sctx.branch_path.push(false);
-    render_split_node(ui, lr, left, deps, sctx);
+    render_split_node_inner(
+        ui,
+        lr,
+        left,
+        deps,
+        sctx,
+        SplitEdgeFlags {
+            at_right: false,
+            ..edges
+        },
+    );
     sctx.branch_path.pop();
 
     let hit = Rect::from_min_max(
@@ -179,7 +219,17 @@ fn render_horizontal_branch(
     );
 
     sctx.branch_path.push(true);
-    render_split_node(ui, rr, right, deps, sctx);
+    render_split_node_inner(
+        ui,
+        rr,
+        right,
+        deps,
+        sctx,
+        SplitEdgeFlags {
+            at_left: false,
+            ..edges
+        },
+    );
     sctx.branch_path.pop();
 }
 
@@ -190,6 +240,7 @@ fn render_vertical_branch(
     children: (&mut SplitNode, &mut SplitNode),
     deps: &mut SplitCanvasDeps<'_>,
     sctx: &mut SplitRenderCtx<'_>,
+    edges: SplitEdgeFlags,
 ) {
     let (left, right) = children;
     let pal = sctx.pal;
@@ -199,7 +250,7 @@ fn render_vertical_branch(
     let br = Rect::from_min_max(Pos2::new(rect.min.x, split_y + 1.0), rect.max);
 
     sctx.branch_path.push(false);
-    render_split_node(ui, tr, left, deps, sctx);
+    render_split_node_inner(ui, tr, left, deps, sctx, edges);
     sctx.branch_path.pop();
 
     let hit = Rect::from_min_max(
@@ -245,7 +296,17 @@ fn render_vertical_branch(
     );
 
     sctx.branch_path.push(true);
-    render_split_node(ui, br, right, deps, sctx);
+    render_split_node_inner(
+        ui,
+        br,
+        right,
+        deps,
+        sctx,
+        SplitEdgeFlags {
+            at_top: false,
+            ..edges
+        },
+    );
     sctx.branch_path.pop();
 }
 
@@ -255,6 +316,7 @@ fn render_leaf_group(
     group: &mut TabGroup,
     deps: &mut SplitCanvasDeps<'_>,
     sctx: &mut SplitRenderCtx<'_>,
+    edges: SplitEdgeFlags,
 ) {
     let pal = sctx.pal;
     let gid = group.id;
@@ -280,6 +342,8 @@ fn render_leaf_group(
                 &TabBarContext {
                     group: &*group,
                     is_active_group,
+                    is_top_left: edges.at_top && edges.at_left,
+                    is_top_right: edges.at_top && edges.at_right,
                     show_dirty_asterisk: deps.cfg.show_modified_asterisk,
                     vfs: deps.vfs,
                     cached_languages: &deps.syntax.syntax_lang_cache,
