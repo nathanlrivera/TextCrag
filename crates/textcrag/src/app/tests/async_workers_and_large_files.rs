@@ -124,6 +124,12 @@ fn background_workers_async_syntax_and_git_end_to_end() {
 fn large_file_guards_and_incremental_treesitter_worker_edits_and_undo() {
     let dir = tempfile::tempdir().unwrap();
     let ws = GitWorkspace::init_repo(dir.path()).unwrap();
+    let git_cfg_path = dir.path().join(".git").join("config");
+    let mut git_cfg = std::fs::read_to_string(&git_cfg_path).unwrap();
+    git_cfg.push_str(
+        "\n[user]\n\tname = Crag Tester\n\temail = tester@textcrag.local\n[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n",
+    );
+    std::fs::write(&git_cfg_path, git_cfg).unwrap();
     let big_rs = dir.path().join("big.rs");
     std::fs::write(&big_rs, "fn original() {\n    let x = 1;\n}\n").unwrap();
     ws.commit_partial(
@@ -2858,6 +2864,7 @@ fn idle_frames_throttle_branch_polls_and_skip_unchanged_session_rewrites() {
     app.drain_background_results();
 
     // 1. Branch polling is throttled across 500ms FS ticks while idle
+    app.runtime.last_branch_poll = Instant::now();
     let baseline_polls = app.workers.branch_poll_submissions();
     for _ in 0..5 {
         app.runtime.last_fs_poll = Instant::now() - Duration::from_millis(600);

@@ -387,9 +387,15 @@ pub(super) fn read_blob_by_oid(workdir: &Path, oid: &str) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
+fn has_windows_drive_prefix(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
 pub(super) fn validate_repo_rel_path(rel_path: &str) -> VcsResult<String> {
     let rel_norm = rel_path.replace('\\', "/");
     if rel_norm.is_empty()
+        || has_windows_drive_prefix(&rel_norm)
         || Path::new(&rel_norm).is_absolute()
         || Path::new(&rel_norm).components().any(|c| {
             matches!(

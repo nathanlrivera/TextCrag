@@ -15,8 +15,8 @@ fn apply_no_window(_cmd: &mut Command) {
     }
 }
 
-fn format_spawn_error(subcommand: &str, err: &std::io::Error) -> VcsError {
-    if err.kind() == std::io::ErrorKind::NotFound {
+fn format_spawn_error(workdir: &Path, subcommand: &str, err: &std::io::Error) -> VcsError {
+    if err.kind() == std::io::ErrorKind::NotFound && workdir.is_dir() {
         VcsError::Message(
             "Git executable (`git`) not found in PATH. Install Git to use repository features."
                 .to_string(),
@@ -95,7 +95,9 @@ where
     }
     apply_no_window(&mut cmd);
 
-    let mut child = cmd.spawn().map_err(|e| format_spawn_error(&label, &e))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format_spawn_error(workdir, &label, &e))?;
 
     std::thread::scope(|s| {
         if let Some(bytes) = stdin_bytes {
