@@ -26,6 +26,9 @@ fontdb = "0.23"
 raw-window-handle = "0.6"
 rfd = "0.15"
 arboard = "3.4"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false }
+objc2-app-kit = { version = "0.3", default-features = false }
 
 # Core Text, Config & FS
 ropey = "1.6"

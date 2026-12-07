@@ -88,6 +88,7 @@ fn menu_bar_opens_all_7_menus_submenus_and_dispatches_actions() {
     let pal = ThemePalette::for_theme(ThemeKind::GraphiteSlate, 15.0);
     let mut buf = TextBuffer::from_str(BufferId(1), "demo.rs", "fn main() {}\n");
     buf.read_only = true;
+    buf.follow_tail = true;
 
     // Helper that opens menu path [top, sub1, ..., leaf] in a fresh egui::Context and clicks `leaf`!
     let click_menu_path =
@@ -293,6 +294,14 @@ fn menu_bar_opens_all_7_menus_submenus_and_dispatches_actions() {
     );
     assert_eq!(o.dispatched, vec![ActionId::ToggleSoftWrap]);
 
+    let o = click_menu_path(
+        &["View", "Active Editor", "Follow Log Tail (Live Stream)"],
+        &cfg_empty,
+        true,
+        false,
+    );
+    assert_eq!(o.dispatched, vec![ActionId::ToggleFollowTail]);
+
     // 4. NAVIGATE menu
     let o = click_menu_path(&["Navigate", "Search All"], &cfg_empty, true, false);
     assert_eq!(o.dispatched, vec![ActionId::SearchAll]);
@@ -335,4 +344,35 @@ fn menu_bar_opens_all_7_menus_submenus_and_dispatches_actions() {
     // 7. HELP menu
     let o = click_menu_path(&["Help", "About TextCrag"], &cfg_empty, true, false);
     assert_eq!(o.dispatched, vec![ActionId::AboutTextCrag]);
+
+    // 8. Narrow menu bar hides Search All chip cleanly based on measured chip width
+    let narrow_ctx = crate::theme::test_egui_ctx();
+    let narrow_screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 500.0));
+    let narrow_out = narrow_ctx.run(
+        RawInput {
+            screen_rect: Some(narrow_screen),
+            ..Default::default()
+        },
+        |ctx| {
+            egui::TopBottomPanel::top("menu_bar")
+                .exact_height(pal.m.menu_bar_h)
+                .show(ctx, |ui| {
+                    let _ = show_menu_bar(
+                        ui,
+                        &MenuBarContext {
+                            keymap: &keymap,
+                            cfg: &cfg_empty,
+                            git_active: true,
+                            active_buf: Some(&buf),
+                            column_mode: false,
+                            pal: &pal,
+                        },
+                    );
+                });
+        },
+    );
+    assert!(
+        find_text_center(&narrow_out.shapes, "Search All...").is_none(),
+        "Search All chip must hide cleanly when available width is smaller than measured chip width"
+    );
 }

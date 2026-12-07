@@ -26,9 +26,9 @@ arboard.workspace = true
 time.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSObject", "NSString"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = [
+objc2.workspace = true
+objc2-foundation = { workspace = true, features = ["NSObject", "NSString", "NSUserDefaults"] }
+objc2-app-kit = { workspace = true, features = [
     "NSAppearance",
     "NSApplication",
     "NSCell",
@@ -37,6 +37,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSMenu",
     "NSMenuItem",
     "NSResponder",
+    "NSToolbar",
     "NSView",
     "NSWindow",
 ] }

@@ -11,19 +11,19 @@ use super::window_guard::{
 };
 use super::{FocusTarget, PendingCloseAction, TextCragApp};
 use crate::input::{collect_triggered_actions_in_context, collect_triggered_actions_matching};
-use crate::macos_native::{
-    format_macos_window_title, perform_macos_window_zoom, sync_macos_document_edited,
-    sync_macos_window_appearance, MacMenuCommand, MacMenuSyncKey,
-};
+use crate::macos_native::format_macos_window_title;
+#[cfg(any(target_os = "macos", test))]
+use crate::macos_native::{should_dispatch_macos_menu_command, MacMenuCommand, MacMenuSyncView};
 use crate::popups::diff_and_merge::{DiffPaneSpec, DiffTabSpec};
 use crate::theme::{apply_app_theme, compact_button, ThemePalette};
 use crate::widgets::icons::{paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{
-    show_macos_titlebar, show_menu_bar, show_navigation_bar, show_status_bar, MacTitlebarContext,
-    MacTitlebarOutput, MenuBarContext, MenuBarOutput, StatusBarAction, StatusBarContext,
-    MACOS_TITLEBAR_HEIGHT,
+    macos_titlebar_height, show_macos_titlebar, show_menu_bar, show_navigation_bar,
+    show_status_bar, MacTitlebarContext, MacTitlebarOutput, MenuBarContext, MenuBarOutput,
+    StatusBarAction, StatusBarContext,
 };
 use crate::widgets::stripe::{vertical_stripe_button, ToolWindowId};
+use crate::widgets::tabs_and_splits::TabKind;
 
 use crag_core::{ActionId, BufferId, CaretSet, KeyContext, TextBuffer};
 use egui::{Pos2, Rect, Stroke};
@@ -37,33 +37,29 @@ impl TextCragApp {
         self.poll_background_workers(ctx);
         let pal = apply_app_theme(ctx, &self.cfg);
         if let Some(hwnd) = self.runtime.native_hwnd {
-            let dwm_key_id = egui::Id::new("textcrag_dwm_theme_key");
-            let theme_id = self.cfg.theme as u8;
-            if ctx.data(|d| d.get_temp::<u8>(dwm_key_id) != Some(theme_id)) {
+            if self.runtime.last_dwm_theme != Some(self.cfg.theme) {
                 crate::win_dwm::sync_dwm_window_colors(
                     hwnd,
                     pal.dwm_caption_rgb,
                     pal.dwm_border_rgb,
                     !pal.is_light,
                 );
-                ctx.data_mut(|d| d.insert_temp(dwm_key_id, theme_id));
+                self.runtime.last_dwm_theme = Some(self.cfg.theme);
             }
         }
-        if let Some(ns_win) = self.runtime.native_macos_window {
-            let mac_key_id = egui::Id::new("textcrag_macos_theme_key");
-            let theme_id = self.cfg.theme as u8;
-            if ctx.data(|d| d.get_temp::<u8>(mac_key_id) != Some(theme_id)) {
-                sync_macos_window_appearance(
-                    ns_win,
+        #[cfg(target_os = "macos")]
+        if let Some(ref ns_win) = self.runtime.native_macos_window {
+            if self.runtime.last_macos_theme != Some(self.cfg.theme) {
+                ns_win.sync_appearance(
                     [pal.chrome_bg.r(), pal.chrome_bg.g(), pal.chrome_bg.b()],
                     !pal.is_light,
                 );
-                ctx.data_mut(|d| d.insert_temp(mac_key_id, theme_id));
+                self.runtime.last_macos_theme = Some(self.cfg.theme);
             }
-            let any_dirty = self.workspace.vfs.iter().any(|(_, b)| b.is_dirty())
-                || self.has_dirty_diff_or_merge_for_exit();
+            let any_dirty =
+                self.has_dirty_buffers_for_exit() || self.has_dirty_diff_or_merge_for_exit();
             if self.runtime.last_macos_document_edited != Some(any_dirty) {
-                sync_macos_document_edited(ns_win, any_dirty);
+                ns_win.sync_document_edited(any_dirty);
                 self.runtime.last_macos_document_edited = Some(any_dirty);
             }
         }
@@ -94,6 +90,10 @@ impl TextCragApp {
     }
 
     pub(super) fn handle_window_close_request(&mut self, ctx: &egui::Context) {
+        if self.modals.blocking_confirm_modal_open() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            return;
+        }
         if self.auto_save_enabled() {
             for bid in self.dirty_buffers_for_exit() {
                 let _ = self.try_auto_save_buffer_for_close(bid);
@@ -162,26 +162,37 @@ impl TextCragApp {
                 ctx.request_repaint();
             }
         } else if !in_dpi_transition {
-            let (minimized, maximized, inner_size) = ctx.input(|i| {
+            let (minimized, maximized, fullscreen, inner_size) = ctx.input(|i| {
                 let vp = i.viewport();
                 (
                     vp.minimized.unwrap_or(false),
                     vp.maximized,
+                    vp.fullscreen.unwrap_or(false),
                     vp.inner_rect.map(|r| (r.width(), r.height())),
                 )
             });
-            let geom = update_window_geometry_state(
-                &mut self.cfg,
-                &mut self.runtime.restore_saved_size_on_unmaximize,
-                minimized,
-                maximized,
-                inner_size,
-            );
-            if geom.save_config {
-                self.save_config();
-            }
-            if let Some((w, h)) = geom.restore_inner_size {
-                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
+            #[cfg(target_os = "macos")]
+            let macos_zoomed = self
+                .runtime
+                .native_macos_window
+                .as_ref()
+                .is_some_and(crate::macos_native::MacWindowHandle::is_zoomed);
+            #[cfg(not(target_os = "macos"))]
+            let macos_zoomed = false;
+            if !fullscreen && !macos_zoomed {
+                let geom = update_window_geometry_state(
+                    &mut self.cfg,
+                    &mut self.runtime.restore_saved_size_on_unmaximize,
+                    minimized,
+                    maximized,
+                    inner_size,
+                );
+                if geom.save_config {
+                    self.save_config();
+                }
+                if let Some((w, h)) = geom.restore_inner_size {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
+                }
             }
         }
 
@@ -455,41 +466,85 @@ impl TextCragApp {
             .is_some_and(|t| t.view.carets.column_mode);
         let mut menu_out = MenuBarOutput::default();
         if self.runtime.native_menu_bar_active {
-            let active_buf = active_bid.and_then(|id| self.workspace.vfs.get(id));
-            let sync_key = MacMenuSyncKey::capture(
-                self.runtime.keymap_revision,
-                &self.cfg,
-                self.vcs.git.is_some(),
-                active_buf,
-                column_mode,
-            );
-            self.runtime.macos_menu.sync(sync_key, &self.keymap);
+            let is_fullscreen = ctx.input(|i| i.viewport().fullscreen == Some(true));
+            let any_modal_open = self.any_modal_open();
 
-            let mut mac_cmds = Vec::new();
-            self.runtime.macos_menu.drain_commands(&mut mac_cmds);
-            for cmd in mac_cmds {
-                match cmd {
-                    MacMenuCommand::Action(act) => menu_out.dispatched.push(act),
-                    MacMenuCommand::OpenRecentProject(p) => menu_out.open_recent_project = Some(p),
-                    MacMenuCommand::ClearRecentProjects => menu_out.clear_recent_projects = true,
-                    MacMenuCommand::SetEncoding(enc) => menu_out.set_encoding = Some(enc),
-                    MacMenuCommand::SetLineEnding(le) => menu_out.set_line_ending = Some(le),
+            #[cfg(any(target_os = "macos", test))]
+            {
+                let active_buf = active_bid.and_then(|id| self.workspace.vfs.get(id));
+                let sync_view = MacMenuSyncView::capture(
+                    self.runtime.keymap_revision,
+                    &self.cfg,
+                    self.vcs.git.is_some(),
+                    active_buf,
+                    column_mode,
+                    is_fullscreen,
+                );
+                self.runtime
+                    .macos_menu
+                    .sync_if_changed(sync_view, &self.keymap);
+
+                let blocking_confirm_open = self.modals.blocking_confirm_modal_open();
+                let text_input_focused = ctx.wants_keyboard_input();
+                let mut mac_cmds = Vec::new();
+                self.runtime.macos_menu.drain_commands(&mut mac_cmds);
+                for cmd in mac_cmds {
+                    if !should_dispatch_macos_menu_command(
+                        &cmd,
+                        any_modal_open,
+                        blocking_confirm_open,
+                        text_input_focused,
+                    ) {
+                        continue;
+                    }
+                    match cmd {
+                        MacMenuCommand::Action(act) => menu_out.dispatched.push(act),
+                        MacMenuCommand::OpenRecentProject(p) => {
+                            menu_out.open_recent_project = Some(p);
+                        }
+                        MacMenuCommand::ClearRecentProjects => {
+                            menu_out.clear_recent_projects = true;
+                        }
+                        MacMenuCommand::SetEncoding(enc) => menu_out.set_encoding = Some(enc),
+                        MacMenuCommand::SetLineEnding(le) => menu_out.set_line_ending = Some(le),
+                    }
                 }
             }
 
-            let active_title = active_buf.map(|b| b.title.as_str());
-            let active_dirty = active_buf.is_some_and(TextBuffer::is_dirty);
-            let title_text = format_macos_window_title(
-                self.workspace.project_root.as_deref(),
-                active_title,
-                active_dirty,
-            );
-            let is_fullscreen = ctx.input(|i| i.viewport().fullscreen == Some(true));
+            let active_tab_kind = self
+                .workspace
+                .splits
+                .find_group(self.workspace.active_group_id)
+                .and_then(|g| g.active_tab())
+                .map(|t| t.kind);
+            let active_title: Option<&str> = match active_tab_kind {
+                Some(TabKind::Buffer(bid)) => self.workspace.vfs.get(bid).map(|b| b.title.as_str()),
+                Some(TabKind::Diff(did)) => self
+                    .diff_merge
+                    .diff_tabs
+                    .get(&did)
+                    .map(|d| d.tab_title.as_str()),
+                Some(TabKind::Merge(mid)) => self
+                    .diff_merge
+                    .merge_tabs
+                    .get(&mid)
+                    .map(|m| m.tab_title.as_str()),
+                None => None,
+            };
+            let title_text =
+                format_macos_window_title(self.workspace.project_root.as_deref(), active_title);
+            #[cfg(target_os = "macos")]
+            if let Some(ref ns_win) = self.runtime.native_macos_window {
+                if self.runtime.last_macos_title.as_deref() != Some(title_text.as_str()) {
+                    ns_win.set_title(&title_text);
+                    self.runtime.last_macos_title = Some(title_text.clone());
+                }
+            }
             let window_focused = self.runtime.currently_focused;
 
             let mut title_out = MacTitlebarOutput::default();
             egui::TopBottomPanel::top("macos_titlebar")
-                .exact_height(MACOS_TITLEBAR_HEIGHT)
+                .exact_height(macos_titlebar_height(pal))
                 .frame(egui::Frame::NONE.fill(pal.chrome_bg))
                 .show(ctx, |ui| {
                     title_out = show_macos_titlebar(
@@ -503,14 +558,17 @@ impl TextCragApp {
                         },
                     );
                 });
-            if title_out.open_search_all {
+            if title_out.open_search_all && !any_modal_open {
                 menu_out.dispatched.push(ActionId::SearchAll);
             }
-            if title_out.double_clicked {
-                if let Some(ns_win) = self.runtime.native_macos_window {
-                    perform_macos_window_zoom(ns_win);
+            #[cfg(target_os = "macos")]
+            if title_out.double_clicked && !any_modal_open {
+                if let Some(ref ns_win) = self.runtime.native_macos_window {
+                    ns_win.perform_titlebar_double_click();
                 }
             }
+            #[cfg(not(target_os = "macos"))]
+            let _ = title_out.double_clicked;
         } else {
             egui::TopBottomPanel::top("menu_bar")
                 .exact_height(pal.m.menu_bar_h)
@@ -696,22 +754,30 @@ impl TextCragApp {
                 );
                 ui.spacing_mut().item_spacing.y = 6.0;
                 ui.add_space(8.0);
+                let project_sc = self
+                    .keymap
+                    .shortcut_label(ToolWindowId::Project.toggle_action());
                 if vertical_stripe_button(
                     ui,
                     ToolWindowId::Project,
                     self.panels.open_left_tw == Some(ToolWindowId::Project),
                     true,
                     None,
+                    &project_sc,
                     pal,
                 ) {
                     self.toggle_tool_window(ToolWindowId::Project);
                 }
+                let commit_sc = self
+                    .keymap
+                    .shortcut_label(ToolWindowId::Commit.toggle_action());
                 if vertical_stripe_button(
                     ui,
                     ToolWindowId::Commit,
                     self.panels.open_left_tw == Some(ToolWindowId::Commit),
                     true,
                     commit_str.as_deref(),
+                    &commit_sc,
                     pal,
                 ) {
                     self.toggle_tool_window(ToolWindowId::Commit);
@@ -719,22 +785,30 @@ impl TextCragApp {
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     ui.add_space(8.0);
+                    let find_sc = self
+                        .keymap
+                        .shortcut_label(ToolWindowId::Find.toggle_action());
                     if vertical_stripe_button(
                         ui,
                         ToolWindowId::Find,
                         self.panels.open_bottom_tw == Some(ToolWindowId::Find),
                         true,
                         find_str.as_deref(),
+                        &find_sc,
                         pal,
                     ) {
                         self.toggle_tool_window(ToolWindowId::Find);
                     }
+                    let git_sc = self
+                        .keymap
+                        .shortcut_label(ToolWindowId::GitLog.toggle_action());
                     if vertical_stripe_button(
                         ui,
                         ToolWindowId::GitLog,
                         self.panels.open_bottom_tw == Some(ToolWindowId::GitLog),
                         true,
                         None,
+                        &git_sc,
                         pal,
                     ) {
                         self.toggle_tool_window(ToolWindowId::GitLog);
@@ -876,8 +950,9 @@ impl TextCragApp {
                 );
                 canvas_ui.set_clip_rect(inner_rect.intersect(ui.clip_rect()));
                 canvas_ui.spacing_mut().item_spacing.y = 0.0;
-                let ui = &mut canvas_ui;
-                // External disk conflict banner (theme-safe contrast + right-aligned action buttons)
+                {
+                    let ui = &mut canvas_ui;
+                    // External disk conflict banner (theme-safe contrast + right-aligned action buttons)
                 if let Some(conflict) = self.workspace.vfs.conflicts().first().cloned() {
                     let conf_resp = egui::Frame::NONE
                         .fill(pal.diff_conflict_bg)
@@ -1085,8 +1160,9 @@ impl TextCragApp {
                     };
                     render_split_node(ui, avail, &mut self.workspace.splits, &mut deps, &mut sctx);
                 }
-                for act in sctx.actions {
-                    self.apply_split_ui_action(act, dispatched);
+                    for act in sctx.actions {
+                        self.apply_split_ui_action(act, dispatched);
+                    }
                 }
                 if gap > 0.0 {
                     ui.painter().rect_stroke(

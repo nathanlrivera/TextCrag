@@ -1,6 +1,7 @@
 use super::*;
-use crag_core::ThemeKind;
+use crag_core::{ActionId, KeymapPreset, KeymapRegistry, ThemeKind};
 use egui::{Event, Modifiers, PointerButton, RawInput, Vec2};
+use std::collections::HashMap;
 
 fn all_tool_windows() -> [ToolWindowId; 4] {
     [
@@ -15,19 +16,65 @@ fn all_tool_windows() -> [ToolWindowId; 4] {
 fn tool_window_id_metadata_is_consistent() {
     for tw in all_tool_windows() {
         assert!(!tw.title().is_empty());
-        assert!(tw.mnemonic_digit().is_ascii_digit());
+        let _ = tw.toggle_action();
         let _ = tw.icon();
         let _ = tw.side();
     }
     assert_eq!(ToolWindowId::Project.title(), "Project");
-    assert_eq!(ToolWindowId::Project.mnemonic_digit(), '1');
-    assert_eq!(ToolWindowId::Commit.mnemonic_digit(), '2');
-    assert_eq!(ToolWindowId::GitLog.mnemonic_digit(), '3');
-    assert_eq!(ToolWindowId::Find.mnemonic_digit(), '4');
+    assert_eq!(
+        ToolWindowId::Project.toggle_action(),
+        ActionId::ToggleProjectPanel
+    );
+    assert_eq!(
+        ToolWindowId::Commit.toggle_action(),
+        ActionId::ToggleCommitPanel
+    );
+    assert_eq!(
+        ToolWindowId::GitLog.toggle_action(),
+        ActionId::ToggleGitPanel
+    );
+    assert_eq!(
+        ToolWindowId::Find.toggle_action(),
+        ActionId::ToggleFindPanel
+    );
     assert_eq!(ToolWindowId::Project.side(), StripeSide::Left);
     assert_eq!(ToolWindowId::Commit.side(), StripeSide::Left);
     assert_eq!(ToolWindowId::GitLog.side(), StripeSide::Bottom);
     assert_eq!(ToolWindowId::Find.side(), StripeSide::Bottom);
+}
+
+#[test]
+fn format_stripe_tooltip_uses_live_keymap_shortcuts_and_badges() {
+    let mac_km =
+        KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &HashMap::new());
+    let win_km = KeymapRegistry::from_preset_for_platform(
+        KeymapPreset::ClassicIdeWindowsLinux,
+        false,
+        &HashMap::new(),
+    );
+
+    let mac_proj = mac_km.shortcut_label(ToolWindowId::Project.toggle_action());
+    assert_eq!(
+        format_stripe_tooltip(ToolWindowId::Project.title(), None, &mac_proj),
+        format!("Project ({mac_proj})")
+    );
+    assert!(!mac_proj.contains("Alt+"));
+
+    let mac_commit = mac_km.shortcut_label(ToolWindowId::Commit.toggle_action());
+    assert_eq!(
+        format_stripe_tooltip(ToolWindowId::Commit.title(), Some("4"), &mac_commit),
+        format!("Commit (4) — {mac_commit}")
+    );
+
+    let win_find = win_km.shortcut_label(ToolWindowId::Find.toggle_action());
+    assert_eq!(
+        format_stripe_tooltip(ToolWindowId::Find.title(), Some("12"), &win_find),
+        "Find (12) — Alt+4"
+    );
+
+    // Unbound actions omit shortcut parentheses/dashes cleanly
+    assert_eq!(format_stripe_tooltip("Project", None, ""), "Project");
+    assert_eq!(format_stripe_tooltip("Commit", Some("2"), ""), "Commit (2)");
 }
 
 #[test]
@@ -50,7 +97,7 @@ fn vertical_stripe_buttons_render_hover_and_click() {
                                 for tw in all_tool_windows() {
                                     let badge = (tw == ToolWindowId::Find).then_some("12");
                                     let _ = vertical_stripe_button(
-                                        ui, tw, active, left_side, badge, &pal,
+                                        ui, tw, active, left_side, badge, "Cmd+1", &pal,
                                     );
                                 }
                             });
@@ -76,8 +123,15 @@ fn vertical_stripe_buttons_render_hover_and_click() {
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let v_before = ui.cursor().min;
-                    v_clicked =
-                        vertical_stripe_button(ui, ToolWindowId::Project, false, true, None, &pal);
+                    v_clicked = vertical_stripe_button(
+                        ui,
+                        ToolWindowId::Project,
+                        false,
+                        true,
+                        None,
+                        "Cmd+B",
+                        &pal,
+                    );
                     v_center = Pos2::new(v_before.x + 18.0, v_before.y + 18.0);
                 });
             },

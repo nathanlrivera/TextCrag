@@ -273,12 +273,36 @@ fn parse_cli_args_covers_all_modes_and_goto_suffixes() {
     ));
 
     // macOS .app bundle detection distinguishes bundled launches from cargo/CLI binaries
-    assert!(is_running_from_macos_app_bundle(Path::new(
-        "/Users/nathan/Applications/TextCrag.app/Contents/MacOS/textcrag"
-    )));
+    // and verifies Contents/Info.plist existence + symlink resolution.
+    assert!(macos_app_bundle_contents_dir(Path::new(
+        "/Users/dev/Applications/TextCrag.app/Contents/MacOS/textcrag"
+    ))
+    .is_some());
+    assert!(macos_app_bundle_contents_dir(Path::new(
+        "/Users/dev/Projects/TextCrag/target/release/textcrag"
+    ))
+    .is_none());
     assert!(!is_running_from_macos_app_bundle(Path::new(
-        "/Users/nathan/Projects/TextCrag/target/release/textcrag"
+        "/Users/dev/Projects/TextCrag/target/release/textcrag"
     )));
+    {
+        let bundle_tmp = tempfile::tempdir().unwrap();
+        let contents = bundle_tmp.path().join("TextCrag.app").join("Contents");
+        let macos_bin = contents.join("MacOS").join("textcrag");
+        std::fs::create_dir_all(macos_bin.parent().unwrap()).unwrap();
+        std::fs::write(&macos_bin, b"bin").unwrap();
+        // Without Contents/Info.plist, path-only lookalike must NOT count as a valid .app bundle
+        assert!(!is_running_from_macos_app_bundle(&macos_bin));
+        // Once Contents/Info.plist exists, both direct path and symlink resolve as bundled
+        std::fs::write(contents.join("Info.plist"), b"<plist/>").unwrap();
+        assert!(is_running_from_macos_app_bundle(&macos_bin));
+        #[cfg(unix)]
+        {
+            let link_path = bundle_tmp.path().join("textcrag_link");
+            std::os::unix::fs::symlink(&macos_bin, &link_path).unwrap();
+            assert!(is_running_from_macos_app_bundle(&link_path));
+        }
+    }
     let mac_dock = brand::app_macos_dock_icon();
     assert_eq!((mac_dock.width, mac_dock.height), (256, 256));
     assert_eq!(mac_dock.rgba[3], 0, "macOS Dock icon must keep HIG margin");

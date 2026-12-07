@@ -434,29 +434,33 @@ fn window_init_params(cfg: &crag_core::AppConfig) -> (f32, f32, bool) {
     )
 }
 
-/// Returns `true` when `exe_path` resides inside a macOS `.app` bundle
-/// (`<App>.app/Contents/MacOS/<bin>`).
+/// Returns the enclosing `<App>.app/Contents` directory when `exe_path` has the
+/// canonical macOS bundle executable layout (`<App>.app/Contents/MacOS/<bin>`).
 #[cfg(any(target_os = "macos", test))]
-fn is_running_from_macos_app_bundle(exe_path: &Path) -> bool {
-    let Some(macos_dir) = exe_path.parent() else {
-        return false;
-    };
+fn macos_app_bundle_contents_dir(exe_path: &Path) -> Option<&Path> {
+    let macos_dir = exe_path.parent()?;
     if macos_dir.file_name().and_then(|n| n.to_str()) != Some("MacOS") {
-        return false;
+        return None;
     }
-    let Some(contents_dir) = macos_dir.parent() else {
-        return false;
-    };
+    let contents_dir = macos_dir.parent()?;
     if contents_dir.file_name().and_then(|n| n.to_str()) != Some("Contents") {
-        return false;
+        return None;
     }
-    let Some(bundle_dir) = contents_dir.parent() else {
-        return false;
-    };
-    bundle_dir
+    let bundle_dir = contents_dir.parent()?;
+    let is_app_dir = bundle_dir
         .extension()
         .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
+    is_app_dir.then_some(contents_dir)
+}
+
+/// Returns `true` when `exe_path` (after resolving symlinks) resides inside a valid
+/// macOS `.app` bundle (`<App>.app/Contents/MacOS/<bin>` with an existing `Contents/Info.plist`).
+#[cfg(any(target_os = "macos", test))]
+fn is_running_from_macos_app_bundle(exe_path: &Path) -> bool {
+    let resolved = std::fs::canonicalize(exe_path).unwrap_or_else(|_| exe_path.to_path_buf());
+    macos_app_bundle_contents_dir(&resolved)
+        .is_some_and(|contents_dir| contents_dir.join("Info.plist").is_file())
 }
 
 fn build_root_viewport(init_w: f32, init_h: f32, init_maximized: bool) -> egui::ViewportBuilder {
@@ -684,7 +688,8 @@ fn main() {
                 app.set_cli_merge_resolved(cli_merge_flag_for_app);
             }
             app.set_native_hwnd(hwnd);
-            if cfg!(target_os = "macos") {
+            #[cfg(target_os = "macos")]
+            {
                 let ns_win = macos_native::extract_macos_window(cc);
                 app.enable_macos_native_chrome(cc.egui_ctx.clone(), ns_win);
             }

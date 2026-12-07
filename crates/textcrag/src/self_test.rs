@@ -36,7 +36,7 @@ fn create_unique_self_test_dir() -> Option<PathBuf> {
     None
 }
 
-/// Runs the deterministic 10-frame headless self-test suite invoked by `textcrag --self-test`.
+/// Runs the deterministic 11-frame headless self-test suite invoked by `textcrag --self-test`.
 pub(crate) fn run_headless_self_test() -> Result<String, String> {
     macro_rules! ensure {
         ($cond:expr, $($arg:tt)+) => {
@@ -509,6 +509,27 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
     );
     app.modals.about_dialog.open = false;
 
+    // Frame 11: Unified macOS native titlebar mode (centered title + Search All chip).
+    let expected_title = crate::macos_native::format_macos_window_title(
+        app.workspace.project_root.as_deref(),
+        Some("server.log"),
+    );
+    app.runtime.native_menu_bar_active = true;
+    let out_titlebar = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    app.runtime.native_menu_bar_active = false;
+    ensure!(
+        out_titlebar.shapes.len() > 50,
+        "Expected painted shapes in native titlebar frame"
+    );
+    ensure!(
+        shapes_contain_text(&out_titlebar.shapes, &expected_title),
+        "Native titlebar should render centered window title '{expected_title}'"
+    );
+    ensure!(
+        shapes_contain_text(&out_titlebar.shapes, "Search All..."),
+        "Native titlebar should render right-aligned 'Search All...' chip"
+    );
+
     // Verify symbol & emoji glyph coverage on embedded Proportional and Monospace fonts.
     let prop_font = egui::FontId::proportional(15.0);
     let mono_font = egui::FontId::monospace(14.0);
@@ -539,7 +560,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
     }
 
     Ok(format!(
-        "SELF_TEST_OK (indexed {} files, 10 UI frames verified)",
+        "SELF_TEST_OK (indexed {} files, 11 UI frames verified)",
         app.workspace.workspace_index.file_count(),
     ))
 }

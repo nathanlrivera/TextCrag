@@ -1,8 +1,10 @@
 //! Top Menu Bar (`File  Edit  View  Navigate  Git  Window  Help`).
 
-use super::{menu_header, menu_row, menu_separator, menu_submenu};
-use crate::theme::{measure_shortcut_keycaps_width, paint_shortcut_keycaps, ThemePalette};
-use crate::widgets::icons::{paint_icon, UiIcon};
+use super::{
+    measure_search_all_chip, menu_header, menu_row, menu_separator, menu_submenu,
+    paint_search_all_chip,
+};
+use crate::theme::ThemePalette;
 use crag_core::{ActionId, AppConfig, FileEncoding, KeymapRegistry, LineEnding, TextBuffer};
 use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use std::path::PathBuf;
@@ -34,7 +36,7 @@ pub(crate) enum MenuEntry {
     Submenu(&'static str, &'static [MenuEntry]),
 }
 
-pub(crate) const FIND_SUBMENU: &[MenuEntry] = &[
+const FIND_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Find...", ActionId::FindInFile),
     MenuEntry::Action("Replace...", ActionId::ReplaceInFile),
     MenuEntry::Action("Find Next Occurrence", ActionId::FindNext),
@@ -53,7 +55,7 @@ pub(crate) const FIND_SUBMENU: &[MenuEntry] = &[
     ),
 ];
 
-pub(crate) const JSON_SUBMENU: &[MenuEntry] = &[
+const JSON_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Format JSON", ActionId::FormatJson),
     MenuEntry::Action("Sort JSON Keys", ActionId::SortJsonKeys),
     MenuEntry::Action("Minify JSON", ActionId::MinifyJson),
@@ -62,16 +64,50 @@ pub(crate) const JSON_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Fold / Unfold JSON Container", ActionId::FoldJsonAtCaret),
 ];
 
-pub(crate) const SORT_LINES_SUBMENU: &[MenuEntry] = &[
+const SORT_LINES_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Sort Lines (A-Z)", ActionId::SortLinesAsc),
     MenuEntry::Action("Sort Lines (Z-A)", ActionId::SortLinesDesc),
     MenuEntry::Action("Reverse Lines", ActionId::ReverseLines),
     MenuEntry::Action("Delete Duplicate Lines", ActionId::DeleteDuplicateLines),
 ];
 
-pub(crate) const CONVERT_INDENTS_SUBMENU: &[MenuEntry] = &[
+const CONVERT_INDENTS_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("To Spaces", ActionId::ConvertIndentsToSpaces),
     MenuEntry::Action("To Tabs", ActionId::ConvertIndentsToTabs),
+];
+
+pub(crate) const EDIT_TOP_ENTRIES: &[MenuEntry] = &[
+    MenuEntry::Action("Undo", ActionId::Undo),
+    MenuEntry::Action("Redo", ActionId::Redo),
+    MenuEntry::Separator,
+    MenuEntry::Action("Cut", ActionId::Cut),
+    MenuEntry::Action("Copy", ActionId::Copy),
+    MenuEntry::Action("Copy Relative Path", ActionId::CopyPathReference),
+    MenuEntry::Action("Paste", ActionId::Paste),
+    MenuEntry::Separator,
+    MenuEntry::Submenu("Find", FIND_SUBMENU),
+    MenuEntry::Separator,
+];
+
+pub(crate) const EDIT_BOTTOM_ENTRIES: &[MenuEntry] = &[
+    MenuEntry::Action("Select All", ActionId::SelectAll),
+    MenuEntry::Action("Expand Selection", ActionId::ExpandSelection),
+    MenuEntry::Action("Shrink Selection", ActionId::ShrinkSelection),
+    MenuEntry::Separator,
+    MenuEntry::Action("Toggle Case", ActionId::ToggleCase),
+    MenuEntry::Action("Join Lines", ActionId::SmartJoinLines),
+    MenuEntry::Action(
+        "Duplicate Line or Selection",
+        ActionId::DuplicateLineOrSelection,
+    ),
+    MenuEntry::Action("Delete Line", ActionId::DeleteLine),
+    MenuEntry::Action("Move Line Up", ActionId::MoveLineUp),
+    MenuEntry::Action("Move Line Down", ActionId::MoveLineDown),
+    MenuEntry::Action("Toggle Line Comment", ActionId::ToggleLineComment),
+    MenuEntry::Separator,
+    MenuEntry::Submenu("JSON", JSON_SUBMENU),
+    MenuEntry::Submenu("Sort Lines", SORT_LINES_SUBMENU),
+    MenuEntry::Submenu("Convert Indents", CONVERT_INDENTS_SUBMENU),
 ];
 
 pub(crate) const PANELS_SUBMENU: &[MenuEntry] = &[
@@ -81,11 +117,23 @@ pub(crate) const PANELS_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Find", ActionId::ToggleFindPanel),
 ];
 
-pub(crate) const FOLDING_SUBMENU: &[MenuEntry] = &[
+const FOLDING_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Expand", ActionId::ExpandRegion),
     MenuEntry::Action("Collapse", ActionId::CollapseRegion),
     MenuEntry::Action("Expand All", ActionId::ExpandAll),
     MenuEntry::Action("Collapse All", ActionId::CollapseAll),
+];
+
+pub(crate) const VIEW_COMPARE_ENTRIES: &[MenuEntry] = &[
+    MenuEntry::Separator,
+    MenuEntry::Action("Compare With...", ActionId::CompareFiles),
+    MenuEntry::Action(
+        "Compare File with Editor...",
+        ActionId::CompareFileWithEditor,
+    ),
+    MenuEntry::Action("Compare with Clipboard", ActionId::CompareWithClipboard),
+    MenuEntry::Separator,
+    MenuEntry::Submenu("Folding", FOLDING_SUBMENU),
 ];
 
 const BOOKMARKS_SUBMENU: &[MenuEntry] = &[
@@ -405,39 +453,7 @@ fn show_file_menu(ui: &mut Ui, ctx: &MenuBarContext<'_>, alt_held: bool, out: &m
 fn show_edit_menu(ui: &mut Ui, ctx: &MenuBarContext<'_>, alt_held: bool, out: &mut MenuBarOutput) {
     let pal = ctx.pal;
     top_menu_bar_button(ui, "Edit", 0, alt_held, pal, |ui| {
-        const TOP_ENTRIES: &[MenuEntry] = &[
-            MenuEntry::Action("Undo", ActionId::Undo),
-            MenuEntry::Action("Redo", ActionId::Redo),
-            MenuEntry::Separator,
-            MenuEntry::Action("Cut", ActionId::Cut),
-            MenuEntry::Action("Copy", ActionId::Copy),
-            MenuEntry::Action("Copy Relative Path", ActionId::CopyPathReference),
-            MenuEntry::Action("Paste", ActionId::Paste),
-            MenuEntry::Separator,
-            MenuEntry::Submenu("Find", FIND_SUBMENU),
-            MenuEntry::Separator,
-        ];
-        const BOTTOM_ENTRIES: &[MenuEntry] = &[
-            MenuEntry::Action("Select All", ActionId::SelectAll),
-            MenuEntry::Action("Expand Selection", ActionId::ExpandSelection),
-            MenuEntry::Action("Shrink Selection", ActionId::ShrinkSelection),
-            MenuEntry::Separator,
-            MenuEntry::Action("Toggle Case", ActionId::ToggleCase),
-            MenuEntry::Action("Join Lines", ActionId::SmartJoinLines),
-            MenuEntry::Action(
-                "Duplicate Line or Selection",
-                ActionId::DuplicateLineOrSelection,
-            ),
-            MenuEntry::Action("Delete Line", ActionId::DeleteLine),
-            MenuEntry::Action("Move Line Up", ActionId::MoveLineUp),
-            MenuEntry::Action("Move Line Down", ActionId::MoveLineDown),
-            MenuEntry::Action("Toggle Line Comment", ActionId::ToggleLineComment),
-            MenuEntry::Separator,
-            MenuEntry::Submenu("JSON", JSON_SUBMENU),
-            MenuEntry::Submenu("Sort Lines", SORT_LINES_SUBMENU),
-            MenuEntry::Submenu("Convert Indents", CONVERT_INDENTS_SUBMENU),
-        ];
-        render_menu_entries(ui, ctx, TOP_ENTRIES, out);
+        render_menu_entries(ui, ctx, EDIT_TOP_ENTRIES, out);
         toggle_item(
             ui,
             ctx,
@@ -446,7 +462,7 @@ fn show_edit_menu(ui: &mut Ui, ctx: &MenuBarContext<'_>, alt_held: bool, out: &m
             ActionId::ToggleColumnSelectionMode,
             out,
         );
-        render_menu_entries(ui, ctx, BOTTOM_ENTRIES, out);
+        render_menu_entries(ui, ctx, EDIT_BOTTOM_ENTRIES, out);
     });
 }
 
@@ -479,18 +495,7 @@ fn show_view_menu(ui: &mut Ui, ctx: &MenuBarContext<'_>, alt_held: bool, out: &m
             act_item(ui, ctx, "Zoom Out UI", ActionId::ZoomOutUi, out);
             act_item(ui, ctx, "Reset UI Scale", ActionId::ResetUiZoom, out);
         });
-        const COMPARE_ENTRIES: &[MenuEntry] = &[
-            MenuEntry::Separator,
-            MenuEntry::Action("Compare With...", ActionId::CompareFiles),
-            MenuEntry::Action(
-                "Compare File with Editor...",
-                ActionId::CompareFileWithEditor,
-            ),
-            MenuEntry::Action("Compare with Clipboard", ActionId::CompareWithClipboard),
-            MenuEntry::Separator,
-            MenuEntry::Submenu("Folding", FOLDING_SUBMENU),
-        ];
-        render_menu_entries(ui, ctx, COMPARE_ENTRIES, out);
+        render_menu_entries(ui, ctx, VIEW_COMPARE_ENTRIES, out);
         menu_submenu(ui, "Active Editor", pal, |ui| {
             toggle_item(
                 ui,
@@ -533,9 +538,10 @@ fn show_view_menu(ui: &mut Ui, ctx: &MenuBarContext<'_>, alt_held: bool, out: &m
                 out,
             );
             menu_separator(ui, pal);
-            act_item(
+            toggle_item(
                 ui,
                 ctx,
+                ctx.active_buf.is_some_and(|b| b.follow_tail),
                 "Follow Log Tail (Live Stream)",
                 ActionId::ToggleFollowTail,
                 out,
@@ -626,61 +632,12 @@ pub(crate) fn show_menu_bar(ui: &mut Ui, ctx: &MenuBarContext<'_>) -> MenuBarOut
         show_help_menu(ui, ctx, alt_held, &mut out);
 
         // Right-aligned Search All quick-trigger chip (when room permits)
-        let sc = ctx.keymap.shortcut_label(ActionId::SearchAll);
-        if ui.available_width() > (180.0 * pal.m.scale) {
+        let chip = measure_search_all_chip(ui, ctx.keymap, inner_rect.height(), pal);
+        if ui.available_width() >= chip.width + 8.0 {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let chip_h = (pal.m.menu_bar_h - 8.0).max(24.0);
-                let lbl_font = FontId::proportional(pal.m.font_xs);
-                let lbl_g = ui.painter().layout_no_wrap(
-                    "Search All...".to_string(),
-                    lbl_font,
-                    Color32::PLACEHOLDER,
-                );
-                let sc_w = measure_shortcut_keycaps_width(ui.painter(), &sc, pal);
-                let sc_gap = if sc_w > 0.0 { 12.0 } else { 0.0 };
-                let ic_sz = (pal.m.icon_sz - 3.0).max(11.0);
-                let chip_w = (10.0 + ic_sz + 8.0 + lbl_g.size().x + sc_gap + sc_w + 8.0).round();
                 let (rect, resp) =
-                    ui.allocate_exact_size(Vec2::new(chip_w, chip_h), Sense::click());
-                let fill = if resp.hovered() {
-                    pal.stripe_hover
-                } else {
-                    pal.chip_bg
-                };
-                let stroke = if resp.hovered() {
-                    Stroke::new(1.0_f32, pal.border_control)
-                } else {
-                    Stroke::new(1.0_f32, pal.chip_border)
-                };
-                let rad = CornerRadius::same(pal.control_radius);
-                ui.painter().rect_filled(rect, rad, fill);
-                ui.painter()
-                    .rect_stroke(rect, rad, stroke, egui::StrokeKind::Inside);
-                let fg = if resp.hovered() {
-                    pal.text_primary
-                } else {
-                    pal.text_muted
-                };
-                let ic_center = Pos2::new(rect.min.x + 10.0 + ic_sz * 0.5, rect.center().y);
-                paint_icon(ui.painter(), ic_center, ic_sz, UiIcon::Search, fg);
-                ui.painter().galley(
-                    Pos2::new(
-                        ic_center.x + ic_sz * 0.5 + 8.0,
-                        (rect.center().y - lbl_g.size().y * 0.5).round(),
-                    ),
-                    lbl_g,
-                    fg,
-                );
-                if !sc.is_empty() {
-                    let _ = paint_shortcut_keycaps(
-                        ui.painter(),
-                        rect.max.x - 6.0,
-                        rect.center().y,
-                        &sc,
-                        pal,
-                    );
-                }
-                if resp.on_hover_text("Search All Files & Actions").clicked() {
+                    ui.allocate_exact_size(Vec2::new(chip.width, chip.height), Sense::click());
+                if paint_search_all_chip(ui, rect, resp, chip, pal) {
                     out.dispatched.push(ActionId::SearchAll);
                 }
             });

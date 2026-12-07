@@ -1,7 +1,8 @@
 //! Native macOS desktop integration: system menu bar (`NSApp.mainMenu`), unified
-//! `NSWindow` Dark/Light appearance, dirty-document close-button dot, and window zoom.
+//! `NSWindow` Dark/Light appearance, dirty-document close-button dot, title sync,
+//! and native titlebar double-click behavior.
 //!
-//! Pure menu/title logic lives in [`model`] so it compiles and unit-tests cleanly on all
+//! Pure menu/title/gating logic lives in [`model`] so it compiles and unit-tests cleanly on all
 //! platforms; `AppKit` FFI is isolated inside `bridge` under `#[cfg(target_os = "macos")]`.
 
 #[cfg(target_os = "macos")]
@@ -12,97 +13,95 @@ mod model;
 mod tests;
 
 #[cfg(target_os = "macos")]
-pub(crate) use model::build_macos_menu_bar_spec;
-pub(crate) use model::{format_macos_window_title, MacMenuCommand, MacMenuSyncKey};
+pub(crate) use bridge::{extract_macos_window, MacWindowHandle};
+pub(crate) use model::format_macos_window_title;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) use model::{should_dispatch_macos_menu_command, MacMenuCommand, MacMenuSyncView};
 
+#[cfg(any(target_os = "macos", test))]
 use crag_core::KeymapRegistry;
+#[cfg(any(target_os = "macos", test))]
+use model::{build_macos_menu_bar_spec, MacMenuSyncKey};
 
 /// Runtime owner for the native macOS global menu bar (`NSApp.mainMenu`).
-///
-/// On non-macOS targets (or in headless tests), this is a zero-cost inert holder.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Default)]
 pub(crate) struct MacMenuHost {
     #[cfg(target_os = "macos")]
     bridge: Option<bridge::MacMenuBridge>,
     last_key: Option<MacMenuSyncKey>,
+    #[cfg(test)]
+    queued_test_commands: Vec<MacMenuCommand>,
+    #[cfg(test)]
+    sync_apply_count: usize,
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl MacMenuHost {
     /// Initializes the live macOS `AppKit` menu bar bridge on macOS GUI launches.
+    ///
+    /// Returns `true` only when `AppKit` bridge initialization succeeded (main thread available).
     #[cfg(target_os = "macos")]
-    pub(crate) fn activate(&mut self, egui_ctx: egui::Context) {
+    pub(crate) fn activate(&mut self, egui_ctx: egui::Context) -> bool {
         self.bridge = bridge::MacMenuBridge::new(egui_ctx);
         self.last_key = None;
+        self.bridge.is_some()
     }
 
-    #[cfg(not(target_os = "macos"))]
-    pub(crate) fn activate(&mut self, _egui_ctx: egui::Context) {}
-
-    /// Synchronizes `NSApp.mainMenu` whenever [`MacMenuSyncKey`] changes.
-    pub(crate) fn sync(&mut self, key: MacMenuSyncKey, keymap: &KeymapRegistry) {
-        if self.last_key.as_ref() == Some(&key) {
-            return;
+    /// Synchronizes `NSApp.mainMenu` only when `view` differs from the last applied key.
+    ///
+    /// Borrows `&[PathBuf]` during comparison so steady-state frames incur zero clones.
+    /// Returns `true` when the menu specification was rebuilt.
+    pub(crate) fn sync_if_changed(
+        &mut self,
+        view: MacMenuSyncView<'_>,
+        keymap: &KeymapRegistry,
+    ) -> bool {
+        if self
+            .last_key
+            .as_ref()
+            .is_some_and(|k| k.matches_view(&view))
+        {
+            return false;
         }
+        let key = MacMenuSyncKey::from_view(view);
+        let menus = build_macos_menu_bar_spec(&key, keymap);
         #[cfg(target_os = "macos")]
         if let Some(ref br) = self.bridge {
-            let menus = build_macos_menu_bar_spec(&key, keymap);
             br.apply_menu_bar(&menus);
         }
         #[cfg(not(target_os = "macos"))]
-        let _ = keymap;
+        let _ = menus;
+        #[cfg(test)]
+        {
+            self.sync_apply_count += 1;
+        }
         self.last_key = Some(key);
+        true
     }
 
     /// Drains any pending commands clicked in the native macOS menu bar.
-    pub(crate) fn drain_commands(&self, out: &mut Vec<MacMenuCommand>) {
+    pub(crate) fn drain_commands(&mut self, out: &mut Vec<MacMenuCommand>) {
+        #[cfg(test)]
+        out.append(&mut self.queued_test_commands);
         #[cfg(target_os = "macos")]
         if let Some(ref br) = self.bridge {
             br.drain_commands(out);
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = out;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push_test_command(&mut self, cmd: MacMenuCommand) {
+        self.queued_test_commands.push(cmd);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sync_apply_count(&self) -> usize {
+        self.sync_apply_count
+    }
+
+    #[cfg(test)]
+    pub(crate) fn invalidate(&mut self) {
+        self.last_key = None;
     }
 }
-
-/// Extracts the raw macOS `NSWindow` pointer from an `eframe` [`eframe::CreationContext`].
-#[cfg(target_os = "macos")]
-pub(crate) fn extract_macos_window(cc: &eframe::CreationContext<'_>) -> Option<usize> {
-    bridge::extract_macos_window_impl(cc)
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn extract_macos_window(_cc: &eframe::CreationContext<'_>) -> Option<usize> {
-    None
-}
-
-/// Syncs `NSWindow` dark/light `NSAppearance`, background color, and transparent unified titlebar.
-#[cfg(target_os = "macos")]
-pub(crate) fn sync_macos_window_appearance(ns_window_ptr: usize, bg_rgb: [u8; 3], dark_mode: bool) {
-    bridge::sync_macos_window_appearance_impl(ns_window_ptr, bg_rgb, dark_mode);
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn sync_macos_window_appearance(
-    _ns_window_ptr: usize,
-    _bg_rgb: [u8; 3],
-    _dark_mode: bool,
-) {
-}
-
-/// Syncs the native macOS dirty-document indicator dot inside the red close traffic light.
-#[cfg(target_os = "macos")]
-pub(crate) fn sync_macos_document_edited(ns_window_ptr: usize, edited: bool) {
-    bridge::sync_macos_document_edited_impl(ns_window_ptr, edited);
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn sync_macos_document_edited(_ns_window_ptr: usize, _edited: bool) {}
-
-/// Performs native macOS window zoom (double-click on unified titlebar).
-#[cfg(target_os = "macos")]
-pub(crate) fn perform_macos_window_zoom(ns_window_ptr: usize) {
-    bridge::perform_macos_window_zoom_impl(ns_window_ptr);
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn perform_macos_window_zoom(_ns_window_ptr: usize) {}

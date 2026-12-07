@@ -213,14 +213,14 @@ impl TextCragApp {
         self.runtime.native_hwnd = hwnd;
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn enable_macos_native_chrome(
         &mut self,
         egui_ctx: egui::Context,
-        ns_window: Option<usize>,
+        ns_window: Option<crate::macos_native::MacWindowHandle>,
     ) {
         self.runtime.native_macos_window = ns_window;
-        self.runtime.native_menu_bar_active = true;
-        self.runtime.macos_menu.activate(egui_ctx);
+        self.runtime.native_menu_bar_active = self.runtime.macos_menu.activate(egui_ctx);
     }
 
     pub(crate) fn set_cli_merge_resolved(&mut self, flag: Arc<AtomicBool>) {
@@ -2225,6 +2225,13 @@ impl TextCragApp {
         }
     }
 
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) fn has_dirty_buffers_for_exit(&self) -> bool {
+        self.workspace.vfs.iter().any(|(&bid, b)| {
+            window_guard::buffer_is_dirty_for_close(b) && self.workspace.splits.contains_buffer(bid)
+        })
+    }
+
     pub(super) fn dirty_buffers_for_exit(&self) -> Vec<BufferId> {
         self.workspace
             .vfs
@@ -2349,6 +2356,10 @@ impl eframe::App for TextCragApp {
         }
         let _ = self.save_session();
         self.save_config();
+        #[cfg(target_os = "macos")]
+        {
+            self.runtime.native_macos_window = None;
+        }
     }
 }
 

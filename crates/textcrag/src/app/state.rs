@@ -439,6 +439,14 @@ impl ModalState {
             || panels.git_log_pane.has_open_modal()
     }
 
+    /// Returns `true` when a blocking confirmation modal is active and must not be stacked with
+    /// another close/exit confirmation prompt.
+    pub(super) fn blocking_confirm_modal_open(&self) -> bool {
+        self.pending_close.is_some()
+            || self.pending_encoding_action.is_some()
+            || self.pending_git_confirm.is_some()
+    }
+
     /// Dismisses all transient popups/dialogs so at most one modal surface is open at a time.
     pub(super) fn close_transient_popups(&mut self) {
         self.search_all.open = false;
@@ -498,11 +506,19 @@ pub(crate) struct RuntimeHostState {
     pub(crate) dpi_epoch: u32,
     pub(crate) startup_window_settle_frames: u8,
     pub(crate) native_hwnd: Option<isize>,
-    pub(crate) native_macos_window: Option<usize>,
+    #[cfg(target_os = "macos")]
+    pub(crate) native_macos_window: Option<crate::macos_native::MacWindowHandle>,
     pub(crate) native_menu_bar_active: bool,
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) macos_menu: crate::macos_native::MacMenuHost,
     pub(crate) keymap_revision: u64,
+    pub(crate) last_dwm_theme: Option<crag_core::ThemeKind>,
+    #[cfg(target_os = "macos")]
+    pub(crate) last_macos_theme: Option<crag_core::ThemeKind>,
+    #[cfg(target_os = "macos")]
     pub(crate) last_macos_document_edited: Option<bool>,
+    #[cfg(target_os = "macos")]
+    pub(crate) last_macos_title: Option<String>,
     pub(crate) restore_saved_size_on_unmaximize: bool,
     pub(crate) last_auto_save_check: Instant,
     pub(crate) last_fs_poll: Instant,
@@ -539,11 +555,19 @@ impl RuntimeHostState {
             dpi_epoch: 0,
             startup_window_settle_frames,
             native_hwnd: None,
+            #[cfg(target_os = "macos")]
             native_macos_window: None,
             native_menu_bar_active: false,
+            #[cfg(any(target_os = "macos", test))]
             macos_menu: crate::macos_native::MacMenuHost::default(),
             keymap_revision: 0,
+            last_dwm_theme: None,
+            #[cfg(target_os = "macos")]
+            last_macos_theme: None,
+            #[cfg(target_os = "macos")]
             last_macos_document_edited: None,
+            #[cfg(target_os = "macos")]
+            last_macos_title: None,
             restore_saved_size_on_unmaximize: false,
             last_auto_save_check: now,
             last_fs_poll: now,

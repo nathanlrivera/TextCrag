@@ -1,9 +1,10 @@
-//! Compact 36px upright Left Icon Rail featuring crisp centered vector icons,
-//! outer-edge 3px active accent bar with accent-tinted icon, optional sequential mnemonic digit (`1`..`4`),
-//! optional bottom-right badge pill, and rich hover tooltips.
+//! Upright Left Icon Rail featuring crisp centered vector icons, rounded-square
+//! active/hover pill tiles (with a 3px outer-edge accent bar in High Contrast),
+//! optional bottom-right count badge pills, and live keymap-aware hover tooltips.
 
 use crate::theme::ThemePalette;
 use crate::widgets::icons::{paint_icon, UiIcon};
+use crag_core::ActionId;
 use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Sense, Ui, Vec2};
 
 #[cfg(test)]
@@ -11,10 +12,10 @@ mod tests;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ToolWindowId {
-    Project, // Alt+1 (Left dock)
-    Commit,  // Alt+2 (Left dock)
-    GitLog,  // Alt+3 (Bottom dock)
-    Find,    // Alt+4 (Bottom dock)
+    Project, // Left dock
+    Commit,  // Left dock
+    GitLog,  // Bottom dock
+    Find,    // Bottom dock
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,13 +34,13 @@ impl ToolWindowId {
         }
     }
 
-    /// Returns the sequential mnemonic digit assigned to this panel (`1`..`4`).
-    pub(crate) fn mnemonic_digit(self) -> char {
+    /// Returns the keymap [`ActionId`] that toggles this tool window.
+    pub(crate) fn toggle_action(self) -> ActionId {
         match self {
-            ToolWindowId::Project => '1',
-            ToolWindowId::Commit => '2',
-            ToolWindowId::GitLog => '3',
-            ToolWindowId::Find => '4',
+            ToolWindowId::Project => ActionId::ToggleProjectPanel,
+            ToolWindowId::Commit => ActionId::ToggleCommitPanel,
+            ToolWindowId::GitLog => ActionId::ToggleGitPanel,
+            ToolWindowId::Find => ActionId::ToggleFindPanel,
         }
     }
 
@@ -60,6 +61,18 @@ impl ToolWindowId {
     }
 }
 
+/// Formats a rail button tooltip using the live keymap shortcut label (never hardcoded).
+pub(super) fn format_stripe_tooltip(title: &str, badge: Option<&str>, shortcut: &str) -> String {
+    let badge = badge.filter(|b| !b.is_empty());
+    let shortcut = shortcut.trim();
+    match (badge, shortcut.is_empty()) {
+        (Some(b), false) => format!("{title} ({b}) — {shortcut}"),
+        (Some(b), true) => format!("{title} ({b})"),
+        (None, false) => format!("{title} ({shortcut})"),
+        (None, true) => title.to_owned(),
+    }
+}
+
 /// Paints a compact upright tool-window icon rail button with a centered
 /// rounded-square active/hover pill tile, optional quiet count badge, and hover tooltip.
 pub(crate) fn vertical_stripe_button(
@@ -68,6 +81,7 @@ pub(crate) fn vertical_stripe_button(
     active: bool,
     left_side: bool,
     badge: Option<&str>,
+    shortcut: &str,
     pal: &ThemePalette,
 ) -> bool {
     let side = (pal.m.stripe_w - 1.0).max(36.0);
@@ -155,9 +169,6 @@ pub(crate) fn vertical_stripe_button(
         );
     }
 
-    let tip = match badge.filter(|b| !b.is_empty()) {
-        Some(b) => format!("{} ({b}) — Alt+{}", tw.title(), tw.mnemonic_digit()),
-        None => format!("{} (Alt+{})", tw.title(), tw.mnemonic_digit()),
-    };
+    let tip = format_stripe_tooltip(tw.title(), badge, shortcut);
     resp.on_hover_text(tip).clicked()
 }

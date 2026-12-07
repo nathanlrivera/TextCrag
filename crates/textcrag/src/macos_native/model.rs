@@ -1,20 +1,25 @@
 //! Pure, cross-platform macOS native menu bar and titlebar specification model.
 //!
 //! Separated from `AppKit` FFI so every menu layout, key equivalent, sync-key transition,
-//! and window title formatting invariant is unit-tested on all platforms without an
-//! `NSApplication` instance.
+//! modal/focus gate, non-Latin chord fallback, double-click preference parser, and window
+//! title formatting invariant is unit-tested on all platforms without an `NSApplication`.
 
 use crate::brand;
+#[cfg(any(target_os = "macos", test))]
 use crate::widgets::menu_and_bars::{
-    MenuEntry, CONVERT_INDENTS_SUBMENU, FIND_SUBMENU, FOLDING_SUBMENU, GIT_ACTIVE_MENU,
-    JSON_SUBMENU, NAVIGATE_MENU, PANELS_SUBMENU, SORT_LINES_SUBMENU, WINDOW_EDITOR_TABS_SUBMENU,
+    MenuEntry, EDIT_BOTTOM_ENTRIES, EDIT_TOP_ENTRIES, GIT_ACTIVE_MENU, NAVIGATE_MENU,
+    PANELS_SUBMENU, VIEW_COMPARE_ENTRIES, WINDOW_EDITOR_TABS_SUBMENU,
 };
+#[cfg(any(target_os = "macos", test))]
 use crag_core::{
     ActionId, AppConfig, FileEncoding, KeyChord, KeyCode, KeymapRegistry, LineEnding, TextBuffer,
 };
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(target_os = "macos", test))]
+use std::path::PathBuf;
 
 /// User-triggered command originating from the native macOS global menu bar.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MacMenuCommand {
     Action(ActionId),
@@ -25,6 +30,7 @@ pub(crate) enum MacMenuCommand {
 }
 
 /// Platform-independent key equivalent descriptor mapped onto `NSMenuItem` key equivalents.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MacKeyEquivalent {
     pub(crate) key: String,
@@ -35,6 +41,7 @@ pub(crate) struct MacKeyEquivalent {
 }
 
 /// Standard `AppKit` responder selector bound to a macOS system menu item.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeSystemSelector {
     Hide,
@@ -47,6 +54,7 @@ pub(crate) enum NativeSystemSelector {
 }
 
 /// Special macOS menu roles registered on `NSApplication` (`Services`, `Window`, `Help`).
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MacMenuRole {
     Standard,
@@ -57,6 +65,7 @@ pub(crate) enum MacMenuRole {
 }
 
 /// A single item inside a native macOS `NSMenu`.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MacMenuItemSpec {
     Separator,
@@ -71,11 +80,13 @@ pub(crate) enum MacMenuItemSpec {
         title: String,
         selector: NativeSystemSelector,
         key_equivalent: Option<MacKeyEquivalent>,
+        enabled: bool,
     },
     Submenu(MacMenuSpec),
 }
 
 /// Declarative descriptor of an `NSMenu` and its children.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MacMenuSpec {
     pub(crate) title: String,
@@ -83,9 +94,67 @@ pub(crate) struct MacMenuSpec {
     pub(crate) items: Vec<MacMenuItemSpec>,
 }
 
-/// Typed cache key capturing every input that affects the native macOS menu bar.
+/// Borrowed per-frame view of all inputs affecting the native macOS menu bar.
 ///
-/// The `AppKit` bridge only rebuilds `NSApp.mainMenu` when this key changes.
+/// Compared against [`MacMenuSyncKey`] before allocating or cloning `recent_projects`.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MacMenuSyncView<'a> {
+    pub(crate) keymap_revision: u64,
+    pub(crate) recent_projects: &'a [PathBuf],
+    pub(crate) git_active: bool,
+    pub(crate) active_encoding: Option<FileEncoding>,
+    pub(crate) active_line_ending: Option<LineEnding>,
+    pub(crate) active_read_only: bool,
+    pub(crate) auto_save_enabled: bool,
+    pub(crate) column_mode: bool,
+    pub(crate) show_navigation_bar: bool,
+    pub(crate) show_status_bar: bool,
+    pub(crate) soft_wrap: bool,
+    pub(crate) show_whitespaces: bool,
+    pub(crate) show_line_numbers: bool,
+    pub(crate) show_indent_guides: bool,
+    pub(crate) subword_navigation: bool,
+    pub(crate) follow_tail: bool,
+    pub(crate) is_fullscreen: bool,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl<'a> MacMenuSyncView<'a> {
+    pub(crate) fn capture(
+        keymap_revision: u64,
+        cfg: &'a AppConfig,
+        git_active: bool,
+        active_buf: Option<&TextBuffer>,
+        column_mode: bool,
+        is_fullscreen: bool,
+    ) -> Self {
+        Self {
+            keymap_revision,
+            recent_projects: &cfg.recent_projects,
+            git_active,
+            active_encoding: active_buf.map(|b| b.encoding),
+            active_line_ending: active_buf.map(|b| b.line_ending),
+            active_read_only: active_buf.is_some_and(|b| b.read_only),
+            auto_save_enabled: cfg.auto_save_on_focus_loss || cfg.auto_save_idle_enabled,
+            column_mode,
+            show_navigation_bar: cfg.show_navigation_bar,
+            show_status_bar: cfg.show_status_bar,
+            soft_wrap: cfg.soft_wrap,
+            show_whitespaces: cfg.show_whitespaces,
+            show_line_numbers: cfg.show_line_numbers,
+            show_indent_guides: cfg.show_indent_guides,
+            subword_navigation: cfg.subword_navigation,
+            follow_tail: active_buf.is_some_and(|b| b.follow_tail),
+            is_fullscreen,
+        }
+    }
+}
+
+/// Owned cache key capturing every input that affects the native macOS menu bar.
+///
+/// The `AppKit` bridge only rebuilds changed submenus when [`MacMenuSyncView`] differs from this key.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MacMenuSyncKey {
     pub(crate) keymap_revision: u64,
@@ -104,38 +173,161 @@ pub(crate) struct MacMenuSyncKey {
     pub(crate) show_indent_guides: bool,
     pub(crate) subword_navigation: bool,
     pub(crate) follow_tail: bool,
+    pub(crate) is_fullscreen: bool,
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl MacMenuSyncKey {
+    pub(crate) fn matches_view(&self, view: &MacMenuSyncView<'_>) -> bool {
+        self.keymap_revision == view.keymap_revision
+            && self.git_active == view.git_active
+            && self.active_encoding == view.active_encoding
+            && self.active_line_ending == view.active_line_ending
+            && self.active_read_only == view.active_read_only
+            && self.auto_save_enabled == view.auto_save_enabled
+            && self.column_mode == view.column_mode
+            && self.show_navigation_bar == view.show_navigation_bar
+            && self.show_status_bar == view.show_status_bar
+            && self.soft_wrap == view.soft_wrap
+            && self.show_whitespaces == view.show_whitespaces
+            && self.show_line_numbers == view.show_line_numbers
+            && self.show_indent_guides == view.show_indent_guides
+            && self.subword_navigation == view.subword_navigation
+            && self.follow_tail == view.follow_tail
+            && self.is_fullscreen == view.is_fullscreen
+            && self.recent_projects.as_slice() == view.recent_projects
+    }
+
+    pub(crate) fn from_view(view: MacMenuSyncView<'_>) -> Self {
+        Self {
+            keymap_revision: view.keymap_revision,
+            recent_projects: view.recent_projects.to_vec(),
+            git_active: view.git_active,
+            active_encoding: view.active_encoding,
+            active_line_ending: view.active_line_ending,
+            active_read_only: view.active_read_only,
+            auto_save_enabled: view.auto_save_enabled,
+            column_mode: view.column_mode,
+            show_navigation_bar: view.show_navigation_bar,
+            show_status_bar: view.show_status_bar,
+            soft_wrap: view.soft_wrap,
+            show_whitespaces: view.show_whitespaces,
+            show_line_numbers: view.show_line_numbers,
+            show_indent_guides: view.show_indent_guides,
+            subword_navigation: view.subword_navigation,
+            follow_tail: view.follow_tail,
+            is_fullscreen: view.is_fullscreen,
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn capture(
         keymap_revision: u64,
         cfg: &AppConfig,
         git_active: bool,
         active_buf: Option<&TextBuffer>,
         column_mode: bool,
+        is_fullscreen: bool,
     ) -> Self {
-        Self {
+        Self::from_view(MacMenuSyncView::capture(
             keymap_revision,
-            recent_projects: cfg.recent_projects.clone(),
+            cfg,
             git_active,
-            active_encoding: active_buf.map(|b| b.encoding),
-            active_line_ending: active_buf.map(|b| b.line_ending),
-            active_read_only: active_buf.is_some_and(|b| b.read_only),
-            auto_save_enabled: cfg.auto_save_on_focus_loss || cfg.auto_save_idle_enabled,
+            active_buf,
             column_mode,
-            show_navigation_bar: cfg.show_navigation_bar,
-            show_status_bar: cfg.show_status_bar,
-            soft_wrap: cfg.soft_wrap,
-            show_whitespaces: cfg.show_whitespaces,
-            show_line_numbers: cfg.show_line_numbers,
-            show_indent_guides: cfg.show_indent_guides,
-            subword_navigation: cfg.subword_navigation,
-            follow_tail: active_buf.is_some_and(|b| b.follow_tail),
+            is_fullscreen,
+        ))
+    }
+}
+
+/// Decides whether a command drained from the native macOS menu bar should be dispatched
+/// given current modal and `TextEdit` keyboard-focus state.
+///
+/// - While any modal is open, non-exit commands are dropped (preventing stacked modals or
+///   silently discarding unapplied `SettingsDialog` edits); `ExitApp` is allowed only when no
+///   blocking confirmation modal (`pending_close`, `pending_encoding_action`, `pending_git_confirm`)
+///   is active.
+/// - While a `TextEdit` (e.g. Find bar or Commit message) owns keyboard input, local editing
+///   commands (`Copy`, `Cut`, `Paste`, `SelectAll`, `Undo`, `Redo`) are dropped so they never
+///   mutate the background code editor buffer.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn should_dispatch_macos_menu_command(
+    cmd: &MacMenuCommand,
+    any_modal_open: bool,
+    blocking_confirm_open: bool,
+    text_input_focused: bool,
+) -> bool {
+    if any_modal_open {
+        return matches!(cmd, MacMenuCommand::Action(ActionId::ExitApp)) && !blocking_confirm_open;
+    }
+    if text_input_focused {
+        if let MacMenuCommand::Action(act) = cmd {
+            if matches!(
+                act,
+                ActionId::Copy
+                    | ActionId::Cut
+                    | ActionId::Paste
+                    | ActionId::SelectAll
+                    | ActionId::Undo
+                    | ActionId::Redo
+            ) {
+                return false;
+            }
         }
+    }
+    true
+}
+
+/// Action triggered by double-clicking the macOS unified titlebar per `AppleActionOnDoubleClick`.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MacTitlebarDoubleClickAction {
+    Zoom,
+    Minimize,
+    None,
+}
+
+/// Maps the macOS `AppleActionOnDoubleClick` user default string to a window action.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn parse_macos_double_click_action(pref: Option<&str>) -> MacTitlebarDoubleClickAction {
+    match pref.map(str::trim) {
+        Some(s) if s.eq_ignore_ascii_case("Minimize") => MacTitlebarDoubleClickAction::Minimize,
+        Some(s) if s.eq_ignore_ascii_case("None") => MacTitlebarDoubleClickAction::None,
+        _ => MacTitlebarDoubleClickAction::Zoom,
+    }
+}
+
+/// Resolves the lowercase ASCII key letter for reserved macOS system menu chords
+/// (`Cmd+Q`, `Cmd+H`, `Opt+Cmd+H`, `Cmd+M`, `Ctrl+Cmd+F`).
+///
+/// Prefers ASCII alphabetic characters from `charactersIgnoringModifiers` (preserving Dvorak,
+/// Colemak, AZERTY, and QWERTZ layouts), falling back to macOS hardware virtual `keyCode`s
+/// (`kVK_ANSI_Q = 12`, `kVK_ANSI_H = 4`, `kVK_ANSI_M = 46`, `kVK_ANSI_F = 3`) on non-Latin
+/// layouts such as Russian, Greek, Hebrew, or Arabic.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn resolve_macos_system_chord_key(
+    chars_ignoring_mods: Option<&str>,
+    hardware_key_code: u16,
+) -> Option<char> {
+    if let Some(s) = chars_ignoring_mods {
+        let mut iter = s.chars();
+        if let (Some(ch), None) = (iter.next(), iter.next()) {
+            if ch.is_ascii_alphabetic() {
+                return Some(ch.to_ascii_lowercase());
+            }
+        }
+    }
+    match hardware_key_code {
+        12 => Some('q'),
+        4 => Some('h'),
+        46 => Some('m'),
+        3 => Some('f'),
+        _ => None,
     }
 }
 
 /// Maps a [`KeyChord`] into a macOS `NSMenuItem` key equivalent string and modifier mask.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn chord_to_macos_key_equivalent(chord: KeyChord) -> Option<MacKeyEquivalent> {
     let key = match chord.key {
         KeyCode::A => "a",
@@ -221,15 +413,27 @@ pub(crate) fn chord_to_macos_key_equivalent(chord: KeyChord) -> Option<MacKeyEqu
     })
 }
 
+/// Resolves the primary key chord for `act`, falling back to context-scoped bindings
+/// (such as `CompareFiles` -> `Cmd+D` in `KeyContext::ToolWindow`) when no global chord exists.
+#[cfg(any(target_os = "macos", test))]
+fn primary_chord_for_action(keymap: &KeymapRegistry, act: ActionId) -> Option<KeyChord> {
+    keymap.shortcut_for(act).or_else(|| {
+        let label = keymap.shortcut_label(act);
+        label
+            .split(';')
+            .find_map(|part| KeyChord::parse(part.trim()))
+    })
+}
+
+#[cfg(any(target_os = "macos", test))]
 fn action_item(
     title: impl Into<String>,
     act: ActionId,
     keymap: &KeymapRegistry,
     checked: bool,
 ) -> MacMenuItemSpec {
-    let key_equivalent = keymap
-        .shortcut_for(act)
-        .and_then(chord_to_macos_key_equivalent);
+    let key_equivalent =
+        primary_chord_for_action(keymap, act).and_then(chord_to_macos_key_equivalent);
     MacMenuItemSpec::Command {
         title: title.into(),
         command: MacMenuCommand::Action(act),
@@ -238,6 +442,7 @@ fn action_item(
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn convert_static_entries(entries: &[MenuEntry], keymap: &KeymapRegistry) -> Vec<MacMenuItemSpec> {
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
@@ -260,10 +465,23 @@ fn convert_static_entries(entries: &[MenuEntry], keymap: &KeymapRegistry) -> Vec
 
 /// Builds the full Apple HIG macOS menu bar specification:
 /// `TextCrag | File | Edit | View | Navigate | Git | Window | Help`.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn build_macos_menu_bar_spec(
     key: &MacMenuSyncKey,
     keymap: &KeymapRegistry,
 ) -> Vec<MacMenuSpec> {
+    let quit_key_equivalent = primary_chord_for_action(keymap, ActionId::ExitApp)
+        .and_then(chord_to_macos_key_equivalent)
+        .or_else(|| {
+            Some(MacKeyEquivalent {
+                key: "q".to_owned(),
+                cmd: true,
+                shift: false,
+                option: false,
+                control: false,
+            })
+        });
+
     let app_menu = MacMenuSpec {
         title: brand::APP_NAME.to_owned(),
         role: MacMenuRole::AppMenu,
@@ -288,6 +506,7 @@ pub(crate) fn build_macos_menu_bar_spec(
                     option: false,
                     control: false,
                 }),
+                enabled: true,
             },
             MacMenuItemSpec::SystemAction {
                 title: "Hide Others".to_owned(),
@@ -299,23 +518,19 @@ pub(crate) fn build_macos_menu_bar_spec(
                     option: true,
                     control: false,
                 }),
+                enabled: true,
             },
             MacMenuItemSpec::SystemAction {
                 title: "Show All".to_owned(),
                 selector: NativeSystemSelector::ShowAll,
                 key_equivalent: None,
+                enabled: true,
             },
             MacMenuItemSpec::Separator,
             MacMenuItemSpec::Command {
                 title: format!("Quit {}", brand::APP_NAME),
                 command: MacMenuCommand::Action(ActionId::ExitApp),
-                key_equivalent: Some(MacKeyEquivalent {
-                    key: "q".to_owned(),
-                    cmd: true,
-                    shift: false,
-                    option: false,
-                    control: false,
-                }),
+                key_equivalent: quit_key_equivalent,
                 checked: false,
             },
         ],
@@ -333,7 +548,7 @@ pub(crate) fn build_macos_menu_bar_spec(
                 |s| s.to_string_lossy().into_owned(),
             );
             recent_items.push(MacMenuItemSpec::Command {
-                title: format!("{name}  —  {}", path.display()),
+                title: format!("{name} — {}", path.display()),
                 command: MacMenuCommand::OpenRecentProject(path.clone()),
                 key_equivalent: None,
                 checked: false,
@@ -437,177 +652,110 @@ pub(crate) fn build_macos_menu_bar_spec(
         ],
     };
 
+    let mut edit_items = convert_static_entries(EDIT_TOP_ENTRIES, keymap);
+    edit_items.push(action_item(
+        "Column Selection Mode",
+        ActionId::ToggleColumnSelectionMode,
+        keymap,
+        key.column_mode,
+    ));
+    edit_items.extend(convert_static_entries(EDIT_BOTTOM_ENTRIES, keymap));
     let edit_menu = MacMenuSpec {
         title: "Edit".to_owned(),
         role: MacMenuRole::Standard,
-        items: vec![
-            action_item("Undo", ActionId::Undo, keymap, false),
-            action_item("Redo", ActionId::Redo, keymap, false),
-            MacMenuItemSpec::Separator,
-            action_item("Cut", ActionId::Cut, keymap, false),
-            action_item("Copy", ActionId::Copy, keymap, false),
-            action_item(
-                "Copy Relative Path",
-                ActionId::CopyPathReference,
-                keymap,
-                false,
-            ),
-            action_item("Paste", ActionId::Paste, keymap, false),
-            MacMenuItemSpec::Separator,
-            MacMenuItemSpec::Submenu(MacMenuSpec {
-                title: "Find".to_owned(),
-                role: MacMenuRole::Standard,
-                items: convert_static_entries(FIND_SUBMENU, keymap),
-            }),
-            MacMenuItemSpec::Separator,
-            action_item(
-                "Column Selection Mode",
-                ActionId::ToggleColumnSelectionMode,
-                keymap,
-                key.column_mode,
-            ),
-            action_item("Select All", ActionId::SelectAll, keymap, false),
-            action_item("Expand Selection", ActionId::ExpandSelection, keymap, false),
-            action_item("Shrink Selection", ActionId::ShrinkSelection, keymap, false),
-            MacMenuItemSpec::Separator,
-            action_item("Toggle Case", ActionId::ToggleCase, keymap, false),
-            action_item("Join Lines", ActionId::SmartJoinLines, keymap, false),
-            action_item(
-                "Duplicate Line or Selection",
-                ActionId::DuplicateLineOrSelection,
-                keymap,
-                false,
-            ),
-            action_item("Delete Line", ActionId::DeleteLine, keymap, false),
-            action_item("Move Line Up", ActionId::MoveLineUp, keymap, false),
-            action_item("Move Line Down", ActionId::MoveLineDown, keymap, false),
-            action_item(
-                "Toggle Line Comment",
-                ActionId::ToggleLineComment,
-                keymap,
-                false,
-            ),
-            MacMenuItemSpec::Separator,
-            MacMenuItemSpec::Submenu(MacMenuSpec {
-                title: "JSON".to_owned(),
-                role: MacMenuRole::Standard,
-                items: convert_static_entries(JSON_SUBMENU, keymap),
-            }),
-            MacMenuItemSpec::Submenu(MacMenuSpec {
-                title: "Sort Lines".to_owned(),
-                role: MacMenuRole::Standard,
-                items: convert_static_entries(SORT_LINES_SUBMENU, keymap),
-            }),
-            MacMenuItemSpec::Submenu(MacMenuSpec {
-                title: "Convert Indents".to_owned(),
-                role: MacMenuRole::Standard,
-                items: convert_static_entries(CONVERT_INDENTS_SUBMENU, keymap),
-            }),
-        ],
+        items: edit_items,
     };
 
+    let fullscreen_title = if key.is_fullscreen {
+        "Exit Full Screen"
+    } else {
+        "Enter Full Screen"
+    };
+    let mut view_items = vec![
+        MacMenuItemSpec::Submenu(MacMenuSpec {
+            title: "Panels".to_owned(),
+            role: MacMenuRole::Standard,
+            items: convert_static_entries(PANELS_SUBMENU, keymap),
+        }),
+        MacMenuItemSpec::Submenu(MacMenuSpec {
+            title: "Appearance".to_owned(),
+            role: MacMenuRole::Standard,
+            items: vec![
+                action_item(
+                    "Navigation Bar",
+                    ActionId::ToggleNavigationBar,
+                    keymap,
+                    key.show_navigation_bar,
+                ),
+                action_item(
+                    "Status Bar",
+                    ActionId::ToggleStatusBar,
+                    keymap,
+                    key.show_status_bar,
+                ),
+                MacMenuItemSpec::Separator,
+                action_item("Zoom In UI", ActionId::ZoomInUi, keymap, false),
+                action_item("Zoom Out UI", ActionId::ZoomOutUi, keymap, false),
+                action_item("Reset UI Scale", ActionId::ResetUiZoom, keymap, false),
+            ],
+        }),
+    ];
+    view_items.extend(convert_static_entries(VIEW_COMPARE_ENTRIES, keymap));
+    view_items.push(MacMenuItemSpec::Submenu(MacMenuSpec {
+        title: "Active Editor".to_owned(),
+        role: MacMenuRole::Standard,
+        items: vec![
+            action_item("Soft-Wrap", ActionId::ToggleSoftWrap, keymap, key.soft_wrap),
+            action_item(
+                "Show Whitespaces",
+                ActionId::ToggleShowWhitespaces,
+                keymap,
+                key.show_whitespaces,
+            ),
+            action_item(
+                "Show Line Numbers",
+                ActionId::ToggleLineNumbers,
+                keymap,
+                key.show_line_numbers,
+            ),
+            action_item(
+                "Show Indent Guides",
+                ActionId::ToggleIndentGuides,
+                keymap,
+                key.show_indent_guides,
+            ),
+            action_item(
+                "Use Subword Navigation",
+                ActionId::ToggleSubwordNavigation,
+                keymap,
+                key.subword_navigation,
+            ),
+            MacMenuItemSpec::Separator,
+            action_item(
+                "Follow Log Tail (Live Stream)",
+                ActionId::ToggleFollowTail,
+                keymap,
+                key.follow_tail,
+            ),
+        ],
+    }));
+    view_items.push(MacMenuItemSpec::Separator);
+    view_items.push(MacMenuItemSpec::SystemAction {
+        title: fullscreen_title.to_owned(),
+        selector: NativeSystemSelector::ToggleFullScreen,
+        key_equivalent: Some(MacKeyEquivalent {
+            key: "f".to_owned(),
+            cmd: true,
+            shift: false,
+            option: false,
+            control: true,
+        }),
+        enabled: true,
+    });
     let view_menu = MacMenuSpec {
         title: "View".to_owned(),
         role: MacMenuRole::Standard,
-        items: vec![
-            MacMenuItemSpec::Submenu(MacMenuSpec {
-                title: "Panels".to_owned(),
-                role: MacMenuRole::Standard,
-                items: convert_static_entries(PANELS_SUBMENU, keymap),
-            }),
-            MacMenuItemSpec::Submenu(MacMenuSpec {
-                title: "Appearance".to_owned(),
-                role: MacMenuRole::Standard,
-                items: vec![
-                    action_item(
-                        "Navigation Bar",
-                        ActionId::ToggleNavigationBar,
-                        keymap,
-                        key.show_navigation_bar,
-                    ),
-                    action_item(
-                        "Status Bar",
-                        ActionId::ToggleStatusBar,
-                        keymap,
-                        key.show_status_bar,
-                    ),
-                    MacMenuItemSpec::Separator,
-                    action_item("Zoom In UI", ActionId::ZoomInUi, keymap, false),
-                    action_item("Zoom Out UI", ActionId::ZoomOutUi, keymap, false),
-                    action_item("Reset UI Scale", ActionId::ResetUiZoom, keymap, false),
-                ],
-            }),
-            MacMenuItemSpec::Separator,
-            action_item("Compare With...", ActionId::CompareFiles, keymap, false),
-            action_item(
-                "Compare File with Editor...",
-                ActionId::CompareFileWithEditor,
-                keymap,
-                false,
-            ),
-            action_item(
-                "Compare with Clipboard",
-                ActionId::CompareWithClipboard,
-                keymap,
-                false,
-            ),
-            MacMenuItemSpec::Separator,
-            MacMenuItemSpec::Submenu(MacMenuSpec {
-                title: "Folding".to_owned(),
-                role: MacMenuRole::Standard,
-                items: convert_static_entries(FOLDING_SUBMENU, keymap),
-            }),
-            MacMenuItemSpec::Submenu(MacMenuSpec {
-                title: "Active Editor".to_owned(),
-                role: MacMenuRole::Standard,
-                items: vec![
-                    action_item("Soft-Wrap", ActionId::ToggleSoftWrap, keymap, key.soft_wrap),
-                    action_item(
-                        "Show Whitespaces",
-                        ActionId::ToggleShowWhitespaces,
-                        keymap,
-                        key.show_whitespaces,
-                    ),
-                    action_item(
-                        "Show Line Numbers",
-                        ActionId::ToggleLineNumbers,
-                        keymap,
-                        key.show_line_numbers,
-                    ),
-                    action_item(
-                        "Show Indent Guides",
-                        ActionId::ToggleIndentGuides,
-                        keymap,
-                        key.show_indent_guides,
-                    ),
-                    action_item(
-                        "Use Subword Navigation",
-                        ActionId::ToggleSubwordNavigation,
-                        keymap,
-                        key.subword_navigation,
-                    ),
-                    MacMenuItemSpec::Separator,
-                    action_item(
-                        "Follow Log Tail (Live Stream)",
-                        ActionId::ToggleFollowTail,
-                        keymap,
-                        key.follow_tail,
-                    ),
-                ],
-            }),
-            MacMenuItemSpec::Separator,
-            MacMenuItemSpec::SystemAction {
-                title: "Enter Full Screen".to_owned(),
-                selector: NativeSystemSelector::ToggleFullScreen,
-                key_equivalent: Some(MacKeyEquivalent {
-                    key: "f".to_owned(),
-                    cmd: true,
-                    shift: false,
-                    option: false,
-                    control: true,
-                }),
-            },
-        ],
+        items: view_items,
     };
 
     let navigate_menu = MacMenuSpec {
@@ -646,11 +794,13 @@ pub(crate) fn build_macos_menu_bar_spec(
                     option: false,
                     control: false,
                 }),
+                enabled: !key.is_fullscreen,
             },
             MacMenuItemSpec::SystemAction {
                 title: "Zoom".to_owned(),
                 selector: NativeSystemSelector::Zoom,
                 key_equivalent: None,
+                enabled: !key.is_fullscreen,
             },
             MacMenuItemSpec::Separator,
             MacMenuItemSpec::Submenu(MacMenuSpec {
@@ -663,6 +813,7 @@ pub(crate) fn build_macos_menu_bar_spec(
                 title: "Bring All to Front".to_owned(),
                 selector: NativeSystemSelector::BringAllToFront,
                 key_equivalent: None,
+                enabled: true,
             },
         ],
     };
@@ -698,11 +849,14 @@ pub(crate) fn build_macos_menu_bar_spec(
     ]
 }
 
-/// Formats the centered macOS unified titlebar label (`active_file — project_name` or `TextCrag`).
+/// Formats the centered macOS unified titlebar and native `NSWindow` title
+/// (`active_title — project_name`, `active_title`, `project_name`, or `TextCrag`).
+///
+/// Dirty status is communicated natively by the `NSWindow` `documentEdited` close-button dot
+/// and the tab modified indicator, keeping the titlebar free of redundant `— Edited` suffixes.
 pub(crate) fn format_macos_window_title(
     project_root: Option<&Path>,
     active_title: Option<&str>,
-    active_dirty: bool,
 ) -> String {
     let project_name = project_root.and_then(|p| {
         p.file_name()
@@ -712,16 +866,10 @@ pub(crate) fn format_macos_window_title(
     let file_part = active_title
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|t| {
-            if active_dirty {
-                format!("{t} — Edited")
-            } else {
-                t.to_owned()
-            }
-        });
+        .map(str::to_owned);
 
     match (file_part, project_name) {
-        (Some(file), Some(proj)) => format!("{file}  —  {proj}"),
+        (Some(file), Some(proj)) => format!("{file} — {proj}"),
         (Some(file), None) => file,
         (None, Some(proj)) => proj,
         (None, None) => brand::APP_WINDOW_TITLE.to_owned(),

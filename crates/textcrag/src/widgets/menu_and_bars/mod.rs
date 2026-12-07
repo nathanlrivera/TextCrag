@@ -10,19 +10,22 @@ mod titlebar;
 mod tests;
 
 pub(crate) use bars::{show_navigation_bar, show_status_bar, StatusBarAction, StatusBarContext};
+pub(crate) use menu_bar::{show_menu_bar, MenuBarContext, MenuBarOutput};
+#[cfg(any(target_os = "macos", test))]
 pub(crate) use menu_bar::{
-    show_menu_bar, MenuBarContext, MenuBarOutput, MenuEntry, CONVERT_INDENTS_SUBMENU, FIND_SUBMENU,
-    FOLDING_SUBMENU, GIT_ACTIVE_MENU, JSON_SUBMENU, NAVIGATE_MENU, PANELS_SUBMENU,
-    SORT_LINES_SUBMENU, WINDOW_EDITOR_TABS_SUBMENU,
+    MenuEntry, EDIT_BOTTOM_ENTRIES, EDIT_TOP_ENTRIES, GIT_ACTIVE_MENU, NAVIGATE_MENU,
+    PANELS_SUBMENU, VIEW_COMPARE_ENTRIES, WINDOW_EDITOR_TABS_SUBMENU,
 };
 pub(crate) use titlebar::{
-    show_macos_titlebar, MacTitlebarContext, MacTitlebarOutput, MACOS_TITLEBAR_HEIGHT,
+    macos_titlebar_height, show_macos_titlebar, MacTitlebarContext, MacTitlebarOutput,
 };
 
-use crate::theme::ThemePalette;
+use crate::theme::{measure_shortcut_keycaps_width, paint_shortcut_keycaps, ThemePalette};
 use crate::widgets::icons::{paint_file_icon, paint_icon, UiIcon};
+use crag_core::{ActionId, KeymapRegistry};
 use crag_syntax::LanguageId;
-use egui::{Color32, CornerRadius, FontId, Pos2, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use std::sync::Arc;
 
 /// Renders a crisp horizontal menu group divider with generous vertical air (`4px` above & below)
 /// and horizontal inset so divider lines never graze adjacent menu item text.
@@ -411,4 +414,96 @@ pub(crate) fn status_bar_pill_button(
         resp.on_hover_text(tooltip)
     };
     resp.clicked()
+}
+
+/// Measured layout metrics for the shared right-aligned `Search All...` quick-trigger chip.
+pub(super) struct SearchAllChipLayout {
+    label_galley: Arc<egui::Galley>,
+    shortcut: String,
+    icon_size: f32,
+    pub(super) width: f32,
+    pub(super) height: f32,
+}
+
+/// Measures the `Search All...` quick-trigger chip using the active keymap shortcut and UI scale.
+pub(super) fn measure_search_all_chip(
+    ui: &Ui,
+    keymap: &KeymapRegistry,
+    max_height: f32,
+    pal: &ThemePalette,
+) -> SearchAllChipLayout {
+    let shortcut = keymap.shortcut_label(ActionId::SearchAll);
+    let height = (pal.m.menu_bar_h - 8.0)
+        .max(24.0)
+        .min((max_height - 4.0).max(20.0));
+    let lbl_font = FontId::proportional(pal.m.font_xs);
+    let label_galley =
+        ui.painter()
+            .layout_no_wrap("Search All...".to_owned(), lbl_font, Color32::PLACEHOLDER);
+    let sc_w = measure_shortcut_keycaps_width(ui.painter(), &shortcut, pal);
+    let sc_gap = if sc_w > 0.0 { 10.0 } else { 0.0 };
+    let icon_size = (pal.m.icon_sz - 3.0).max(11.0);
+    let width = (10.0 + icon_size + 7.0 + label_galley.size().x + sc_gap + sc_w + 8.0).round();
+    SearchAllChipLayout {
+        label_galley,
+        shortcut,
+        icon_size,
+        width,
+        height,
+    }
+}
+
+/// Paints the shared `Search All...` quick-trigger chip and returns `true` when clicked.
+pub(super) fn paint_search_all_chip(
+    ui: &mut Ui,
+    rect: Rect,
+    resp: egui::Response,
+    layout: SearchAllChipLayout,
+    pal: &ThemePalette,
+) -> bool {
+    let fill = if resp.hovered() {
+        pal.stripe_hover
+    } else {
+        pal.chip_bg
+    };
+    let stroke = if resp.hovered() {
+        Stroke::new(1.0_f32, pal.border_control)
+    } else {
+        Stroke::new(1.0_f32, pal.chip_border)
+    };
+    let rad = CornerRadius::same(pal.control_radius);
+    ui.painter().rect_filled(rect, rad, fill);
+    ui.painter()
+        .rect_stroke(rect, rad, stroke, egui::StrokeKind::Inside);
+    let fg = if resp.hovered() {
+        pal.text_primary
+    } else {
+        pal.text_muted
+    };
+    let ic_center = Pos2::new(rect.min.x + 10.0 + layout.icon_size * 0.5, rect.center().y);
+    paint_icon(
+        ui.painter(),
+        ic_center,
+        layout.icon_size,
+        UiIcon::Search,
+        fg,
+    );
+    ui.painter().galley(
+        Pos2::new(
+            ic_center.x + layout.icon_size * 0.5 + 7.0,
+            (rect.center().y - layout.label_galley.size().y * 0.5).round(),
+        ),
+        layout.label_galley,
+        fg,
+    );
+    if !layout.shortcut.is_empty() {
+        let _ = paint_shortcut_keycaps(
+            ui.painter(),
+            rect.max.x - 6.0,
+            rect.center().y,
+            &layout.shortcut,
+            pal,
+        );
+    }
+    resp.on_hover_text("Search All Files & Actions").clicked()
 }

@@ -1,5 +1,6 @@
-//! Platform-specific Windows DWM transition helpers used to suppress the startup
-//! expand-to-maximize animation when launching an already-maximized window.
+//! Platform-specific Windows Win32 & DWM helpers: `HWND` extraction, startup maximize
+//! transition suppression, Windows 11 DWM dark-mode / titlebar / border tinting, and
+//! parent-console attachment for CLI output under `windows_subsystem = "windows"`.
 
 /// Extracts the raw Win32 `HWND` from an `eframe` [`eframe::CreationContext`], if available.
 #[cfg(target_os = "windows")]
