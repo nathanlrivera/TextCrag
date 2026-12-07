@@ -48,7 +48,11 @@ fn navigation_bar_breadcrumbs_dropdown_and_external_file() {
     let _ = run_nav(vec![], Some(&tmp), None);
 
     // 3. Regression: active_file outside project_root should NOT produce blank breadcrumb labels
-    let external = PathBuf::from(r"C:\outside_folder\scratch.txt");
+    let external = PathBuf::from(if cfg!(windows) {
+        r"C:\outside_folder\scratch.txt"
+    } else {
+        "/outside_folder/scratch.txt"
+    });
     let (_, ext_out) = run_nav(vec![], Some(&tmp), Some(&external));
     let ext_texts = collect_all_texts(&ext_out.shapes);
     assert!(ext_texts.iter().any(|t| t == "scratch.txt"));

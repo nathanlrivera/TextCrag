@@ -456,7 +456,7 @@ fn settings_dialog_keymap_unbind_reset_and_conflict_warning() {
     assert!(!cfg.custom_shortcuts.contains_key("SaveAll"));
     assert!(!keymap.shortcuts_for(ActionId::SaveAll).is_empty());
 
-    // 3. Rebinding SaveAll to Ctrl+F (already used by Find) emits conflict_notice
+    // 3. Rebinding SaveAll to Ctrl+F / Cmd+F (already used by Find) emits conflict_notice
     let f_after_reset = ctx.run(raw(vec![]), |ctx| {
         let _ = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
     });
@@ -465,7 +465,12 @@ fn settings_dialog_keymap_unbind_reset_and_conflict_warning() {
         let _ = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
     });
     assert_eq!(dlg.rebinding_action, Some(ActionId::SaveAll));
-    let _ = ctx.run(raw(vec![key_ev(Key::F, Modifiers::CTRL)]), |ctx| {
+    let primary_egui_mod = if cfg!(target_os = "macos") {
+        Modifiers::MAC_CMD
+    } else {
+        Modifiers::CTRL
+    };
+    let _ = ctx.run(raw(vec![key_ev(Key::F, primary_egui_mod)]), |ctx| {
         let _ = dlg.show(ctx, &mut cfg, &mut keymap, &pal);
     });
     assert!(dlg.rebinding_action.is_none());
@@ -809,12 +814,20 @@ fn settings_draft_and_keymap_conflict_checker_unit_tests() {
         "bookmark"
     );
 
-    let ctrl_f = KeyChord {
-        mods: crag_core::Modifiers::CTRL,
+    let primary_f = KeyChord {
+        mods: if cfg!(target_os = "macos") {
+            crag_core::Modifiers::CMD
+        } else {
+            crag_core::Modifiers::CTRL
+        },
         key: crag_core::KeyCode::F,
     };
-    let notice =
-        KeymapConflictChecker::rebind_action(&mut edited, &mut keymap, ActionId::SaveAll, ctrl_f);
+    let notice = KeymapConflictChecker::rebind_action(
+        &mut edited,
+        &mut keymap,
+        ActionId::SaveAll,
+        primary_f,
+    );
     assert!(notice
         .as_deref()
         .is_some_and(|n| n.contains("previously bound to")));

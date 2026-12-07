@@ -96,8 +96,13 @@ fn editor_viewport_keyboard_editing_navigation_escape_and_readonly() {
         &mut t,
     );
     assert!(o.edited);
+    let word_mod = if cfg!(target_os = "macos") {
+        Modifiers::ALT
+    } else {
+        Modifiers::CTRL
+    };
     let o = run_evs(
-        vec![key_ev(Key::Backspace, Modifiers::CTRL)],
+        vec![key_ev(Key::Backspace, word_mod)],
         &mut buf,
         &mut view,
         &mut t,
@@ -111,7 +116,7 @@ fn editor_viewport_keyboard_editing_navigation_escape_and_readonly() {
     );
     assert!(o.edited);
     let o = run_evs(
-        vec![key_ev(Key::Delete, Modifiers::CTRL)],
+        vec![key_ev(Key::Delete, word_mod)],
         &mut buf,
         &mut view,
         &mut t,

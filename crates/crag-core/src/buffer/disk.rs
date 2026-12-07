@@ -266,6 +266,15 @@ fn prepare_atomic_temp_file(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     fs::create_dir_all(parent)?;
 
     let existing_perms = fs::metadata(path).ok().map(|m| m.permissions());
+    if existing_perms
+        .as_ref()
+        .is_some_and(fs::Permissions::readonly)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("Destination file is read-only: {}", path.display()),
+        ));
+    }
     let file_name = path
         .file_name()
         .and_then(|s| s.to_str())

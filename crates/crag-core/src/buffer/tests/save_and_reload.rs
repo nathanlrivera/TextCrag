@@ -203,14 +203,16 @@ fn load_file_into_rope_empty_hint_and_atomic_write_edge_cases() {
     atomic_write_file(&rw_path, b"v2").unwrap();
     assert_eq!(fs::read(&rw_path).unwrap(), b"v2");
 
-    // Existing read-only target skips copying read-only permissions onto temp file
+    // Existing read-only target is rejected consistently across platforms (including Unix rename)
     let ro_path = tmp.path().join("readonly_target.txt");
     fs::write(&ro_path, b"orig").unwrap();
     let orig_perms = fs::metadata(&ro_path).unwrap().permissions();
     let mut ro_perms = orig_perms.clone();
     ro_perms.set_readonly(true);
     fs::set_permissions(&ro_path, ro_perms).unwrap();
-    let _ = atomic_write_file(&ro_path, b"updated");
+    let ro_err = atomic_write_file(&ro_path, b"updated").unwrap_err();
+    assert_eq!(ro_err.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(fs::read(&ro_path).unwrap(), b"orig");
     // Restore original writable permissions before TempDir cleanup (required on Windows)
     fs::set_permissions(&ro_path, orig_perms).unwrap();
 

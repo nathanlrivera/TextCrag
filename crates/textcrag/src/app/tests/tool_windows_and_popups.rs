@@ -714,15 +714,25 @@ fn single_modal_live_switching_keymap_picker_and_utf16_crlf_multi_replace() {
     assert!(app.modals.search_all.open);
     assert_eq!(app.modals.search_all.tab, SearchAllTab::Files);
 
-    // Live mode switch while SearchAll is open via shortcut (Standard: Ctrl+Shift+P)
+    // Live mode switch while SearchAll is open via shortcut (Standard: Ctrl+Shift+P / Cmd+Shift+P)
+    let primary_egui_mod = if cfg!(target_os = "macos") {
+        egui::Modifiers::MAC_CMD
+    } else {
+        egui::Modifiers::CTRL
+    };
+    let primary_core_mod = if cfg!(target_os = "macos") {
+        crag_core::Modifiers::CMD
+    } else {
+        crag_core::Modifiers::CTRL
+    };
     let mut raw_act = make_raw(1280.0, 800.0);
-    raw_act.modifiers = egui::Modifiers::CTRL | egui::Modifiers::SHIFT;
+    raw_act.modifiers = primary_egui_mod | egui::Modifiers::SHIFT;
     raw_act.events.push(egui::Event::Key {
         key: Key::P,
         physical_key: None,
         pressed: true,
         repeat: false,
-        modifiers: egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+        modifiers: primary_egui_mod | egui::Modifiers::SHIFT,
     });
     let _ = run_frame(&ctx, &mut app, raw_act);
     assert!(app.modals.search_all.open);
@@ -746,11 +756,11 @@ fn single_modal_live_switching_keymap_picker_and_utf16_crlf_multi_replace() {
     assert!(!app.modals.show_keymap_picker);
     assert!(app.cfg.keymap_onboarded);
     assert_eq!(app.cfg.keymap_preset, crag_core::KeymapPreset::Standard);
-    let ctrl_p = crag_core::KeyChord::new(crag_core::Modifiers::CTRL, crag_core::KeyCode::P);
+    let primary_p = crag_core::KeyChord::new(primary_core_mod, crag_core::KeyCode::P);
     assert_eq!(
-        app.keymap.lookup(ctrl_p),
+        app.keymap.lookup(primary_p),
         Some(ActionId::GotoFile),
-        "Standard preset should map Ctrl+P to GotoFile"
+        "Standard preset should map primary+P to GotoFile"
     );
 
     // 3. execute_multi_file_replace on non-open UTF-16LE BOM + CRLF disk file preserves both
