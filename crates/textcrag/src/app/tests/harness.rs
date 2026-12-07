@@ -345,6 +345,10 @@ pub(super) fn buf_prepend(buf: &mut TextBuffer, prefix: &str) {
     buf.replace_all_text(&new_txt, &mut cs);
 }
 
+pub(super) fn git_cmd() -> std::process::Command {
+    test_support::git_cmd()
+}
+
 pub(super) fn make_git_project() -> (TestTempDir, PathBuf, PathBuf, GitWorkspace) {
     let dir = TestTempDir::new();
     let src = dir.path().join("src");

@@ -5,6 +5,15 @@ use std::process::Command;
 
 include!("src/brand/icon_gen.rs");
 
+fn apply_no_window(_cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        _cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+}
+
 fn find_rc_in_dir(dir: &Path, arch_dir: &str) -> Option<PathBuf> {
     let candidate = dir.join(arch_dir).join("rc.exe");
     if candidate.is_file() {
@@ -38,7 +47,10 @@ fn find_rc_in_kits_bin(kits_bin: &Path, arch_dir: &str) -> Option<PathBuf> {
 }
 
 fn find_windows_rc_exe() -> Option<PathBuf> {
-    if Command::new("rc.exe").arg("/?").output().is_ok() {
+    let mut probe = Command::new("rc.exe");
+    probe.arg("/?");
+    apply_no_window(&mut probe);
+    if probe.output().is_ok() {
         return Some(PathBuf::from("rc.exe"));
     }
 
@@ -148,14 +160,15 @@ fn main() {
         return;
     }
 
-    match Command::new(&rc_exe)
+    let mut rc_cmd = Command::new(&rc_exe);
+    rc_cmd
         .arg("/nologo")
         .arg("/fo")
         .arg(&res_path)
         .arg(&out_rc)
-        .current_dir(&out_dir)
-        .output()
-    {
+        .current_dir(&out_dir);
+    apply_no_window(&mut rc_cmd);
+    match rc_cmd.output() {
         Ok(out) if out.status.success() && res_path.is_file() => {
             println!("cargo:rustc-link-arg-bins={}", res_path.display());
         }

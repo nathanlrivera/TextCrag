@@ -187,6 +187,26 @@ pub(crate) fn run_frame<R>(
     (full, res.expect("egui frame closure always runs"))
 }
 
+/// Applies `CREATE_NO_WINDOW` on Windows so spawned test subprocesses never flash a console
+/// window or steal desktop focus.
+pub(crate) fn apply_no_window(_cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        _cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+}
+
+/// Builds a non-interactive `git` [`std::process::Command`] that suppresses Windows console
+/// window creation (`CREATE_NO_WINDOW`) and terminal prompts (`GIT_TERMINAL_PROMPT=0`).
+pub(crate) fn git_cmd() -> std::process::Command {
+    let mut cmd = std::process::Command::new("git");
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    apply_no_window(&mut cmd);
+    cmd
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,5 +292,102 @@ mod tests {
         );
         assert!(esc_seen);
         assert_eq!(buf, "hi");
+    }
+
+    #[test]
+    fn subprocess_commands_suppress_console_windows_and_test_binary_uses_console_subsystem() {
+        let mut cmd = git_cmd();
+        assert_eq!(cmd.get_program(), "git");
+        assert!(
+            cmd.get_envs()
+                .any(|(k, v)| k == "GIT_TERMINAL_PROMPT" && v == Some(std::ffi::OsStr::new("0"))),
+            "git_cmd() must disable interactive git terminal prompts"
+        );
+        let out = cmd.arg("--version").output().expect("run git --version");
+        assert!(
+            out.status.success(),
+            "git --version failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        #[cfg(windows)]
+        {
+            const IMAGE_SUBSYSTEM_WINDOWS_CUI: u16 = 3;
+            let exe = std::env::current_exe().expect("current test exe path");
+            let bytes = std::fs::read(&exe).expect("read current test exe");
+            assert_eq!(&bytes[0..2], b"MZ", "expected DOS MZ header");
+            let e_lfanew = u32::from_le_bytes(
+                bytes[0x3C..0x40]
+                    .try_into()
+                    .expect("e_lfanew bytes in PE header"),
+            ) as usize;
+            assert_eq!(
+                &bytes[e_lfanew..e_lfanew + 4],
+                b"PE\0\0",
+                "expected PE signature"
+            );
+            let opt = e_lfanew + 24;
+            let magic = u16::from_le_bytes(bytes[opt..opt + 2].try_into().expect("PE magic bytes"));
+            assert!(
+                magic == 0x010B || magic == 0x020B,
+                "unexpected PE optional header magic: 0x{magic:04X}"
+            );
+            let subsystem = u16::from_le_bytes(
+                bytes[opt + 68..opt + 70]
+                    .try_into()
+                    .expect("PE subsystem bytes"),
+            );
+            assert_eq!(
+                subsystem, IMAGE_SUBSYSTEM_WINDOWS_CUI,
+                "textcrag test binary must use console subsystem (3) so child processes do not pop up windows"
+            );
+        }
+
+        // Guard against future unguarded `Command::new(...)` calls anywhere under `crates/`.
+        let workspace_crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates/ directory");
+        let mut stack = vec![workspace_crates.to_path_buf()];
+        let mut rs_files = Vec::new();
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("read crates dir") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension() == Some(std::ffi::OsStr::new("rs")) {
+                    rs_files.push(path);
+                }
+            }
+        }
+        assert!(
+            !rs_files.is_empty(),
+            "expected workspace Rust source files under {}",
+            workspace_crates.display()
+        );
+
+        let needle = concat!("Command::", "new(");
+        let mut unguarded = Vec::new();
+        for file in rs_files {
+            let content = std::fs::read_to_string(&file).expect("read source file");
+            let lines: Vec<&str> = content.lines().collect();
+            for (idx, line) in lines.iter().enumerate() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("//") || !trimmed.contains(needle) {
+                    continue;
+                }
+                let end = (idx + 20).min(lines.len());
+                let guarded = lines[idx..end].iter().any(|next| {
+                    next.contains("apply_no_window") || next.contains("CREATE_NO_WINDOW")
+                });
+                if !guarded {
+                    unguarded.push(format!("{}:{}: {}", file.display(), idx + 1, trimmed));
+                }
+            }
+        }
+        assert!(
+            unguarded.is_empty(),
+            "Found Command::new call sites missing apply_no_window / CREATE_NO_WINDOW:\n{}",
+            unguarded.join("\n")
+        );
     }
 }

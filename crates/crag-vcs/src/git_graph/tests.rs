@@ -1,9 +1,11 @@
 use super::*;
-use crate::git_cli::{run_git_stdout, run_git_text, run_git_with_stdin};
+use crate::git_cli::{
+    run_git_stdout, run_git_stdout_with_env, run_git_text, run_git_with_stdin,
+    run_git_with_stdin_and_env,
+};
+use std::ffi::OsStr;
 use std::fmt::Write as _;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 fn init_repo(dir: &Path) {
     run_git_stdout(dir, ["init"]).unwrap();
@@ -49,36 +51,23 @@ fn make_commit(
     let tree_out = run_git_with_stdin(dir, ["mktree"], tree_input.as_bytes()).unwrap();
     let tree_oid = String::from_utf8_lossy(&tree_out).trim().to_string();
 
-    let mut cmd = Command::new("git");
-    cmd.current_dir(dir)
-        .arg("commit-tree")
-        .arg(&tree_oid)
-        .env("GIT_AUTHOR_NAME", author.0)
-        .env("GIT_AUTHOR_EMAIL", author.1)
-        .env("GIT_AUTHOR_DATE", format!("@{timestamp} +0000"))
-        .env("GIT_COMMITTER_NAME", author.0)
-        .env("GIT_COMMITTER_EMAIL", author.1)
-        .env("GIT_COMMITTER_DATE", format!("@{timestamp} +0000"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let date = format!("@{timestamp} +0000");
+    let mut args = vec!["commit-tree", tree_oid.as_str()];
     for p in parents {
-        cmd.arg("-p").arg(p);
+        args.push("-p");
+        args.push(p);
     }
-    let mut child = cmd.spawn().unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(message.as_bytes())
-        .unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert!(
-        out.status.success(),
-        "commit-tree failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let commit_oid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let envs = [
+        ("GIT_AUTHOR_NAME", OsStr::new(author.0)),
+        ("GIT_AUTHOR_EMAIL", OsStr::new(author.1)),
+        ("GIT_AUTHOR_DATE", OsStr::new(&date)),
+        ("GIT_COMMITTER_NAME", OsStr::new(author.0)),
+        ("GIT_COMMITTER_EMAIL", OsStr::new(author.1)),
+        ("GIT_COMMITTER_DATE", OsStr::new(&date)),
+    ];
+    let out = run_git_with_stdin_and_env(dir, &args, message.as_bytes(), &envs)
+        .expect("commit-tree failed");
+    let commit_oid = String::from_utf8_lossy(&out).trim().to_string();
     if let Some(r) = ref_name {
         run_git_stdout(dir, ["update-ref", r, &commit_oid]).unwrap();
     }
@@ -179,15 +168,17 @@ fn octopus_merge_lane_reuse_collapse_and_ref_badges() {
     run_git_stdout(dir.path(), ["update-ref", "refs/remotes/origin/main", &c_a]).unwrap();
     run_git_stdout(dir.path(), ["tag", "v0.1-light", &top]).unwrap();
 
-    let tag_out = Command::new("git")
-        .current_dir(dir.path())
-        .args(["tag", "-a", "v1.0-annotated", "-m", "Release 1.0", &c_a])
-        .env("GIT_COMMITTER_NAME", "Alice")
-        .env("GIT_COMMITTER_EMAIL", "alice@example.com")
-        .env("GIT_COMMITTER_DATE", "@935 +0000")
-        .output()
-        .unwrap();
-    assert!(tag_out.status.success());
+    let tag_envs = [
+        ("GIT_COMMITTER_NAME", OsStr::new("Alice")),
+        ("GIT_COMMITTER_EMAIL", OsStr::new("alice@example.com")),
+        ("GIT_COMMITTER_DATE", OsStr::new("@935 +0000")),
+    ];
+    run_git_stdout_with_env(
+        dir.path(),
+        ["tag", "-a", "v1.0-annotated", "-m", "Release 1.0", &c_a],
+        &tag_envs,
+    )
+    .unwrap();
 
     run_git_stdout(dir.path(), ["update-ref", "refs/notes/commits", &root]).unwrap();
 

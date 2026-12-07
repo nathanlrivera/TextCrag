@@ -2147,11 +2147,12 @@ fn load_disk_failure_merge_output_and_two_split_single_replace() {
         ("user.name", "Crag Tester"),
         ("user.email", "tester@textcrag.local"),
     ] {
-        assert!(std::process::Command::new("git")
+        assert!(git_cmd()
             .args(["config", k, v])
             .current_dir(&repo_dir)
-            .status()
+            .output()
             .unwrap()
+            .status
             .success());
     }
     let conf_file = repo_dir.join("conf.txt");

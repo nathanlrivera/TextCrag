@@ -19,6 +19,16 @@ mod vfs;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) fn apply_no_window(_cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        _cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+}
+
 pub use ropey;
 
 pub use buffer::{

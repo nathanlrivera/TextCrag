@@ -183,7 +183,9 @@ fn save_default_and_load_default_roundtrip_in_isolated_portable_dir() {
     fs::copy(&exe, &child_exe).unwrap();
     fs::write(tmp.path().join("textcrag.portable"), "").unwrap();
 
-    let output = std::process::Command::new(&child_exe)
+    let mut cmd = std::process::Command::new(&child_exe);
+    crate::apply_no_window(&mut cmd);
+    let output = cmd
         .env(PORTABLE_SESSION_CHILD_ENV, "1")
         .arg("--exact")
         .arg("session::tests::portable_session_save_and_load_default_child")

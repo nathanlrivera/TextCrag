@@ -1117,7 +1117,7 @@ fn hunk_staging_preserves_bomless_utf16_blocks_lossy_and_stages_dirty_diff_pane(
         "lossy encoding must block hunk staging: {}",
         app.runtime.status_msg
     );
-    let l1_idx = std::process::Command::new("git")
+    let l1_idx = git_cmd()
         .current_dir(dir.path())
         .args(["cat-file", "blob", ":0:latin1_hunk.txt"])
         .output()
@@ -1159,7 +1159,7 @@ fn hunk_staging_preserves_bomless_utf16_blocks_lossy_and_stages_dirty_diff_pane(
         SplitUiAction::StageDiffHunk(did, diff_path.clone(), diff_sel.clone()),
         &mut dispatched,
     );
-    let staged_idx = std::process::Command::new("git")
+    let staged_idx = git_cmd()
         .current_dir(dir.path())
         .args(["cat-file", "blob", ":0:diff_dirty.txt"])
         .output()
@@ -1173,7 +1173,7 @@ fn hunk_staging_preserves_bomless_utf16_blocks_lossy_and_stages_dirty_diff_pane(
         SplitUiAction::UnstageDiffHunk(did, diff_path.clone(), diff_sel),
         &mut dispatched,
     );
-    let unstaged_idx = std::process::Command::new("git")
+    let unstaged_idx = git_cmd()
         .current_dir(dir.path())
         .args(["cat-file", "blob", ":0:diff_dirty.txt"])
         .output()
@@ -2172,11 +2172,12 @@ fn conflict_overwrite_and_rollback_hunk_guards() {
         ("user.name", "Crag Tester"),
         ("user.email", "tester@textcrag.local"),
     ] {
-        assert!(std::process::Command::new("git")
+        assert!(git_cmd()
             .args(["config", k, v])
             .current_dir(tmp.path())
-            .status()
+            .output()
             .unwrap()
+            .status
             .success());
     }
     let f = tmp.path().join("a.txt");
@@ -2544,11 +2545,12 @@ fn merge_locked_and_deleted_destination_require_review_and_preserve_external_cha
         ("user.name", "Crag Tester"),
         ("user.email", "tester@textcrag.local"),
     ] {
-        assert!(std::process::Command::new("git")
+        assert!(git_cmd()
             .args(["config", k, v])
             .current_dir(&repo_dir)
-            .status()
+            .output()
             .unwrap()
+            .status
             .success());
     }
     let conf_file = repo_dir.join("conf.txt");
@@ -2856,12 +2858,16 @@ fn conflict_diff_baseline_hot_exit_and_git_safety_regressions() {
         let tmp = tempfile::tempdir().unwrap();
         let ws = GitWorkspace::init_repo(tmp.path()).unwrap();
         let run_git = |args: &[&str]| {
-            let st = std::process::Command::new("git")
+            let out = git_cmd()
                 .current_dir(tmp.path())
                 .args(args)
-                .status()
+                .output()
                 .unwrap();
-            assert!(st.success(), "git {args:?} failed");
+            assert!(
+                out.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
         };
         run_git(&["config", "--local", "user.name", "Test"]);
         run_git(&["config", "--local", "user.email", "t@example.com"]);
@@ -3193,12 +3199,16 @@ fn hot_exit_keep_memory_and_git_revert_data_safety_regressions() {
         let tmp = tempfile::tempdir().unwrap();
         let ws = GitWorkspace::init_repo(tmp.path()).unwrap();
         let run_git = |args: &[&str]| {
-            let st = std::process::Command::new("git")
+            let out = git_cmd()
                 .current_dir(tmp.path())
                 .args(args)
-                .status()
+                .output()
                 .unwrap();
-            assert!(st.success(), "git {args:?} failed");
+            assert!(
+                out.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
         };
         run_git(&["config", "--local", "user.name", "Test"]);
         run_git(&["config", "--local", "user.email", "t@example.com"]);
@@ -3367,7 +3377,7 @@ fn commit_and_commit_push_abort_on_pre_commit_save_conflict_and_preserve_staged_
     let ctx = make_ctx();
     let (dir, main_rs, _lib_rs, ws) = make_git_project();
     let git_out = |args: &[&str]| -> String {
-        let out = std::process::Command::new("git")
+        let out = git_cmd()
             .current_dir(dir.path())
             .args(args)
             .output()
@@ -3491,7 +3501,7 @@ fn git_log_shows_added_file_for_merge_commit_and_labels_first_parent_diff() {
     let ctx = make_ctx();
     let (dir, main_rs, _lib_rs, ws) = make_git_project();
     let run_git = |args: &[&str]| {
-        let out = std::process::Command::new("git")
+        let out = git_cmd()
             .current_dir(dir.path())
             .args(args)
             .output()

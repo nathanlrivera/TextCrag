@@ -2840,12 +2840,12 @@ fn idle_frames_throttle_branch_polls_and_skip_unchanged_session_rewrites() {
     let repo_dir = tempfile::tempdir().unwrap();
     let persist_dir = tempfile::tempdir().unwrap();
     let ws = GitWorkspace::init_repo(repo_dir.path()).unwrap();
-    std::process::Command::new("git")
+    git_cmd()
         .args(["config", "--local", "user.name", "Test"])
         .current_dir(repo_dir.path())
         .output()
         .unwrap();
-    std::process::Command::new("git")
+    git_cmd()
         .args(["config", "--local", "user.email", "test@example.com"])
         .current_dir(repo_dir.path())
         .output()

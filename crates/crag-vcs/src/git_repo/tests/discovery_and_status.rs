@@ -448,7 +448,10 @@ fn missing_git_binary_error_child() {
     }
 
     // Confirm `git` is absent from PATH
-    let probe = std::process::Command::new("git").arg("--version").output();
+    let mut probe_cmd = std::process::Command::new("git");
+    probe_cmd.arg("--version");
+    crate::git_cli::apply_no_window(&mut probe_cmd);
+    let probe = probe_cmd.output();
     assert!(
         matches!(probe, Err(ref e) if e.kind() == std::io::ErrorKind::NotFound),
         "expected git to be absent from PATH in child, got {probe:?}"
@@ -490,7 +493,9 @@ fn cli_missing_and_spawn_error_paths() {
         empty_path_dir.path().as_os_str().to_os_string()
     };
 
-    let missing_out = std::process::Command::new(&exe)
+    let mut missing_cmd = std::process::Command::new(&exe);
+    crate::git_cli::apply_no_window(&mut missing_cmd);
+    let missing_out = missing_cmd
         .env("PATH", &no_git_path)
         .env(MISSING_GIT_CHILD_ENV, "1")
         .arg("--exact")
@@ -526,7 +531,9 @@ fn cli_missing_and_spawn_error_paths() {
         }
     }
 
-    let spawn_err_out = std::process::Command::new(&exe)
+    let mut spawn_err_cmd = std::process::Command::new(&exe);
+    crate::git_cli::apply_no_window(&mut spawn_err_cmd);
+    let spawn_err_out = spawn_err_cmd
         .env("PATH", &bad_path)
         .env(BAD_GIT_SPAWN_CHILD_ENV, "1")
         .arg("--exact")

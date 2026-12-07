@@ -1,4 +1,4 @@
-#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 //! `TextCrag` — "Rock-solid text editing."
 //! Native Rust editor with project navigation, structural editing, and an integrated Git workflow.
 

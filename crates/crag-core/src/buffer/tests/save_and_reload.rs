@@ -219,7 +219,9 @@ fn load_file_into_rope_empty_hint_and_atomic_write_edge_cases() {
     // Relative path with empty parent exercises fallback to "." inside an isolated child CWD
     let rel_dir = tempfile::tempdir().unwrap();
     let exe = std::env::current_exe().unwrap();
-    let output = std::process::Command::new(&exe)
+    let mut cmd = std::process::Command::new(&exe);
+    crate::apply_no_window(&mut cmd);
+    let output = cmd
         .current_dir(rel_dir.path())
         .env(REL_ATOMIC_CHILD_ENV, "1")
         .arg("--exact")
