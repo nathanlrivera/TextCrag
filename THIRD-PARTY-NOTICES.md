@@ -73,13 +73,14 @@ Compiled TextCrag executables statically link the Rust standard library (`std`, 
 
 All Rust crate dependencies in the workspace dependency graph are permissively licensed (`Apache-2.0`, `Apache-2.0 WITH LLVM-exception`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `Zlib`, `ISC`, `Unicode-3.0`, `CC0-1.0`, `BSL-1.0`, `Unlicense`, or `0BSD`). Git repository integration invokes the host system `git` CLI at runtime and does not link `libgit2` or `LibXDiff`.
 
-Full per-crate license texts and copyright notices—generated from the locked dependency graph specifically for the target triple being packaged—ship in binary releases as `licenses/THIRD-PARTY-LICENSES.html`. For macOS targets (`aarch64-apple-darwin`), `madsmtm/objc2` crates are clarified against verified upstream texts from commit `ee9a7ada2131f5944b8750428e265c15632f2a19` (while earlier locked `0.5.x` / `0.2.2` releases also carried `Copyright (c) Steven Sheldon` in `LICENSE.txt`, preserved via `objc-sys 0.3.5`), and `dispatch 0.2.0` (`SSheldon/rust-dispatch`, author Steven Sheldon, declared `MIT` in `Cargo.toml` without a bundled `LICENSE` file upstream) ships with the standard SPDX MIT text. Key direct dependencies include:
+Full per-crate license texts and copyright notices—generated from the locked dependency graph specifically for the target triple being packaged—ship in binary releases as `licenses/THIRD-PARTY-LICENSES.html` (or target-specific `licenses/THIRD-PARTY-LICENSES-aarch64-apple-darwin.html` and `licenses/THIRD-PARTY-LICENSES-x86_64-apple-darwin.html` in `--universal` macOS `.app` bundles). For macOS targets (`aarch64-apple-darwin` and `x86_64-apple-darwin`), `madsmtm/objc2` crates are clarified against verified upstream texts from commit `ee9a7ada2131f5944b8750428e265c15632f2a19` (while earlier locked `0.5.x` / `0.2.2` releases also carried `Copyright (c) Steven Sheldon` in `LICENSE.txt`, preserved via `objc-sys 0.3.5`), and `dispatch 0.2.0` (`SSheldon/rust-dispatch`, author Steven Sheldon, declared `MIT` in `Cargo.toml` without a bundled `LICENSE` file upstream) ships with the standard SPDX MIT text. Key direct dependencies include:
 
 | Crate | Purpose | License |
 | --- | --- | --- |
 | `egui`, `eframe` | Immediate-mode GUI and windowing | `MIT OR Apache-2.0` |
 | `fontdb` | System font discovery | `MIT` |
 | `raw-window-handle` | Native window handle interop | `MIT OR Apache-2.0 OR Zlib` |
+| `objc2`, `objc2-foundation`, `objc2-app-kit` *(macOS)* | Native macOS AppKit menu bar & window integration | `MIT` |
 | `rfd` | Native file open/save dialogs | `MIT` |
 | `arboard` | Cross-platform clipboard | `MIT OR Apache-2.0` |
 | `ropey` | UTF-8 rope text buffer | `MIT` |
@@ -101,26 +102,34 @@ Full per-crate license texts and copyright notices—generated from the locked d
 
 ## 6. Binary Redistribution & Branding
 
-Each official binary release (`textcrag-<version>-<target>.zip` on Windows, or `TextCrag.app/Contents/Resources/` inside `TextCrag-<version>-macos-arm64.dmg` on macOS) contains:
+Official binary releases ship as standalone ZIP archives (`textcrag-<version>-<target>.zip` on Windows, or locally packaged ZIPs) and as macOS `.app` / `.dmg` bundles (`TextCrag-<version>-macos-arm64.dmg` on macOS Apple Silicon):
 
-- `textcrag` / `textcrag.exe`
-- `LICENSE` (TextCrag MIT License)
-- `THIRD-PARTY-NOTICES.md`
-- `TRADEMARKS.md`
-- `licenses/OFL-IBMPlex.txt`
-- `licenses/OFL-Noto.txt`
-- `licenses/highlight-queries-NOTICES.txt`
-- `licenses/THIRD-PARTY-LICENSES.html`
-- `licenses/regex-syntax-UNICODE-LICENSE.txt`
-- `licenses/tree-sitter-ICU-LICENSE.txt`
-- `licenses/rust/COPYRIGHT-library.html` and `licenses/rust/licenses/*.txt`
+- **Executable location:** `textcrag.exe` / `textcrag` at the archive root of binary ZIPs, or `TextCrag.app/Contents/MacOS/textcrag` inside macOS `.app` / `.dmg` bundles.
+- **Bundled legal & third-party notices** (at the ZIP root, or inside `TextCrag.app/Contents/Resources/` for macOS bundles built with `--release-notices`):
+  - `LICENSE` (TextCrag MIT License)
+  - `THIRD-PARTY-NOTICES.md`
+  - `TRADEMARKS.md`
+  - `licenses/OFL-IBMPlex.txt`
+  - `licenses/OFL-Noto.txt`
+  - `licenses/highlight-queries-NOTICES.txt`
+  - `licenses/THIRD-PARTY-LICENSES.html` (single-target releases) or `licenses/THIRD-PARTY-LICENSES-aarch64-apple-darwin.html` and `licenses/THIRD-PARTY-LICENSES-x86_64-apple-darwin.html` (`--universal` macOS builds)
+  - `licenses/regex-syntax-UNICODE-LICENSE.txt`
+  - `licenses/tree-sitter-ICU-LICENSE.txt`
+  - `licenses/rust/COPYRIGHT-library.html` and `licenses/rust/licenses/*.txt`
 
-Redistributors of TextCrag binaries must preserve TextCrag's MIT copyright and permission notice (`LICENSE`) and comply with all applicable third-party licenses (`THIRD-PARTY-NOTICES.md` and `licenses/`); keeping the official binary ZIP intact is recommended for convenience. The [MIT License](LICENSE) governs copyright permissions, while [TRADEMARKS.md](TRADEMARKS.md) is the separate policy governing use of the TextCrag name, logo, and branding (and is not a condition of MIT redistribution).
+Redistributors of TextCrag binaries must preserve TextCrag's MIT copyright and permission notice (`LICENSE`) and comply with all applicable third-party licenses (`THIRD-PARTY-NOTICES.md` and `licenses/`); keeping the official binary ZIP or macOS `.dmg` / `.app` bundle intact is recommended for convenience. The [MIT License](LICENSE) governs copyright permissions, while [TRADEMARKS.md](TRADEMARKS.md) is the separate policy governing use of the TextCrag name, logo, and branding (and is not a condition of MIT redistribution).
 
-To verify license policy compliance, generate target-specific notices, and build validated release ZIPs locally for `<triple>` (or omit `--target <triple>` from both `cargo build` and `package_release.py` to target the host platform), run:
+To verify license policy compliance, generate target-specific notices, and build validated release packages locally, run:
 
 ```sh
+# Standalone binary ZIP + Git source archive (omit --target to target the host platform)
 cargo deny check licenses sources
 cargo build --release --locked --target <triple> -p textcrag
 python scripts/package_release.py --target <triple>
+
+# macOS .app bundle + drag-to-Applications .dmg with full release notices
+cargo deny check licenses sources
+cargo build --release --locked --target aarch64-apple-darwin -p textcrag
+python3 scripts/build_macos_app.py --target aarch64-apple-darwin --skip-build --release-notices --dmg
+# (Or pass --universal --release-notices --dmg to package both arm64 and x86_64 slices + per-target notices)
 ```

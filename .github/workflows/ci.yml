@@ -66,15 +66,29 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      - name: Test release packaging scripts
+        if: runner.os != 'Windows'
+        run: python3 -B scripts/test_package_release.py
+
+      - name: Test release packaging scripts (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: python -B scripts/test_package_release.py
+
       - name: Verify macOS .app bundle & DMG
         if: runner.os == 'macOS'
         run: |
+          set -euo pipefail
           python3 -B scripts/test_build_macos_app.py
           python3 -B scripts/build_macos_app.py --profile debug --dmg
           target/macos/TextCrag.app/Contents/MacOS/textcrag --version
           target/macos/TextCrag.app/Contents/MacOS/textcrag -psn_0_123456 --version
           target/macos/TextCrag.app/Contents/MacOS/textcrag --self-test
-          test -s target/macos/TextCrag-*-macos-*.dmg
+          shopt -s nullglob
+          dmgs=(target/macos/TextCrag-*-macos-*.dmg)
+          test "${#dmgs[@]}" -eq 1
+          test -s "${dmgs[0]}"
+          hdiutil verify "${dmgs[0]}"
 
   licenses:
     name: License & Source Policy

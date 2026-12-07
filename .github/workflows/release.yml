@@ -100,6 +100,14 @@ jobs:
           $env:CXXFLAGS = $env:CFLAGS
           cargo build --release --locked --target x86_64-pc-windows-msvc -p textcrag
 
+      - name: Smoke-test Windows release binary
+        run: |
+          $exe = "target/x86_64-pc-windows-msvc/release/textcrag.exe"
+          & $exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $exe --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Package & verify release artifacts
         run: python -B scripts/package_release.py --target x86_64-pc-windows-msvc
 
@@ -132,17 +140,27 @@ jobs:
 
       - name: Build release binary
         run: |
+          set -euo pipefail
+          export MACOSX_DEPLOYMENT_TARGET="11.0"
+          export CC_SHELL_ESCAPED_FLAGS=1
           CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
           WORKSPACE_DIR="$(pwd)"
           REG_SRC="${CARGO_HOME_DIR}/registry/src"
           SEP=$'\x1f'
           export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=${REG_SRC}=/cargo/registry/src${SEP}--remap-path-prefix=${CARGO_HOME_DIR}=/cargo${SEP}--remap-path-prefix=${WORKSPACE_DIR}=/src/textcrag${SEP}--remap-path-prefix=${HOME}=/home/user"
-          export CFLAGS="-ffile-prefix-map=${REG_SRC}=/cargo/registry/src -ffile-prefix-map=${CARGO_HOME_DIR}=/cargo -ffile-prefix-map=${WORKSPACE_DIR}=/src/textcrag -ffile-prefix-map=${HOME}=/home/user"
+          export CFLAGS="$(python3 -c 'import shlex, sys; print(shlex.join(sys.argv[1:]))' \
+            "-ffile-prefix-map=${REG_SRC}=/cargo/registry/src" \
+            "-ffile-prefix-map=${CARGO_HOME_DIR}=/cargo" \
+            "-ffile-prefix-map=${WORKSPACE_DIR}=/src/textcrag" \
+            "-ffile-prefix-map=${HOME}=/home/user")"
           export CXXFLAGS="$CFLAGS"
           cargo build --release --locked --target aarch64-apple-darwin -p textcrag
 
       - name: Package & verify macOS .app bundle and DMG
+        env:
+          RELEASE_VERSION: ${{ needs.verify-tag.outputs.version }}
         run: |
+          set -euo pipefail
           python3 -B scripts/build_macos_app.py \
             --target aarch64-apple-darwin \
             --skip-build \
@@ -153,12 +171,24 @@ jobs:
           target/release-dist/TextCrag.app/Contents/MacOS/textcrag -psn_0_123456 --version
           target/release-dist/TextCrag.app/Contents/MacOS/textcrag --self-test
           codesign --verify --deep --strict --verbose=2 target/release-dist/TextCrag.app
+          DMG="target/release-dist/TextCrag-${RELEASE_VERSION}-macos-arm64.dmg"
+          test -s "$DMG"
+          hdiutil verify "$DMG"
+          MOUNT_DIR="$(mktemp -d)"
+          trap 'hdiutil detach "$MOUNT_DIR" -force >/dev/null 2>&1 || true; rmdir "$MOUNT_DIR" 2>/dev/null || true' EXIT
+          hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT_DIR" "$DMG"
+          test -d "$MOUNT_DIR/TextCrag.app"
+          test -x "$MOUNT_DIR/TextCrag.app/Contents/MacOS/textcrag"
+          test -L "$MOUNT_DIR/Applications"
+          test "$(readlink "$MOUNT_DIR/Applications")" = "/Applications"
+          codesign --verify --deep --strict "$MOUNT_DIR/TextCrag.app"
+          hdiutil detach "$MOUNT_DIR"
 
       - name: Upload macOS DMG
         uses: actions/upload-artifact@v4
         with:
           name: release-macos
-          path: target/release-dist/TextCrag-*-macos-arm64.dmg
+          path: target/release-dist/TextCrag-${{ needs.verify-tag.outputs.version }}-macos-arm64.dmg
           if-no-files-found: error
 
   publish:
@@ -176,56 +206,85 @@ jobs:
 
       - name: Verify artifacts & write unified SHA256SUMS.txt
         env:
+          RELEASE_TAG: ${{ needs.verify-tag.outputs.tag }}
           RELEASE_VERSION: ${{ needs.verify-tag.outputs.version }}
         run: |
           python3 - <<'PY'
           import hashlib, os, sys
           from pathlib import Path
 
-          ver = os.environ["RELEASE_VERSION"]
+          ver = os.environ.get("RELEASE_VERSION", "").strip()
+          tag = os.environ.get("RELEASE_TAG", "").strip()
+          if not ver or not tag or tag != f"v{ver}":
+              sys.exit(f"Invalid release metadata: RELEASE_TAG={tag!r}, RELEASE_VERSION={ver!r}")
+
           dist = Path("dist")
-          expected = [
+          if not dist.is_dir():
+              sys.exit("Downloaded artifact directory dist/ does not exist")
+
+          expected = {
               f"TextCrag-{ver}-macos-arm64.dmg",
               f"textcrag-{ver}-src.zip",
               f"textcrag-{ver}-x86_64-pc-windows-msvc.zip",
-          ]
-          missing = [name for name in expected if not (dist / name).is_file()]
+          }
+          entries = list(dist.iterdir())
+          non_files = sorted(p.name for p in entries if not p.is_file())
+          if non_files:
+              sys.exit(f"Unexpected non-file entries in dist/: {non_files}")
+          actual = {p.name for p in entries}
+          missing = sorted(expected - actual)
           if missing:
               sys.exit(f"Missing expected release artifact(s): {missing}")
+          unexpected = sorted(actual - expected)
+          if unexpected:
+              sys.exit(f"Unexpected stray file(s) in dist/: {unexpected}")
 
           lines = []
           for name in sorted(expected):
               path = dist / name
+              size = path.stat().st_size
+              if size == 0:
+                  sys.exit(f"Release artifact is empty: {name}")
               h = hashlib.sha256()
               with path.open("rb") as f:
                   for chunk in iter(lambda: f.read(65536), b""):
                       h.update(chunk)
               digest = h.hexdigest()
               lines.append(f"{digest}  {name}")
-              print(f"{name:48s}  {path.stat().st_size:>10,d} bytes  {digest}")
+              print(f"{name:48s}  {size:>10,d} bytes  {digest}")
           (dist / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
           PY
 
       - name: Create draft GitHub Release
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.verify-tag.outputs.tag }}
           RELEASE_VERSION: ${{ needs.verify-tag.outputs.version }}
         run: |
+          set -euo pipefail
+          if [ -z "$RELEASE_VERSION" ] || [ -z "$RELEASE_TAG" ] || [ "$RELEASE_TAG" != "v${RELEASE_VERSION}" ]; then
+            echo "Invalid release metadata: RELEASE_TAG='$RELEASE_TAG', RELEASE_VERSION='$RELEASE_VERSION'" >&2
+            exit 1
+          fi
           cat <<'EOF' > release_notes.md
           See `CHANGELOG.md` for release notes.
 
           ### macOS (Apple Silicon) First Launch
-          `TextCrag.app` is ad-hoc signed (not Apple-notarized). After dragging `TextCrag.app` into `/Applications` or `~/Applications`, clear the browser quarantine attribute before first launch:
+          `TextCrag.app` is ad-hoc signed (not Apple-notarized). After opening the DMG and dragging `TextCrag.app` into `/Applications` (or `~/Applications`), clear the browser quarantine attribute before first launch:
 
           ```sh
-          xattr -dr com.apple.quarantine ~/Applications/TextCrag.app
+          xattr -dr com.apple.quarantine /Applications/TextCrag.app
           ```
 
-          *(Or open via **System Settings → Privacy & Security → Open Anyway**.)*
+          *(Use `~/Applications/TextCrag.app` if you dragged the app into your user Applications folder. On macOS Sequoia (15+) and later, Gatekeeper blocks quarantined ad-hoc-signed apps—often showing `"TextCrag" is damaged and can't be opened` or an unverified-developer warning—so clearing `com.apple.quarantine` via `xattr` is the most reliable way to launch. If macOS presents **Open Anyway** under **System Settings → Privacy & Security**, you can use that as well.)*
           EOF
           gh release create "$RELEASE_TAG" \
+            --verify-tag \
             --draft \
             --title "TextCrag $RELEASE_VERSION" \
             --notes-file release_notes.md \
-            dist/*
+            "dist/TextCrag-${RELEASE_VERSION}-macos-arm64.dmg" \
+            "dist/textcrag-${RELEASE_VERSION}-src.zip" \
+            "dist/textcrag-${RELEASE_VERSION}-x86_64-pc-windows-msvc.zip" \
+            "dist/SHA256SUMS.txt"

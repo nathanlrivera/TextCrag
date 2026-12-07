@@ -209,35 +209,64 @@ class PackageReleaseRegressionTests(unittest.TestCase):
                     {("dispatch", "0.2.0"), ("other-crate", "1.0.0")},
                 )
 
-        # cargo-about diagnostic allowlist only accepts dispatch missing-license warning on Darwin
-        self.assertEqual(
-            pr.find_unexpected_cargo_about_diagnostics(
-                "2026-01-01 [WARN] unable to find license text for dispatch 0.2.0",
-                mac_target,
-            ),
-            [],
+        # cargo-about diagnostic allowlist only accepts dispatch 0.2.0 missing-license warning on Darwin
+        for allowed_line in (
+            "2026-01-01 [WARN] unable to find license text for dispatch 0.2.0",
+            "2026-01-01 [WARN] failed to find license file for dispatch@0.2.0",
+            "2026-01-01 [WARN] unable to find license text for dispatch v0.2.0",
+        ):
+            self.assertEqual(
+                pr.find_unexpected_cargo_about_diagnostics(allowed_line, mac_target),
+                [],
+                f"expected allowlisted warning to pass: {allowed_line}",
+            )
+
+        for rejected_line, target_triple in (
+            ("2026-01-01 [WARN] unable to find license text for dispatch 0.2.0", self.target),
+            ("2026-01-01 [WARN] unable to find license text for dispatch2 0.3.1", mac_target),
+            ("2026-01-01 [WARN] unable to find license text for dispatch2@0.2.0", mac_target),
+            ("2026-01-01 [WARN] unable to find license text for dispatch 0.3.0", mac_target),
+            ("2026-01-01 [WARN] unable to find license text for dispatch 0.2.0-rc.1", mac_target),
+            ("2026-01-01 [WARN] unable to find license text for my-dispatch 0.2.0", mac_target),
+            ("2026-01-01 [WARN] unable to find license text for other-crate 1.0.0", mac_target),
+            ("2026-01-01 [ERROR] dispatch 0.2.0 license rejected", mac_target),
+        ):
+            self.assertNotEqual(
+                pr.find_unexpected_cargo_about_diagnostics(rejected_line, target_triple),
+                [],
+                f"expected diagnostic to be rejected for {target_triple}: {rejected_line}",
+            )
+
+    def test_verify_binary_provenance_accepts_fat_magic_64(self) -> None:
+        mac_target = "aarch64-apple-darwin"
+        marker = f"TEXTCRAG_BUILD_PROVENANCE:version={self.version};target={mac_target}\x00".encode(
+            "ascii"
         )
-        self.assertNotEqual(
-            pr.find_unexpected_cargo_about_diagnostics(
-                "2026-01-01 [WARN] unable to find license text for dispatch 0.2.0",
-                self.target,
-            ),
-            [],
-        )
-        self.assertNotEqual(
-            pr.find_unexpected_cargo_about_diagnostics(
-                "2026-01-01 [WARN] unable to find license text for other-crate 1.0.0",
-                mac_target,
-            ),
-            [],
-        )
-        self.assertNotEqual(
-            pr.find_unexpected_cargo_about_diagnostics(
-                "2026-01-01 [ERROR] dispatch 0.2.0 license rejected",
-                mac_target,
-            ),
-            [],
-        )
+        fat64_bin = b"\xca\xfe\xba\xbf" + b"\x00" * 64 + marker + b"\x00" * 16
+        pr.verify_binary_provenance_bytes(fat64_bin, "fat64", self.version, mac_target)
+
+    def test_generate_third_party_html_escapes_target_in_html(self) -> None:
+        from unittest import mock
+        import subprocess
+
+        raw_html = "<!DOCTYPE html><html><head></head><body><h1>TextCrag Third-Party Licenses</h1></body></html>"
+        weird_target = 'weird--"><script>alert(1)</script>'
+        lock_sha = "c" * 64
+
+        with tempfile.TemporaryDirectory() as td:
+            out_html = Path(td) / "notices.html"
+
+            def fake_run(_cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+                out_html.write_text(raw_html, encoding="utf-8")
+                return subprocess.CompletedProcess([], 0, stdout="", stderr="")
+
+            with mock.patch.object(pr.subprocess, "run", side_effect=fake_run):
+                pr.generate_third_party_html(weird_target, out_html, lock_sha)
+
+            content = out_html.read_text(encoding="utf-8")
+            self.assertNotIn("<script>", content)
+            self.assertIn("&lt;script&gt;", content)
+            self.assertIn("weird&#45;&#45;&quot;&gt;&lt;script&gt;", content)
 
     def test_live_regex_syntax_unicode_notice_discovery(self) -> None:
         meta = pr.load_cargo_metadata()

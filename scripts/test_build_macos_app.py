@@ -4,13 +4,17 @@
 
 from __future__ import annotations
 
+import argparse
+import os
 import plistlib
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
@@ -20,13 +24,110 @@ import build_macos_app as bma  # noqa: E402
 import package_release as pr  # noqa: E402
 
 
-def _make_fake_macho(version: str, targets: list[str]) -> bytes:
-    magic = b"\xca\xfe\xba\xbe" if len(targets) > 1 else b"\xcf\xfa\xed\xfe"
-    markers = b"".join(
-        f"TEXTCRAG_BUILD_PROVENANCE:version={version};target={t}\x00".encode("ascii")
-        for t in targets
+def _make_thin_macho(
+    version: str,
+    target: str,
+    cputype_override: int | None = None,
+) -> bytes:
+    cputype = (
+        cputype_override
+        if cputype_override is not None
+        else bma.TARGET_TO_CPUTYPE[target]
     )
-    return magic + b"\x00" * 64 + markers + b"\x00" * 16
+    # 32-byte 64-bit little-endian Mach-O header (MH_MAGIC_64, cputype, cpusubtype=0, filetype=MH_EXECUTE=2)
+    header = b"\xcf\xfa\xed\xfe" + struct.pack("<IIIIIII", cputype, 0, 2, 0, 0, 0, 0)
+    marker = f"TEXTCRAG_BUILD_PROVENANCE:version={version};target={target}\x00".encode("ascii")
+    return header + b"\x00" * 32 + marker + b"\x00" * 16
+
+
+def _make_fake_macho(
+    version: str,
+    targets: list[str],
+    fat64: bool = False,
+) -> bytes:
+    if len(targets) == 1:
+        return _make_thin_macho(version, targets[0])
+
+    slices = [(bma.TARGET_TO_CPUTYPE[t], _make_thin_macho(version, t)) for t in targets]
+    entry_size = 32 if fat64 else 20
+    header_size = 8 + len(slices) * entry_size
+    offset = header_size
+    entries = bytearray()
+    payload = bytearray()
+    for cpu, slice_bytes in slices:
+        if fat64:
+            entries.extend(struct.pack(">IIQQII", cpu, 0, offset, len(slice_bytes), 14, 0))
+        else:
+            entries.extend(struct.pack(">IIIII", cpu, 0, offset, len(slice_bytes), 14))
+        payload.extend(slice_bytes)
+        offset += len(slice_bytes)
+
+    magic = b"\xca\xfe\xba\xbf" if fat64 else b"\xca\xfe\xba\xbe"
+    return magic + struct.pack(">I", len(slices)) + bytes(entries) + bytes(payload)
+
+
+def _make_valid_png_by_size(pixel: bytes = b"\x29\x2f\x37\xff") -> dict[int, bytes]:
+    png_by_size: dict[int, bytes] = {}
+    for _, sz in bma.ICNS_CHUNK_TYPES:
+        if sz not in png_by_size:
+            png_by_size[sz] = bma.encode_rgba_png(sz, sz, pixel * (sz * sz))
+    return png_by_size
+
+
+def _parse_png_chunks(png: bytes) -> list[tuple[bytes, bytes]]:
+    if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise AssertionError("Missing PNG signature")
+    chunks: list[tuple[bytes, bytes]] = []
+    pos = 8
+    while pos < len(png):
+        length = struct.unpack(">I", png[pos : pos + 4])[0]
+        ctype = png[pos + 4 : pos + 8]
+        data = png[pos + 8 : pos + 8 + length]
+        crc = struct.unpack(">I", png[pos + 8 + length : pos + 12 + length])[0]
+        expected_crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+        if crc != expected_crc:
+            raise AssertionError(f"CRC mismatch for PNG chunk {ctype!r}")
+        chunks.append((ctype, data))
+        pos += 12 + length
+    if pos != len(png):
+        raise AssertionError("Trailing bytes after PNG chunks")
+    return chunks
+
+
+def _decode_rgba_png(png: bytes) -> tuple[int, int, bytes]:
+    chunks = _parse_png_chunks(png)
+    chunk_map: dict[bytes, list[bytes]] = {}
+    for ctype, data in chunks:
+        chunk_map.setdefault(ctype, []).append(data)
+    ihdr = chunk_map[b"IHDR"][0]
+    w, h, depth, color_type, comp, filt, interlace = struct.unpack(">IIBBBBB", ihdr)
+    if (depth, color_type, comp, filt, interlace) != (8, 6, 0, 0, 0):
+        raise AssertionError("Unexpected IHDR format")
+    raw = zlib.decompress(b"".join(chunk_map[b"IDAT"]))
+    stride = w * 4
+    rgba = bytearray()
+    for y in range(h):
+        row_start = y * (stride + 1)
+        if raw[row_start] != 0:
+            raise AssertionError(f"Expected filter byte 0 on row {y}")
+        rgba.extend(raw[row_start + 1 : row_start + 1 + stride])
+    return w, h, bytes(rgba)
+
+
+def _parse_icns_chunks(icns: bytes) -> list[tuple[bytes, bytes]]:
+    if not icns.startswith(b"icns"):
+        raise AssertionError("Missing icns magic")
+    total_len = struct.unpack(">I", icns[4:8])[0]
+    if total_len != len(icns):
+        raise AssertionError("Length mismatch in icns header")
+    out: list[tuple[bytes, bytes]] = []
+    pos = 8
+    while pos < len(icns):
+        ostype = icns[pos : pos + 4]
+        clen = struct.unpack(">I", icns[pos + 4 : pos + 8])[0]
+        out.append((ostype, icns[pos + 8 : pos + clen]))
+        pos += clen
+    return out
 
 
 class BuildMacosAppTests(unittest.TestCase):
@@ -34,30 +135,101 @@ class BuildMacosAppTests(unittest.TestCase):
         self.version = pr.read_workspace_version(pr.ROOT / "Cargo.toml")
 
     def test_encode_rgba_png_and_icns_round_trip(self) -> None:
-        png_by_size: dict[int, bytes] = {}
-        for _, sz in bma.ICNS_CHUNK_TYPES:
-            if sz in png_by_size:
-                continue
-            rgba = bytes([0x29, 0x2F, 0x37, 0xFF]) * (sz * sz)
-            png = bma.encode_rgba_png(sz, sz, rgba)
-            self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
-            # Verify IHDR width/height/bitdepth/colortype
-            ihdr_len = struct.unpack(">I", png[8:12])[0]
-            self.assertEqual(ihdr_len, 13)
-            self.assertEqual(png[12:16], b"IHDR")
-            w, h, depth, ctype = struct.unpack(">IIBB", png[16:26])
-            self.assertEqual((w, h, depth, ctype), (sz, sz, 8, 6))
-            png_by_size[sz] = png
+        # Full pixel round-trip verification on a non-uniform 4x4 pattern
+        pattern = bytes(
+            [
+                10, 20, 30, 255, 40, 50, 60, 200, 70, 80, 90, 128, 100, 110, 120, 0,
+                1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 11, 12, 13, 255,
+                200, 100, 50, 255, 210, 110, 60, 255, 220, 120, 70, 255, 230, 130, 80, 255,
+                255, 255, 255, 255, 0, 0, 0, 255, 127, 127, 127, 127, 12, 34, 56, 78,
+            ]
+        )
+        small_png = bma.encode_rgba_png(4, 4, pattern)
+        chunks = _parse_png_chunks(small_png)
+        self.assertEqual([c[0] for c in chunks], [b"IHDR", b"sRGB", b"IDAT", b"IEND"])
+        w, h, decoded = _decode_rgba_png(small_png)
+        self.assertEqual((w, h), (4, 4))
+        self.assertEqual(decoded, pattern)
+
+        # Full 10-entry Retina .icns round-trip
+        pixel = b"\x29\x2f\x37\xff"
+        png_by_size = _make_valid_png_by_size(pixel)
+        for sz, png in png_by_size.items():
+            dw, dh, drgba = _decode_rgba_png(png)
+            self.assertEqual((dw, dh), (sz, sz))
+            self.assertEqual(len(drgba), sz * sz * 4)
+            self.assertEqual(drgba[:4], pixel)
+            self.assertEqual(drgba[-4:], pixel)
 
         icns = bma.encode_icns_from_pngs(png_by_size)
         bma.verify_icns_bytes(icns, "synthetic.icns")
 
-        # Corrupt declared length is rejected
+        parsed_chunks = _parse_icns_chunks(icns)
+        self.assertEqual(
+            [ostype for ostype, _ in parsed_chunks],
+            [ostype for ostype, _ in bma.ICNS_CHUNK_TYPES],
+        )
+        for (ostype, expected_sz), (got_ostype, payload) in zip(
+            bma.ICNS_CHUNK_TYPES, parsed_chunks
+        ):
+            self.assertEqual(got_ostype, ostype)
+            self.assertEqual(payload, png_by_size[expected_sz])
+
+        # Reject mismatched PNG dimensions during encoding
+        wrong_dim_pngs = dict(png_by_size)
+        wrong_dim_pngs[16] = bma.encode_rgba_png(1, 1, pixel)
+        with self.assertRaisesRegex(ValueError, "PNG dimensions"):
+            bma.encode_icns_from_pngs(wrong_dim_pngs)
+
+        # Reject non-RGBA PNG (bit_depth=8, color_type=2 RGB)
+        rgb_ihdr = struct.pack(">IIBBBBB", 16, 16, 8, 2, 0, 0, 0)
+        rgb_png = (
+            b"\x89PNG\r\n\x1a\n"
+            + bma._png_chunk(b"IHDR", rgb_ihdr)
+            + bma._png_chunk(b"IEND", b"")
+        )
+        bad_fmt_pngs = dict(png_by_size)
+        bad_fmt_pngs[16] = rgb_png
+        with self.assertRaisesRegex(ValueError, "8-bit RGBA"):
+            bma.encode_icns_from_pngs(bad_fmt_pngs)
+
+        # Reject corrupt total declared length
         bad_icns = b"icns" + struct.pack(">I", len(icns) + 4) + icns[8:]
         with self.assertRaisesRegex(RuntimeError, "Corrupt .icns length"):
             bma.verify_icns_bytes(bad_icns, "bad.icns")
 
-    def test_build_info_plist_contains_required_keys(self) -> None:
+        # Reject missing required OSType
+        fewer_body = b"".join(
+            ostype + struct.pack(">I", 8 + len(payload)) + payload
+            for ostype, payload in parsed_chunks[:-1]
+        )
+        missing_icns = b"icns" + struct.pack(">I", 8 + len(fewer_body)) + fewer_body
+        with self.assertRaisesRegex(RuntimeError, "Missing required .icns chunk"):
+            bma.verify_icns_bytes(missing_icns, "missing.icns")
+
+        # Reject corrupt inner chunk length
+        corrupt_chunk_body = b"icp4" + struct.pack(">I", 4) + b"\x00" * 16
+        corrupt_chunk_icns = (
+            b"icns" + struct.pack(">I", 8 + len(corrupt_chunk_body)) + corrupt_chunk_body
+        )
+        with self.assertRaisesRegex(RuntimeError, "Corrupt .icns chunk length"):
+            bma.verify_icns_bytes(corrupt_chunk_icns, "corrupt_chunk.icns")
+
+        # Reject mismatched PNG dimension embedded inside an otherwise valid .icns container
+        bad_payload_body = b"".join(
+            ostype
+            + struct.pack(
+                ">I",
+                8 + len(bma.encode_rgba_png(1, 1, pixel) if ostype == b"icp4" else payload),
+            )
+            + (bma.encode_rgba_png(1, 1, pixel) if ostype == b"icp4" else payload)
+            for ostype, payload in parsed_chunks
+        )
+        bad_dim_icns = b"icns" + struct.pack(">I", 8 + len(bad_payload_body)) + bad_payload_body
+        with self.assertRaisesRegex(RuntimeError, "PNG dimensions"):
+            bma.verify_icns_bytes(bad_dim_icns, "bad_dim.icns")
+
+    def test_build_info_plist_contains_required_keys_and_sanitizes_prerelease(self) -> None:
         raw = bma.build_info_plist(
             version=self.version,
             bundle_id="com.example.textcrag",
@@ -71,25 +243,135 @@ class BuildMacosAppTests(unittest.TestCase):
         self.assertEqual(parsed["CFBundleIdentifier"], "com.example.textcrag")
         self.assertEqual(parsed["CFBundlePackageType"], "APPL")
         self.assertEqual(parsed["CFBundleShortVersionString"], self.version)
-        self.assertEqual(parsed["CFBundleVersion"], self.version)
+        self.assertEqual(parsed["CFBundleVersion"], bma.normalize_cf_bundle_version(self.version))
+        self.assertEqual(parsed["LSApplicationCategoryType"], "public.app-category.developer-tools")
         self.assertEqual(parsed["LSMinimumSystemVersion"], "11.0")
+        self.assertEqual(parsed["NSHumanReadableCopyright"], bma.COPYRIGHT_TEXT)
+        self.assertEqual(parsed["NSPrincipalClass"], "NSApplication")
         self.assertIs(parsed["NSHighResolutionCapable"], True)
         self.assertIs(parsed["NSSupportsAutomaticGraphicsSwitching"], True)
 
-    def test_verify_macos_binary_rejects_wrong_format_or_provenance(self) -> None:
-        arm64 = ["aarch64-apple-darwin"]
-        good = _make_fake_macho(self.version, arm64)
-        bma.verify_macos_binary_bytes(good, "good", self.version, arm64)
+        doc_types = parsed["CFBundleDocumentTypes"]
+        self.assertEqual(len(doc_types), 1)
+        self.assertEqual(doc_types[0]["CFBundleTypeRole"], "Editor")
+        self.assertEqual(doc_types[0]["LSHandlerRank"], "Alternate")
+        self.assertEqual(
+            doc_types[0]["LSItemContentTypes"],
+            ["public.text", "public.source-code", "public.plain-text", "public.data"],
+        )
 
+        # SemVer prerelease & build metadata sanitize CFBundleVersion to numeric X.Y.Z
+        pre_raw = bma.build_info_plist(version="1.2.0-rc.1+build.42")
+        pre = plistlib.loads(pre_raw)
+        self.assertEqual(pre["CFBundleShortVersionString"], "1.2.0-rc.1+build.42")
+        self.assertEqual(pre["CFBundleVersion"], "1.2.0")
+
+        with self.assertRaisesRegex(ValueError, "Invalid SemVer"):
+            bma.normalize_cf_bundle_version("not-a-version")
+
+    def test_target_allowlist_and_bundle_id_validation(self) -> None:
+        self.assertTrue(bma.is_darwin_target("aarch64-apple-darwin"))
+        self.assertTrue(bma.is_darwin_target("x86_64-apple-darwin"))
+        for bad_target in (
+            "x86_64-pc-windows-msvc",
+            "../apple-darwin",
+            "aarch64-apple-darwin/../../evil",
+            "arm64-apple-darwin",
+            "foo-apple-darwin",
+            "",
+        ):
+            self.assertFalse(bma.is_darwin_target(bad_target))
+            with self.assertRaisesRegex(ValueError, "Unsupported macOS target"):
+                bma.validate_darwin_target(bad_target)
+            with self.assertRaisesRegex(ValueError, "Unsupported macOS target"):
+                bma.arch_label_for_targets([bad_target])
+
+        for good_bid in (
+            bma.DEFAULT_BUNDLE_ID,
+            "com.example.textcrag",
+            "org.my-org.Text-Crag2",
+        ):
+            self.assertEqual(bma.validate_bundle_id(good_bid), good_bid)
+
+        for bad_bid in (
+            "textcrag",
+            "../com.evil.app",
+            "com..example",
+            "com.example.app/evil",
+            "com.example.my app",
+            ".leading.dot",
+            "trailing.dot.",
+            "",
+        ):
+            with self.assertRaisesRegex(ValueError, "Invalid macOS bundle identifier"):
+                bma.validate_bundle_id(bad_bid)
+            with self.assertRaisesRegex(ValueError, "Invalid macOS bundle identifier"):
+                bma.build_info_plist(self.version, bundle_id=bad_bid)
+
+        # CLI rejects path-traversal --target and invalid --bundle-id before invoking cargo
+        script = SCRIPTS_DIR / "build_macos_app.py"
+        for cli_args, expected_err in (
+            (["--target", "../apple-darwin"], "Unsupported macOS target"),
+            (["--bundle-id", "not-reverse-dns"], "Invalid macOS bundle identifier"),
+        ):
+            proc = subprocess.run(
+                [sys.executable, "-B", str(script), *cli_args],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn(expected_err, proc.stderr)
+
+    def test_verify_macos_binary_validates_cputype_fat_and_rejects_java_class(self) -> None:
+        arm64 = ["aarch64-apple-darwin"]
+        x64 = ["x86_64-apple-darwin"]
         univ = list(bma.UNIVERSAL_TARGETS)
+
+        good_arm64 = _make_fake_macho(self.version, arm64)
+        bma.verify_macos_binary_bytes(good_arm64, "good_arm64", self.version, arm64)
+
+        good_x64 = _make_fake_macho(self.version, x64)
+        bma.verify_macos_binary_bytes(good_x64, "good_x64", self.version, x64)
+
         good_univ = _make_fake_macho(self.version, univ)
         bma.verify_macos_binary_bytes(good_univ, "good_univ", self.version, univ)
 
-        with self.assertRaisesRegex(RuntimeError, "not a Mach-O"):
-            bma.verify_macos_binary_bytes(b"\x7fELF" + good[4:], "elf", self.version, arm64)
+        good_univ64 = _make_fake_macho(self.version, univ, fat64=True)
+        bma.verify_macos_binary_bytes(good_univ64, "good_univ64", self.version, univ)
 
+        # Reject non-Mach-O (ELF)
+        with self.assertRaisesRegex(RuntimeError, "not a Mach-O"):
+            bma.verify_macos_binary_bytes(b"\x7fELF" + good_arm64[4:], "elf", self.version, arm64)
+
+        # Reject Java .class 0xCAFEBABE collision (minor=0, major=61 -> nfat_arch=61)
+        java_class = (
+            b"\xca\xfe\xba\xbe"
+            + struct.pack(">HH", 0, 61)
+            + b"\x00" * 64
+            + f"TEXTCRAG_BUILD_PROVENANCE:version={self.version};target=aarch64-apple-darwin\x00".encode()
+            + f"TEXTCRAG_BUILD_PROVENANCE:version={self.version};target=x86_64-apple-darwin\x00".encode()
+        )
+        with self.assertRaisesRegex(RuntimeError, "Java \\.class|FAT slice count"):
+            bma.verify_macos_binary_bytes(java_class, "Main.class", self.version, univ)
+        with self.assertRaisesRegex(RuntimeError, "universal/FAT binary"):
+            bma.verify_macos_binary_bytes(java_class, "Main.class", self.version, arm64)
+
+        # Reject thin vs universal mismatch
+        with self.assertRaisesRegex(RuntimeError, "universal/FAT binary"):
+            bma.verify_macos_binary_bytes(good_univ, "univ_for_thin", self.version, arm64)
+        with self.assertRaisesRegex(RuntimeError, "thin Mach-O binary"):
+            bma.verify_macos_binary_bytes(good_arm64, "thin_for_univ", self.version, univ)
+
+        # Reject wrong cputype (x86_64 binary when expecting arm64)
+        with self.assertRaisesRegex(RuntimeError, "Mach-O cputype"):
+            bma.verify_macos_binary_bytes(good_x64, "wrong_cpu", self.version, arm64)
+
+        # Reject matching cputype with wrong provenance marker
+        wrong_prov = _make_thin_macho(
+            self.version, "x86_64-apple-darwin", cputype_override=bma.CPU_TYPE_ARM64
+        )
         with self.assertRaisesRegex(RuntimeError, "provenance"):
-            bma.verify_macos_binary_bytes(good, "wrong_target", self.version, ["x86_64-apple-darwin"])
+            bma.verify_macos_binary_bytes(wrong_prov, "wrong_prov", self.version, arm64)
 
     def test_assemble_and_verify_app_bundle_without_signing(self) -> None:
         arm64 = ["aarch64-apple-darwin"]
@@ -98,14 +380,9 @@ class BuildMacosAppTests(unittest.TestCase):
             fake_bin = tmp / "textcrag"
             fake_bin.write_bytes(_make_fake_macho(self.version, arm64))
 
-            # Build a tiny valid synthetic .icns so this test runs instantaneously
-            pngs = {
-                sz: bma.encode_rgba_png(1, 1, b"\x00\x00\x00\xff")
-                for _, sz in bma.ICNS_CHUNK_TYPES
-            }
-            # Note: use exact matching sizes for encode_icns_from_pngs
+            # Genuine valid per-size PNGs for all 10 .icns chunks
             fake_icns = tmp / "TextCrag.icns"
-            fake_icns.write_bytes(bma.encode_icns_from_pngs(pngs))
+            fake_icns.write_bytes(bma.encode_icns_from_pngs(_make_valid_png_by_size()))
 
             out_dir = tmp / "out"
             extra_notice = tmp / "THIRD-PARTY-LICENSES.html"
@@ -129,10 +406,17 @@ class BuildMacosAppTests(unittest.TestCase):
                 },
             )
 
+            # Tampering with base LICENSE is caught
+            license_path = app / "Contents" / "Resources" / "LICENSE"
+            orig_license = license_path.read_bytes()
+            license_path.write_text("TAMPERED LICENSE", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "does not match repository source"):
+                bma.verify_macos_app_bundle(app, self.version, arm64)
+            license_path.write_bytes(orig_license)
+
             # Tampering with an extra release notice is caught
-            (app / "Contents" / "Resources" / "licenses" / "THIRD-PARTY-LICENSES.html").write_text(
-                "TAMPERED", encoding="utf-8"
-            )
+            extra_dst = app / "Contents" / "Resources" / "licenses" / "THIRD-PARTY-LICENSES.html"
+            extra_dst.write_text("TAMPERED", encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "does not match expected upstream/source bytes"):
                 bma.verify_macos_app_bundle(
                     app,
@@ -143,12 +427,152 @@ class BuildMacosAppTests(unittest.TestCase):
                     },
                 )
 
+            # Tampering with Info.plist NSPrincipalClass is caught
+            plist_path = app / "Contents" / "Info.plist"
+            plist_data = plistlib.loads(plist_path.read_bytes())
+            plist_data.pop("NSPrincipalClass")
+            plist_path.write_bytes(plistlib.dumps(plist_data, fmt=plistlib.FMT_XML))
+            with self.assertRaisesRegex(RuntimeError, "NSPrincipalClass"):
+                bma.verify_macos_app_bundle(app, self.version, arm64)
+
             # Tampering with PkgInfo is caught
             (app / "Contents" / "PkgInfo").write_bytes(b"BAD!")
             with self.assertRaisesRegex(RuntimeError, "PkgInfo"):
                 bma.verify_macos_app_bundle(app, self.version, arm64)
 
-    def test_install_app_bundle_replaces_existing_cleanly(self) -> None:
+    def test_codesign_flags_and_non_macos_rejection(self) -> None:
+        arm64 = ["aarch64-apple-darwin"]
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            fake_bin = tmp / "textcrag"
+            fake_bin.write_bytes(_make_fake_macho(self.version, arm64))
+            fake_icns = tmp / "TextCrag.icns"
+            fake_icns.write_bytes(bma.encode_icns_from_pngs(_make_valid_png_by_size()))
+
+            # Requesting signing on non-macOS must raise instead of silently skipping
+            with mock.patch.object(bma.sys, "platform", "linux"):
+                with self.assertRaisesRegex(RuntimeError, "Code signing requires macOS"):
+                    bma.assemble_macos_app(
+                        binary=fake_bin,
+                        out_dir=tmp / "out_linux",
+                        version=self.version,
+                        expected_targets=arm64,
+                        icns_path=fake_icns,
+                        sign_identity="-",
+                    )
+
+            # Signing on macOS uses xattr -cr, no --deep on sign, and --options runtime --timestamp for Dev ID
+            recorded_cmds: list[list[str]] = []
+
+            def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+                recorded_cmds.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with (
+                mock.patch.object(bma.sys, "platform", "darwin"),
+                mock.patch.object(
+                    bma.shutil,
+                    "which",
+                    side_effect=lambda name: f"/usr/bin/{name}" if name in {"codesign", "xattr"} else None,
+                ),
+                mock.patch.object(bma.subprocess, "run", side_effect=fake_run),
+            ):
+                bma.assemble_macos_app(
+                    binary=fake_bin,
+                    out_dir=tmp / "out_devid",
+                    version=self.version,
+                    expected_targets=arm64,
+                    icns_path=fake_icns,
+                    sign_identity="Developer ID Application: Example (TEAMID)",
+                )
+
+            self.assertEqual(len(recorded_cmds), 3)
+            self.assertEqual(recorded_cmds[0][:2], ["/usr/bin/xattr", "-cr"])
+            sign_cmd = recorded_cmds[1]
+            self.assertEqual(sign_cmd[:4], ["/usr/bin/codesign", "--force", "--sign", "Developer ID Application: Example (TEAMID)"])
+            self.assertNotIn("--deep", sign_cmd)
+            self.assertIn("--options", sign_cmd)
+            self.assertIn("runtime", sign_cmd)
+            self.assertIn("--timestamp", sign_cmd)
+            verify_cmd = recorded_cmds[2]
+            self.assertEqual(verify_cmd[:4], ["/usr/bin/codesign", "--verify", "--deep", "--strict"])
+
+    def test_create_macos_dmg_retries_busy_verifies_and_preserves_existing_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            app_path = tmp / "TextCrag.app"
+            (app_path / "Contents" / "MacOS").mkdir(parents=True)
+            (app_path / "Contents" / "MacOS" / "textcrag").write_bytes(b"bin")
+            out_dmg = tmp / "TextCrag.dmg"
+            out_dmg.write_bytes(b"previous-good-dmg")
+
+            calls: list[list[str]] = []
+            create_attempts = 0
+
+            def fake_run_retry(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+                nonlocal create_attempts
+                calls.append(list(cmd))
+                if cmd[0] == "/usr/bin/ditto":
+                    Path(cmd[-1]).mkdir(parents=True, exist_ok=True)
+                    return subprocess.CompletedProcess(cmd, 0)
+                if cmd[:2] == ["/usr/bin/hdiutil", "create"]:
+                    create_attempts += 1
+                    if create_attempts == 1:
+                        return subprocess.CompletedProcess(
+                            cmd, 1, stdout="", stderr="hdiutil: create failed - Resource busy"
+                        )
+                    Path(cmd[-1]).write_bytes(b"new-verified-dmg")
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                if cmd[:2] == ["/usr/bin/hdiutil", "verify"]:
+                    return subprocess.CompletedProcess(cmd, 0)
+                raise AssertionError(f"Unexpected command: {cmd}")
+
+            with (
+                mock.patch.object(bma.sys, "platform", "darwin"),
+                mock.patch.object(
+                    bma.shutil,
+                    "which",
+                    side_effect=lambda name: f"/usr/bin/{name}" if name in {"hdiutil", "ditto"} else None,
+                ),
+                mock.patch.object(bma.subprocess, "run", side_effect=fake_run_retry),
+                mock.patch.object(bma.time, "sleep") as mock_sleep,
+            ):
+                result = bma.create_macos_dmg(app_path, out_dmg, self.version)
+
+            self.assertEqual(result, out_dmg)
+            self.assertEqual(out_dmg.read_bytes(), b"new-verified-dmg")
+            self.assertEqual(create_attempts, 2)
+            mock_sleep.assert_called_once()
+            self.assertEqual(calls[0][:2], ["/usr/bin/ditto", "--norsrc"])
+            self.assertIn("-fs", calls[1])
+            self.assertIn("HFS+", calls[1])
+            self.assertEqual(calls[-1][:2], ["/usr/bin/hdiutil", "verify"])
+
+            # Failure during hdiutil create must NOT delete existing out_dmg
+            def fake_run_fail(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+                if cmd[0] == "/usr/bin/ditto":
+                    Path(cmd[-1]).mkdir(parents=True, exist_ok=True)
+                    return subprocess.CompletedProcess(cmd, 0)
+                if cmd[:2] == ["/usr/bin/hdiutil", "create"]:
+                    return subprocess.CompletedProcess(
+                        cmd, 1, stdout="", stderr="hdiutil: create failed - No space left on device"
+                    )
+                raise AssertionError(f"Unexpected command: {cmd}")
+
+            with (
+                mock.patch.object(bma.sys, "platform", "darwin"),
+                mock.patch.object(
+                    bma.shutil,
+                    "which",
+                    side_effect=lambda name: f"/usr/bin/{name}" if name in {"hdiutil", "ditto"} else None,
+                ),
+                mock.patch.object(bma.subprocess, "run", side_effect=fake_run_fail),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "No space left on device"):
+                    bma.create_macos_dmg(app_path, out_dmg, self.version)
+            self.assertEqual(out_dmg.read_bytes(), b"new-verified-dmg")
+
+    def test_install_app_bundle_replaces_dir_symlink_and_restores_on_failure(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             src_app = tmp / "build" / "TextCrag.app"
@@ -165,18 +589,70 @@ class BuildMacosAppTests(unittest.TestCase):
             self.assertEqual((installed / "Contents" / "MacOS" / "textcrag").read_bytes(), b"v2")
             self.assertFalse((installed / "Contents" / "stale.txt").exists())
 
-    def test_helper_metadata_functions(self) -> None:
-        self.assertTrue(bma.is_darwin_target("aarch64-apple-darwin"))
-        self.assertTrue(bma.is_darwin_target("x86_64-apple-darwin"))
-        self.assertFalse(bma.is_darwin_target("x86_64-pc-windows-msvc"))
+            # Replace a valid symlink without crashing or following the symlink target
+            symlink_apps = tmp / "SymlinkApps"
+            symlink_apps.mkdir()
+            real_other = tmp / "DoNotDelete"
+            real_other.mkdir()
+            (real_other / "keep.txt").write_text("safe", encoding="utf-8")
+            os.symlink(real_other, symlink_apps / "TextCrag.app")
+
+            installed_sym = bma.install_app_bundle(src_app, symlink_apps)
+            self.assertFalse(installed_sym.is_symlink())
+            self.assertEqual((installed_sym / "Contents" / "MacOS" / "textcrag").read_bytes(), b"v2")
+            self.assertTrue((real_other / "keep.txt").is_file())
+
+            # Replace a broken symlink cleanly
+            broken_apps = tmp / "BrokenSymlinkApps"
+            broken_apps.mkdir()
+            os.symlink(tmp / "nonexistent-target", broken_apps / "TextCrag.app")
+            installed_broken = bma.install_app_bundle(src_app, broken_apps)
+            self.assertFalse(installed_broken.is_symlink())
+            self.assertEqual((installed_broken / "Contents" / "MacOS" / "textcrag").read_bytes(), b"v2")
+
+            # Backup is restored if replacing rename fails
+            restore_dir = tmp / "RestoreTest"
+            restore_dir.mkdir()
+            existing = restore_dir / "TextCrag.app"
+            (existing / "Contents").mkdir(parents=True)
+            (existing / "Contents" / "sentinel.txt").write_text("original", encoding="utf-8")
+            backup_stage = tmp / "BackupStage"
+            backup_stage.mkdir()
+            missing_staged = backup_stage / "Missing.app"
+            with self.assertRaises(FileNotFoundError):
+                bma._replace_bundle_safely(missing_staged, existing, backup_stage)
+            self.assertEqual((existing / "Contents" / "sentinel.txt").read_text(encoding="utf-8"), "original")
+
+    def test_helper_metadata_and_cli_helpers(self) -> None:
         self.assertEqual(bma.min_macos_version_for_targets(["aarch64-apple-darwin"]), "11.0")
         self.assertEqual(bma.min_macos_version_for_targets(["x86_64-apple-darwin"]), "10.15")
         self.assertEqual(bma.min_macos_version_for_targets(list(bma.UNIVERSAL_TARGETS)), "10.15")
         self.assertEqual(bma.arch_label_for_targets(["aarch64-apple-darwin"]), "arm64")
         self.assertEqual(bma.arch_label_for_targets(["x86_64-apple-darwin"]), "x86_64")
         self.assertEqual(bma.arch_label_for_targets(list(bma.UNIVERSAL_TARGETS)), "universal")
-        # Ensure zlib is importable and functional
-        self.assertEqual(zlib.decompress(zlib.compress(b"crag")), b"crag")
+
+        # Relative paths resolve against cwd (not ROOT) and expand ~
+        rel = Path("relative_out")
+        self.assertEqual(bma.resolve_cli_path(rel), Path.cwd() / rel)
+        self.assertEqual(bma.resolve_cli_path(Path("~/custom_out")), Path.home() / "custom_out")
+
+        # Skip-build follow-up command preserves profile/target/universal flags
+        ns = argparse.Namespace(
+            universal=True,
+            target=None,
+            binary=None,
+            profile="debug",
+            bundle_id=bma.DEFAULT_BUNDLE_ID,
+            no_sign=False,
+            sign="-",
+            release_notices=True,
+        )
+        cmd = bma.format_skip_build_install_command(ns, bma.ROOT / "target" / "macos")
+        self.assertIn("--universal", cmd)
+        self.assertIn("--skip-build", cmd)
+        self.assertIn("--profile debug", cmd)
+        self.assertIn("--release-notices", cmd)
+        self.assertIn("--install", cmd)
 
 
 if __name__ == "__main__":

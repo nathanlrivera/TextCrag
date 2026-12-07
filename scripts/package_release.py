@@ -27,15 +27,6 @@ WORKSPACE_CRATES = {
 
 FORBIDDEN_DEPS = {"git2", "libgit2-sys", "libz-sys"}
 
-REQUIRED_HTML_CRATES = {
-    "egui",
-    "tree-sitter",
-    "tree-sitter-java",
-    "tree-sitter-javascript",
-    "similar",
-    "ropey",
-}
-
 REQUIRED_RUST_STDLIB_LICENSES = [
     "Apache-2.0.txt",
     "MIT.txt",
@@ -318,6 +309,7 @@ def verify_binary_provenance_bytes(
             b"\xce\xfa\xed\xfe",
             b"\xcf\xfa\xed\xfe",
             b"\xca\xfe\xba\xbe",
+            b"\xca\xfe\xba\xbf",
         )
         if not any(data.startswith(m) for m in macho_magics):
             raise RuntimeError(
@@ -360,7 +352,9 @@ def is_allowed_cargo_about_warning(line: str, target: str) -> bool:
     if "apple" not in target and "darwin" not in target:
         return False
     low = line.lower()
-    return "dispatch" in low and ("license" in low or "failed to find" in low or "unable to find" in low)
+    return bool(
+        re.search(r"(?<![\w-])dispatch(?:@|\s+v?)0\.2\.0\b(?!-)", low)
+    ) and ("license" in low or "failed to find" in low or "unable to find" in low)
 
 
 def find_unexpected_cargo_about_diagnostics(combined_log: str, target: str) -> list[str]:
@@ -417,19 +411,22 @@ def generate_third_party_html(target: str, out_html: Path, lock_sha256: str) -> 
     raw = out_html.read_text(encoding="utf-8")
     if "<head>" not in raw or "<h1>TextCrag Third-Party Licenses</h1>" not in raw:
         raise RuntimeError(f"Unexpected HTML structure generated at {out_html}")
+    escaped_target = html_mod.escape(target, quote=True)
+    comment_target = escaped_target.replace("--", "&#45;&#45;")
+    escaped_lock = html_mod.escape(lock_sha256, quote=True)
     stamped = raw.replace(
         "<head>",
         (
             "<head>\n"
-            f"    {TARGET_STAMP_PREFIX} {target} -->\n"
-            f"    {LOCK_STAMP_PREFIX} {lock_sha256} -->\n"
-            f'    <meta name="textcrag-notice-target" content="{target}">\n'
-            f'    <meta name="textcrag-cargo-lock-sha256" content="{lock_sha256}">'
+            f"    {TARGET_STAMP_PREFIX} {comment_target} -->\n"
+            f"    {LOCK_STAMP_PREFIX} {escaped_lock} -->\n"
+            f'    <meta name="textcrag-notice-target" content="{escaped_target}">\n'
+            f'    <meta name="textcrag-cargo-lock-sha256" content="{escaped_lock}">'
         ),
         1,
     ).replace(
         "<h1>TextCrag Third-Party Licenses</h1>",
-        f"<h1>TextCrag Third-Party Licenses</h1>\n    <p><strong>Target triple:</strong> <code>{target}</code></p>",
+        f"<h1>TextCrag Third-Party Licenses</h1>\n    <p><strong>Target triple:</strong> <code>{escaped_target}</code></p>",
         1,
     )
     out_html.write_bytes(stamped.encode("utf-8"))

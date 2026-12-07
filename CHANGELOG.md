@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Native macOS Menu Bar & Unified Titlebar:** Added a native AppKit global menu bar (`NSApp.mainMenu`) following Apple HIG with live synchronization for recent projects, encoding/line-ending/editor toggles, Git state, keymap shortcuts, and `Cmd+Q` exit guards; replaced the in-window menu bar on macOS with a unified transparent titlebar behind native traffic lights featuring centered document/project titles, drag-to-move, double-click zoom, and the **Search All** pill, plus native `NSAppearance`, window background, and `documentEdited` synchronization and HIG-padded Dock icon sizing.
+- **macOS `.app` Bundle Packager & Apple Silicon `.dmg` Releases:** Added `scripts/build_macos_app.py` (with regression tests) to generate 10-size Retina `.icns` icons, validated `Info.plist` metadata (`CFBundleDocumentTypes`, `NSPrincipalClass`, SemVer-safe `CFBundleVersion`), ad-hoc or Developer ID code signatures, full target-scoped third-party release notices (`--release-notices`), optional `--universal` (`lipo`) builds, `--install`, and verified drag-to-Applications `.dmg` disk images; added macOS `.app`/DMG verification in CI, automated `TextCrag-<version>-macos-arm64.dmg` publishing with unified `SHA256SUMS.txt` in `.github/workflows/release.yml`, and `x86_64-apple-darwin` coverage in `deny.toml`.
+
+### Changed
+
+- **Always Single-Click File Open in Project View:** Project Tree now always opens files on single-click (removing the separate single-click toggle setting), with clean `Cmd/Ctrl+Click` multi-select toggling and panel focus updates.
+
+### Fixed
+
+- **macOS AppKit Safety, Modal Gating & Non-macOS CI Parity:** Encapsulated native `NSWindow` handles safely, gated native menu commands and titlebar actions on active modals and focused text inputs, synchronized live Settings keymap edits to `NSApp.mainMenu`, guarded macOS fullscreen/zoomed window geometry persistence and dirty-state indicators, deduplicated menu trees, and resolved non-macOS `clippy -D warnings` parity warnings.
+- **UI Polish, Keycaps & Accessibility:** Fixed shortcut keycap parsing for literal `+` keys and multi-chord (`; `) bindings, unified modal backdrop scrims and Z-order above the inline Find bar, improved High Contrast tab close-button and contrast compliance, resolved Project Tree header, Git Log ref badge, Find bar, and editor card 1px border clipping, and replaced remaining hardcoded rail/toolbar shortcut tooltips with live `KeymapRegistry` labels.
+- **Release Workflow & Packager Hardening:** Fixed the release `publish` job (`GH_REPO`, `--verify-tag`, strict stray-file rejection, and explicit verified asset uploads), set `MACOSX_DEPLOYMENT_TARGET=11.0` with safely quoted `CFLAGS`/`CXXFLAGS`, added mounted DMG verification and Windows release smoke tests, strengthened Mach-O/FAT/PNG/`.icns`/legal-notice verification and atomic bundle/DMG replacement in `scripts/build_macos_app.py`, and tightened `dispatch 0.2.0` warning allowlisting in `scripts/package_release.py`.
+
 ## [1.1.0] - 2026-12-07
 
 Modern desktop UI redesign and layout spacing overhaul for calmer visual hierarchy, improved readability, and consistent Git terminology across the workspace.

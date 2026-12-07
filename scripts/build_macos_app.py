@@ -9,12 +9,14 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import shutil
 import stat
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 from pathlib import Path
 
@@ -32,19 +34,25 @@ ICON_NAME = "TextCrag"
 DEFAULT_BUNDLE_ID = "io.github.nathanlrivera.textcrag"
 COPYRIGHT_TEXT = "Copyright 2026 Nathan Rivera. Licensed under the MIT License."
 UNIVERSAL_TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
-
-ICONSET_ENTRIES: tuple[tuple[str, int], ...] = (
-    ("icon_16x16.png", 16),
-    ("icon_16x16@2x.png", 32),
-    ("icon_32x32.png", 32),
-    ("icon_32x32@2x.png", 64),
-    ("icon_128x128.png", 128),
-    ("icon_128x128@2x.png", 256),
-    ("icon_256x256.png", 256),
-    ("icon_256x256@2x.png", 512),
-    ("icon_512x512.png", 512),
-    ("icon_512x512@2x.png", 1024),
+ALLOWED_DARWIN_TARGETS = frozenset(UNIVERSAL_TARGETS)
+BUNDLE_ID_RE = re.compile(r"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
+SEMVER_CORE_RE = re.compile(
+    r"^([0-9]+\.[0-9]+\.[0-9]+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
 )
+
+BUNDLE_DOCUMENT_TYPES: list[dict[str, object]] = [
+    {
+        "CFBundleTypeName": "Text & Source Files",
+        "CFBundleTypeRole": "Editor",
+        "LSHandlerRank": "Alternate",
+        "LSItemContentTypes": [
+            "public.text",
+            "public.source-code",
+            "public.plain-text",
+            "public.data",
+        ],
+    }
+]
 
 ICNS_CHUNK_TYPES: tuple[tuple[bytes, int], ...] = (
     (b"icp4", 16),
@@ -59,35 +67,82 @@ ICNS_CHUNK_TYPES: tuple[tuple[bytes, int], ...] = (
     (b"ic10", 1024),
 )
 
-MACHO_MAGICS = (
-    b"\xfe\xed\xfa\xce",
-    b"\xfe\xed\xfa\xcf",
-    b"\xce\xfa\xed\xfe",
-    b"\xcf\xfa\xed\xfe",
-    b"\xca\xfe\xba\xbe",
-    b"\xca\xfe\xba\xbf",
-)
+CPU_TYPE_X86_64 = 0x01000007
+CPU_TYPE_ARM64 = 0x0100000C
+TARGET_TO_CPUTYPE: dict[str, int] = {
+    "aarch64-apple-darwin": CPU_TYPE_ARM64,
+    "x86_64-apple-darwin": CPU_TYPE_X86_64,
+}
+THIN_MACHO64_MAGICS: dict[bytes, str] = {
+    b"\xcf\xfa\xed\xfe": "<",
+    b"\xfe\xed\xfa\xcf": ">",
+}
+FAT_MACHO_MAGICS: dict[bytes, tuple[int, str]] = {
+    b"\xca\xfe\xba\xbe": (20, ">IIIII"),
+    b"\xca\xfe\xba\xbf": (32, ">IIQQII"),
+}
+MAX_FAT_ARCH_SLICES = 16
 
 
 def is_darwin_target(target: str) -> bool:
-    return "apple-darwin" in target
+    return target in ALLOWED_DARWIN_TARGETS
+
+
+def validate_darwin_target(target: str) -> str:
+    if target not in ALLOWED_DARWIN_TARGETS:
+        allowed = ", ".join(UNIVERSAL_TARGETS)
+        raise ValueError(
+            f"Unsupported macOS target triple {target!r} (allowed: {allowed})."
+        )
+    return target
+
+
+def validate_darwin_targets(targets: list[str]) -> list[str]:
+    if not targets:
+        raise ValueError("Expected at least one macOS Darwin target triple.")
+    validated = [validate_darwin_target(t) for t in targets]
+    if len(set(validated)) != len(validated):
+        raise ValueError(f"Duplicate macOS target triples are not allowed: {targets!r}")
+    return validated
+
+
+def validate_bundle_id(bundle_id: str) -> str:
+    if not BUNDLE_ID_RE.fullmatch(bundle_id):
+        raise ValueError(
+            f"Invalid macOS bundle identifier {bundle_id!r}; expected reverse-DNS format "
+            r"matching ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$."
+        )
+    return bundle_id
+
+
+def normalize_cf_bundle_version(version: str) -> str:
+    """Return numeric `X.Y.Z` for Apple `CFBundleVersion` (stripping SemVer prerelease/build)."""
+    m = SEMVER_CORE_RE.fullmatch(version)
+    if not m:
+        raise ValueError(f"Invalid SemVer version string {version!r} for Info.plist.")
+    return m.group(1)
+
+
+def resolve_cli_path(path: Path) -> Path:
+    expanded = path.expanduser()
+    return expanded if expanded.is_absolute() else (Path.cwd() / expanded)
 
 
 def min_macos_version_for_targets(targets: list[str]) -> str:
-    if targets == ["aarch64-apple-darwin"]:
+    validated = validate_darwin_targets(targets)
+    if validated == ["aarch64-apple-darwin"]:
         return "11.0"
     return "10.15"
 
 
 def arch_label_for_targets(targets: list[str]) -> str:
-    if len(targets) > 1:
+    validated = validate_darwin_targets(targets)
+    if len(validated) > 1:
         return "universal"
-    t = targets[0]
-    if t.startswith("aarch64-"):
+    t = validated[0]
+    if t == "aarch64-apple-darwin":
         return "arm64"
-    if t.startswith("x86_64-"):
-        return "x86_64"
-    return t
+    return "x86_64"
 
 
 def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
@@ -126,6 +181,35 @@ def encode_rgba_png(width: int, height: int, rgba: bytes) -> bytes:
     )
 
 
+def _validate_png_ihdr(png: bytes, expected_size: int, label: str) -> None:
+    """Validate PNG signature, IHDR chunk structure/CRC, dimensions, and 8-bit RGBA format."""
+    if len(png) < 33 or not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError(f"Invalid PNG signature for {label}")
+    ihdr_len = struct.unpack(">I", png[8:12])[0]
+    if ihdr_len != 13 or png[12:16] != b"IHDR":
+        raise ValueError(f"Invalid or missing PNG IHDR chunk for {label}")
+    ihdr_crc = struct.unpack(">I", png[29:33])[0]
+    expected_crc = zlib.crc32(png[12:29]) & 0xFFFFFFFF
+    if ihdr_crc != expected_crc:
+        raise ValueError(f"Corrupt PNG IHDR CRC for {label}")
+    width, height, bit_depth, color_type, compression, filter_method, _interlace = struct.unpack(
+        ">IIBBBBB", png[16:29]
+    )
+    if (width, height) != (expected_size, expected_size):
+        raise ValueError(
+            f"PNG dimensions for {label} are {width}x{height}, expected {expected_size}x{expected_size}"
+        )
+    if bit_depth != 8 or color_type != 6:
+        raise ValueError(
+            f"PNG format for {label} has bit_depth={bit_depth}, color_type={color_type}; "
+            "expected 8-bit RGBA (bit_depth=8, color_type=6)"
+        )
+    if compression != 0 or filter_method != 0:
+        raise ValueError(
+            f"Unsupported PNG IHDR compression/filter ({compression}/{filter_method}) for {label}"
+        )
+
+
 def encode_icns_from_pngs(png_by_size: dict[int, bytes]) -> bytes:
     """Encode a modern PNG-backed Apple `.icns` container from `{size: png_bytes}`."""
     chunks: list[bytes] = []
@@ -133,8 +217,7 @@ def encode_icns_from_pngs(png_by_size: dict[int, bytes]) -> bytes:
         png = png_by_size.get(size)
         if not png:
             raise ValueError(f"Missing {size}x{size} PNG required for .icns chunk {ostype!r}")
-        if not png.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise ValueError(f"Invalid PNG payload for size {size}")
+        _validate_png_ihdr(png, size, f".icns chunk {ostype!r} ({size}x{size})")
         chunks.append(ostype + struct.pack(">I", 8 + len(png)) + png)
     body = b"".join(chunks)
     return b"icns" + struct.pack(">I", 8 + len(body)) + body
@@ -149,6 +232,33 @@ def verify_icns_bytes(data: bytes, label: str) -> None:
             f"Corrupt .icns length in {label}: header says {declared_len}, actual is {len(data)}"
         )
 
+    expected_sizes = dict(ICNS_CHUNK_TYPES)
+    seen_chunks: set[bytes] = set()
+    offset = 8
+    while offset < len(data):
+        if offset + 8 > len(data):
+            raise RuntimeError(f"Truncated .icns chunk header at offset {offset} in {label}")
+        ostype = data[offset : offset + 4]
+        chunk_len = struct.unpack(">I", data[offset + 4 : offset + 8])[0]
+        if chunk_len < 8 or offset + chunk_len > len(data):
+            raise RuntimeError(
+                f"Corrupt .icns chunk length {chunk_len} for {ostype!r} at offset {offset} in {label}"
+            )
+        if ostype in seen_chunks:
+            raise RuntimeError(f"Duplicate .icns chunk {ostype!r} in {label}")
+        payload = data[offset + 8 : offset + chunk_len]
+        if ostype in expected_sizes:
+            try:
+                _validate_png_ihdr(payload, expected_sizes[ostype], f"{label} chunk {ostype!r}")
+            except ValueError as exc:
+                raise RuntimeError(str(exc)) from exc
+        seen_chunks.add(ostype)
+        offset += chunk_len
+
+    missing = [ostype for ostype, _ in ICNS_CHUNK_TYPES if ostype not in seen_chunks]
+    if missing:
+        raise RuntimeError(f"Missing required .icns chunk(s) {missing} in {label}")
+
 
 def rasterize_macos_icon_pngs(sizes: list[int]) -> dict[int, bytes]:
     """Rasterize macOS HIG Basalt Monolith PNGs using `crates/textcrag/src/brand/icon_gen.rs`."""
@@ -159,12 +269,12 @@ def rasterize_macos_icon_pngs(sizes: list[int]) -> dict[int, bytes]:
     unique_sizes = sorted(set(sizes))
     with tempfile.TemporaryDirectory(prefix="textcrag_icns_") as td:
         tmp = Path(td)
+        shutil.copy2(icon_gen_rs, tmp / "icon_gen.rs")
         driver_rs = tmp / "gen_icon.rs"
         driver_bin = tmp / "gen_icon"
-        icon_gen_literal = str(icon_gen_rs.resolve()).replace("\\", "\\\\").replace('"', '\\"')
         driver_rs.write_bytes(
             (
-                f'include!("{icon_gen_literal}");\n'
+                'include!("icon_gen.rs");\n'
                 "fn main() {\n"
                 "    let mut args = std::env::args().skip(1);\n"
                 '    let out_dir = std::path::PathBuf::from(args.next().expect("out_dir"));\n'
@@ -206,7 +316,7 @@ def rasterize_macos_icon_pngs(sizes: list[int]) -> dict[int, bytes]:
 
 def generate_macos_icns(out_icns: Path) -> None:
     """Generate a deterministic multi-resolution Apple `.icns` icon with all 10 Retina entries."""
-    sizes = sorted({sz for _, sz in ICONSET_ENTRIES})
+    sizes = sorted({sz for _, sz in ICNS_CHUNK_TYPES})
     png_by_size = rasterize_macos_icon_pngs(sizes)
     out_icns.parent.mkdir(parents=True, exist_ok=True)
     icns_bytes = encode_icns_from_pngs(png_by_size)
@@ -220,9 +330,12 @@ def build_info_plist(
     min_macos_version: str = "11.0",
 ) -> bytes:
     """Build valid XML `Info.plist` bytes for `TextCrag.app`."""
+    validate_bundle_id(bundle_id)
+    cf_bundle_version = normalize_cf_bundle_version(version)
     plist_data = {
         "CFBundleDevelopmentRegion": "en",
         "CFBundleDisplayName": APP_NAME,
+        "CFBundleDocumentTypes": BUNDLE_DOCUMENT_TYPES,
         "CFBundleExecutable": EXECUTABLE_NAME,
         "CFBundleIconFile": ICON_NAME,
         "CFBundleIdentifier": bundle_id,
@@ -230,14 +343,25 @@ def build_info_plist(
         "CFBundleName": APP_NAME,
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": version,
-        "CFBundleVersion": version,
+        "CFBundleVersion": cf_bundle_version,
         "LSApplicationCategoryType": "public.app-category.developer-tools",
         "LSMinimumSystemVersion": min_macos_version,
         "NSHighResolutionCapable": True,
         "NSHumanReadableCopyright": COPYRIGHT_TEXT,
+        "NSPrincipalClass": "NSApplication",
         "NSSupportsAutomaticGraphicsSwitching": True,
     }
     return plistlib.dumps(plist_data, fmt=plistlib.FMT_XML, sort_keys=True)
+
+
+def _read_thin_macho64_cputype(data: bytes, offset: int, label: str) -> int:
+    if offset + 32 > len(data):
+        raise RuntimeError(f"Binary {label} is truncated; not a valid 64-bit Mach-O header.")
+    magic = data[offset : offset + 4]
+    endian = THIN_MACHO64_MAGICS.get(magic)
+    if endian is None:
+        raise RuntimeError(f"Binary {label} is not a 64-bit thin Mach-O executable.")
+    return struct.unpack(f"{endian}I", data[offset + 4 : offset + 8])[0]
 
 
 def verify_macos_binary_bytes(
@@ -246,12 +370,80 @@ def verify_macos_binary_bytes(
     expected_version: str,
     expected_targets: list[str],
 ) -> None:
-    """Verify Mach-O magic and `TEXTCRAG_BUILD_PROVENANCE` marker(s) for single or universal binaries."""
-    if not any(data.startswith(magic) for magic in MACHO_MAGICS):
-        raise RuntimeError(f"Binary {label} is not a Mach-O executable.")
+    """Verify Mach-O architecture/cputype and `TEXTCRAG_BUILD_PROVENANCE` marker(s)."""
+    validated_targets = validate_darwin_targets(expected_targets)
+    if len(data) < 8:
+        raise RuntimeError(f"Binary {label} is not a Mach-O executable (too short).")
+
+    magic = data[:4]
+    expected_cputypes = sorted(TARGET_TO_CPUTYPE[t] for t in validated_targets)
+
+    if len(validated_targets) == 1:
+        if magic in FAT_MACHO_MAGICS:
+            raise RuntimeError(
+                f"Binary {label} is a universal/FAT binary, expected a thin Mach-O executable "
+                f"for {validated_targets[0]}."
+            )
+        if magic not in THIN_MACHO64_MAGICS:
+            raise RuntimeError(f"Binary {label} is not a Mach-O executable.")
+        cputype = _read_thin_macho64_cputype(data, 0, label)
+        if cputype != expected_cputypes[0]:
+            raise RuntimeError(
+                f"Binary {label} Mach-O cputype 0x{cputype:08x} does not match expected "
+                f"0x{expected_cputypes[0]:08x} for {validated_targets[0]}."
+            )
+    else:
+        if magic in THIN_MACHO64_MAGICS:
+            raise RuntimeError(
+                f"Binary {label} is a thin Mach-O binary, expected a universal FAT Mach-O "
+                f"executable for {validated_targets}."
+            )
+        fat_spec = FAT_MACHO_MAGICS.get(magic)
+        if fat_spec is None:
+            raise RuntimeError(f"Binary {label} is not a Mach-O executable.")
+        entry_size, entry_fmt = fat_spec
+        nfat_arch = struct.unpack(">I", data[4:8])[0]
+        if nfat_arch == 0 or nfat_arch > MAX_FAT_ARCH_SLICES:
+            raise RuntimeError(
+                f"Binary {label} has invalid FAT slice count {nfat_arch} "
+                "(not a Mach-O universal executable; e.g. Java .class 0xCAFEBABE collision)."
+            )
+        if nfat_arch != len(validated_targets):
+            raise RuntimeError(
+                f"Binary {label} has {nfat_arch} FAT slice(s), expected {len(validated_targets)} "
+                f"for {validated_targets}."
+            )
+        header_end = 8 + nfat_arch * entry_size
+        if len(data) < header_end:
+            raise RuntimeError(f"Binary {label} has a truncated Mach-O FAT header.")
+
+        slice_cputypes: list[int] = []
+        for idx in range(nfat_arch):
+            off = 8 + idx * entry_size
+            fields = struct.unpack(entry_fmt, data[off : off + entry_size])
+            slice_cpu, _sub, slice_offset, slice_size = fields[0], fields[1], fields[2], fields[3]
+            if slice_offset < header_end or slice_size < 32 or slice_offset + slice_size > len(data):
+                raise RuntimeError(
+                    f"Binary {label} FAT slice {idx} has out-of-bounds range "
+                    f"(offset={slice_offset}, size={slice_size}, file_size={len(data)})."
+                )
+            inner_cpu = _read_thin_macho64_cputype(data, slice_offset, f"{label} slice {idx}")
+            if inner_cpu != slice_cpu:
+                raise RuntimeError(
+                    f"Binary {label} FAT slice {idx} cputype 0x{slice_cpu:08x} disagrees with "
+                    f"Mach-O header cputype 0x{inner_cpu:08x}."
+                )
+            slice_cputypes.append(slice_cpu)
+
+        if sorted(slice_cputypes) != expected_cputypes:
+            got_hex = [f"0x{c:08x}" for c in sorted(slice_cputypes)]
+            exp_hex = [f"0x{c:08x}" for c in expected_cputypes]
+            raise RuntimeError(
+                f"Binary {label} FAT slice cputypes {got_hex} do not match expected {exp_hex}."
+            )
 
     expected_markers = sorted(
-        f"version={expected_version};target={target}" for target in expected_targets
+        f"version={expected_version};target={target}" for target in validated_targets
     )
     found_markers = sorted(
         {
@@ -274,30 +466,32 @@ def verify_macos_app_bundle(
     expected_extra_resources: dict[str, bytes] | None = None,
 ) -> None:
     """Validate structure, permissions, `Info.plist`, `.icns`, legal notices, and Mach-O provenance."""
+    validate_bundle_id(expected_bundle_id)
+    validated_targets = validate_darwin_targets(expected_targets)
+
     contents = app_path / "Contents"
     plist_path = contents / "Info.plist"
     pkginfo_path = contents / "PkgInfo"
     exe_path = contents / "MacOS" / EXECUTABLE_NAME
-    icns_path = contents / "Resources" / f"{ICON_NAME}.icns"
+    resources_dir = contents / "Resources"
+    icns_path = resources_dir / f"{ICON_NAME}.icns"
 
-    required_files = [
-        plist_path,
-        pkginfo_path,
-        exe_path,
-        icns_path,
-        contents / "Resources" / "LICENSE",
-        contents / "Resources" / "THIRD-PARTY-NOTICES.md",
-        contents / "Resources" / "TRADEMARKS.md",
-        contents / "Resources" / "licenses" / "OFL-IBMPlex.txt",
-        contents / "Resources" / "licenses" / "OFL-Noto.txt",
-        contents / "Resources" / "licenses" / "highlight-queries-NOTICES.txt",
-    ]
-    for path in required_files:
+    for path in (plist_path, pkginfo_path, exe_path, icns_path):
         if not path.is_file() or path.stat().st_size == 0:
             raise RuntimeError(f"macOS app bundle missing or empty required file: {path}")
 
+    for src, rel in bundle_resource_files():
+        dst = resources_dir / rel
+        if not dst.is_file() or dst.stat().st_size == 0:
+            raise RuntimeError(f"macOS app bundle missing or empty required file: {dst}")
+        if not src.is_file() or src.stat().st_size == 0:
+            raise FileNotFoundError(f"Repository legal/resource file missing or empty: {src}")
+        if dst.read_bytes() != src.read_bytes():
+            raise RuntimeError(
+                f"macOS app bundle resource {dst} does not match repository source {src}"
+            )
+
     if expected_extra_resources:
-        resources_dir = contents / "Resources"
         for rel, expected_bytes in expected_extra_resources.items():
             dst = resources_dir / rel
             if not dst.is_file() or dst.stat().st_size == 0:
@@ -316,15 +510,23 @@ def verify_macos_app_bundle(
 
     parsed = plistlib.loads(plist_path.read_bytes())
     expected_plist_values = {
+        "CFBundleDevelopmentRegion": "en",
         "CFBundleName": APP_NAME,
         "CFBundleDisplayName": APP_NAME,
+        "CFBundleDocumentTypes": BUNDLE_DOCUMENT_TYPES,
         "CFBundleExecutable": EXECUTABLE_NAME,
         "CFBundleIconFile": ICON_NAME,
         "CFBundleIdentifier": expected_bundle_id,
+        "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": expected_version,
-        "CFBundleVersion": expected_version,
+        "CFBundleVersion": normalize_cf_bundle_version(expected_version),
+        "LSApplicationCategoryType": "public.app-category.developer-tools",
+        "LSMinimumSystemVersion": min_macos_version_for_targets(validated_targets),
         "NSHighResolutionCapable": True,
+        "NSHumanReadableCopyright": COPYRIGHT_TEXT,
+        "NSPrincipalClass": "NSApplication",
+        "NSSupportsAutomaticGraphicsSwitching": True,
     }
     for key, expected_val in expected_plist_values.items():
         if parsed.get(key) != expected_val:
@@ -337,7 +539,7 @@ def verify_macos_app_bundle(
         exe_path.read_bytes(),
         str(exe_path),
         expected_version,
-        expected_targets,
+        validated_targets,
     )
 
     plutil = shutil.which("plutil")
@@ -356,6 +558,7 @@ def load_target_directory() -> Path:
 
 
 def build_cargo_binary(target: str, explicit_target: bool, profile: str) -> Path:
+    validate_darwin_target(target)
     cmd = ["cargo", "build", "--locked", "-p", "textcrag"]
     if profile == "release":
         cmd.append("--release")
@@ -383,8 +586,9 @@ def resolve_existing_binary(
     explicit_binary: Path | None,
     profile: str,
 ) -> Path:
+    validate_darwin_target(target)
     if explicit_binary is not None:
-        binary = explicit_binary if explicit_binary.is_absolute() else (ROOT / explicit_binary)
+        binary = resolve_cli_path(explicit_binary)
         if not binary.is_file():
             raise FileNotFoundError(f"Binary not found at {binary}")
         return binary
@@ -426,11 +630,15 @@ def bundle_resource_files() -> list[tuple[Path, str]]:
     ]
 
 
-def collect_release_notice_files(expected_targets: list[str]) -> list[tuple[Path, str]]:
+def collect_release_notice_files(
+    expected_targets: list[str],
+    staging_dir: Path | None = None,
+) -> list[tuple[Path, str]]:
     """Collect full target-scoped third-party release notices (matching `package_release.py`)."""
+    validated_targets = validate_darwin_targets(expected_targets)
     meta = pr.load_cargo_metadata()
     pr.assert_no_libgit2_in_graph(meta)
-    target_dir = Path(meta["target_directory"])
+    html_root = staging_dir if staging_dir is not None else Path(meta["target_directory"])
     lock_sha256 = pr.sha256_file(ROOT / "Cargo.lock")
 
     query_notices_path = ROOT / pr.QUERY_NOTICES_REL
@@ -440,11 +648,11 @@ def collect_release_notice_files(expected_targets: list[str]) -> list[tuple[Path
     )
 
     extra: list[tuple[Path, str]] = []
-    single_target = len(expected_targets) == 1
+    single_target = len(validated_targets) == 1
     uses_regex_unicode = False
-    for target in expected_targets:
+    for target in validated_targets:
         expected_deps = pr.expected_runtime_deps(target)
-        html_path = target_dir / f"THIRD-PARTY-LICENSES-{target}.html"
+        html_path = html_root / f"THIRD-PARTY-LICENSES-{target}.html"
         pr.generate_third_party_html(target, html_path, lock_sha256)
         pr.validate_third_party_html(html_path, target, lock_sha256, expected_deps)
         rel_html = (
@@ -473,6 +681,27 @@ def collect_release_notice_files(expected_targets: list[str]) -> list[tuple[Path
     return extra
 
 
+def _replace_bundle_safely(staged: Path, target: Path, backup_dir: Path) -> None:
+    """Replace `target` (dir, file, or symlink) with `staged`, restoring backup if rename fails."""
+    backup: Path | None = None
+    if target.exists() or target.is_symlink():
+        backup = backup_dir / f"{target.name}.backup"
+        target.rename(backup)
+    try:
+        staged.rename(target)
+    except Exception:
+        if (
+            backup is not None
+            and (backup.exists() or backup.is_symlink())
+            and not (target.exists() or target.is_symlink())
+        ):
+            try:
+                backup.rename(target)
+            except OSError:
+                pass
+        raise
+
+
 def assemble_macos_app(
     binary: Path,
     out_dir: Path,
@@ -484,8 +713,10 @@ def assemble_macos_app(
     extra_resources: list[tuple[Path, str]] | None = None,
 ) -> Path:
     """Assemble, validate, and optionally sign `TextCrag.app` inside `out_dir`."""
+    validate_bundle_id(bundle_id)
+    validated_targets = validate_darwin_targets(expected_targets)
     out_dir.mkdir(parents=True, exist_ok=True)
-    verify_macos_binary_bytes(binary.read_bytes(), str(binary), version, expected_targets)
+    verify_macos_binary_bytes(binary.read_bytes(), str(binary), version, validated_targets)
 
     stage_root = Path(tempfile.mkdtemp(prefix=".textcrag-app-stage-", dir=out_dir))
     staged_app = stage_root / APP_BUNDLE_NAME
@@ -497,7 +728,7 @@ def assemble_macos_app(
         macos_dir.mkdir(parents=True)
         resources_dir.mkdir(parents=True)
 
-        min_ver = min_macos_version_for_targets(expected_targets)
+        min_ver = min_macos_version_for_targets(validated_targets)
         (contents / "Info.plist").write_bytes(
             build_info_plist(version=version, bundle_id=bundle_id, min_macos_version=min_ver)
         )
@@ -528,14 +759,22 @@ def assemble_macos_app(
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
 
-        if sign_identity is not None and sys.platform == "darwin":
+        if sign_identity is not None:
+            if sys.platform != "darwin":
+                raise RuntimeError(
+                    "Code signing requires macOS (`codesign`); pass --no-sign to skip signing on non-macOS hosts."
+                )
             codesign = shutil.which("codesign")
             if not codesign:
                 raise RuntimeError("`codesign` not found on PATH; pass --no-sign to skip signing.")
-            subprocess.run(
-                [codesign, "--force", "--deep", "--sign", sign_identity, str(staged_app)],
-                check=True,
-            )
+            xattr = shutil.which("xattr")
+            if xattr:
+                subprocess.run([xattr, "-cr", str(staged_app)], check=True)
+            sign_cmd = [codesign, "--force", "--sign", sign_identity]
+            if sign_identity != "-":
+                sign_cmd.extend(["--options", "runtime", "--timestamp"])
+            sign_cmd.append(str(staged_app))
+            subprocess.run(sign_cmd, check=True)
             subprocess.run(
                 [codesign, "--verify", "--deep", "--strict", str(staged_app)],
                 check=True,
@@ -544,14 +783,12 @@ def assemble_macos_app(
         verify_macos_app_bundle(
             staged_app,
             expected_version=version,
-            expected_targets=expected_targets,
+            expected_targets=validated_targets,
             expected_bundle_id=bundle_id,
             expected_extra_resources=expected_extra or None,
         )
 
-        if final_app.exists():
-            shutil.rmtree(final_app)
-        staged_app.rename(final_app)
+        _replace_bundle_safely(staged_app, final_app, stage_root)
     finally:
         shutil.rmtree(stage_root, ignore_errors=True)
 
@@ -559,40 +796,60 @@ def assemble_macos_app(
 
 
 def create_macos_dmg(app_path: Path, out_dmg: Path, version: str) -> Path:
-    """Create a compressed drag-to-Applications `.dmg` containing `TextCrag.app`."""
+    """Create and verify a compressed drag-to-Applications `.dmg` containing `TextCrag.app`."""
     hdiutil = shutil.which("hdiutil")
     if not hdiutil or sys.platform != "darwin":
         raise RuntimeError("`hdiutil` is required on macOS to create a .dmg disk image.")
 
     out_dmg.parent.mkdir(parents=True, exist_ok=True)
-    if out_dmg.exists():
-        out_dmg.unlink()
 
     with tempfile.TemporaryDirectory(prefix=".textcrag-dmg-stage-", dir=out_dmg.parent) as td:
-        stage = Path(td) / f"{APP_NAME}-{version}"
+        td_path = Path(td)
+        stage = td_path / f"{APP_NAME}-{version}"
         stage.mkdir()
         ditto = shutil.which("ditto")
         if ditto:
-            subprocess.run([ditto, str(app_path), str(stage / APP_BUNDLE_NAME)], check=True)
+            subprocess.run(
+                [ditto, "--norsrc", str(app_path), str(stage / APP_BUNDLE_NAME)],
+                check=True,
+            )
         else:
             shutil.copytree(app_path, stage / APP_BUNDLE_NAME, symlinks=True)
         os.symlink("/Applications", stage / "Applications")
 
-        subprocess.run(
-            [
-                hdiutil,
-                "create",
-                "-volname",
-                f"{APP_NAME} {version}",
-                "-srcfolder",
-                str(stage),
-                "-ov",
-                "-format",
-                "UDZO",
-                str(out_dmg),
-            ],
-            check=True,
-        )
+        staged_dmg = td_path / f"{out_dmg.stem}.tmp.dmg"
+        create_cmd = [
+            hdiutil,
+            "create",
+            "-volname",
+            f"{APP_NAME} {version}",
+            "-fs",
+            "HFS+",
+            "-srcfolder",
+            str(stage),
+            "-ov",
+            "-format",
+            "UDZO",
+            str(staged_dmg),
+        ]
+
+        max_attempts = 3
+        for attempt in range(1, max_attempts + 1):
+            staged_dmg.unlink(missing_ok=True)
+            proc = subprocess.run(create_cmd, capture_output=True, text=True)
+            if proc.returncode == 0:
+                break
+            combined = f"{proc.stdout}\n{proc.stderr}".strip()
+            if "resource busy" in combined.lower() and attempt < max_attempts:
+                time.sleep(attempt * 2.0)
+                continue
+            raise RuntimeError(
+                f"`hdiutil create` failed (exit {proc.returncode}) on attempt {attempt}/{max_attempts}:\n"
+                f"{combined}"
+            )
+
+        subprocess.run([hdiutil, "verify", str(staged_dmg)], check=True)
+        os.replace(staged_dmg, out_dmg)
     return out_dmg
 
 
@@ -605,16 +862,50 @@ def install_app_bundle(app_path: Path, install_dir: Path) -> Path:
     try:
         ditto = shutil.which("ditto")
         if ditto and sys.platform == "darwin":
-            subprocess.run([ditto, str(app_path), str(staged)], check=True)
+            subprocess.run([ditto, "--norsrc", str(app_path), str(staged)], check=True)
         else:
             shutil.copytree(app_path, staged, symlinks=True)
 
-        if target.exists():
-            shutil.rmtree(target)
-        staged.rename(target)
+        _replace_bundle_safely(staged, target, stage_root)
     finally:
         shutil.rmtree(stage_root, ignore_errors=True)
     return target
+
+
+def default_cli_bin_dir() -> Path:
+    """Choose the preferred macOS CLI symlink directory (`/opt/homebrew/bin` or `/usr/local/bin`)."""
+    homebrew_bin = Path("/opt/homebrew/bin")
+    if homebrew_bin.is_dir():
+        return homebrew_bin
+    return Path("/usr/local/bin")
+
+
+def format_skip_build_install_command(args: argparse.Namespace, out_dir: Path) -> str:
+    """Format a `--skip-build --install` follow-up command matching the current invocation."""
+    parts = ["python3", "scripts/build_macos_app.py"]
+    if args.universal:
+        parts.append("--universal")
+    elif args.target:
+        parts.extend(["--target", args.target])
+    if args.binary is not None:
+        parts.extend(["--binary", str(resolve_cli_path(args.binary))])
+    else:
+        parts.append("--skip-build")
+    if args.profile != "release":
+        parts.extend(["--profile", args.profile])
+    default_out = ROOT / "target" / "macos"
+    if out_dir != default_out:
+        parts.extend(["--out-dir", str(out_dir)])
+    if args.bundle_id != DEFAULT_BUNDLE_ID:
+        parts.extend(["--bundle-id", args.bundle_id])
+    if args.no_sign:
+        parts.append("--no-sign")
+    elif args.sign != "-":
+        parts.extend(["--sign", args.sign])
+    if args.release_notices:
+        parts.append("--release-notices")
+    parts.append("--install")
+    return " ".join(shlex.quote(p) for p in parts)
 
 
 def directory_size_bytes(path: Path) -> int:
@@ -705,10 +996,18 @@ def main() -> int:
     if args.universal and (args.target or args.binary):
         parser.error("--universal cannot be combined with --target or --binary.")
 
-    version = pr.read_workspace_version(ROOT / "Cargo.toml")
-    out_dir = args.out_dir if args.out_dir.is_absolute() else (ROOT / args.out_dir)
+    try:
+        validate_bundle_id(args.bundle_id)
+        if args.target is not None:
+            validate_darwin_target(args.target)
+    except ValueError as exc:
+        parser.error(str(exc))
 
-    with tempfile.TemporaryDirectory(prefix="textcrag_lipo_") as lipo_tmp:
+    version = pr.read_workspace_version(ROOT / "Cargo.toml")
+    out_dir = resolve_cli_path(args.out_dir)
+
+    with tempfile.TemporaryDirectory(prefix="textcrag_macos_work_") as work_tmp:
+        work_dir = Path(work_tmp)
         if args.universal:
             lipo = shutil.which("lipo")
             if not lipo:
@@ -723,7 +1022,7 @@ def main() -> int:
                 verify_macos_binary_bytes(slice_bin.read_bytes(), str(slice_bin), version, [triple])
                 slice_paths.append(slice_bin)
 
-            binary = Path(lipo_tmp) / EXECUTABLE_NAME
+            binary = work_dir / EXECUTABLE_NAME
             subprocess.run(
                 [lipo, "-create", *(str(p) for p in slice_paths), "-output", str(binary)],
                 check=True,
@@ -731,9 +1030,10 @@ def main() -> int:
         else:
             target = args.target or pr.detect_host_target()
             if not is_darwin_target(target):
+                allowed = ", ".join(UNIVERSAL_TARGETS)
                 raise RuntimeError(
-                    f"Target {target!r} is not a macOS Apple Darwin triple "
-                    "(expected e.g. aarch64-apple-darwin or x86_64-apple-darwin)."
+                    f"Target {target!r} is not a supported macOS Apple Darwin triple "
+                    f"(allowed: {allowed})."
                 )
             expected_targets = [target]
             if args.binary is not None or args.skip_build:
@@ -745,8 +1045,11 @@ def main() -> int:
                     profile=args.profile,
                 )
 
+        notices_tmp = work_dir / "notices"
         extra_resources = (
-            collect_release_notice_files(expected_targets) if args.release_notices else None
+            collect_release_notice_files(expected_targets, staging_dir=notices_tmp)
+            if args.release_notices
+            else None
         )
         sign_identity = None if args.no_sign else args.sign
         app_path = assemble_macos_app(
@@ -762,28 +1065,37 @@ def main() -> int:
     size_mb = directory_size_bytes(app_path) / (1024 * 1024)
     arch_label = arch_label_for_targets(expected_targets)
     print(f"\nBuilt {app_path} ({size_mb:.1f} MiB, {arch_label}, v{version})")
-    if sign_identity is not None and sys.platform == "darwin":
+    if sign_identity is not None:
         sign_desc = "ad-hoc" if sign_identity == "-" else sign_identity
         print(f"Signed & verified with codesign ({sign_desc}).")
 
+    dmg_path: Path | None = None
     if args.dmg:
         dmg_path = out_dir / f"{APP_NAME}-{version}-macos-{arch_label}.dmg"
         create_macos_dmg(app_path, dmg_path, version)
         dmg_mb = dmg_path.stat().st_size / (1024 * 1024)
-        print(f"Created disk image: {dmg_path} ({dmg_mb:.1f} MiB)")
+        print(f"Created & verified disk image: {dmg_path} ({dmg_mb:.1f} MiB)")
 
     if args.install:
-        installed = install_app_bundle(app_path, args.install_dir.expanduser())
+        installed = install_app_bundle(app_path, resolve_cli_path(args.install_dir))
+        bin_dir = default_cli_bin_dir()
         print(f"Installed to: {installed}")
         print(
-            f"Tip: symlink the CLI with:\n"
-            f"  ln -sf \"{installed}/Contents/MacOS/{EXECUTABLE_NAME}\" /usr/local/bin/{EXECUTABLE_NAME}"
+            f"Tip: symlink the CLI onto your PATH (e.g. {bin_dir}):\n"
+            f'  ln -sf "{installed}/Contents/MacOS/{EXECUTABLE_NAME}" "{bin_dir}/{EXECUTABLE_NAME}"'
         )
     else:
-        print(
-            f"\nDrag into ~/Applications (or run `open \"{out_dir}\"` in Terminal),\n"
-            f"or install directly with: python3 scripts/build_macos_app.py --skip-build --install"
-        )
+        skip_cmd = format_skip_build_install_command(args, out_dir)
+        if dmg_path is not None:
+            print(
+                f'\nOpen "{dmg_path}" and drag {APP_BUNDLE_NAME} into /Applications (or ~/Applications),\n'
+                f"or install directly into ~/Applications with: {skip_cmd}"
+            )
+        else:
+            print(
+                f'\nDrag "{app_path}" into /Applications or ~/Applications (or run `open "{out_dir}"` in Terminal),\n'
+                f"or install directly into ~/Applications with: {skip_cmd}"
+            )
     return 0
 
 

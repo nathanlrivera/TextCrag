@@ -8,7 +8,7 @@ TextCrag is currently a solo project and is **not accepting outside contribution
 
 Bug reports and feature requests are welcome — please open a [GitHub issue](https://github.com/nathanlrivera/TextCrag/issues) using the provided templates. To report a security vulnerability, follow the [Security Policy](SECURITY.md) instead of opening a public issue.
 
-You are free to fork and redistribute TextCrag (in source or binary form) under the terms of the [MIT License](LICENSE). Redistributors must preserve TextCrag's MIT copyright and permission notice and comply with all applicable third-party licenses (`THIRD-PARTY-NOTICES.md` and `licenses/`); keeping the official binary ZIP intact is recommended. Copyright permissions under the MIT License are separate from trademark rights: [TRADEMARKS.md](TRADEMARKS.md) is the policy governing use of the TextCrag name, logo, and branding, not a condition of MIT redistribution.
+You are free to fork and redistribute TextCrag (in source or binary form) under the terms of the [MIT License](LICENSE). Redistributors must preserve TextCrag's MIT copyright and permission notice and comply with all applicable third-party licenses (`THIRD-PARTY-NOTICES.md` and `licenses/`); keeping the official binary ZIP or macOS `.dmg` / `.app` bundle intact is recommended. Copyright permissions under the MIT License are separate from trademark rights: [TRADEMARKS.md](TRADEMARKS.md) is the policy governing use of the TextCrag name, logo, and branding, not a condition of MIT redistribution.
 
 ## Building and Testing a Fork
 
