@@ -227,7 +227,7 @@ python scripts/package_release.py --target x86_64-pc-windows-msvc
 
 # Example: macOS Apple Silicon (.app + verified drag-to-Applications .dmg with full release notices)
 cargo deny check licenses sources
-cargo build --release --locked --target aarch64-apple-darwin -p textcrag
+MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release --locked --target aarch64-apple-darwin -p textcrag
 python3 scripts/build_macos_app.py --target aarch64-apple-darwin --skip-build --release-notices --dmg --out-dir target/release-dist
 ```
 

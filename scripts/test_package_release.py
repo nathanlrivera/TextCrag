@@ -4,11 +4,13 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
@@ -246,9 +248,6 @@ class PackageReleaseRegressionTests(unittest.TestCase):
         pr.verify_binary_provenance_bytes(fat64_bin, "fat64", self.version, mac_target)
 
     def test_generate_third_party_html_escapes_target_in_html(self) -> None:
-        from unittest import mock
-        import subprocess
-
         raw_html = "<!DOCTYPE html><html><head></head><body><h1>TextCrag Third-Party Licenses</h1></body></html>"
         weird_target = 'weird--"><script>alert(1)</script>'
         lock_sha = "c" * 64
@@ -277,8 +276,6 @@ class PackageReleaseRegressionTests(unittest.TestCase):
             self.assertIn("weird&#45;&#45;&quot;&gt;&lt;script&gt;", content)
 
     def test_load_cargo_metadata_uses_utf8_encoding(self) -> None:
-        from unittest import mock
-
         recorded: list[tuple[list[str], dict[str, object]]] = []
 
         def fake_check_output(cmd: list[str], **kwargs: object) -> str:
@@ -297,8 +294,6 @@ class PackageReleaseRegressionTests(unittest.TestCase):
         self.assertEqual(kwargs.get("cwd"), pr.ROOT)
 
     def test_subprocess_text_helpers_pass_utf8_encoding(self) -> None:
-        from unittest import mock
-
         recorded_kwargs: list[dict[str, object]] = []
 
         def fake_check_output(cmd: list[str], **kwargs: object) -> str:

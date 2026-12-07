@@ -39,6 +39,7 @@ BUNDLE_ID_RE = re.compile(r"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
 SEMVER_CORE_RE = re.compile(
     r"^([0-9]+\.[0-9]+\.[0-9]+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
 )
+MACOS_VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){0,2}$")
 
 ICNS_CHUNK_TYPES: tuple[tuple[bytes, int], ...] = (
     (b"icp4", 16),
@@ -119,6 +120,34 @@ def min_macos_version_for_targets(targets: list[str]) -> str:
     if validated == ["aarch64-apple-darwin"]:
         return "11.0"
     return "10.15"
+
+
+def _parse_macos_version(version: str) -> tuple[int, int, int]:
+    if not MACOS_VERSION_RE.fullmatch(version):
+        raise ValueError(
+            f"Invalid macOS deployment target version {version!r}; "
+            "expected numeric X, X.Y, or X.Y.Z."
+        )
+    parts = [int(p) for p in version.split(".")]
+    while len(parts) < 3:
+        parts.append(0)
+    return (parts[0], parts[1], parts[2])
+
+
+def effective_min_macos_version(
+    targets: list[str],
+    deployment_target_override: str | None = None,
+) -> str:
+    """Return the effective minimum macOS version, clamping overrides at the target floor."""
+    base = min_macos_version_for_targets(targets)
+    if deployment_target_override is None:
+        return base
+    cleaned = deployment_target_override.strip()
+    if not cleaned:
+        return base
+    if _parse_macos_version(cleaned) > _parse_macos_version(base):
+        return cleaned
+    return base
 
 
 def arch_label_for_targets(targets: list[str]) -> str:
@@ -317,6 +346,7 @@ def build_info_plist(
 ) -> bytes:
     """Build valid XML `Info.plist` bytes for `TextCrag.app`."""
     validate_bundle_id(bundle_id)
+    _parse_macos_version(min_macos_version)
     cf_bundle_version = normalize_cf_bundle_version(version)
     # `CFBundleDocumentTypes` is intentionally omitted until macOS `kAEOpenDocuments` /
     # `application:openURLs:` handling is wired up (`winit 0.30.13` does not implement it).
@@ -451,10 +481,12 @@ def verify_macos_app_bundle(
     expected_targets: list[str],
     expected_bundle_id: str = DEFAULT_BUNDLE_ID,
     expected_extra_resources: dict[str, bytes] | None = None,
+    min_macos_version: str | None = None,
 ) -> None:
     """Validate structure, permissions, `Info.plist`, `.icns`, legal notices, and Mach-O provenance."""
     validate_bundle_id(expected_bundle_id)
     validated_targets = validate_darwin_targets(expected_targets)
+    expected_min_ver = effective_min_macos_version(validated_targets, min_macos_version)
 
     contents = app_path / "Contents"
     plist_path = contents / "Info.plist"
@@ -513,7 +545,7 @@ def verify_macos_app_bundle(
         "CFBundleShortVersionString": expected_version,
         "CFBundleVersion": normalize_cf_bundle_version(expected_version),
         "LSApplicationCategoryType": "public.app-category.developer-tools",
-        "LSMinimumSystemVersion": min_macos_version_for_targets(validated_targets),
+        "LSMinimumSystemVersion": expected_min_ver,
         "NSHighResolutionCapable": True,
         "NSHumanReadableCopyright": COPYRIGHT_TEXT,
         "NSPrincipalClass": "NSApplication",
@@ -557,8 +589,8 @@ def build_cargo_binary(target: str, explicit_target: bool, profile: str) -> Path
     if explicit_target:
         cmd.extend(["--target", target])
     env = os.environ.copy()
-    if not env.get("MACOSX_DEPLOYMENT_TARGET", "").strip():
-        env["MACOSX_DEPLOYMENT_TARGET"] = min_macos_version_for_targets([target])
+    deploy_target = effective_min_macos_version([target], env.get("MACOSX_DEPLOYMENT_TARGET"))
+    env["MACOSX_DEPLOYMENT_TARGET"] = deploy_target
     print(f"Running: {' '.join(cmd)}")
     subprocess.run(cmd, cwd=ROOT, env=env, check=True)
 
@@ -706,10 +738,12 @@ def assemble_macos_app(
     icns_path: Path | None = None,
     sign_identity: str | None = "-",
     extra_resources: list[tuple[Path, str]] | None = None,
+    min_macos_version: str | None = None,
 ) -> Path:
     """Assemble, validate, and optionally sign `TextCrag.app` inside `out_dir`."""
     validate_bundle_id(bundle_id)
     validated_targets = validate_darwin_targets(expected_targets)
+    min_ver = effective_min_macos_version(validated_targets, min_macos_version)
     out_dir.mkdir(parents=True, exist_ok=True)
     verify_macos_binary_bytes(binary.read_bytes(), str(binary), version, validated_targets)
 
@@ -723,7 +757,6 @@ def assemble_macos_app(
         macos_dir.mkdir(parents=True)
         resources_dir.mkdir(parents=True)
 
-        min_ver = min_macos_version_for_targets(validated_targets)
         (contents / "Info.plist").write_bytes(
             build_info_plist(version=version, bundle_id=bundle_id, min_macos_version=min_ver)
         )
@@ -781,6 +814,7 @@ def assemble_macos_app(
             expected_targets=validated_targets,
             expected_bundle_id=bundle_id,
             expected_extra_resources=expected_extra or None,
+            min_macos_version=min_ver,
         )
 
         _replace_bundle_safely(staged_app, final_app, stage_root)
@@ -1001,6 +1035,9 @@ def main() -> int:
         validate_bundle_id(args.bundle_id)
         if args.target is not None:
             validate_darwin_target(args.target)
+        raw_deploy_target = os.environ.get("MACOSX_DEPLOYMENT_TARGET")
+        if raw_deploy_target is not None and raw_deploy_target.strip():
+            _parse_macos_version(raw_deploy_target.strip())
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -1046,6 +1083,9 @@ def main() -> int:
                     profile=args.profile,
                 )
 
+        effective_min_ver = effective_min_macos_version(
+            expected_targets, os.environ.get("MACOSX_DEPLOYMENT_TARGET")
+        )
         notices_tmp = work_dir / "notices"
         extra_resources = (
             collect_release_notice_files(expected_targets, staging_dir=notices_tmp)
@@ -1061,6 +1101,7 @@ def main() -> int:
             bundle_id=args.bundle_id,
             sign_identity=sign_identity,
             extra_resources=extra_resources,
+            min_macos_version=effective_min_ver,
         )
 
     size_mb = directory_size_bytes(app_path) / (1024 * 1024)

@@ -129,7 +129,7 @@ python scripts/package_release.py --target <triple>
 
 # macOS .app bundle + drag-to-Applications .dmg with full release notices
 cargo deny check licenses sources
-cargo build --release --locked --target aarch64-apple-darwin -p textcrag
+MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release --locked --target aarch64-apple-darwin -p textcrag
 python3 scripts/build_macos_app.py --target aarch64-apple-darwin --skip-build --release-notices --dmg
 # (Or pass --universal --release-notices --dmg to package both arm64 and x86_64 slices + per-target notices)
 ```

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import plistlib
 import struct
@@ -472,15 +473,18 @@ class BuildMacosAppTests(unittest.TestCase):
                 recorded_cmds.append(list(cmd))
                 return subprocess.CompletedProcess(cmd, 0)
 
-            with (
-                mock.patch.object(bma.sys, "platform", "darwin"),
-                mock.patch.object(
-                    bma.shutil,
-                    "which",
-                    side_effect=lambda name: f"/usr/bin/{name}" if name in {"codesign", "xattr"} else None,
-                ),
-                mock.patch.object(bma.subprocess, "run", side_effect=fake_run),
-            ):
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(mock.patch.object(bma.sys, "platform", "darwin"))
+                stack.enter_context(
+                    mock.patch.object(
+                        bma.shutil,
+                        "which",
+                        side_effect=lambda name: (
+                            f"/usr/bin/{name}" if name in {"codesign", "xattr"} else None
+                        ),
+                    )
+                )
+                stack.enter_context(mock.patch.object(bma.subprocess, "run", side_effect=fake_run))
                 bma.assemble_macos_app(
                     binary=fake_bin,
                     out_dir=tmp / "out_devid",
@@ -533,16 +537,21 @@ class BuildMacosAppTests(unittest.TestCase):
                     return subprocess.CompletedProcess(cmd, 0)
                 raise AssertionError(f"Unexpected command: {cmd}")
 
-            with (
-                mock.patch.object(bma.sys, "platform", "darwin"),
-                mock.patch.object(
-                    bma.shutil,
-                    "which",
-                    side_effect=lambda name: f"/usr/bin/{name}" if name in {"hdiutil", "ditto"} else None,
-                ),
-                mock.patch.object(bma.subprocess, "run", side_effect=fake_run_retry),
-                mock.patch.object(bma.time, "sleep") as mock_sleep,
-            ):
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(mock.patch.object(bma.sys, "platform", "darwin"))
+                stack.enter_context(
+                    mock.patch.object(
+                        bma.shutil,
+                        "which",
+                        side_effect=lambda name: (
+                            f"/usr/bin/{name}" if name in {"hdiutil", "ditto"} else None
+                        ),
+                    )
+                )
+                stack.enter_context(
+                    mock.patch.object(bma.subprocess, "run", side_effect=fake_run_retry)
+                )
+                mock_sleep = stack.enter_context(mock.patch.object(bma.time, "sleep"))
                 result = bma.create_macos_dmg(app_path, out_dmg, self.version)
 
             self.assertEqual(result, out_dmg)
@@ -568,15 +577,20 @@ class BuildMacosAppTests(unittest.TestCase):
                     )
                 raise AssertionError(f"Unexpected command: {cmd}")
 
-            with (
-                mock.patch.object(bma.sys, "platform", "darwin"),
-                mock.patch.object(
-                    bma.shutil,
-                    "which",
-                    side_effect=lambda name: f"/usr/bin/{name}" if name in {"hdiutil", "ditto"} else None,
-                ),
-                mock.patch.object(bma.subprocess, "run", side_effect=fake_run_fail),
-            ):
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(mock.patch.object(bma.sys, "platform", "darwin"))
+                stack.enter_context(
+                    mock.patch.object(
+                        bma.shutil,
+                        "which",
+                        side_effect=lambda name: (
+                            f"/usr/bin/{name}" if name in {"hdiutil", "ditto"} else None
+                        ),
+                    )
+                )
+                stack.enter_context(
+                    mock.patch.object(bma.subprocess, "run", side_effect=fake_run_fail)
+                )
                 with self.assertRaisesRegex(RuntimeError, "No space left on device"):
                     bma.create_macos_dmg(app_path, out_dmg, self.version)
             self.assertEqual(out_dmg.read_bytes(), b"new-verified-dmg")
@@ -718,6 +732,193 @@ class BuildMacosAppTests(unittest.TestCase):
             self.assertEqual(len(recorded), 2)
             self.assertEqual(recorded[0][1]["env"]["MACOSX_DEPLOYMENT_TARGET"], "13.5")
             self.assertEqual(recorded[1][1]["env"]["MACOSX_DEPLOYMENT_TARGET"], "13.5")
+
+            # Whitespace-only override falls back to the target default
+            recorded.clear()
+            ws_env = dict(base_env)
+            ws_env["MACOSX_DEPLOYMENT_TARGET"] = "   \t "
+            with mock.patch.dict(os.environ, ws_env, clear=True):
+                with mock.patch.object(bma, "load_target_directory", return_value=target_dir):
+                    with mock.patch.object(bma.subprocess, "run", side_effect=fake_run):
+                        bma.build_cargo_binary(
+                            "aarch64-apple-darwin", explicit_target=True, profile="release"
+                        )
+                        bma.build_cargo_binary(
+                            "x86_64-apple-darwin", explicit_target=True, profile="release"
+                        )
+
+            self.assertEqual(len(recorded), 2)
+            self.assertEqual(recorded[0][1]["env"]["MACOSX_DEPLOYMENT_TARGET"], "11.0")
+            self.assertEqual(recorded[1][1]["env"]["MACOSX_DEPLOYMENT_TARGET"], "10.15")
+
+            # Padded override is trimmed before passing to cargo
+            recorded.clear()
+            padded_env = dict(base_env)
+            padded_env["MACOSX_DEPLOYMENT_TARGET"] = " 13.5 "
+            with mock.patch.dict(os.environ, padded_env, clear=True):
+                with mock.patch.object(bma, "load_target_directory", return_value=target_dir):
+                    with mock.patch.object(bma.subprocess, "run", side_effect=fake_run):
+                        bma.build_cargo_binary(
+                            "aarch64-apple-darwin", explicit_target=True, profile="release"
+                        )
+                        bma.build_cargo_binary(
+                            "x86_64-apple-darwin", explicit_target=True, profile="release"
+                        )
+
+            self.assertEqual(len(recorded), 2)
+            self.assertEqual(recorded[0][1]["env"]["MACOSX_DEPLOYMENT_TARGET"], "13.5")
+            self.assertEqual(recorded[1][1]["env"]["MACOSX_DEPLOYMENT_TARGET"], "13.5")
+
+            # Lower override clamps at the target floor (arm64 >= 11.0, x86_64 >= 10.15)
+            recorded.clear()
+            low_env = dict(base_env)
+            low_env["MACOSX_DEPLOYMENT_TARGET"] = "10.15"
+            with mock.patch.dict(os.environ, low_env, clear=True):
+                with mock.patch.object(bma, "load_target_directory", return_value=target_dir):
+                    with mock.patch.object(bma.subprocess, "run", side_effect=fake_run):
+                        bma.build_cargo_binary(
+                            "aarch64-apple-darwin", explicit_target=True, profile="release"
+                        )
+                        bma.build_cargo_binary(
+                            "x86_64-apple-darwin", explicit_target=True, profile="release"
+                        )
+
+            self.assertEqual(len(recorded), 2)
+            self.assertEqual(recorded[0][1]["env"]["MACOSX_DEPLOYMENT_TARGET"], "11.0")
+            self.assertEqual(recorded[1][1]["env"]["MACOSX_DEPLOYMENT_TARGET"], "10.15")
+
+            # Malformed override raises ValueError before invoking cargo
+            recorded.clear()
+            bad_env = dict(base_env)
+            bad_env["MACOSX_DEPLOYMENT_TARGET"] = "not-a-version"
+            with mock.patch.dict(os.environ, bad_env, clear=True):
+                with mock.patch.object(bma, "load_target_directory", return_value=target_dir):
+                    with mock.patch.object(bma.subprocess, "run", side_effect=fake_run):
+                        with self.assertRaisesRegex(ValueError, "Invalid macOS deployment target"):
+                            bma.build_cargo_binary(
+                                "aarch64-apple-darwin", explicit_target=True, profile="release"
+                            )
+            self.assertEqual(recorded, [])
+
+    def test_effective_min_macos_version_and_info_plist_sync(self) -> None:
+        arm64 = ["aarch64-apple-darwin"]
+        x64 = ["x86_64-apple-darwin"]
+        univ = list(bma.UNIVERSAL_TARGETS)
+
+        # None and whitespace-only fall back to target floor
+        for blank in (None, "", "   ", "\t\n"):
+            self.assertEqual(bma.effective_min_macos_version(arm64, blank), "11.0")
+            self.assertEqual(bma.effective_min_macos_version(x64, blank), "10.15")
+            self.assertEqual(bma.effective_min_macos_version(univ, blank), "10.15")
+
+        # Padded higher override normalizes whitespace
+        self.assertEqual(bma.effective_min_macos_version(arm64, " 13.5 "), "13.5")
+        self.assertEqual(bma.effective_min_macos_version(x64, " 13.5 "), "13.5")
+        self.assertEqual(bma.effective_min_macos_version(univ, " 13.5.1 "), "13.5.1")
+        self.assertEqual(bma.effective_min_macos_version(arm64, "14"), "14")
+        self.assertEqual(bma.effective_min_macos_version(x64, "11.0"), "11.0")
+
+        # Lower or equal overrides clamp to base floor
+        self.assertEqual(bma.effective_min_macos_version(arm64, "10.15"), "11.0")
+        self.assertEqual(bma.effective_min_macos_version(arm64, "10.15.7"), "11.0")
+        self.assertEqual(bma.effective_min_macos_version(arm64, "11.0"), "11.0")
+        self.assertEqual(bma.effective_min_macos_version(arm64, "11.0.0"), "11.0")
+        self.assertEqual(bma.effective_min_macos_version(x64, "10.14"), "10.15")
+        self.assertEqual(bma.effective_min_macos_version(univ, "10.14.6"), "10.15")
+
+        # Malformed overrides raise ValueError
+        for bad_ver in (
+            "not-a-version",
+            "13.5.1.0",
+            "13.",
+            ".13",
+            "13..5",
+            "-13.5",
+            "13.5-beta",
+            "13.5; rm -rf /",
+        ):
+            with self.assertRaisesRegex(ValueError, "Invalid macOS deployment target"):
+                bma.effective_min_macos_version(arm64, bad_ver)
+
+        # assemble_macos_app and verify_macos_app_bundle reflect min_macos_version in Info.plist
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            fake_bin = tmp / "textcrag"
+            fake_bin.write_bytes(_make_fake_macho(self.version, arm64))
+            fake_icns = tmp / "TextCrag.icns"
+            fake_icns.write_bytes(bma.encode_icns_from_pngs(_make_valid_png_by_size()))
+
+            app = bma.assemble_macos_app(
+                binary=fake_bin,
+                out_dir=tmp / "out_13_5",
+                version=self.version,
+                expected_targets=arm64,
+                icns_path=fake_icns,
+                sign_identity=None,
+                min_macos_version=" 13.5 ",
+            )
+            plist_data = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
+            self.assertEqual(plist_data["LSMinimumSystemVersion"], "13.5")
+
+            bma.verify_macos_app_bundle(
+                app,
+                self.version,
+                arm64,
+                min_macos_version="13.5",
+            )
+            with self.assertRaisesRegex(RuntimeError, "LSMinimumSystemVersion"):
+                bma.verify_macos_app_bundle(app, self.version, arm64)
+
+            # main() propagates padded MACOSX_DEPLOYMENT_TARGET to Info.plist
+            main_out = tmp / "main_out"
+            env_with_padded = dict(os.environ)
+            env_with_padded["MACOSX_DEPLOYMENT_TARGET"] = " 13.5 "
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(mock.patch.dict(os.environ, env_with_padded, clear=True))
+                stack.enter_context(
+                    mock.patch.object(
+                        bma,
+                        "generate_macos_icns",
+                        side_effect=lambda dst: dst.write_bytes(fake_icns.read_bytes()),
+                    )
+                )
+                stack.enter_context(
+                    mock.patch.object(
+                        bma.sys,
+                        "argv",
+                        [
+                            "build_macos_app.py",
+                            "--target",
+                            "aarch64-apple-darwin",
+                            "--binary",
+                            str(fake_bin),
+                            "--no-sign",
+                            "--out-dir",
+                            str(main_out),
+                        ],
+                    )
+                )
+                rc = bma.main()
+            self.assertEqual(rc, 0)
+            main_plist = plistlib.loads(
+                (main_out / "TextCrag.app" / "Contents" / "Info.plist").read_bytes()
+            )
+            self.assertEqual(main_plist["LSMinimumSystemVersion"], "13.5")
+
+        # CLI fails fast with exit code 2 when MACOSX_DEPLOYMENT_TARGET is malformed
+        script = SCRIPTS_DIR / "build_macos_app.py"
+        bad_cli_env = dict(os.environ)
+        bad_cli_env["MACOSX_DEPLOYMENT_TARGET"] = "not-a-version"
+        proc = subprocess.run(
+            [sys.executable, "-B", str(script), "--target", "aarch64-apple-darwin", "--skip-build"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=bad_cli_env,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("Invalid macOS deployment target", proc.stderr)
 
     def test_load_target_directory_uses_utf8_encoding(self) -> None:
         recorded_kwargs: list[dict[str, object]] = []
