@@ -131,10 +131,24 @@ fn show_tab_bar_interactions_and_context_menu() {
     // Prime layout and find tab positions
     let (_, out0) = run_bar(vec![], Modifiers::NONE, &group);
     let lib_rect = find_text_rect(&out0.shapes, "lib.rs").expect("lib.rs tab label");
-    let diff_rect = find_text_rect(&out0.shapes, "Diff: main.rs*").expect("diff tab label");
+    let diff_rect = find_text_rect(&out0.shapes, "Diff: main.rs").expect("diff tab label");
     assert!(
-        find_text_rect(&out0.shapes, "Merge: conflict.rs*").is_some(),
-        "unresolved Merge tab should display with dirty asterisk"
+        find_text_rect(&out0.shapes, "Merge: conflict.rs").is_some(),
+        "unresolved Merge tab should display cleanly with its title"
+    );
+    let has_dirty_dot = out0.shapes.iter().any(|cs| {
+        fn has_dot(shape: &egui::Shape, accent: egui::Color32) -> bool {
+            match shape {
+                egui::Shape::Circle(c) => c.fill == accent && (c.radius - 3.0).abs() < 0.5,
+                egui::Shape::Vec(v) => v.iter().any(|s| has_dot(s, accent)),
+                _ => false,
+            }
+        }
+        has_dot(&cs.shape, pal.tab_underline)
+    });
+    assert!(
+        has_dirty_dot,
+        "dirty/unresolved tabs should paint the Glacier Blue dirty dot indicator"
     );
     assert!(
         find_text_rect(&out0.shapes, "Diff").is_some(),

@@ -9,7 +9,7 @@ mod tests;
 
 pub(crate) use model::{CommitStagingModel, TriState};
 
-use crate::theme::{compact_button, ThemePalette};
+use crate::theme::{compact_button, font_ui_medium, ThemePalette};
 use crate::widgets::icons::{icon_button, paint_file_icon, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator};
 use crag_syntax::LanguageId;
@@ -136,8 +136,8 @@ impl CommitPaneState {
 
     fn render_toolbar(&mut self, ui: &mut Ui, pal: &ThemePalette, outcome: &mut CommitPaneOutcome) {
         let tb_resp = egui::Frame::NONE
-            .fill(pal.chrome_bg)
-            .inner_margin(egui::Margin::symmetric(10, 5))
+            .fill(Color32::TRANSPARENT)
+            .inner_margin(egui::Margin::symmetric(12, 8))
             .show(ui, |ui| {
                 let paint_vsep = |ui: &mut Ui| {
                     let (sr, _) = ui.allocate_exact_size(
@@ -153,7 +153,7 @@ impl CommitPaneState {
                     );
                 };
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.spacing_mut().item_spacing.x = 6.0;
                     let all_state = self.model.all_tri_state();
                     let has_files = !self.model.files.is_empty();
                     let whole_index_op = self.model.whole_index_op_label();
@@ -233,16 +233,17 @@ impl CommitPaneState {
     ) {
         let pal = ctx.pal;
         let avail_h = ui.available_height().max(180.0);
-        let bottom_reserve = (176.0 * pal.m.scale).round();
+        let bottom_reserve = (204.0 * pal.m.scale).round();
         let list_h = (avail_h - bottom_reserve).max(70.0);
-        let cb_left_offset = 10.0;
+        let cb_left_offset = 12.0;
 
         egui::ScrollArea::vertical()
             .id_salt("commit_changes_scroll")
             .max_height(list_h)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.add_space(6.0);
                 let tracked_count = self.model.group_count(false);
                 let untracked_count = self.model.group_count(true);
                 let tracked_state = self.model.group_tri_state(false);
@@ -308,7 +309,7 @@ impl CommitPaneState {
                     }
                 }
 
-                ui.add_space(4.0);
+                ui.add_space(10.0);
                 let untracked_state = self.model.group_tri_state(true);
                 if Self::paint_group_header(
                     ui,
@@ -348,9 +349,9 @@ impl CommitPaneState {
 
         // Commit options, History dropdown, Commit message & primary action buttons
         egui::Frame::NONE
-            .inner_margin(egui::Margin::symmetric(10, 8))
+            .inner_margin(egui::Margin::symmetric(12, 12))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.spacing_mut().item_spacing.y = 10.0;
                 ui.horizontal(|ui| {
                     let whole_index_op = self.model.whole_index_op_label();
                     let can_amend = self.model.head_commit.is_some() && whole_index_op.is_none();
@@ -451,7 +452,7 @@ impl CommitPaneState {
                     egui::TextEdit::multiline(&mut self.model.message)
                         .id(msg_id)
                         .font(FontId::proportional(pal.m.font_md))
-                        .margin(egui::Margin::symmetric(8, 6))
+                        .margin(egui::Margin::symmetric(10, 8))
                         .desired_width(ui.available_width())
                         .desired_rows(3)
                         .hint_text(hint),
@@ -590,7 +591,7 @@ impl CommitPaneState {
         checkbox: Option<(TriState, f32, bool)>,
         pal: &ThemePalette,
     ) -> bool {
-        let row_h = (pal.m.row_h - 2.0).max(22.0);
+        let row_h = pal.m.row_h.max(26.0);
         let clickable = checkbox.is_some_and(|(_, _, en)| en);
         let (r, resp) = ui.allocate_exact_size(
             Vec2::new(ui.available_width().max(140.0), row_h),
@@ -620,7 +621,7 @@ impl CommitPaneState {
             enabled && resp.clicked()
         } else {
             ui.painter().text(
-                Pos2::new(r.min.x + 10.0, r.center().y),
+                Pos2::new(r.min.x + 12.0, r.center().y),
                 egui::Align2::LEFT_CENTER,
                 title,
                 FontId::proportional(pal.m.font_sm),
@@ -639,13 +640,14 @@ impl CommitPaneState {
         pal: &ThemePalette,
     ) {
         let alpha = if enabled { 1.0 } else { 0.45 };
+        let cb_rad = if pal.is_high_contrast { 2.0 } else { 4.0 };
         match state {
             TriState::Checked | TriState::Indeterminate => {
-                painter.rect_filled(rect, 2.0, pal.button_primary_bg.gamma_multiply(alpha));
+                painter.rect_filled(rect, cb_rad, pal.button_primary_bg.gamma_multiply(alpha));
                 painter.rect_stroke(
                     rect,
-                    2.0,
-                    Stroke::new(1.0_f32, pal.tab_underline.gamma_multiply(alpha)),
+                    cb_rad,
+                    Stroke::new(1.0_f32, pal.accent_border.gamma_multiply(alpha)),
                     egui::StrokeKind::Inside,
                 );
                 let fg = Color32::WHITE.gamma_multiply(alpha);
@@ -653,7 +655,7 @@ impl CommitPaneState {
                     paint_icon(
                         painter,
                         rect.center(),
-                        (12.0 * pal.m.scale).round(),
+                        (11.0 * pal.m.scale).round(),
                         UiIcon::CommitCheck,
                         fg,
                     );
@@ -670,15 +672,15 @@ impl CommitPaneState {
                 }
             }
             TriState::Unchecked => {
-                painter.rect_filled(rect, 2.0, pal.button_bg.gamma_multiply(alpha));
-                let border = if on_focused_sel {
+                painter.rect_filled(rect, cb_rad, pal.surface_raised.gamma_multiply(alpha));
+                let border = if on_focused_sel && pal.is_high_contrast {
                     Color32::from_gray(220)
                 } else {
-                    pal.border_light.gamma_multiply(alpha)
+                    pal.border_control.gamma_multiply(alpha)
                 };
                 painter.rect_stroke(
                     rect,
-                    2.0,
+                    cb_rad,
                     Stroke::new(1.0_f32, border),
                     egui::StrokeKind::Inside,
                 );
@@ -723,10 +725,20 @@ impl CommitPaneState {
                 row_resp.scroll_to_me(None);
             }
 
+            let pill = if pal.is_high_contrast {
+                row_r
+            } else {
+                row_r.shrink2(Vec2::new(8.0, 1.0))
+            };
+            let pill_rad = if pal.is_high_contrast {
+                CornerRadius::ZERO
+            } else {
+                CornerRadius::same(pal.control_radius)
+            };
             if is_selected {
                 ui.painter().rect_filled(
-                    row_r,
-                    0.0,
+                    pill,
+                    pill_rad,
                     if focused {
                         pal.tree_sel_focused
                     } else {
@@ -734,12 +746,12 @@ impl CommitPaneState {
                     },
                 );
             } else if row_resp.hovered() {
-                ui.painter().rect_filled(row_r, 0.0, pal.stripe_hover);
+                ui.painter().rect_filled(pill, pill_rad, pal.stripe_hover);
             }
 
             // Crisp scaled painted checkbox
             let cb_sz = (14.0 * pal.m.scale).round();
-            let cb_left = row_r.min.x + 10.0;
+            let cb_left = row_r.min.x + 12.0;
             let cb_rect = Rect::from_center_size(
                 Pos2::new(cb_left + cb_sz * 0.5, row_r.center().y),
                 Vec2::splat(cb_sz),
@@ -755,8 +767,8 @@ impl CommitPaneState {
             );
 
             // Folded-corner file icon
-            let ic_sz = pal.m.icon_sz;
-            let ic_cx = cb_rect.max.x + 7.0 + ic_sz * 0.5;
+            let ic_sz = (pal.m.icon_sz - 1.0).max(13.0);
+            let ic_cx = cb_rect.max.x + 8.0 + ic_sz * 0.5;
             let lang = LanguageId::detect(Some(&f.abs_path), "");
             paint_file_icon(
                 ui.painter(),
@@ -766,6 +778,50 @@ impl CommitPaneState {
                 pal,
             );
 
+            // Right-aligned subtle status pill (`Staged` / `Partial`) reserved first so narrow
+            // sidebars clip the directory path cleanly instead of truncating the badge mid-word.
+            let mut text_right_edge = main_r.max.x - 14.0;
+            if f.is_staged {
+                let tag = if f.has_unstaged { "Partial" } else { "Staged" };
+                let tag_col = if is_selected && focused && pal.is_high_contrast {
+                    Color32::WHITE
+                } else {
+                    pal.vcs_added
+                };
+                let tag_g = ui.painter().layout_no_wrap(
+                    tag.to_string(),
+                    FontId::proportional((pal.m.font_xs - 0.5).max(10.5)),
+                    tag_col,
+                );
+                let pad_x = 5.0;
+                let pill_w = tag_g.size().x + pad_x * 2.0;
+                let pill_h = (tag_g.size().y + 3.0).min(row_r.height() - 4.0);
+                let chip_r = Rect::from_min_size(
+                    Pos2::new(
+                        (text_right_edge - pill_w).max(ic_cx + ic_sz * 0.5 + 36.0),
+                        (row_r.center().y - pill_h * 0.5).round(),
+                    ),
+                    Vec2::new(pill_w, pill_h),
+                );
+                ui.painter()
+                    .rect_filled(chip_r, CornerRadius::same(4), pal.chip_bg);
+                ui.painter().rect_stroke(
+                    chip_r,
+                    CornerRadius::same(4),
+                    Stroke::new(1.0_f32, pal.chip_border),
+                    egui::StrokeKind::Inside,
+                );
+                ui.painter().galley(
+                    Pos2::new(
+                        chip_r.min.x + pad_x,
+                        (chip_r.center().y - tag_g.size().y * 0.5).round(),
+                    ),
+                    tag_g,
+                    Color32::TRANSPARENT,
+                );
+                text_right_edge = chip_r.min.x - 6.0;
+            }
+
             // Filename + muted parent dir
             let (dir_part, file_name) = match f.rel_path.rfind('/') {
                 Some(pos) => (&f.rel_path[..pos], &f.rel_path[pos + 1..]),
@@ -774,57 +830,35 @@ impl CommitPaneState {
             let text_x = ic_cx + ic_sz * 0.5 + 7.0;
             let clip_r = Rect::from_min_max(
                 Pos2::new(text_x, row_r.min.y),
-                Pos2::new((main_r.max.x - 6.0).max(text_x + 16.0), row_r.max.y),
+                Pos2::new(text_right_edge.max(text_x + 16.0), row_r.max.y),
             );
             let clipped = ui.painter().with_clip_rect(clip_r);
-            let name_col = ThemePalette::row_fg(is_selected, focused, pal.vcs_color(f.status));
-            let name_g = ui.painter().layout_no_wrap(
-                file_name.to_string(),
-                FontId::proportional(pal.m.font_md),
-                name_col,
-            );
+            let name_col = pal.row_fg(is_selected, focused, pal.vcs_color(f.status));
+            let name_font = if is_selected && focused {
+                font_ui_medium(pal.m.font_sm)
+            } else {
+                FontId::proportional(pal.m.font_sm)
+            };
+            let name_g = ui
+                .painter()
+                .layout_no_wrap(file_name.to_string(), name_font, name_col);
             let cur_x = text_x + name_g.size().x + 6.0;
             clipped.galley(
-                Pos2::new(text_x, row_r.center().y - name_g.size().y * 0.5),
+                Pos2::new(text_x, (row_r.center().y - name_g.size().y * 0.5).round()),
                 name_g,
                 Color32::TRANSPARENT,
             );
 
             let muted_col = pal.row_muted_fg(is_selected, focused);
-            let mut cur_x = cur_x;
-            if !dir_part.is_empty() {
+            if !dir_part.is_empty() && cur_x < text_right_edge - 8.0 {
                 let dir_g = ui.painter().layout_no_wrap(
                     dir_part.to_string(),
-                    FontId::proportional(pal.m.font_sm),
+                    FontId::proportional(pal.m.font_xs),
                     muted_col,
                 );
-                let dir_w = dir_g.size().x;
                 clipped.galley(
-                    Pos2::new(cur_x, row_r.center().y - dir_g.size().y * 0.5),
+                    Pos2::new(cur_x, (row_r.center().y - dir_g.size().y * 0.5).round()),
                     dir_g,
-                    Color32::TRANSPARENT,
-                );
-                cur_x += dir_w + 6.0;
-            }
-            if f.is_staged {
-                let tag = if f.has_unstaged {
-                    "[Partial]"
-                } else {
-                    "[Staged]"
-                };
-                let tag_col = if is_selected && focused {
-                    Color32::WHITE
-                } else {
-                    pal.vcs_added
-                };
-                let tag_g = ui.painter().layout_no_wrap(
-                    tag.to_string(),
-                    FontId::proportional(pal.m.font_xs),
-                    tag_col,
-                );
-                clipped.galley(
-                    Pos2::new(cur_x, row_r.center().y - tag_g.size().y * 0.5),
-                    tag_g,
                     Color32::TRANSPARENT,
                 );
             }

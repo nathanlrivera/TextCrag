@@ -16,10 +16,15 @@ TextCrag embeds the following fonts into the application binary (`crates/textcra
   - **SHA-256**: `7C6FBDDCA4B700BE918F5F6183D9BD4464FA427FE435F0B480D77FE2BB8C5A43`
   - **Copyright**: Embedded TTF: `Copyright 2017 IBM Corp. All rights reserved.` (upstream OFL notice: `Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"`)
 - **IBM Plex Sans**:
-  - **File**: `crates/textcrag/assets/fonts/IBMPlexSans-Regular.ttf`
-  - **Source**: <https://github.com/IBM/plex> (commit `ba3013d72a8419a22c758cc51c44e04ac7ea565b`, `packages/plex-sans/fonts/complete/ttf/IBMPlexSans-Regular.ttf`)
-  - **Version**: `3.006`
-  - **SHA-256**: `B47EBD72B5CE53B60F909033FF84D6FC12358CC147E2981F8C321AD3F36246B6`
+  - **Files**:
+    - `crates/textcrag/assets/fonts/IBMPlexSans-Regular.ttf`
+      - **Source**: <https://github.com/IBM/plex> (commit `ba3013d72a8419a22c758cc51c44e04ac7ea565b`, `packages/plex-sans/fonts/complete/ttf/IBMPlexSans-Regular.ttf`)
+      - **Version**: `3.006`
+      - **SHA-256**: `B47EBD72B5CE53B60F909033FF84D6FC12358CC147E2981F8C321AD3F36246B6`
+    - `crates/textcrag/assets/fonts/IBMPlexSans-Medium.ttf`
+      - **Source**: <https://github.com/IBM/plex> (commit `ba3013d72a8419a22c758cc51c44e04ac7ea565b`, `packages/plex-sans/fonts/complete/ttf/IBMPlexSans-Medium.ttf`)
+      - **Version**: `3.006`
+      - **SHA-256**: `A494D5A69FA094F7071A9FFBC98E86C85337D1A29F3FC1FF7C2E1C46161DDF27`
   - **Copyright**: Embedded TTF: `Copyright 2018 IBM Corp. All rights reserved.` (upstream OFL notice: `Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"`)
 - **License**: SIL Open Font License, Version 1.1 with Reserved Font Name `"Plex"` — verbatim upstream text in [`crates/textcrag/assets/fonts/OFL.txt`](crates/textcrag/assets/fonts/OFL.txt) (shipped in binary releases as `licenses/OFL-IBMPlex.txt`)
 

@@ -704,11 +704,12 @@ fn embedded_fonts_exclude_emoji_icon_font_and_render_symbols_and_emoji() {
     let names: Vec<&str> = defs.font_data.keys().map(String::as_str).collect();
     assert_eq!(
         defs.font_data.len(),
-        4,
-        "expected exactly 4 embedded fonts: {names:?}"
+        5,
+        "expected exactly 5 embedded fonts: {names:?}"
     );
     for required in [
         "ibm_plex_sans",
+        "ibm_plex_sans_medium",
         "ibm_plex_mono",
         "noto_sans_symbols_2",
         "noto_emoji",

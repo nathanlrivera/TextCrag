@@ -560,12 +560,12 @@ fn commit_pane_pre_staged_index_sync_partial_badges_and_ctrl_enter_commit() {
     assert!(!st.checked_files.contains("unstaged.rs"));
     assert!(st.partial_index_paths().contains("staged_partial.rs"));
 
-    // Renders `[Partial]` tag and triggers commit on Ctrl+Enter when message is non-empty
+    // Renders `Partial` chip and triggers commit on Ctrl+Enter when message is non-empty
     st.message = "Commit via Ctrl+Enter".into();
     let (out, _) = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
     assert!(
-        find_text_pos(&out.shapes, "[Partial]").is_some(),
-        "Partially staged file should render [Partial] badge"
+        find_text_pos(&out.shapes, "Partial").is_some(),
+        "Partially staged file should render Partial badge"
     );
 
     let mut ctrl_enter_raw = raw_with(vec![egui::Event::Key {

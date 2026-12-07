@@ -96,7 +96,7 @@ impl TokenKind {
                 TokenKind::Normal
                 | TokenKind::Variable
                 | TokenKind::Parameter
-                | TokenKind::CsvCol0 => [212, 220, 230], // #D4DCE6
+                | TokenKind::CsvCol0 => [226, 228, 233], // #E2E4E9 neutral off-white
                 TokenKind::Keyword
                 | TokenKind::ControlKeyword
                 | TokenKind::Boolean
@@ -117,8 +117,8 @@ impl TokenKind {
                 | TokenKind::CsvCol4 => [184, 162, 232], // #B8A2E8
                 TokenKind::String | TokenKind::CsvCol1 => [142, 201, 148],      // #8EC994
                 TokenKind::Number => [125, 196, 228],                           // #7DC4E4
-                TokenKind::Operator | TokenKind::Punctuation => [168, 181, 196], // #A8B5C4
-                TokenKind::Comment => [102, 113, 126],                          // #66717E
+                TokenKind::Operator | TokenKind::Punctuation => [154, 159, 168], // #9A9FA8 neutral
+                TokenKind::Comment => [104, 107, 116],                          // #686B74 neutral
                 TokenKind::DocComment => [122, 168, 142],                       // #7AA88E
                 TokenKind::Error => [255, 110, 107],                            // #FF6E6B
                 TokenKind::LogWarn => [224, 175, 62],

@@ -372,8 +372,8 @@ impl FindInFilesDialog {
         };
 
         let safe_screen = ctx.screen_rect().shrink(16.0);
-        let max_inner_w = (safe_screen.width() - 28.0).max(360.0);
-        let max_inner_h = (safe_screen.height() - 68.0).max(240.0);
+        let max_inner_w = (safe_screen.width() - 40.0).max(360.0);
+        let max_inner_h = (safe_screen.height() - 104.0).max(240.0);
         let min_inner_w = (540.0 * pal.m.scale.min(1.1)).min(max_inner_w);
         let min_inner_h = (360.0 * pal.m.scale.min(1.1)).min(max_inner_h);
         let def_inner_w = (840.0 * pal.m.scale.min(1.2))
@@ -399,7 +399,7 @@ impl FindInFilesDialog {
             .max_size(Vec2::new(max_inner_w, max_inner_h))
             .default_size(Vec2::new(def_inner_w, def_inner_h));
         if just_opened {
-            let init_outer = Vec2::new(def_inner_w + 20.0, def_inner_h + 48.0);
+            let init_outer = Vec2::new(def_inner_w + 34.0, def_inner_h + 76.0);
             win = win.current_pos((safe_screen.center() - init_outer * 0.5).max(safe_screen.min));
         }
 
@@ -418,12 +418,12 @@ impl FindInFilesDialog {
 
             // Header: Scopes + File Mask
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().item_spacing.x = 6.0;
                 let scopes = [
                     (FindInFilesScopeTab::InProject, "In Project"),
                     (FindInFilesScopeTab::Directory, "Directory"),
                     (FindInFilesScopeTab::OpenFiles, "Open Files"),
-                    (FindInFilesScopeTab::VcsChanged, "VCS Changed"),
+                    (FindInFilesScopeTab::VcsChanged, "Git Changed"),
                 ];
                 for (tab, lbl) in scopes {
                     if compact_button(ui, lbl, self.scope_tab == tab, pal).clicked()
@@ -433,15 +433,15 @@ impl FindInFilesDialog {
                         dirty_query = true;
                     }
                 }
-                ui.add_space(4.0);
+                ui.add_space(6.0);
                 ui.separator();
-                ui.add_space(4.0);
+                ui.add_space(6.0);
                 ui.label("File mask:");
-                let mask_w = (ui.available_width() - 32.0).clamp(90.0, 200.0 * pal.m.scale);
+                let mask_w = (ui.available_width() - 38.0).clamp(90.0, 200.0 * pal.m.scale);
                 if ui
                     .add(
                         egui::TextEdit::singleline(&mut self.file_mask)
-                            .margin(Margin::symmetric(6, 4))
+                            .margin(Margin::symmetric(8, 5))
                             .desired_width(mask_w)
                             .hint_text("*.rs, !*test*"),
                     )
@@ -462,9 +462,9 @@ impl FindInFilesDialog {
                     }
                 });
             });
-            ui.add_space(4.0);
+            ui.add_space(8.0);
             ui.separator();
-            ui.add_space(4.0);
+            ui.add_space(8.0);
 
             let label_col_w = (78.0 * pal.m.scale).round();
             let input_w = (body_w * 0.42).clamp(180.0, 360.0 * pal.m.scale);
@@ -508,7 +508,7 @@ impl FindInFilesDialog {
                 );
                 let qr = ui.add(
                     egui::TextEdit::singleline(&mut self.opts.query)
-                        .margin(Margin::symmetric(6, 4))
+                        .margin(Margin::symmetric(8, 5))
                         .desired_width(input_w)
                         .hint_text("Search across files..."),
                 );
@@ -521,7 +521,7 @@ impl FindInFilesDialog {
                     dirty_query = true;
                 }
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
+                    ui.spacing_mut().item_spacing.x = 5.0;
                     if compact_button(ui, "Cc", self.opts.case_sensitive, pal)
                         .on_hover_text("Match Case")
                         .clicked()
@@ -622,7 +622,7 @@ impl FindInFilesDialog {
             }
 
             // Status bar row
-            ui.add_space(4.0);
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if let Some(ref err) = self.mask_error {
                     ui.label(
@@ -677,7 +677,7 @@ impl FindInFilesDialog {
                     });
                 });
             });
-            ui.add_space(6.0);
+            ui.add_space(8.0);
 
             let remaining_h = ui.available_height().max(120.0);
             let list_h = (remaining_h * 0.42).clamp(80.0, 220.0 * pal.m.scale);
@@ -755,10 +755,12 @@ impl FindInFilesDialog {
                                     Vec2::new(ui.available_width().max(260.0), row_h),
                                     Sense::click(),
                                 );
+                                let pill = rect.shrink2(Vec2::new(6.0, 0.5));
+                                let pill_rad = egui::CornerRadius::same(pal.control_radius);
                                 if is_sel {
-                                    ui.painter().rect_filled(rect, 0.0, pal.tree_sel_focused);
+                                    ui.painter().rect_filled(pill, pill_rad, pal.tree_sel_focused);
                                 } else if resp.hovered() {
-                                    ui.painter().rect_filled(rect, 0.0, pal.stripe_hover);
+                                    ui.painter().rect_filled(pill, pill_rad, pal.stripe_hover);
                                 }
 
                                 let lang = LanguageId::detect(Some(m.path.as_path()), "");
@@ -790,7 +792,7 @@ impl FindInFilesDialog {
                                     egui::Align2::LEFT_CENTER,
                                     &m.line_preview,
                                     FontId::monospace(pal.m.font_sm),
-                                    ThemePalette::row_fg(is_sel, true, pal.text_primary),
+                                    pal.row_fg(is_sel, true, pal.text_primary),
                                 );
 
                                 let right_clip = Rect::from_min_max(

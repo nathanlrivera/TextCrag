@@ -1,9 +1,10 @@
-//! Top Menu Bar (`File  Edit  View  Navigate  Git/VCS  Window  Help`).
+//! Top Menu Bar (`File  Edit  View  Navigate  Git  Window  Help`).
 
 use super::{menu_header, menu_row, menu_separator, menu_submenu};
-use crate::theme::ThemePalette;
+use crate::theme::{measure_shortcut_keycaps_width, paint_shortcut_keycaps, ThemePalette};
+use crate::widgets::icons::{paint_icon, UiIcon};
 use crag_core::{ActionId, AppConfig, FileEncoding, KeymapRegistry, LineEnding, TextBuffer};
-use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Stroke, Ui, Vec2};
+use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use std::path::PathBuf;
 
 /// Borrowed inputs for rendering the top menu bar.
@@ -194,9 +195,9 @@ pub(super) fn top_menu_bar_button(
     let galley = ui
         .painter()
         .layout_no_wrap(title.to_string(), font.clone(), Color32::PLACEHOLDER);
-    let pad_x = (10.0 * pal.m.scale).round();
+    let pad_x = (11.0 * pal.m.scale).round();
     let btn_w = (galley.size().x + pad_x * 2.0).round();
-    let btn_h = (pal.m.menu_bar_h - 6.0).round().max(22.0);
+    let btn_h = (pal.m.menu_bar_h - 8.0).round().max(24.0);
 
     let btn = egui::Button::new(
         egui::RichText::new(title)
@@ -217,18 +218,24 @@ pub(super) fn top_menu_bar_button(
     let is_open = menu_open || inner_resp.inner.is_some();
 
     let text_col = if is_open {
-        ui.painter()
-            .rect_filled(resp.rect, CornerRadius::same(4), pal.header_focused);
+        ui.painter().rect_filled(
+            resp.rect,
+            CornerRadius::same(pal.control_radius),
+            pal.header_focused,
+        );
         ui.painter().rect_stroke(
             resp.rect,
-            CornerRadius::same(4),
-            Stroke::new(1.0_f32, pal.tab_underline.gamma_multiply(0.75)),
+            CornerRadius::same(pal.control_radius),
+            Stroke::new(1.0_f32, pal.border_control),
             egui::StrokeKind::Inside,
         );
         pal.header_fg(true)
     } else if resp.hovered() {
-        ui.painter()
-            .rect_filled(resp.rect, CornerRadius::same(4), pal.stripe_hover);
+        ui.painter().rect_filled(
+            resp.rect,
+            CornerRadius::same(pal.control_radius),
+            pal.stripe_hover,
+        );
         pal.text_bright
     } else {
         pal.text_primary
@@ -555,7 +562,7 @@ fn show_git_menu(ui: &mut Ui, ctx: &MenuBarContext<'_>, alt_held: bool, out: &mu
             act_item(
                 ui,
                 ctx,
-                "Enable Version Control Integration (git init)...",
+                "Initialize Git Repository (git init)...",
                 ActionId::GitInitRepo,
                 out,
             );
@@ -582,7 +589,7 @@ fn show_help_menu(ui: &mut Ui, ctx: &MenuBarContext<'_>, alt_held: bool, out: &m
     });
 }
 
-/// Renders the Top Menu Bar: `File  Edit  View  Navigate  Git/VCS  Window  Help`.
+/// Renders the Top Menu Bar: `File  Edit  View  Navigate  Git  Window  Help`.
 pub(crate) fn show_menu_bar(ui: &mut Ui, ctx: &MenuBarContext<'_>) -> MenuBarOutput {
     let mut out = MenuBarOutput::default();
     let alt_held = ui.input(|i| i.modifiers.alt && !i.modifiers.ctrl && !i.modifiers.shift);
@@ -596,7 +603,7 @@ pub(crate) fn show_menu_bar(ui: &mut Ui, ctx: &MenuBarContext<'_>) -> MenuBarOut
         ],
         Stroke::new(1.0_f32, pal.border_dark),
     );
-    let inset_x = (8.0 * pal.m.scale).round();
+    let inset_x = (12.0 * pal.m.scale).round();
     let inner_rect = Rect::from_min_max(
         Pos2::new(bar_rect.min.x + inset_x, bar_rect.min.y),
         Pos2::new(bar_rect.max.x - inset_x, bar_rect.max.y - 1.0),
@@ -608,7 +615,7 @@ pub(crate) fn show_menu_bar(ui: &mut Ui, ctx: &MenuBarContext<'_>) -> MenuBarOut
     );
     let ui = &mut bar_ui;
     egui::menu::bar(ui, |ui| {
-        ui.spacing_mut().item_spacing.x = (4.0 * pal.m.scale).round();
+        ui.spacing_mut().item_spacing.x = (6.0 * pal.m.scale).round();
         show_file_menu(ui, ctx, alt_held, &mut out);
         show_edit_menu(ui, ctx, alt_held, &mut out);
         show_view_menu(ui, ctx, alt_held, &mut out);
@@ -616,6 +623,67 @@ pub(crate) fn show_menu_bar(ui: &mut Ui, ctx: &MenuBarContext<'_>) -> MenuBarOut
         show_git_menu(ui, ctx, alt_held, &mut out);
         show_window_menu(ui, ctx, alt_held, &mut out);
         show_help_menu(ui, ctx, alt_held, &mut out);
+
+        // Right-aligned Search All quick-trigger chip (when room permits)
+        let sc = ctx.keymap.shortcut_label(ActionId::SearchAll);
+        if ui.available_width() > (180.0 * pal.m.scale) {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let chip_h = (pal.m.menu_bar_h - 8.0).max(24.0);
+                let lbl_font = FontId::proportional(pal.m.font_xs);
+                let lbl_g = ui.painter().layout_no_wrap(
+                    "Search All...".to_string(),
+                    lbl_font,
+                    Color32::PLACEHOLDER,
+                );
+                let sc_w = measure_shortcut_keycaps_width(ui.painter(), &sc, pal);
+                let sc_gap = if sc_w > 0.0 { 12.0 } else { 0.0 };
+                let ic_sz = (pal.m.icon_sz - 3.0).max(11.0);
+                let chip_w = (10.0 + ic_sz + 8.0 + lbl_g.size().x + sc_gap + sc_w + 8.0).round();
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::new(chip_w, chip_h), Sense::click());
+                let fill = if resp.hovered() {
+                    pal.stripe_hover
+                } else {
+                    pal.chip_bg
+                };
+                let stroke = if resp.hovered() {
+                    Stroke::new(1.0_f32, pal.border_control)
+                } else {
+                    Stroke::new(1.0_f32, pal.chip_border)
+                };
+                let rad = CornerRadius::same(pal.control_radius);
+                ui.painter().rect_filled(rect, rad, fill);
+                ui.painter()
+                    .rect_stroke(rect, rad, stroke, egui::StrokeKind::Inside);
+                let fg = if resp.hovered() {
+                    pal.text_primary
+                } else {
+                    pal.text_muted
+                };
+                let ic_center = Pos2::new(rect.min.x + 10.0 + ic_sz * 0.5, rect.center().y);
+                paint_icon(ui.painter(), ic_center, ic_sz, UiIcon::Search, fg);
+                ui.painter().galley(
+                    Pos2::new(
+                        ic_center.x + ic_sz * 0.5 + 8.0,
+                        (rect.center().y - lbl_g.size().y * 0.5).round(),
+                    ),
+                    lbl_g,
+                    fg,
+                );
+                if !sc.is_empty() {
+                    let _ = paint_shortcut_keycaps(
+                        ui.painter(),
+                        rect.max.x - 6.0,
+                        rect.center().y,
+                        &sc,
+                        pal,
+                    );
+                }
+                if resp.on_hover_text("Search All Files & Actions").clicked() {
+                    out.dispatched.push(ActionId::SearchAll);
+                }
+            });
+        }
     });
 
     out

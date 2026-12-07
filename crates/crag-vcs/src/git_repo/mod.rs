@@ -140,7 +140,7 @@ impl GitWorkspace {
         })
     }
 
-    /// Initializes a brand-new Git repository at `workdir` (`VCS -> Enable Version Control Integration`).
+    /// Initializes a brand-new Git repository at `workdir` (`Git -> Initialize Git Repository`).
     pub fn init_repo(workdir: &Path) -> VcsResult<Self> {
         let base_dir = workdir
             .parent()

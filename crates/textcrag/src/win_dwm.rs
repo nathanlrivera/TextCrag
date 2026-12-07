@@ -21,6 +21,17 @@ pub(crate) fn extract_win32_hwnd(_cc: &eframe::CreationContext<'_>) -> Option<is
     None
 }
 
+#[cfg(target_os = "windows")]
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: isize,
+        dw_attribute: u32,
+        pv_attribute: *const std::ffi::c_void,
+        cb_attribute: u32,
+    ) -> i32;
+}
+
 /// Toggles `DWMWA_TRANSITIONS_FORCEDISABLED` on a Win32 `HWND` so the window snaps
 /// immediately to its maximized state at startup instead of playing DWM's zoom animation.
 #[cfg(target_os = "windows")]
@@ -31,16 +42,6 @@ pub(crate) fn set_dwm_transitions_disabled(hwnd: isize, disabled: bool) {
         return;
     }
 
-    #[link(name = "dwmapi")]
-    extern "system" {
-        fn DwmSetWindowAttribute(
-            hwnd: isize,
-            dw_attribute: u32,
-            pv_attribute: *const i32,
-            cb_attribute: u32,
-        ) -> i32;
-    }
-
     let val: i32 = i32::from(disabled);
     // SAFETY: `DwmSetWindowAttribute` is a standard Win32 DWM API; `val` is a valid 4-byte
     // `BOOL` (`i32`) stack value outliving the call, and an invalid `HWND` simply returns an
@@ -49,7 +50,7 @@ pub(crate) fn set_dwm_transitions_disabled(hwnd: isize, disabled: bool) {
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_TRANSITIONS_FORCEDISABLED,
-            std::ptr::addr_of!(val),
+            std::ptr::addr_of!(val).cast(),
             4,
         );
     }
@@ -59,6 +60,67 @@ pub(crate) fn set_dwm_transitions_disabled(hwnd: isize, disabled: bool) {
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn set_dwm_transitions_disabled(hwnd: isize, disabled: bool) {
     let _ = (hwnd, disabled);
+}
+
+/// Syncs Windows 11 DWM immersive dark mode, native titlebar caption color, and window border
+/// color with `TextCrag`'s active shell surface so the OS titlebar blends seamlessly into the app.
+/// Silently ignored on Windows 10 builds where caption/border tinting attributes are unavailable.
+#[cfg(target_os = "windows")]
+pub(crate) fn sync_dwm_window_colors(
+    hwnd: isize,
+    caption_rgb: [u8; 3],
+    border_rgb: [u8; 3],
+    dark_mode: bool,
+) {
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_CAPTION_COLOR: u32 = 35;
+
+    if hwnd == 0 {
+        return;
+    }
+
+    let dark_val: u32 = u32::from(dark_mode);
+    let caption_colorref: u32 = u32::from(caption_rgb[0])
+        | (u32::from(caption_rgb[1]) << 8)
+        | (u32::from(caption_rgb[2]) << 16);
+    let border_colorref: u32 = u32::from(border_rgb[0])
+        | (u32::from(border_rgb[1]) << 8)
+        | (u32::from(border_rgb[2]) << 16);
+
+    // SAFETY: Standard Win32 DWM attributes taking a 4-byte `BOOL`/`COLORREF` (`u32`) stack value
+    // outliving the call; unsupported attributes or invalid HWNDs return an ignored HRESULT.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            std::ptr::addr_of!(dark_val).cast(),
+            4,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CAPTION_COLOR,
+            std::ptr::addr_of!(caption_colorref).cast(),
+            4,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            std::ptr::addr_of!(border_colorref).cast(),
+            4,
+        );
+    }
+}
+
+/// No-op on non-Windows platforms.
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn sync_dwm_window_colors(
+    hwnd: isize,
+    caption_rgb: [u8; 3],
+    border_rgb: [u8; 3],
+    dark_mode: bool,
+) {
+    let _ = (hwnd, caption_rgb, border_rgb, dark_mode);
 }
 
 /// Attaches the parent process console on Windows (`windows_subsystem = "windows"`) when

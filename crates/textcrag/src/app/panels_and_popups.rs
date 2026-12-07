@@ -57,6 +57,7 @@ impl TextCragApp {
             compact_folders: self.cfg.compact_folders,
             open_files_single_click: self.cfg.open_files_single_click,
             always_select_open_file: self.cfg.always_select_open_file,
+            show_compare: self.panels.project_tree.selected.len() == 2,
         });
         let hdr = paint_tool_window_header(ui, tw, focused, sub.as_deref(), project_opts, pal);
         if hdr.clicked_focus {
@@ -75,6 +76,22 @@ impl TextCragApp {
             }
             self.panels.focus = FocusTarget::Editor;
             return;
+        }
+        if hdr.clicked_new_file {
+            self.panels
+                .project_tree
+                .trigger_new_file(self.workspace.project_root.as_deref());
+        }
+        if hdr.clicked_new_dir {
+            self.panels
+                .project_tree
+                .trigger_new_dir(self.workspace.project_root.as_deref());
+        }
+        if hdr.clicked_compare_selected {
+            if let Some((a, b)) = self.panels.project_tree.selected_compare_pair() {
+                self.open_compare_files(&a, &b);
+                dispatched.retain(|act_id| *act_id != ActionId::CompareFiles);
+            }
         }
         if hdr.toggle_compact_folders {
             self.cfg.compact_folders = !self.cfg.compact_folders;

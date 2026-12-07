@@ -19,7 +19,8 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-const BASALT_BG: [u8; 4] = [0x1C, 0x1E, 0x22, 0xFF];
+const BASALT_BG: [u8; 4] = [0x0B, 0x0C, 0x0E, 0xFF];
+const LIMESTONE_BG: [u8; 4] = [0xF3, 0xF4, 0xF6, 0xFF];
 const SHOWCASE_WORKSPACE_STATUS: &str = "Opened workspace: ~/projects/TextCrag";
 
 fn set_neutral_showcase_status(app: &mut TextCragApp) {
@@ -807,8 +808,11 @@ fn write_gif89a(path: &Path, width: u16, height: u16, frames: &[GifFrame<'_>]) {
 #[ignore = "Generates README PNG screenshots and workflow GIF under docs/screenshots/"]
 fn generate_readme_screenshots() {
     let root = repo_root();
-    let out_dir = root.join("docs").join("screenshots");
-    std::fs::create_dir_all(&out_dir).expect("create docs/screenshots");
+    let verify_dir = std::env::var_os("TEXTCRAG_VISUAL_VERIFY_DIR").map(PathBuf::from);
+    let out_dir = verify_dir
+        .clone()
+        .unwrap_or_else(|| root.join("docs").join("screenshots"));
+    std::fs::create_dir_all(&out_dir).expect("create screenshot output dir");
 
     let temp_dir = tempfile::tempdir().expect("create tempdir");
     let log_path = temp_dir.path().join("agent-run.log");
@@ -836,6 +840,13 @@ fn generate_readme_screenshots() {
     app.open_project_folder(root.clone(), true);
     set_neutral_showcase_status(&mut app);
 
+    let basalt_line = std::fs::read_to_string(&theme_rs)
+        .ok()
+        .and_then(|src| {
+            src.lines()
+                .position(|l| l.contains("ThemeKind::BasaltMonolith => Self"))
+        })
+        .unwrap_or(165);
     if cargo_toml.is_file() {
         app.open_file_at(&cargo_toml, Some(0), Some(0));
     }
@@ -843,7 +854,7 @@ fn generate_readme_screenshots() {
         app.open_file_at(&actions_rs, Some(0), Some(0));
     }
     if theme_rs.is_file() {
-        app.open_file_at(&theme_rs, Some(165), Some(0));
+        app.open_file_at(&theme_rs, Some(basalt_line), Some(0));
     }
 
     let lw = 1280_u32;
@@ -975,6 +986,74 @@ fn generate_readme_screenshots() {
             BASALT_BG,
             &out_dir.join("log-filter-and-search.png"),
         );
+    }
+
+    // Optional visual-verification extra captures (`TEXTCRAG_VISUAL_VERIFY_DIR`):
+    // SearchAll Command Palette, Settings Dialog, and Limestone Light hero view.
+    if verify_dir.is_some() {
+        app.execute_action(&ctx, crag_core::ActionId::Unsplit);
+        if let Some(g) = app
+            .workspace
+            .splits
+            .find_group_mut(app.workspace.active_group_id)
+        {
+            if let Some(tab) = g.active_tab_mut() {
+                tab.view.find_bar.open = false;
+            }
+        }
+        app.panels.open_left_tw = Some(widgets::stripe::ToolWindowId::Project);
+        app.panels.open_bottom_tw = Some(widgets::stripe::ToolWindowId::GitLog);
+        app.open_file_at(&theme_rs, Some(basalt_line), Some(0));
+        populate_showcase_commit_graph(&mut app);
+        set_neutral_showcase_status(&mut app);
+
+        // Extra 1: Search All Command Palette (dark)
+        app.modals.search_all.open_with(SearchAllTab::All);
+        app.modals.search_all.query = "theme".into();
+        if let Some(out) = pump_frames(&mut app, &ctx, &inp_png, &mut textures, &mut t, 4) {
+            rasterize_egui_png(
+                &ctx,
+                out,
+                &textures,
+                (lw, lh),
+                ppp_png,
+                BASALT_BG,
+                &out_dir.join("search-all-dark.png"),
+            );
+        }
+        app.modals.search_all.open = false;
+
+        // Extra 2: Settings Dialog (dark, Appearance section)
+        app.modals.settings_dialog.open = true;
+        app.modals.settings_dialog.section =
+            crate::popups::settings_dialog::SettingsSection::Appearance;
+        if let Some(out) = pump_frames(&mut app, &ctx, &inp_png, &mut textures, &mut t, 4) {
+            rasterize_egui_png(
+                &ctx,
+                out,
+                &textures,
+                (lw, lh),
+                ppp_png,
+                BASALT_BG,
+                &out_dir.join("settings-dark.png"),
+            );
+        }
+        app.modals.settings_dialog.open = false;
+
+        // Extra 3: Hero view in Limestone Light
+        app.cfg.theme = ThemeKind::LimestoneLight;
+        if let Some(out) = pump_frames(&mut app, &ctx, &inp_png, &mut textures, &mut t, 4) {
+            rasterize_egui_png(
+                &ctx,
+                out,
+                &textures,
+                (lw, lh),
+                ppp_png,
+                LIMESTONE_BG,
+                &out_dir.join("hero-limestone-light.png"),
+            );
+        }
+        return;
     }
 
     // -----------------------------------------------------------------------

@@ -30,7 +30,7 @@ impl MergeTabState {
             Stroke::new(1.0_f32, pal.border_dark),
         );
 
-        let tb_pad_x = (8.0 * pal.m.scale).round();
+        let tb_pad_x = (12.0 * pal.m.scale).round();
         let tb_inner = Rect::from_min_max(
             Pos2::new(toolbar_rect.min.x + tb_pad_x, toolbar_rect.min.y),
             Pos2::new(toolbar_rect.max.x - tb_pad_x, toolbar_rect.max.y - 1.0),
@@ -46,7 +46,7 @@ impl MergeTabState {
                 .intersect(ui.clip_rect()),
         );
         let ui = &mut tb_ui;
-        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().item_spacing.x = 8.0;
         let unresolved = self.doc.unresolved_conflict_count();
         let pending = self.doc.pending_change_count();
         let can_resolve = self.can_resolve();
@@ -255,7 +255,7 @@ impl MergeTabState {
         }
         let _ = ui.allocate_space(full_rect.size());
 
-        let toolbar_h = (pal.m.row_h + 10.0).round();
+        let toolbar_h = (pal.m.row_h + 14.0).round();
         let toolbar_rect =
             Rect::from_min_size(full_rect.min, Vec2::new(full_rect.width(), toolbar_h));
         let warn_h = if self.destination_warning.is_some() {
@@ -277,7 +277,7 @@ impl MergeTabState {
         self.ensure_overlays(pal);
 
         let avail = body_rect;
-        let header_h = (25.0 * pal.m.scale).round();
+        let header_h = (30.0 * pal.m.scale).round();
         let btn_sz = (17.0 * pal.m.scale).round().clamp(16.0, 22.0);
         let ch_w = (btn_sz * 2.0 + 8.0)
             .round()

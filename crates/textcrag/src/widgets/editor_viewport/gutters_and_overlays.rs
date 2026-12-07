@@ -392,7 +392,7 @@ pub(super) fn paint_left_gutter_row(
                     Some(hunk.id)
                 };
             }
-            v_resp.on_hover_text("VCS change (click to preview / revert)");
+            v_resp.on_hover_text("Git change (click to preview / revert)");
         }
     }
 }
@@ -589,7 +589,7 @@ pub(super) fn paint_vcs_popup(
                                 HunkKind::Unchanged => "Unchanged",
                             };
                             ui.label(
-                                egui::RichText::new(format!("VCS Change ({kind_lbl})"))
+                                egui::RichText::new(format!("Git Change ({kind_lbl})"))
                                     .size(pal.m.font_sm)
                                     .strong(),
                             );

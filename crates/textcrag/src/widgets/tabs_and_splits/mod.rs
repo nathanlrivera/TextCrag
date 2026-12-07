@@ -4,7 +4,7 @@
 
 use crate::app::CachedBufferLanguage;
 use crate::popups::diff_and_merge::{DiffTabState, MergeTabState};
-use crate::theme::ThemePalette;
+use crate::theme::{font_ui_medium, ThemePalette};
 use crate::widgets::editor_viewport::EditorViewState;
 use crate::widgets::icons::{paint_file_icon, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator};
@@ -586,6 +586,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
     struct PreparedTab {
         idx: usize,
         is_active: bool,
+        is_dirty: bool,
         text_col: egui::Color32,
         tab_lang: Option<LanguageId>,
         tooltip_opt: Option<String>,
@@ -594,386 +595,456 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
         tab_w: f32,
     }
 
-    egui::Frame::NONE.fill(strip_bg).show(ui, |ui| {
-        let strip_r = ui.max_rect();
-        ui.painter().line_segment(
-            [
-                Pos2::new(strip_r.min.x, strip_r.max.y - 0.5),
-                Pos2::new(strip_r.max.x, strip_r.max.y - 0.5),
-            ],
-            Stroke::new(1.0_f32, pal.border_dark),
-        );
-
-        let icon_sz = pal.m.icon_sz;
-        let close_sz = (icon_sz + 2.0).round();
-        let tab_h = pal.m.tab_h;
-        let font = FontId::proportional(pal.m.font_md);
-        let mut prepared: Vec<PreparedTab> = Vec::with_capacity(group.tabs.len());
-        let mut total_w = 0.0_f32;
-        let mut active_x_range: Option<(f32, f32)> = None;
-        let mut active_key: Option<(usize, TabKind, u64)> = None;
-
-        for (idx, tab) in group.tabs.iter().enumerate() {
-            let is_active = idx == group.active_index;
-            let (mut label, text_col, tab_lang, tooltip_opt, is_diff_tab) = match tab.kind {
-                TabKind::Buffer(bid) => {
-                    let Some(buf) = vfs.get(bid) else { continue };
-                    let eff_path = buf
-                        .path
-                        .as_deref()
-                        .unwrap_or_else(|| std::path::Path::new(&buf.title));
-                    let lang = buf
-                        .language_override
-                        .as_deref()
-                        .and_then(LanguageId::from_display_name)
-                        .or_else(|| LanguageId::detect_from_path(eff_path))
-                        .or_else(|| {
-                            cached_languages
-                                .get(&bid)
-                                .filter(|c| c.matches(buf))
-                                .map(|c| c.language)
-                        })
-                        .unwrap_or_else(|| {
-                            #[cfg(test)]
-                            TAB_BAR_LINE0_DETECT_CALLS.with(|c| c.set(c.get() + 1));
-                            let first_line = buf.line_cow_no_nl(0);
-                            LanguageId::detect(None, &first_line)
-                        });
-                    let vcs = buf
-                        .path
-                        .as_ref()
-                        .and_then(|p| vcs_statuses.get(p))
-                        .copied()
-                        .unwrap_or(FileVcsStatus::Clean);
-                    let mut lbl = buf.title.clone();
-                    if show_dirty_asterisk && buf.is_dirty() {
-                        lbl.push('*');
-                    }
-                    let col = if vcs != FileVcsStatus::Clean {
-                        pal.vcs_color(vcs)
-                    } else if is_active && is_active_group {
-                        pal.text_bright
-                    } else {
-                        pal.text_primary
-                    };
-                    (lbl, col, Some(lang), None::<String>, false)
-                }
-                TabKind::Diff(did) => {
-                    let Some(diff) = diff_tabs.get(&did) else {
-                        continue;
-                    };
-                    let mut lbl = diff.tab_title.clone();
-                    if show_dirty_asterisk && diff.is_dirty() {
-                        lbl.push('*');
-                    }
-                    let col = if is_active && is_active_group {
-                        pal.text_bright
-                    } else {
-                        pal.text_primary
-                    };
-                    (lbl, col, None, Some(diff.tooltip.clone()), true)
-                }
-                TabKind::Merge(mid) => {
-                    let Some(merge) = merge_tabs.get(&mid) else {
-                        continue;
-                    };
-                    let mut lbl = merge.tab_title.clone();
-                    if show_dirty_asterisk && (merge.is_dirty() || merge.unresolved_count() > 0) {
-                        lbl.push('*');
-                    }
-                    let col = if merge.unresolved_count() > 0 {
-                        pal.vcs_conflict
-                    } else if is_active && is_active_group {
-                        pal.text_bright
-                    } else {
-                        pal.text_primary
-                    };
-                    (lbl, col, None, Some(merge.tooltip.clone()), true)
-                }
-            };
-            if label.is_empty() {
-                label = "Diff".into();
+    egui::Frame::NONE
+        .fill(egui::Color32::TRANSPARENT)
+        .show(ui, |ui| {
+            let strip_r = ui.max_rect();
+            if pal.inset_gap <= 0.0 {
+                ui.painter().rect_filled(strip_r, 0.0, strip_bg);
             }
-            let galley = ui.painter().layout_no_wrap(label, font.clone(), text_col);
-            let tab_w = (12.0 + icon_sz + 8.0 + galley.size().x + 10.0 + close_sz + 8.0).max(114.0);
-            let x_min = total_w;
-            let x_max = total_w + tab_w;
-            total_w = x_max;
-            if is_active {
-                active_x_range = Some((x_min, x_max));
-                active_key = Some((idx, tab.kind, tab.last_used_tick));
-            }
-            prepared.push(PreparedTab {
-                idx,
-                is_active,
-                text_col,
-                tab_lang,
-                tooltip_opt,
-                is_diff_tab,
-                galley,
-                tab_w,
-            });
-        }
+            ui.painter().line_segment(
+                [
+                    Pos2::new(strip_r.min.x, strip_r.max.y - 0.5),
+                    Pos2::new(strip_r.max.x, strip_r.max.y - 0.5),
+                ],
+                Stroke::new(1.0_f32, pal.border_hairline),
+            );
 
-        let scroll_salt = ("htabs", group.id);
-        let scroll_area_id = ui.make_persistent_id(scroll_salt);
-        let last_active_id = egui::Id::new(("htabs_last_active", group.id));
-        let prev_active: Option<(usize, TabKind, u64)> = ui
-            .ctx()
-            .data(|d| d.get_temp::<Option<(usize, TabKind, u64)>>(last_active_id))
-            .flatten();
-        let mut override_scroll_x: Option<f32> = None;
-        if active_key != prev_active {
-            if let Some((act_min, act_max)) = active_x_range {
-                let viewport_w = ui.available_width();
-                let cur_offset = egui::scroll_area::State::load(ui.ctx(), scroll_area_id)
-                    .map_or(0.0, |s| s.offset.x);
-                override_scroll_x = Some(compute_tab_strip_scroll_offset(
-                    act_min, act_max, total_w, viewport_w, cur_offset,
-                ));
-            }
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(last_active_id, active_key));
-        }
+            let icon_sz = pal.m.icon_sz;
+            let close_sz = (icon_sz + 2.0).round();
+            let tab_h = pal.m.tab_h;
+            let font_regular = FontId::proportional(pal.m.font_sm);
+            let font_active = font_ui_medium(pal.m.font_sm);
+            let mut prepared: Vec<PreparedTab> = Vec::with_capacity(group.tabs.len());
+            let mut total_w = 0.0_f32;
+            let mut active_x_range: Option<(f32, f32)> = None;
+            let mut active_key: Option<(usize, TabKind, u64)> = None;
 
-        let mut scroll_area = egui::ScrollArea::horizontal()
-            .id_salt(scroll_salt)
-            .animated(false);
-        if let Some(ox) = override_scroll_x {
-            scroll_area = scroll_area.horizontal_scroll_offset(ox);
-        }
-        scroll_area.show(ui, |ui| {
-            let drag_key = egui::Id::new(("tab_drag", group.id));
-            let mut dragging_idx: Option<usize> = ui.ctx().data(|d| d.get_temp(drag_key));
-            let mut tab_rects: Vec<(usize, Rect)> = Vec::with_capacity(prepared.len());
-
-            let render_tabs = |ui: &mut Ui| {
-                for ptab in prepared {
-                    let idx = ptab.idx;
-                    let is_active = ptab.is_active;
-                    let text_col = ptab.text_col;
-                    let tab_lang = ptab.tab_lang;
-                    let tooltip_opt = ptab.tooltip_opt;
-                    let is_diff_tab = ptab.is_diff_tab;
-                    let galley = ptab.galley;
-                    let tab_w = ptab.tab_w;
-                    let (rect, resp) =
-                        ui.allocate_exact_size(egui::vec2(tab_w, tab_h), Sense::click_and_drag());
-                    tab_rects.push((idx, rect));
-
-                    let bg = if dragging_idx == Some(idx) {
-                        pal.tab_hover
-                    } else if is_active {
-                        pal.tab_active
-                    } else if resp.hovered() {
-                        pal.tab_hover
-                    } else {
-                        pal.tab_inactive
+            for (idx, tab) in group.tabs.iter().enumerate() {
+                let is_active = idx == group.active_index;
+                let (mut label, is_dirty, text_col, tab_lang, tooltip_opt, is_diff_tab) =
+                    match tab.kind {
+                        TabKind::Buffer(bid) => {
+                            let Some(buf) = vfs.get(bid) else { continue };
+                            let eff_path = buf
+                                .path
+                                .as_deref()
+                                .unwrap_or_else(|| std::path::Path::new(&buf.title));
+                            let lang = buf
+                                .language_override
+                                .as_deref()
+                                .and_then(LanguageId::from_display_name)
+                                .or_else(|| LanguageId::detect_from_path(eff_path))
+                                .or_else(|| {
+                                    cached_languages
+                                        .get(&bid)
+                                        .filter(|c| c.matches(buf))
+                                        .map(|c| c.language)
+                                })
+                                .unwrap_or_else(|| {
+                                    #[cfg(test)]
+                                    TAB_BAR_LINE0_DETECT_CALLS.with(|c| c.set(c.get() + 1));
+                                    let first_line = buf.line_cow_no_nl(0);
+                                    LanguageId::detect(None, &first_line)
+                                });
+                            let vcs = buf
+                                .path
+                                .as_ref()
+                                .and_then(|p| vcs_statuses.get(p))
+                                .copied()
+                                .unwrap_or(FileVcsStatus::Clean);
+                            let dirty = show_dirty_asterisk && buf.is_dirty();
+                            let col = if vcs != FileVcsStatus::Clean {
+                                pal.vcs_color(vcs)
+                            } else if is_active && is_active_group {
+                                pal.text_bright
+                            } else {
+                                pal.text_muted
+                            };
+                            (
+                                buf.title.clone(),
+                                dirty,
+                                col,
+                                Some(lang),
+                                None::<String>,
+                                false,
+                            )
+                        }
+                        TabKind::Diff(did) => {
+                            let Some(diff) = diff_tabs.get(&did) else {
+                                continue;
+                            };
+                            let dirty = show_dirty_asterisk && diff.is_dirty();
+                            let col = if is_active && is_active_group {
+                                pal.text_bright
+                            } else {
+                                pal.text_muted
+                            };
+                            (
+                                diff.tab_title.clone(),
+                                dirty,
+                                col,
+                                None,
+                                Some(diff.tooltip.clone()),
+                                true,
+                            )
+                        }
+                        TabKind::Merge(mid) => {
+                            let Some(merge) = merge_tabs.get(&mid) else {
+                                continue;
+                            };
+                            let dirty = show_dirty_asterisk
+                                && (merge.is_dirty() || merge.unresolved_count() > 0);
+                            let col = if merge.unresolved_count() > 0 {
+                                pal.vcs_conflict
+                            } else if is_active && is_active_group {
+                                pal.text_bright
+                            } else {
+                                pal.text_muted
+                            };
+                            (
+                                merge.tab_title.clone(),
+                                dirty,
+                                col,
+                                None,
+                                Some(merge.tooltip.clone()),
+                                true,
+                            )
+                        }
                     };
-                    ui.painter().rect_filled(rect, 0.0, bg);
-                    // Crisp 1px separator on right edge + bottom hairline for inactive tabs
-                    ui.painter().line_segment(
-                        [
-                            Pos2::new(rect.max.x - 0.5, rect.min.y),
-                            Pos2::new(rect.max.x - 0.5, rect.max.y),
-                        ],
-                        Stroke::new(1.0_f32, pal.border_dark),
-                    );
+                if label.is_empty() {
+                    label = "Diff".into();
+                }
+                let font = if is_active {
+                    font_active.clone()
+                } else {
+                    font_regular.clone()
+                };
+                let galley = ui.painter().layout_no_wrap(label, font, text_col);
+                let tab_w =
+                    (16.0 + icon_sz + 8.0 + galley.size().x + 12.0 + close_sz + 10.0).max(126.0);
+                let x_min = total_w;
+                let x_max = total_w + tab_w;
+                total_w = x_max;
+                if is_active {
+                    active_x_range = Some((x_min, x_max));
+                    active_key = Some((idx, tab.kind, tab.last_used_tick));
+                }
+                prepared.push(PreparedTab {
+                    idx,
+                    is_active,
+                    is_dirty,
+                    text_col,
+                    tab_lang,
+                    tooltip_opt,
+                    is_diff_tab,
+                    galley,
+                    tab_w,
+                });
+            }
 
-                    // Signature 3px blue bottom active tab underline!
-                    if is_active {
-                        let underline_col = if is_active_group {
-                            pal.tab_underline
+            let scroll_salt = ("htabs", group.id);
+            let scroll_area_id = ui.make_persistent_id(scroll_salt);
+            let last_active_id = egui::Id::new(("htabs_last_active", group.id));
+            let prev_active: Option<(usize, TabKind, u64)> = ui
+                .ctx()
+                .data(|d| d.get_temp::<Option<(usize, TabKind, u64)>>(last_active_id))
+                .flatten();
+            let mut override_scroll_x: Option<f32> = None;
+            if active_key != prev_active {
+                if let Some((act_min, act_max)) = active_x_range {
+                    let viewport_w = ui.available_width();
+                    let cur_offset = egui::scroll_area::State::load(ui.ctx(), scroll_area_id)
+                        .map_or(0.0, |s| s.offset.x);
+                    override_scroll_x = Some(compute_tab_strip_scroll_offset(
+                        act_min, act_max, total_w, viewport_w, cur_offset,
+                    ));
+                }
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(last_active_id, active_key));
+            }
+
+            let mut scroll_area = egui::ScrollArea::horizontal()
+                .id_salt(scroll_salt)
+                .animated(false);
+            if let Some(ox) = override_scroll_x {
+                scroll_area = scroll_area.horizontal_scroll_offset(ox);
+            }
+            scroll_area.show(ui, |ui| {
+                let drag_key = egui::Id::new(("tab_drag", group.id));
+                let mut dragging_idx: Option<usize> = ui.ctx().data(|d| d.get_temp(drag_key));
+                let mut tab_rects: Vec<(usize, Rect)> = Vec::with_capacity(prepared.len());
+
+                let render_tabs = |ui: &mut Ui| {
+                    for ptab in prepared {
+                        let idx = ptab.idx;
+                        let is_active = ptab.is_active;
+                        let is_dirty = ptab.is_dirty;
+                        let text_col = ptab.text_col;
+                        let tab_lang = ptab.tab_lang;
+                        let tooltip_opt = ptab.tooltip_opt;
+                        let is_diff_tab = ptab.is_diff_tab;
+                        let galley = ptab.galley;
+                        let tab_w = ptab.tab_w;
+                        let (rect, resp) = ui
+                            .allocate_exact_size(egui::vec2(tab_w, tab_h), Sense::click_and_drag());
+                        tab_rects.push((idx, rect));
+
+                        let bg = if dragging_idx == Some(idx) {
+                            pal.tab_hover
+                        } else if is_active {
+                            pal.tab_active
+                        } else if resp.hovered() {
+                            pal.tab_hover
                         } else {
-                            pal.border_light
+                            egui::Color32::TRANSPARENT
                         };
-                        ui.painter().rect_filled(
-                            Rect::from_min_max(Pos2::new(rect.min.x, rect.max.y - 3.0), rect.max),
-                            0.0,
-                            underline_col,
-                        );
-                    } else {
-                        ui.painter().line_segment(
-                            [
-                                Pos2::new(rect.min.x, rect.max.y - 0.5),
-                                Pos2::new(rect.max.x, rect.max.y - 0.5),
-                            ],
-                            Stroke::new(1.0_f32, pal.border_dark),
-                        );
-                    }
-
-                    // Tab icon: DiffArrows for Diff tabs, folded-corner filetype icon for Buffer tabs
-                    let ic_center = Pos2::new(rect.min.x + 12.0 + icon_sz * 0.5, rect.center().y);
-                    if let Some(lang) = tab_lang {
-                        paint_file_icon(ui.painter(), ic_center, icon_sz, lang, pal);
-                    } else {
-                        paint_icon(
-                            ui.painter(),
-                            ic_center,
-                            (icon_sz - 1.0).max(14.0),
-                            UiIcon::DiffArrows,
-                            pal.text_accent,
-                        );
-                    }
-
-                    let text_x = ic_center.x + icon_sz * 0.5 + 8.0;
-
-                    // Tab title
-                    ui.painter().galley(
-                        Pos2::new(text_x, rect.center().y - galley.size().y * 0.5),
-                        galley,
-                        text_col,
-                    );
-
-                    // Close `×` vector button (`Alt+Click ×` closes all OTHER tabs!)
-                    let close_rect = Rect::from_min_size(
-                        Pos2::new(
-                            rect.max.x - close_sz - 8.0,
-                            rect.center().y - close_sz * 0.5,
-                        ),
-                        egui::vec2(close_sz, close_sz),
-                    );
-                    let close_resp = ui.interact(
-                        close_rect,
-                        ui.id().with(("tab_x", group.id, idx)),
-                        Sense::click(),
-                    );
-                    if close_resp.hovered() {
-                        ui.painter().rect_filled(close_rect, 3.0, pal.stripe_hover);
-                    }
-                    let x_col = if close_resp.hovered() {
-                        pal.text_bright
-                    } else if is_active || resp.hovered() {
-                        pal.text_muted
-                    } else {
-                        pal.text_muted.gamma_multiply(0.72)
-                    };
-                    paint_icon(
-                        ui.painter(),
-                        close_rect.center(),
-                        (icon_sz - 4.0).max(12.0),
-                        UiIcon::Close,
-                        x_col,
-                    );
-
-                    let resp = if let Some(ref tip) = tooltip_opt {
-                        resp.on_hover_text(tip)
-                    } else {
-                        resp
-                    };
-
-                    if resp.drag_started_by(PointerButton::Primary) && !close_resp.hovered() {
-                        dragging_idx = Some(idx);
-                        ui.ctx().data_mut(|d| d.insert_temp(drag_key, idx));
-                    }
-
-                    if close_resp.clicked() {
-                        if ui.input(|i| i.modifiers.alt) {
-                            act.close_others = Some(idx);
+                        let tab_corner = if idx == 0 && pal.inset_radius > 0.0 {
+                            egui::CornerRadius {
+                                nw: (pal.inset_radius as u8).saturating_sub(1),
+                                ne: 0,
+                                sw: 0,
+                                se: 0,
+                            }
                         } else {
-                            act.close_tab = Some(idx);
+                            egui::CornerRadius::ZERO
+                        };
+                        if bg != egui::Color32::TRANSPARENT {
+                            ui.painter().rect_filled(rect, tab_corner, bg);
                         }
-                    } else if resp.clicked_by(PointerButton::Middle) {
-                        act.close_tab = Some(idx);
-                    } else if resp.clicked() {
-                        act.activate_tab = Some(idx);
-                    }
+                        if pal.is_high_contrast {
+                            ui.painter().line_segment(
+                                [
+                                    Pos2::new(rect.max.x - 0.5, rect.min.y),
+                                    Pos2::new(rect.max.x - 0.5, rect.max.y),
+                                ],
+                                Stroke::new(1.0_f32, pal.border_dark),
+                            );
+                        }
 
-                    // Right-Click Tab Context Menu
-                    resp.context_menu(|ui| {
-                        let close_sc = close_tab_shortcut_label(None);
-                        if menu_row(ui, None, "Close", &close_sc, pal) {
-                            act.close_tab = Some(idx);
-                            ui.close_menu();
+                        // Refined 1.5px Glacier Blue active bottom bar (3px full-width in HighContrast)
+                        if is_active {
+                            let underline_col = if is_active_group {
+                                pal.tab_underline
+                            } else {
+                                pal.border_control
+                            };
+                            let (inset_x, bar_h) = if pal.is_high_contrast {
+                                (0.0, 3.0)
+                            } else {
+                                (8.0, 1.5)
+                            };
+                            let bar_rect = Rect::from_min_max(
+                                Pos2::new(rect.min.x + inset_x, rect.max.y - bar_h),
+                                Pos2::new(
+                                    (rect.max.x - inset_x).max(rect.min.x + inset_x + 4.0),
+                                    rect.max.y,
+                                ),
+                            );
+                            ui.painter().rect_filled(
+                                bar_rect,
+                                egui::CornerRadius::same(1),
+                                underline_col,
+                            );
+                        } else {
+                            ui.painter().line_segment(
+                                [
+                                    Pos2::new(rect.min.x, rect.max.y - 0.5),
+                                    Pos2::new(rect.max.x, rect.max.y - 0.5),
+                                ],
+                                Stroke::new(1.0_f32, pal.border_hairline),
+                            );
                         }
-                        if menu_row(ui, None, "Close Other Tabs", "Alt+Click ×", pal) {
-                            act.close_others = Some(idx);
-                            ui.close_menu();
-                        }
-                        if menu_row(ui, None, "Close All Tabs", "", pal) {
-                            act.close_all = true;
-                            ui.close_menu();
-                        }
-                        if menu_row(ui, None, "Close Saved Tabs", "", pal) {
-                            act.close_unmodified = true;
-                            ui.close_menu();
-                        }
-                        menu_separator(ui, pal);
-                        if menu_row(ui, None, "Split Right", "", pal) {
-                            act.activate_tab = Some(idx);
-                            act.split_right = true;
-                            ui.close_menu();
-                        }
-                        if menu_row(ui, None, "Split Down", "", pal) {
-                            act.activate_tab = Some(idx);
-                            act.split_down = true;
-                            ui.close_menu();
-                        }
-                        if !is_diff_tab {
-                            menu_separator(ui, pal);
-                            if menu_row(ui, None, "Compare File with Editor...", "", pal) {
-                                act.activate_tab = Some(idx);
-                                act.compare_file_with_editor = true;
-                                ui.close_menu();
-                            }
-                            if menu_row(ui, None, "Compare with Clipboard", "", pal) {
-                                act.activate_tab = Some(idx);
-                                act.compare_with_clipboard = true;
-                                ui.close_menu();
-                            }
-                        }
-                    });
-                }
-            };
 
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                render_tabs(ui);
-            });
-
-            // Tab drag-and-drop visual indicator & drop commit
-            if let Some(from) = dragging_idx {
-                if from < group.tabs.len() && !tab_rects.is_empty() {
-                    let pointer_pos = ui.input(|i| i.pointer.latest_pos());
-                    let primary_down = ui.input(|i| i.pointer.primary_down());
-                    let mut target = from;
-                    let mut indicator: Option<(Pos2, Pos2)> = None;
-                    if let Some(pos) = pointer_pos {
-                        for &(idx, r) in &tab_rects {
-                            if pos.x < r.center().x {
-                                target = if from < idx {
-                                    idx.saturating_sub(1)
-                                } else {
-                                    idx
-                                };
-                                indicator = Some((
-                                    Pos2::new(r.min.x, r.min.y),
-                                    Pos2::new(r.min.x, r.max.y),
-                                ));
-                                break;
-                            }
-                            target = idx;
-                            indicator =
-                                Some((Pos2::new(r.max.x, r.min.y), Pos2::new(r.max.x, r.max.y)));
+                        // Tab icon: DiffArrows for Diff tabs, folded-corner filetype icon for Buffer tabs
+                        let ic_center =
+                            Pos2::new(rect.min.x + 16.0 + icon_sz * 0.5, rect.center().y);
+                        if let Some(lang) = tab_lang {
+                            paint_file_icon(ui.painter(), ic_center, icon_sz, lang, pal);
+                        } else {
+                            paint_icon(
+                                ui.painter(),
+                                ic_center,
+                                (icon_sz - 1.0).max(13.0),
+                                UiIcon::DiffArrows,
+                                pal.text_accent,
+                            );
                         }
-                    }
-                    if primary_down {
-                        if let Some((a, b)) = indicator {
+
+                        let text_x = ic_center.x + icon_sz * 0.5 + 8.0;
+
+                        // Tab title
+                        ui.painter().galley(
+                            Pos2::new(text_x, (rect.center().y - galley.size().y * 0.5).round()),
+                            galley,
+                            text_col,
+                        );
+
+                        // Close `×` vector button (`Alt+Click ×` closes all OTHER tabs!)
+                        // Shows a clean 6px Glacier Blue dirty dot when modified and not hovered.
+                        let close_rect = Rect::from_min_size(
+                            Pos2::new(
+                                rect.max.x - close_sz - 10.0,
+                                rect.center().y - close_sz * 0.5,
+                            ),
+                            egui::vec2(close_sz, close_sz),
+                        );
+                        let close_resp = ui.interact(
+                            close_rect,
+                            ui.id().with(("tab_x", group.id, idx)),
+                            Sense::click(),
+                        );
+                        let show_close = pal.is_high_contrast
+                            || close_resp.hovered()
+                            || resp.hovered()
+                            || (is_active && !is_dirty);
+                        if close_resp.hovered() {
+                            ui.painter().rect_filled(
+                                close_rect,
+                                egui::CornerRadius::same(4),
+                                pal.stripe_hover,
+                            );
+                        }
+                        if is_dirty && !close_resp.hovered() && !resp.hovered() {
                             ui.painter()
-                                .line_segment([a, b], Stroke::new(2.0_f32, pal.tab_underline));
+                                .circle_filled(close_rect.center(), 3.0, pal.tab_underline);
+                        } else if show_close {
+                            let x_col = if close_resp.hovered() {
+                                pal.text_bright
+                            } else if is_active || resp.hovered() {
+                                pal.text_muted
+                            } else {
+                                pal.text_muted.gamma_multiply(0.72)
+                            };
+                            paint_icon(
+                                ui.painter(),
+                                close_rect.center(),
+                                (icon_sz - 4.0).max(11.0),
+                                UiIcon::Close,
+                                x_col,
+                            );
+                        }
+
+                        let resp = if let Some(ref tip) = tooltip_opt {
+                            resp.on_hover_text(tip)
+                        } else {
+                            resp
+                        };
+
+                        if resp.drag_started_by(PointerButton::Primary) && !close_resp.hovered() {
+                            dragging_idx = Some(idx);
+                            ui.ctx().data_mut(|d| d.insert_temp(drag_key, idx));
+                        }
+
+                        if close_resp.clicked() {
+                            if ui.input(|i| i.modifiers.alt) {
+                                act.close_others = Some(idx);
+                            } else {
+                                act.close_tab = Some(idx);
+                            }
+                        } else if resp.clicked_by(PointerButton::Middle) {
+                            act.close_tab = Some(idx);
+                        } else if resp.clicked() {
+                            act.activate_tab = Some(idx);
+                        }
+
+                        // Right-Click Tab Context Menu
+                        resp.context_menu(|ui| {
+                            let close_sc = close_tab_shortcut_label(None);
+                            if menu_row(ui, None, "Close", &close_sc, pal) {
+                                act.close_tab = Some(idx);
+                                ui.close_menu();
+                            }
+                            if menu_row(ui, None, "Close Other Tabs", "Alt+Click ×", pal) {
+                                act.close_others = Some(idx);
+                                ui.close_menu();
+                            }
+                            if menu_row(ui, None, "Close All Tabs", "", pal) {
+                                act.close_all = true;
+                                ui.close_menu();
+                            }
+                            if menu_row(ui, None, "Close Saved Tabs", "", pal) {
+                                act.close_unmodified = true;
+                                ui.close_menu();
+                            }
+                            menu_separator(ui, pal);
+                            if menu_row(ui, None, "Split Right", "", pal) {
+                                act.activate_tab = Some(idx);
+                                act.split_right = true;
+                                ui.close_menu();
+                            }
+                            if menu_row(ui, None, "Split Down", "", pal) {
+                                act.activate_tab = Some(idx);
+                                act.split_down = true;
+                                ui.close_menu();
+                            }
+                            if !is_diff_tab {
+                                menu_separator(ui, pal);
+                                if menu_row(ui, None, "Compare File with Editor...", "", pal) {
+                                    act.activate_tab = Some(idx);
+                                    act.compare_file_with_editor = true;
+                                    ui.close_menu();
+                                }
+                                if menu_row(ui, None, "Compare with Clipboard", "", pal) {
+                                    act.activate_tab = Some(idx);
+                                    act.compare_with_clipboard = true;
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                    }
+                };
+
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    render_tabs(ui);
+                });
+
+                // Tab drag-and-drop visual indicator & drop commit
+                if let Some(from) = dragging_idx {
+                    if from < group.tabs.len() && !tab_rects.is_empty() {
+                        let pointer_pos = ui.input(|i| i.pointer.latest_pos());
+                        let primary_down = ui.input(|i| i.pointer.primary_down());
+                        let mut target = from;
+                        let mut indicator: Option<(Pos2, Pos2)> = None;
+                        if let Some(pos) = pointer_pos {
+                            for &(idx, r) in &tab_rects {
+                                if pos.x < r.center().x {
+                                    target = if from < idx {
+                                        idx.saturating_sub(1)
+                                    } else {
+                                        idx
+                                    };
+                                    indicator = Some((
+                                        Pos2::new(r.min.x, r.min.y),
+                                        Pos2::new(r.min.x, r.max.y),
+                                    ));
+                                    break;
+                                }
+                                target = idx;
+                                indicator = Some((
+                                    Pos2::new(r.max.x, r.min.y),
+                                    Pos2::new(r.max.x, r.max.y),
+                                ));
+                            }
+                        }
+                        if primary_down {
+                            if let Some((a, b)) = indicator {
+                                ui.painter()
+                                    .line_segment([a, b], Stroke::new(2.0_f32, pal.tab_underline));
+                            }
+                        } else {
+                            ui.ctx().data_mut(|d| d.remove_temp::<usize>(drag_key));
+                            if target != from {
+                                act.reorder_tab = Some((from, target));
+                            }
                         }
                     } else {
                         ui.ctx().data_mut(|d| d.remove_temp::<usize>(drag_key));
-                        if target != from {
-                            act.reorder_tab = Some((from, target));
-                        }
                     }
-                } else {
-                    ui.ctx().data_mut(|d| d.remove_temp::<usize>(drag_key));
                 }
-            }
+            });
         });
-    });
 
     act
 }

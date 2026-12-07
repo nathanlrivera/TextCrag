@@ -5,7 +5,7 @@ use super::{
     compact_pill_menu_button, menu_header, menu_icon_row, menu_row, menu_separator,
     status_bar_pill_button,
 };
-use crate::theme::ThemePalette;
+use crate::theme::{font_ui_medium, ThemePalette};
 use crate::widgets::icons::{paint_file_icon, paint_icon, UiIcon};
 use crag_core::{AppConfig, CaretSet, FileEncoding, IndentStyle, LineEnding, TextBuffer};
 use crag_syntax::LanguageId;
@@ -35,8 +35,8 @@ pub(super) const GOTO_LINE_TOOLTIP: &str = "Go to Line : Column";
 fn paint_status_sep(ui: &mut Ui, pal: &ThemePalette) {
     let (r, _) = ui.allocate_exact_size(
         Vec2::new(
-            (10.0 * pal.m.scale).round(),
-            (pal.m.status_bar_h - 10.0).max(12.0),
+            (14.0 * pal.m.scale).round(),
+            (pal.m.status_bar_h - 12.0).max(12.0),
         ),
         Sense::hover(),
     );
@@ -65,7 +65,7 @@ pub(crate) fn show_navigation_bar(
         ],
         Stroke::new(1.0_f32, pal.border_dark),
     );
-    let inset_x = (10.0 * pal.m.scale).round();
+    let inset_x = (12.0 * pal.m.scale).round();
     let inner = Rect::from_min_max(
         Pos2::new(bar_rect.min.x + inset_x, bar_rect.min.y),
         Pos2::new(bar_rect.max.x - inset_x, bar_rect.max.y - 1.0),
@@ -78,11 +78,11 @@ pub(crate) fn show_navigation_bar(
     );
     {
         let ui = &mut nav_ui;
-        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.spacing_mut().item_spacing.x = 4.0;
         ui.visuals_mut().button_frame = false;
 
-        let crumb_h = (pal.m.nav_bar_h - 8.0).max(20.0);
-        let crumb_pad = (6.0 * pal.m.scale).round();
+        let crumb_h = (pal.m.nav_bar_h - 6.0).max(22.0);
+        let crumb_pad = (8.0 * pal.m.scale).round();
 
         // Left breadcrumbs (cached per `(project_root, active_file)` to avoid per-frame `is_dir` syscalls)
         if let Some(root) = project_root {
@@ -105,7 +105,7 @@ pub(crate) fn show_navigation_bar(
             for (idx, seg) in cached.segments.iter().enumerate() {
                 if idx > 0 {
                     let (chev_r, _) =
-                        ui.allocate_exact_size(Vec2::new(14.0, crumb_h), Sense::hover());
+                        ui.allocate_exact_size(Vec2::new(16.0, crumb_h), Sense::hover());
                     paint_icon(
                         ui.painter(),
                         chev_r.center(),
@@ -158,7 +158,7 @@ pub(crate) fn show_navigation_bar(
                 } else {
                     let lang = LanguageId::detect(Some(&seg.path), "");
                     let ic_sz = (pal.m.icon_sz - 2.0).max(13.0);
-                    let font = FontId::proportional(pal.m.font_sm);
+                    let font = font_ui_medium(pal.m.font_sm);
                     let g = ui
                         .painter()
                         .layout_no_wrap(seg.label.clone(), font, pal.text_bright);
@@ -229,7 +229,7 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
         ],
         Stroke::new(1.0_f32, pal.border_dark),
     );
-    let inset_x = (12.0 * pal.m.scale).round();
+    let inset_x = (14.0 * pal.m.scale).round();
     let inner = Rect::from_min_max(
         Pos2::new(bar_rect.min.x + inset_x, bar_rect.min.y + 1.0),
         Pos2::new(bar_rect.max.x - inset_x, bar_rect.max.y),
@@ -242,7 +242,7 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
     );
     {
         let ui = &mut sb_left;
-        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.spacing_mut().item_spacing.x = 4.0;
         ui.visuals_mut().button_frame = false;
 
         ui.label(
@@ -260,8 +260,8 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
         }
     }
 
-    let pill_h = (pal.m.status_bar_h - 6.0).max(20.0);
-    let pill_pad = (6.0 * pal.m.scale).round();
+    let pill_h = (pal.m.status_bar_h - 6.0).max(22.0);
+    let pill_pad = (8.0 * pal.m.scale).round();
 
     let mut sb_right = ui.new_child(
         egui::UiBuilder::new()
@@ -272,7 +272,7 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
     sb_right.visuals_mut().button_frame = false;
     {
         let ui = &mut sb_right;
-        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.spacing_mut().item_spacing.x = 4.0;
         // Auto-Save badge
         let auto_lbl = if ctx.cfg.auto_save_on_focus_loss || ctx.cfg.auto_save_idle_enabled {
             "Auto-Save: ON"
@@ -291,8 +291,11 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
             let (push_r, push_resp) =
                 ui.allocate_exact_size(Vec2::new(pill_h + 2.0, pill_h), Sense::click());
             if push_resp.hovered() {
-                ui.painter()
-                    .rect_filled(push_r, CornerRadius::same(3), pal.stripe_hover);
+                ui.painter().rect_filled(
+                    push_r,
+                    CornerRadius::same(pal.control_radius),
+                    pal.stripe_hover,
+                );
             }
             paint_icon(
                 ui.painter(),
@@ -312,8 +315,11 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
             let (pull_r, pull_resp) =
                 ui.allocate_exact_size(Vec2::new(pill_h + 2.0, pill_h), Sense::click());
             if pull_resp.hovered() {
-                ui.painter()
-                    .rect_filled(pull_r, CornerRadius::same(3), pal.stripe_hover);
+                ui.painter().rect_filled(
+                    pull_r,
+                    CornerRadius::same(pal.control_radius),
+                    pal.stripe_hover,
+                );
             }
             paint_icon(
                 ui.painter(),
@@ -342,8 +348,11 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
                 Sense::click(),
             );
             if resp.hovered() {
-                ui.painter()
-                    .rect_filled(r, CornerRadius::same(3), pal.stripe_hover);
+                ui.painter().rect_filled(
+                    r,
+                    CornerRadius::same(pal.control_radius),
+                    pal.stripe_hover,
+                );
             }
             paint_icon(
                 ui.painter(),
@@ -388,8 +397,11 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
             let (lr, lresp) =
                 ui.allocate_exact_size(Vec2::new(pill_h + 2.0, pill_h), Sense::click());
             if lresp.hovered() {
-                ui.painter()
-                    .rect_filled(lr, CornerRadius::same(3), pal.stripe_hover);
+                ui.painter().rect_filled(
+                    lr,
+                    CornerRadius::same(pal.control_radius),
+                    pal.stripe_hover,
+                );
             }
             paint_icon(
                 ui.painter(),
@@ -459,31 +471,43 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
 
             // Encoding widget
             compact_pill_menu_button(ui, buf.encoding.label(), pill_h, pill_pad, pal, |ui| {
+                let sec_h = ((ui.ctx().screen_rect().height() - pal.m.status_bar_h - 100.0) * 0.5)
+                    .clamp(112.0, 260.0 * pal.m.scale);
                 menu_header(ui, "Convert Encoding", pal);
                 if buf.read_only || buf.is_binary {
                     menu_header(ui, "Read-only (unlock to convert)", pal);
                 } else {
-                    for enc in FileEncoding::all() {
-                        if menu_row(
-                            ui,
-                            Some(buf.encoding == *enc),
-                            &format!("Convert to {}", enc.label()),
-                            "",
-                            pal,
-                        ) {
-                            act.convert_encoding = Some(*enc);
-                            ui.close_menu();
-                        }
-                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt("status_enc_convert_scroll")
+                        .max_height(sec_h)
+                        .show(ui, |ui| {
+                            for enc in FileEncoding::all() {
+                                if menu_row(
+                                    ui,
+                                    Some(buf.encoding == *enc),
+                                    &format!("Convert to {}", enc.label()),
+                                    "",
+                                    pal,
+                                ) {
+                                    act.convert_encoding = Some(*enc);
+                                    ui.close_menu();
+                                }
+                            }
+                        });
                 }
                 menu_separator(ui, pal);
                 menu_header(ui, "Reload with Encoding", pal);
-                for enc in FileEncoding::all() {
-                    if menu_row(ui, None, &format!("Reload as {}", enc.label()), "", pal) {
-                        act.reload_encoding = Some(*enc);
-                        ui.close_menu();
-                    }
-                }
+                egui::ScrollArea::vertical()
+                    .id_salt("status_enc_reload_scroll")
+                    .max_height(sec_h)
+                    .show(ui, |ui| {
+                        for enc in FileEncoding::all() {
+                            if menu_row(ui, None, &format!("Reload as {}", enc.label()), "", pal) {
+                                act.reload_encoding = Some(*enc);
+                                ui.close_menu();
+                            }
+                        }
+                    });
             });
             paint_status_sep(ui, pal);
 

@@ -46,55 +46,32 @@ pub(crate) fn paint_icon(painter: &Painter, center: Pos2, size: f32, icon: UiIco
     let u = sz / 16.0;
     let p = |dx: f32, dy: f32| Pos2::new(c.x + dx * u, c.y + dy * u);
 
-    let stroke_w = (1.35 * u).clamp(1.15, 2.2);
-    let thin_w = (1.15 * u).clamp(1.0, 1.8);
+    let stroke_w = (1.25 * u).clamp(1.1, 2.0);
+    let thin_w = (1.15 * u).clamp(1.0, 1.75);
     let s = Stroke::new(stroke_w, color);
     let thin = Stroke::new(thin_w, color);
 
     match icon {
         UiIcon::Folder | UiIcon::FolderOpen | UiIcon::FolderPlus => {
-            // Folder icon silhouette (single clean contour, zero overlapping seam)
+            // Crisp uniform 1.25px outline-only folder contour (no heavy filled blocks)
             let outline = vec![
-                p(-6.5, -5.0),
-                p(-1.8, -5.0),
-                p(-0.2, -3.2),
-                p(6.5, -3.2),
-                p(6.5, 5.2),
-                p(-6.5, 5.2),
+                p(-6.4, -4.8),
+                p(-1.8, -4.8),
+                p(-0.2, -3.1),
+                p(6.4, -3.1),
+                p(6.4, 5.0),
+                p(-6.4, 5.0),
             ];
-            // Fill body as two clean non-overlapping convex quads: tab trapezoid + main body
-            let tab_quad = vec![p(-6.5, -5.0), p(-1.8, -5.0), p(-0.2, -3.2), p(-6.5, -3.2)];
-            let body_quad = vec![p(-6.5, -3.2), p(6.5, -3.2), p(6.5, 5.2), p(-6.5, 5.2)];
-            let fill_alpha = if icon == UiIcon::FolderOpen {
-                0.22
-            } else {
-                0.34
-            };
-            painter.add(Shape::convex_polygon(
-                tab_quad,
-                color.gamma_multiply(0.55),
-                Stroke::NONE,
-            ));
-            painter.add(Shape::convex_polygon(
-                body_quad,
-                color.gamma_multiply(fill_alpha),
-                Stroke::NONE,
-            ));
-            painter.add(PathShape::closed_line(outline, thin));
+            painter.add(PathShape::closed_line(outline, s));
 
             if icon == UiIcon::FolderOpen {
-                let flap = vec![p(-6.2, 5.0), p(-4.4, -0.8), p(7.0, -0.8), p(5.6, 5.0)];
-                painter.add(Shape::convex_polygon(
-                    flap.clone(),
-                    color.gamma_multiply(0.28),
-                    Stroke::NONE,
-                ));
-                painter.add(PathShape::closed_line(flap, thin));
+                let flap = vec![p(-6.2, 5.0), p(-4.4, -0.6), p(6.8, -0.6), p(5.4, 5.0)];
+                painter.add(PathShape::line(flap, thin));
             } else if icon == UiIcon::FolderPlus {
-                let cx = 1.6_f32;
+                let cx = 1.4_f32;
                 let cy = 1.2_f32;
-                painter.line_segment([p(cx - 2.4, cy), p(cx + 2.4, cy)], s);
-                painter.line_segment([p(cx, cy - 2.4), p(cx, cy + 2.4)], s);
+                painter.line_segment([p(cx - 2.3, cy), p(cx + 2.3, cy)], s);
+                painter.line_segment([p(cx, cy - 2.3), p(cx, cy + 2.3)], s);
             }
         }
         UiIcon::FilePlus => {
@@ -105,11 +82,6 @@ pub(crate) fn paint_icon(painter: &Painter, center: Pos2, size: f32, icon: UiIco
                 p(5.0, 6.5),
                 p(-5.0, 6.5),
             ];
-            painter.add(Shape::convex_polygon(
-                page.clone(),
-                color.gamma_multiply(0.14),
-                Stroke::NONE,
-            ));
             painter.add(PathShape::closed_line(page, thin));
             painter.add(PathShape::line(
                 vec![p(1.6, -6.5), p(1.6, -3.1), p(5.0, -3.1)],
@@ -365,36 +337,31 @@ pub(crate) fn paint_file_icon(
     let badge = lang.badge();
     let accent = Color32::from_rgb(badge.rgb[0], badge.rgb[1], badge.rgb[2]);
     let edge = pal.text_muted;
-    let thin = Stroke::new((1.1 * u).clamp(1.0, 1.6), edge);
+    let thin = Stroke::new((1.15 * u).clamp(1.0, 1.6), edge);
 
-    // Folded-corner page silhouette
+    // Minimalist outline folded-corner page silhouette
     let page = vec![
-        p(-5.0, -6.5),
-        p(1.6, -6.5),
-        p(5.0, -3.1),
-        p(5.0, 6.5),
-        p(-5.0, 6.5),
+        p(-4.8, -6.3),
+        p(1.6, -6.3),
+        p(4.8, -3.1),
+        p(4.8, 6.3),
+        p(-4.8, 6.3),
     ];
-    painter.add(Shape::convex_polygon(
-        page.clone(),
-        pal.text_primary.gamma_multiply(0.09),
-        Stroke::NONE,
-    ));
 
-    // Crisp colored language accent band across the lower portion of the page
-    let band = Rect::from_min_max(p(-4.5, 0.8), p(4.5, 5.0));
-    painter.rect_filled(band, 0.5, accent.gamma_multiply(0.85));
+    // Subtle muted language-tinted bar inside lower portion of the page
+    let bar = Rect::from_min_max(p(-2.6, 2.0), p(2.6, 3.8));
+    painter.rect_filled(bar, 1.0, accent.gamma_multiply(0.82));
 
     // Top subtle code line indicator
     painter.line_segment(
-        [p(-2.8, -2.4), p(1.0, -2.4)],
-        Stroke::new((1.0 * u).max(1.0), edge.gamma_multiply(0.75)),
+        [p(-2.6, -1.6), p(1.2, -1.6)],
+        Stroke::new((1.0 * u).max(1.0), edge.gamma_multiply(0.65)),
     );
 
     // Crisp outer page stroke + dog-ear fold
     painter.add(PathShape::closed_line(page, thin));
     painter.add(PathShape::line(
-        vec![p(1.6, -6.5), p(1.6, -3.1), p(5.0, -3.1)],
+        vec![p(1.6, -6.3), p(1.6, -3.1), p(4.8, -3.1)],
         thin,
     ));
 }
@@ -409,29 +376,33 @@ pub(crate) fn icon_button(
     pal: &ThemePalette,
 ) -> bool {
     let icon_sz = pal.m.icon_sz;
-    let h = (icon_sz + 10.0).round();
+    let h = pal.m.row_h.max((icon_sz + 12.0).round());
     let font = FontId::proportional(pal.m.font_sm);
     let galley = label.map(|l| {
         ui.painter()
             .layout_no_wrap(l.to_string(), font, pal.text_primary)
     });
     let w = match &galley {
-        Some(g) => icon_sz + g.size().x + 23.0,
+        Some(g) => icon_sz + g.size().x + 28.0,
         None => h,
     };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, 4.0, pal.stripe_hover);
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(pal.control_radius),
+            pal.stripe_hover,
+        );
     }
     let ic_center = match &galley {
-        Some(_) => Pos2::new(rect.min.x + 8.0 + icon_sz * 0.5, rect.center().y),
+        Some(_) => Pos2::new(rect.min.x + 10.0 + icon_sz * 0.5, rect.center().y),
         None => rect.center(),
     };
     paint_icon(ui.painter(), ic_center, icon_sz, icon, icon_color);
     if let Some(g) = galley {
         ui.painter().galley(
             Pos2::new(
-                rect.min.x + 14.0 + icon_sz,
+                rect.min.x + 18.0 + icon_sz,
                 rect.center().y - g.size().y * 0.5,
             ),
             g,

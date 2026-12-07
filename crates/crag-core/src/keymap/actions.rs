@@ -167,7 +167,7 @@ define_actions! {
     ZoomInUi => ("Zoom In UI", "View", false),
     ZoomOutUi => ("Zoom Out UI", "View", false),
     ResetUiZoom => ("Reset UI Scale", "View", false),
-    GitInitRepo => ("Enable Version Control Integration (git init)", "Git", false),
+    GitInitRepo => ("Initialize Git Repository (git init)", "Git", false),
     OpenKeymapReference => ("Keymap Reference...", "Help", false),
     AboutTextCrag => ("About TextCrag", "Help", false),
 }

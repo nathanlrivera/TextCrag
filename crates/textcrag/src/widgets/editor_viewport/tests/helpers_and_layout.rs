@@ -516,7 +516,7 @@ fn pure_layout_digit_count_scroll_clamp_and_gutter_metrics() {
         has_custom_folds: false,
     });
     assert_eq!(m.blame_width, 185.0);
-    assert_eq!(m.line_num_w, 5.0 * 9.0 + 18.0);
+    assert_eq!(m.line_num_w, 5.0 * 9.0 + 22.0);
     assert_eq!(m.gutter_rect.max.x, m.text_rect.min.x);
     assert_eq!(m.text_rect.max.x, m.right_gutter_rect.min.x);
     assert_eq!(m.right_gutter_rect.max.x, full.max.x);

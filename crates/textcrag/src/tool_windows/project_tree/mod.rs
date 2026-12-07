@@ -10,12 +10,12 @@ mod tests;
 pub(crate) use modals::FileOpModal;
 
 use self::model::{file_name_lossy, TreeModel, TreeNavKey, TreeRow};
-use crate::theme::ThemePalette;
-use crate::widgets::icons::{icon_button, paint_file_icon, paint_icon, UiIcon};
+use crate::theme::{font_ui_medium, ThemePalette};
+use crate::widgets::icons::{paint_file_icon, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator};
 use crate::widgets::quick_filter::QuickFilterState;
 use crag_vcs::FileVcsStatus;
-use egui::{FontId, Key, Pos2, Rect, Stroke, Ui};
+use egui::{CornerRadius, FontId, Key, Pos2, Rect, Ui};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -94,13 +94,39 @@ impl ProjectTreeState {
         self.selected = vec![canon_file];
     }
 
+    /// Opens the New File modal targeting the currently selected directory (or project root).
+    pub(crate) fn trigger_new_file(&mut self, project_root: Option<&Path>) {
+        let canon_root = self.model.sync_cache(project_root, self.sort_by_type);
+        if let Some(dir) = self.active_target_dir(canon_root.as_deref()) {
+            self.open_file_op(FileOpModal::NewFile {
+                parent_dir: dir,
+                name: String::new(),
+            });
+        }
+    }
+
+    /// Opens the New Directory modal targeting the currently selected directory (or project root).
+    pub(crate) fn trigger_new_dir(&mut self, project_root: Option<&Path>) {
+        let canon_root = self.model.sync_cache(project_root, self.sort_by_type);
+        if let Some(dir) = self.active_target_dir(canon_root.as_deref()) {
+            self.open_file_op(FileOpModal::NewDir {
+                parent_dir: dir,
+                name: String::new(),
+            });
+        }
+    }
+
+    /// Returns the pair of selected paths when exactly 2 entries are selected for comparison.
+    pub(crate) fn selected_compare_pair(&self) -> Option<(PathBuf, PathBuf)> {
+        (self.selected.len() == 2).then(|| (self.selected[0].clone(), self.selected[1].clone()))
+    }
+
     /// Renders the `Project` panel and returns any triggered actions.
     pub(crate) fn show(&mut self, ui: &mut Ui, ctx: &ProjectTreeContext<'_>) -> ProjectTreeOutcome {
         let canon_root = self.model.sync_cache(ctx.project_root, self.sort_by_type);
         let pal = ctx.pal;
         let mut outcome = ProjectTreeOutcome::default();
 
-        self.render_toolbar(ui, canon_root.as_deref(), pal, &mut outcome);
         self.handle_keyboard_shortcuts(ui, ctx, canon_root.as_deref(), &mut outcome);
 
         let tree_rect = ui.available_rect_before_wrap();
@@ -109,10 +135,10 @@ impl ProjectTreeState {
             .id_salt("project_tree_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.add_space(2.0);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add_space(6.0);
                 self.render_project_scope(ui, ctx, canon_root.as_deref(), &mut outcome);
-                ui.add_space(2.0);
+                ui.add_space(8.0);
             });
         self.nav_scroll_needed = false;
 
@@ -127,82 +153,6 @@ impl ProjectTreeState {
         self.render_file_op_modal(ui.ctx(), ctx.project_root, pal, &mut outcome);
 
         outcome
-    }
-
-    fn render_toolbar(
-        &mut self,
-        ui: &mut Ui,
-        canon_root: Option<&Path>,
-        pal: &ThemePalette,
-        outcome: &mut ProjectTreeOutcome,
-    ) {
-        let tb_resp = egui::Frame::NONE
-            .fill(pal.chrome_bg)
-            .inner_margin(egui::Margin::symmetric(10, 5))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new("Project")
-                            .size(pal.m.font_sm)
-                            .strong()
-                            .color(pal.text_muted),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        if icon_button(
-                            ui,
-                            UiIcon::FolderPlus,
-                            pal.folder_color,
-                            None,
-                            "New Directory",
-                            pal,
-                        ) {
-                            if let Some(dir) = self.active_target_dir(canon_root) {
-                                self.open_file_op(FileOpModal::NewDir {
-                                    parent_dir: dir,
-                                    name: String::new(),
-                                });
-                            }
-                        }
-                        if icon_button(
-                            ui,
-                            UiIcon::FilePlus,
-                            pal.text_primary,
-                            None,
-                            "New File (Alt+Insert)",
-                            pal,
-                        ) {
-                            if let Some(dir) = self.active_target_dir(canon_root) {
-                                self.open_file_op(FileOpModal::NewFile {
-                                    parent_dir: dir,
-                                    name: String::new(),
-                                });
-                            }
-                        }
-                        if self.selected.len() == 2
-                            && icon_button(
-                                ui,
-                                UiIcon::DiffArrows,
-                                pal.text_accent,
-                                None,
-                                "Compare Selected Files (Ctrl+D)",
-                                pal,
-                            )
-                        {
-                            outcome.compare_files =
-                                Some((self.selected[0].clone(), self.selected[1].clone()));
-                        }
-                    });
-                });
-            });
-        let tbr = tb_resp.response.rect;
-        ui.painter().line_segment(
-            [
-                Pos2::new(tbr.min.x, tbr.max.y - 0.5),
-                Pos2::new(tbr.max.x, tbr.max.y - 0.5),
-            ],
-            Stroke::new(1.0_f32, pal.border_dark),
-        );
     }
 
     fn open_file_op(&mut self, modal: FileOpModal) {
@@ -407,7 +357,7 @@ impl ProjectTreeState {
     ) -> RowAction {
         let pal = ctx.pal;
         let focused = ctx.focused;
-        let indent = row.depth as f32 * (16.0 * pal.m.scale);
+        let indent = row.depth as f32 * (18.0 * pal.m.scale);
 
         let (rect, resp) = ui.allocate_exact_size(
             egui::vec2(ui.available_width().max(140.0), pal.m.row_h),
@@ -416,22 +366,32 @@ impl ProjectTreeState {
         if is_sel && nav_scroll_needed {
             resp.scroll_to_me(None);
         }
+        let pill = if pal.is_high_contrast {
+            rect
+        } else {
+            rect.shrink2(egui::vec2(8.0, 1.0))
+        };
+        let pill_rad = if pal.is_high_contrast {
+            CornerRadius::ZERO
+        } else {
+            CornerRadius::same(pal.control_radius)
+        };
         if is_sel {
             let bg = if focused {
                 pal.tree_sel_focused
             } else {
                 pal.tree_sel_unfocused
             };
-            ui.painter().rect_filled(rect, 0.0, bg);
+            ui.painter().rect_filled(pill, pill_rad, bg);
         } else if resp.hovered() {
-            ui.painter().rect_filled(rect, 0.0, pal.stripe_hover);
+            ui.painter().rect_filled(pill, pill_rad, pal.stripe_hover);
         }
 
-        let chev_x = rect.min.x + 12.0 + indent;
+        let chev_x = rect.min.x + 16.0 + indent;
         paint_icon(
             ui.painter(),
             egui::pos2(chev_x, rect.center().y),
-            (pal.m.icon_sz - 4.0).max(12.0),
+            (pal.m.icon_sz - 4.0).max(11.0),
             if row.is_open {
                 UiIcon::ChevronDown
             } else {
@@ -439,29 +399,38 @@ impl ProjectTreeState {
             },
             pal.row_muted_fg(is_sel, focused),
         );
-        let fold_x = chev_x + (15.0 * pal.m.scale).round();
+        let fold_x = chev_x + (16.0 * pal.m.scale).round();
         paint_icon(
             ui.painter(),
             egui::pos2(fold_x, rect.center().y),
-            pal.m.icon_sz,
+            (pal.m.icon_sz - 1.0).max(13.0),
             if row.is_open {
                 UiIcon::FolderOpen
             } else {
                 UiIcon::Folder
             },
-            pal.folder_color,
+            if is_sel && focused {
+                pal.text_bright
+            } else {
+                pal.folder_color
+            },
         );
-        let dir_text_x = fold_x + pal.m.icon_sz * 0.5 + 7.0;
+        let dir_text_x = fold_x + pal.m.icon_sz * 0.5 + 8.0;
         let dir_clip = Rect::from_min_max(
             Pos2::new(dir_text_x, rect.min.y),
-            Pos2::new((rect.max.x - 10.0).max(dir_text_x + 12.0), rect.max.y),
+            Pos2::new((rect.max.x - 14.0).max(dir_text_x + 12.0), rect.max.y),
         );
+        let dir_font = if (is_sel && focused) || row.depth == 0 {
+            font_ui_medium(pal.m.font_sm)
+        } else {
+            FontId::proportional(pal.m.font_sm)
+        };
         ui.painter().with_clip_rect(dir_clip).text(
             egui::pos2(dir_text_x, rect.center().y),
             egui::Align2::LEFT_CENTER,
             &row.label,
-            FontId::proportional(pal.m.font_md),
-            ThemePalette::row_fg(is_sel, focused, pal.text_primary),
+            dir_font,
+            pal.row_fg(is_sel, focused, pal.text_primary),
         );
 
         let mut action = RowAction::None;
@@ -524,7 +493,7 @@ impl ProjectTreeState {
             .get(&row.path)
             .copied()
             .unwrap_or(FileVcsStatus::Clean);
-        let indent = row.depth as f32 * (16.0 * pal.m.scale);
+        let indent = row.depth as f32 * (18.0 * pal.m.scale);
 
         let (rect, resp) = ui.allocate_exact_size(
             egui::vec2(ui.available_width().max(140.0), pal.m.row_h),
@@ -533,40 +502,55 @@ impl ProjectTreeState {
         if is_sel && nav_scroll_needed {
             resp.scroll_to_me(None);
         }
+        let pill = if pal.is_high_contrast {
+            rect
+        } else {
+            rect.shrink2(egui::vec2(8.0, 1.0))
+        };
+        let pill_rad = if pal.is_high_contrast {
+            CornerRadius::ZERO
+        } else {
+            CornerRadius::same(pal.control_radius)
+        };
         if is_sel {
             let bg = if focused {
                 pal.tree_sel_focused
             } else {
                 pal.tree_sel_unfocused
             };
-            ui.painter().rect_filled(rect, 0.0, bg);
+            ui.painter().rect_filled(pill, pill_rad, bg);
         } else if resp.hovered() {
-            ui.painter().rect_filled(rect, 0.0, pal.stripe_hover);
+            ui.painter().rect_filled(pill, pill_rad, pal.stripe_hover);
         }
 
-        // Authentic 16x16 folded-corner file icon aligned with directory icon column
-        let icon_x = rect.min.x + 12.0 + indent + (15.0 * pal.m.scale).round();
+        // Crisp folded-corner file icon aligned with directory icon column
+        let icon_x = rect.min.x + 16.0 + indent + (16.0 * pal.m.scale).round();
         paint_file_icon(
             ui.painter(),
             egui::pos2(icon_x, rect.center().y),
-            pal.m.icon_sz,
+            (pal.m.icon_sz - 1.0).max(13.0),
             row.lang
                 .unwrap_or_else(|| crag_syntax::LanguageId::detect(Some(&row.path), "")),
             pal,
         );
 
-        let text_x = icon_x + pal.m.icon_sz * 0.5 + 7.0;
-        let text_col = ThemePalette::row_fg(is_sel, focused, pal.vcs_color(vcs));
-        let text_max_x = rect.max.x - 10.0;
+        let text_x = icon_x + pal.m.icon_sz * 0.5 + 8.0;
+        let text_col = pal.row_fg(is_sel, focused, pal.vcs_color(vcs));
+        let text_max_x = rect.max.x - 14.0;
         let clip_r = Rect::from_min_max(
             Pos2::new(text_x, rect.min.y),
             Pos2::new(text_max_x.max(text_x + 12.0), rect.max.y),
         );
+        let file_font = if is_sel && focused {
+            font_ui_medium(pal.m.font_sm)
+        } else {
+            FontId::proportional(pal.m.font_sm)
+        };
         ui.painter().with_clip_rect(clip_r).text(
             Pos2::new(text_x, rect.center().y),
             egui::Align2::LEFT_CENTER,
             &row.label,
-            FontId::proportional(pal.m.font_md),
+            file_font,
             text_col,
         );
 

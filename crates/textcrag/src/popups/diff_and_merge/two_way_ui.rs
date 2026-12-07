@@ -7,7 +7,7 @@ use super::paint::{
 };
 use super::two_way_model::{map_scroll_across_diff_map, DiffTabOutput, DiffTabState};
 use super::unified_ui::UnifiedViewerCtx;
-use crate::theme::{compact_button, ThemePalette};
+use crate::theme::{compact_button, font_ui_medium, ThemePalette};
 use crate::widgets::editor_viewport::{show_editor_viewport, EditorViewportContext};
 use crate::widgets::icons::{icon_button, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator};
@@ -52,21 +52,17 @@ fn diff_toolbar_dropdown(
     let (bg, border, text_col) = if is_open {
         (pal.header_focused, pal.tab_underline, pal.header_fg(true))
     } else if resp.hovered() {
-        (pal.stripe_hover, pal.border_light, pal.text_bright)
+        (pal.stripe_hover, pal.border_control, pal.text_bright)
     } else if active_tint {
-        (
-            pal.panel_bg,
-            pal.tab_underline.gamma_multiply(0.75),
-            pal.text_accent,
-        )
+        (pal.accent_soft, pal.accent_border, pal.text_accent)
     } else {
-        (pal.panel_bg, pal.border_light, pal.text_primary)
+        (pal.surface_raised, pal.border_control, pal.text_primary)
     };
-    ui.painter()
-        .rect_filled(resp.rect, CornerRadius::same(3), bg);
+    let rad = CornerRadius::same(pal.control_radius);
+    ui.painter().rect_filled(resp.rect, rad, bg);
     ui.painter().rect_stroke(
         resp.rect,
-        CornerRadius::same(3),
+        rad,
         Stroke::new(1.0_f32, border),
         egui::StrokeKind::Inside,
     );
@@ -109,19 +105,17 @@ fn diff_toolbar_icon_dropdown(
     });
     let resp = inner_resp.response.on_hover_text(tooltip);
     let is_open = menu_open || inner_resp.inner.is_some();
+    let rad = CornerRadius::same(pal.control_radius);
     if is_open {
-        ui.painter()
-            .rect_filled(resp.rect, CornerRadius::same(3), pal.header_focused);
+        ui.painter().rect_filled(resp.rect, rad, pal.header_focused);
     } else if resp.hovered() {
-        ui.painter()
-            .rect_filled(resp.rect, CornerRadius::same(3), pal.stripe_hover);
+        ui.painter().rect_filled(resp.rect, rad, pal.stripe_hover);
     } else if active_tint {
-        ui.painter()
-            .rect_filled(resp.rect, CornerRadius::same(3), pal.panel_bg);
+        ui.painter().rect_filled(resp.rect, rad, pal.accent_soft);
         ui.painter().rect_stroke(
             resp.rect,
-            CornerRadius::same(3),
-            Stroke::new(1.0_f32, pal.tab_underline.gamma_multiply(0.75)),
+            rad,
+            Stroke::new(1.0_f32, pal.accent_border),
             egui::StrokeKind::Inside,
         );
     }
@@ -154,15 +148,24 @@ fn diff_toolbar_toggle_icon(
 ) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let resp = resp.on_hover_text(tooltip);
+    let rad = CornerRadius::same(pal.control_radius);
     if active {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(3), pal.button_primary_bg);
+        ui.painter().rect_filled(rect, rad, pal.accent_soft);
+        ui.painter().rect_stroke(
+            rect,
+            rad,
+            Stroke::new(1.0_f32, pal.accent_border),
+            egui::StrokeKind::Inside,
+        );
     } else if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(3), pal.stripe_hover);
+        ui.painter().rect_filled(rect, rad, pal.stripe_hover);
     }
     let col = if active {
-        Color32::WHITE
+        if pal.is_high_contrast {
+            Color32::WHITE
+        } else {
+            pal.text_accent
+        }
     } else if resp.hovered() {
         pal.text_bright
     } else {
@@ -241,17 +244,17 @@ impl DiffTabState {
         out: &mut DiffTabOutput,
     ) -> bool {
         let toolbar_h = toolbar_rect.height();
-        ui.painter().rect_filled(toolbar_rect, 0.0, pal.chrome_bg);
+        ui.painter().rect_filled(toolbar_rect, 0.0, pal.editor_bg);
         ui.painter().line_segment(
             [
                 Pos2::new(toolbar_rect.min.x, toolbar_rect.max.y - 0.5),
                 Pos2::new(toolbar_rect.max.x, toolbar_rect.max.y - 0.5),
             ],
-            Stroke::new(1.0_f32, pal.border_dark),
+            Stroke::new(1.0_f32, pal.border_hairline),
         );
 
         let compact_tb = toolbar_rect.width() < 1040.0;
-        let tb_pad_x = (8.0 * pal.m.scale).round();
+        let tb_pad_x = (12.0 * pal.m.scale).round();
         let tb_inner = Rect::from_min_max(
             Pos2::new(toolbar_rect.min.x + tb_pad_x, toolbar_rect.min.y),
             Pos2::new(toolbar_rect.max.x - tb_pad_x, toolbar_rect.max.y - 1.0),
@@ -267,7 +270,7 @@ impl DiffTabState {
                 .intersect(ui.clip_rect()),
         );
         let ui = &mut tb_ui;
-        ui.spacing_mut().item_spacing.x = if compact_tb { 4.0 } else { 5.0 };
+        ui.spacing_mut().item_spacing.x = if compact_tb { 6.0 } else { 8.0 };
 
         let count = self.cached_diff.changed_indices.len();
         let (ic_r, _) =
@@ -378,27 +381,40 @@ impl DiffTabState {
 
         // Segmented mode pills (`Side-by-Side` | `Unified`)
         let pill_h = (toolbar_h - 10.0).max(22.0);
+        let pill_rad = CornerRadius::same(pal.control_radius);
         for (unified_val, label) in [(false, "Side-by-Side"), (true, "Unified")] {
             let active = self.unified_mode == unified_val;
-            let font = FontId::proportional(pal.m.font_sm);
+            let font = if active {
+                font_ui_medium(pal.m.font_sm)
+            } else {
+                FontId::proportional(pal.m.font_sm)
+            };
             let g = ui
                 .painter()
                 .layout_no_wrap(label.to_string(), font.clone(), pal.text_primary);
             let w = (g.size().x + if compact_tb { 12.0 } else { 16.0 }).round();
             let (r, resp) = ui.allocate_exact_size(Vec2::new(w, pill_h), Sense::click());
             if active {
-                ui.painter()
-                    .rect_filled(r, CornerRadius::same(3), pal.button_primary_bg);
+                ui.painter().rect_filled(r, pill_rad, pal.accent_soft);
+                ui.painter().rect_stroke(
+                    r,
+                    pill_rad,
+                    Stroke::new(1.0_f32, pal.accent_border),
+                    egui::StrokeKind::Inside,
+                );
             } else if resp.hovered() {
-                ui.painter()
-                    .rect_filled(r, CornerRadius::same(3), pal.stripe_hover);
+                ui.painter().rect_filled(r, pill_rad, pal.stripe_hover);
             }
             let col = if active {
-                Color32::WHITE
+                if pal.is_high_contrast {
+                    Color32::WHITE
+                } else {
+                    pal.text_accent
+                }
             } else if resp.hovered() {
                 pal.text_bright
             } else {
-                pal.text_primary
+                pal.text_muted
             };
             ui.painter()
                 .text(r.center(), egui::Align2::CENTER_CENTER, label, font, col);
@@ -695,7 +711,7 @@ impl DiffTabState {
         }
         let _ = ui.allocate_space(full_rect.size());
 
-        let toolbar_h = (pal.m.row_h + 10.0).round();
+        let toolbar_h = (pal.m.row_h + 14.0).round();
         let toolbar_rect =
             Rect::from_min_size(full_rect.min, Vec2::new(full_rect.width(), toolbar_h));
         let body_rect = Rect::from_min_max(
@@ -753,7 +769,7 @@ impl DiffTabState {
 
         // Side-by-Side 2-Pane Editor + Center Straight-Edged Hunk Connector Channel (edge-to-edge)
         let avail = body_rect;
-        let header_h = (25.0 * pal.m.scale).round();
+        let header_h = (30.0 * pal.m.scale).round();
         let btn_sz = (18.0 * pal.m.scale).round().clamp(16.0, 24.0);
         let channel_w = (btn_sz * 2.0 + 10.0)
             .round()
@@ -798,7 +814,7 @@ impl DiffTabState {
             ui.painter()
                 .with_clip_rect(hr.intersect(ui.clip_rect()))
                 .text(
-                    Pos2::new(hr.min.x + 10.0, hr.center().y),
+                    Pos2::new(hr.min.x + 14.0, hr.center().y),
                     egui::Align2::LEFT_CENTER,
                     title_text,
                     FontId::proportional(pal.m.font_sm),

@@ -347,56 +347,21 @@ fn toolbar_icon_buttons_and_active_target_dir_paths() {
         pal: &pal,
     };
 
-    // Render toolbar with 2 selected files so all 3 right-aligned icon buttons appear:
-    // right-to-left order: New Directory (rightmost), New File, Compare Selected Files
-    let (out, _) = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &tctx);
-    let combo_p = find_text_pos(&out, "Project").expect("Project combo");
-    let bar_y = combo_p.y;
-    // CentralPanel width is 500, frame margin 10 -> right edge ~482; buttons ~24px wide + 4px spacing
-    let btn_new_dir = Pos2::new(470.0, bar_y);
-    let btn_new_file = Pos2::new(442.0, bar_y);
-    let btn_compare = Pos2::new(414.0, bar_y);
-
-    let _ = run_tree_frame(
-        &ctx,
-        raw_with(click_at(
-            btn_new_dir,
-            egui::PointerButton::Primary,
-            egui::Modifiers::NONE,
-        )),
-        &mut st,
-        &tctx,
-    );
+    // Merged Project tool-window header actions: New Directory, New File, and Compare Selected
+    assert_eq!(st.selected_compare_pair(), Some((f1.clone(), f2.clone())));
+    st.trigger_new_dir(Some(root));
     assert!(matches!(st.file_op_modal, Some(FileOpModal::NewDir { .. })));
     st.file_op_modal = None;
 
-    let _ = run_tree_frame(
-        &ctx,
-        raw_with(click_at(
-            btn_new_file,
-            egui::PointerButton::Primary,
-            egui::Modifiers::NONE,
-        )),
-        &mut st,
-        &tctx,
-    );
+    st.trigger_new_file(Some(root));
     assert!(matches!(
         st.file_op_modal,
         Some(FileOpModal::NewFile { .. })
     ));
     st.file_op_modal = None;
 
-    let (_, act) = run_tree_frame(
-        &ctx,
-        raw_with(click_at(
-            btn_compare,
-            egui::PointerButton::Primary,
-            egui::Modifiers::NONE,
-        )),
-        &mut st,
-        &tctx,
-    );
-    assert_eq!(act.compare_files, Some((f1, f2)));
+    let _ = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &tctx);
+    assert_eq!(st.selected_compare_pair(), Some((f1, f2)));
 }
 
 #[test]
@@ -406,7 +371,7 @@ fn project_tree_keyboard_navigation_arrows_enter_and_empty_selection_guards() {
     let vcs = HashMap::new();
     let mut st = ProjectTreeState::default();
 
-    // 1. With no project_root and no selection: toolbar buttons and keyboard shortcuts are safe no-ops
+    // 1. With no project_root and no selection: header triggers and keyboard shortcuts are safe no-ops
     let no_root_ctx = ProjectTreeContext {
         focused: true,
         project_root: None,
@@ -416,22 +381,14 @@ fn project_tree_keyboard_navigation_arrows_enter_and_empty_selection_guards() {
         pal: &pal,
     };
     let (out_empty, _) = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &no_root_ctx);
-    let bar_y = find_text_pos(&out_empty, "Project")
-        .expect("Project header")
-        .y;
-    for btn_x in [470.0_f32, 442.0_f32] {
-        let _ = run_tree_frame(
-            &ctx,
-            raw_with(click_at(
-                Pos2::new(btn_x, bar_y),
-                egui::PointerButton::Primary,
-                egui::Modifiers::NONE,
-            )),
-            &mut st,
-            &no_root_ctx,
-        );
-        assert!(st.file_op_modal.is_none());
-    }
+    assert!(
+        find_text_pos(&out_empty, "No folder open.").is_some(),
+        "Empty project tree should render empty-state hint"
+    );
+    st.trigger_new_dir(None);
+    st.trigger_new_file(None);
+    assert!(st.file_op_modal.is_none());
+    assert!(st.selected_compare_pair().is_none());
     for (key, mods) in [
         (Key::Insert, egui::Modifiers::ALT),
         (Key::F6, egui::Modifiers::SHIFT),

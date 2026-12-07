@@ -389,20 +389,20 @@ impl GutterMetrics {
             0.0
         };
         let line_num_digits = decimal_digit_count(input.total_lines).max(3);
-        let line_num_right_pad = (8.0 * input.scale).round();
+        let line_num_right_pad = (10.0 * input.scale).round();
         let line_num_w = if input.show_line_numbers {
-            (line_num_digits as f32 * input.char_width) + (18.0 * input.scale).round()
+            (line_num_digits as f32 * input.char_width) + (22.0 * input.scale).round()
         } else {
-            8.0
+            10.0
         };
         let fold_vcs_w = if input.compact_embed {
             if input.has_custom_folds {
-                (16.0 * input.scale).round()
+                (18.0 * input.scale).round()
             } else {
-                8.0
+                10.0
             }
         } else {
-            (20.0 * input.scale).round()
+            (22.0 * input.scale).round()
         };
         let left_gutter_w = blame_width + line_num_w + fold_vcs_w;
         let right_gutter_w = if input.compact_embed {
@@ -410,7 +410,7 @@ impl GutterMetrics {
         } else {
             (16.0 * input.scale).round().max(16.0)
         };
-        let code_pad_x = (10.0 * input.scale).round();
+        let code_pad_x = (14.0 * input.scale).round();
 
         let text_rect = Rect::from_min_max(
             Pos2::new(input.full_rect.min.x + left_gutter_w, input.full_rect.min.y),

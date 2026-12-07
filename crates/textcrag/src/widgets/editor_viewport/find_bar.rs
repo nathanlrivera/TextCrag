@@ -167,13 +167,19 @@ pub(super) fn render_find_replace_overlay(
 ) {
     let pal = ctx_data.pal;
     let lh = editor_line_height(ctx_data.cfg);
-    let max_card_w = (text_rect.width() - 12.0).max(220.0);
-    let card_w = (620.0 * pal.m.scale).round().min(max_card_w);
-    let input_w = (card_w * 0.23).clamp(100.0, (145.0 * pal.m.scale).round());
-    let toggle_slot_w = (pal.m.icon_sz + 8.0).round();
+    let max_card_w = (text_rect.width() - 12.0).max(240.0);
+    let card_w = (680.0 * pal.m.scale).round().min(max_card_w);
+    let compact = card_w < (620.0 * pal.m.scale);
+    let input_w = if compact {
+        (card_w * 0.125).clamp(64.0, (86.0 * pal.m.scale).round())
+    } else {
+        (card_w * 0.21).clamp(96.0, (148.0 * pal.m.scale).round())
+    };
+    let pad_x: i8 = if compact { 10 } else { 12 };
+    let toggle_slot_w = pal.m.row_h.max((pal.m.icon_sz + 12.0).round());
     let anchor = Pos2::new(
-        (text_rect.max.x - card_w - 8.0).max(text_rect.min.x + 4.0),
-        text_rect.min.y + 6.0,
+        (text_rect.max.x - card_w - 6.0).max(text_rect.min.x + 4.0),
+        text_rect.min.y + 10.0,
     );
 
     let area_id = ui.id().with((id_salt, "find_overlay_card"));
@@ -181,23 +187,24 @@ pub(super) fn render_find_replace_overlay(
         .order(egui::Order::Foreground)
         .fade_in(false)
         .fixed_pos(anchor)
-        .constrain_to(text_rect.shrink(2.0))
+        .constrain_to(text_rect.shrink(3.0))
         .show(ui.ctx(), |ui| {
-            let shadow = ui.ctx().style().visuals.popup_shadow;
+            let shadow = pal.popup_shadow();
             egui::Frame::NONE
-                .fill(pal.chrome_bg)
-                .stroke(Stroke::new(1.0_f32, pal.border_light))
-                .corner_radius(CornerRadius::same(4))
+                .fill(pal.popup_bg)
+                .stroke(Stroke::new(1.0_f32, pal.border_control))
+                .corner_radius(CornerRadius::same(pal.control_radius + 2))
                 .shadow(shadow)
-                .inner_margin(egui::Margin::symmetric(8, 6))
+                .inner_margin(egui::Margin::symmetric(pad_x, 10))
                 .show(ui, |ui| {
-                    ui.set_width((card_w - 16.0).max(240.0));
-                    ui.spacing_mut().item_spacing.y = 5.0;
+                    ui.set_width((card_w - f32::from(pad_x) * 2.0).max(240.0));
+                    ui.spacing_mut().item_spacing.y = 8.0;
                     let mut changed = false;
 
                     // Top row: Replace chevron, Find input, Cc/W/.* toggles, Sel, Filter popup, count, Prev/Next, Close
                     ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 3.0;
+                        ui.spacing_mut().item_spacing =
+                            egui::vec2(if compact { 3.0 } else { 5.0 }, 8.0);
                         let chev = if view.find_bar.replace_mode {
                             UiIcon::ChevronDown
                         } else {
@@ -216,7 +223,7 @@ pub(super) fn render_find_replace_overlay(
                         let q_resp = ui.add(
                             egui::TextEdit::singleline(&mut view.find_bar.opts.query)
                                 .desired_width(input_w)
-                                .margin(egui::Margin::symmetric(6, 4))
+                                .margin(egui::Margin::symmetric(if compact { 6 } else { 8 }, 5))
                                 .hint_text("Find..."),
                         );
                         if view.find_bar.request_focus_query {
@@ -336,9 +343,11 @@ pub(super) fn render_find_replace_overlay(
                                 )
                             };
                         let count_w = if view.find_bar.regex_error.is_some() {
-                            (110.0 * pal.m.scale).round()
+                            (104.0 * pal.m.scale).round()
+                        } else if compact {
+                            (40.0 * pal.m.scale).round()
                         } else {
-                            (58.0 * pal.m.scale).round()
+                            (48.0 * pal.m.scale).round()
                         };
                         let (cnt_r, _) = ui
                             .allocate_exact_size(egui::vec2(count_w, pal.m.row_h), Sense::hover());
@@ -396,7 +405,8 @@ pub(super) fn render_find_replace_overlay(
                     // Second row (when Replace mode is expanded)
                     if view.find_bar.replace_mode {
                         ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 3.0;
+                            ui.spacing_mut().item_spacing =
+                                egui::vec2(if compact { 3.0 } else { 5.0 }, 8.0);
                             ui.allocate_exact_size(
                                 egui::vec2(toggle_slot_w, pal.m.row_h),
                                 Sense::hover(),
@@ -404,7 +414,7 @@ pub(super) fn render_find_replace_overlay(
                             let r_resp = ui.add(
                                 egui::TextEdit::singleline(&mut view.find_bar.replacement)
                                     .desired_width(input_w)
-                                    .margin(egui::Margin::symmetric(6, 4))
+                                    .margin(egui::Margin::symmetric(if compact { 6 } else { 8 }, 5))
                                     .hint_text("Replace with ($1, ${name}, \\u...)"),
                             );
                             if r_resp.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {

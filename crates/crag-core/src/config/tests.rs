@@ -211,11 +211,12 @@ fn portable_mode_detects_marker_file_and_portable_data_directory() {
 fn editor_font_family_defaults_empty_and_roundtrips_toml() {
     let default_cfg = AppConfig::default();
     assert!(default_cfg.editor_font_family.is_empty());
+    assert_eq!(default_cfg.font_size, 14.0);
 
     // Legacy TOML without editor_font_family deserializes cleanly to empty string (built-in)
-    let legacy: AppConfig = toml::from_str("font_size = 14.0\n").unwrap();
+    let legacy: AppConfig = toml::from_str("font_size = 15.0\n").unwrap();
     assert!(legacy.editor_font_family.is_empty());
-    assert_eq!(legacy.font_size, 14.0);
+    assert_eq!(legacy.font_size, 15.0);
 
     // Non-empty editor_font_family round-trips cleanly
     let custom = AppConfig {
@@ -296,7 +297,7 @@ fn portable_config_save_and_load_child() {
     // First load before file exists returns defaults
     let initial = AppConfig::load();
     assert_eq!(initial.theme, ThemeKind::BasaltMonolith);
-    assert_eq!(initial.font_size, 13.0);
+    assert_eq!(initial.font_size, 14.0);
 
     // save() writes into isolated portable_data/settings.toml and load() restores it
     let custom = AppConfig {

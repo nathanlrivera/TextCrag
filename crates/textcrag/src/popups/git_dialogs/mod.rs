@@ -336,16 +336,19 @@ impl StashDialog {
                                                 Vec2::new(w, row_h),
                                                 Sense::click(),
                                             );
+                                            let pill = rect.shrink2(Vec2::new(6.0, 0.5));
+                                            let pill_rad =
+                                                egui::CornerRadius::same(pal.control_radius);
                                             if is_sel {
                                                 ui.painter().rect_filled(
-                                                    rect,
-                                                    0.0,
+                                                    pill,
+                                                    pill_rad,
                                                     pal.tree_sel_focused,
                                                 );
                                             } else if resp.hovered() {
                                                 ui.painter().rect_filled(
-                                                    rect,
-                                                    0.0,
+                                                    pill,
+                                                    pill_rad,
                                                     pal.stripe_hover,
                                                 );
                                             }
@@ -354,7 +357,7 @@ impl StashDialog {
                                                 egui::Align2::LEFT_CENTER,
                                                 format!("stash@{{{}}}", s.index),
                                                 FontId::monospace(pal.m.font_sm),
-                                                ThemePalette::row_fg(is_sel, true, pal.text_accent),
+                                                pal.row_fg(is_sel, true, pal.text_accent),
                                             );
                                             let msg_x = rect.min.x + id_col_w + 12.0;
                                             let clip = Rect::from_min_max(
@@ -367,11 +370,7 @@ impl StashDialog {
                                                 egui::Align2::LEFT_CENTER,
                                                 &s.message,
                                                 FontId::proportional(pal.m.font_md),
-                                                ThemePalette::row_fg(
-                                                    is_sel,
-                                                    true,
-                                                    pal.text_primary,
-                                                ),
+                                                pal.row_fg(is_sel, true, pal.text_primary),
                                             );
                                             if resp.clicked() {
                                                 self.selected = idx;

@@ -93,7 +93,7 @@ impl BranchesPopup {
                     close = true;
                 }
                 egui::Frame::NONE
-                    .inner_margin(Margin::same(10))
+                    .inner_margin(Margin::same(16))
                     .show(ui, |ui| {
                         let mut req_focus = self.focus_input && !self.creating_new;
                         let search_resp = popup_search_box(
@@ -110,7 +110,7 @@ impl BranchesPopup {
                         if self.focus_input && !self.creating_new {
                             self.focus_input = false;
                         }
-                        ui.add_space(6.0);
+                        ui.add_space(10.0);
 
                         if self.creating_new {
                             ui.horizontal(|ui| {
@@ -140,7 +140,7 @@ impl BranchesPopup {
                         } else if compact_button(ui, "+ New Branch...", false, pal).clicked() {
                             self.creating_new = true;
                         }
-                        ui.add_space(6.0);
+                        ui.add_space(10.0);
 
                         egui::Frame::NONE
                             .fill(pal.editor_bg)
@@ -155,7 +155,7 @@ impl BranchesPopup {
                                     .show(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
                                         ui.spacing_mut().item_spacing.y = 0.0;
-                                        let row_h = (pal.m.row_h + 2.0).round();
+                                        let row_h = (pal.m.row_h + 4.0).round();
                                         let mut flat_idx = 0usize;
                                         paint_branch_section_header(ui, "Local Branches", pal);
                                         for &bi in &model.local_indices {
@@ -298,9 +298,10 @@ impl BranchesPopup {
                                                 let highlighted =
                                                     is_sel || resp.hovered() || is_open;
                                                 if highlighted {
+                                                    let pill = resp.rect.shrink2(Vec2::new(6.0, 0.5));
                                                     ui.painter().rect_filled(
-                                                        resp.rect,
-                                                        0.0,
+                                                        pill,
+                                                        egui::CornerRadius::same(pal.control_radius),
                                                         pal.tree_sel_focused,
                                                     );
                                                 }
@@ -333,9 +334,10 @@ impl BranchesPopup {
                                             }
                                             let highlighted = is_sel || resp.hovered();
                                             if highlighted {
+                                                let pill = rect.shrink2(Vec2::new(6.0, 0.5));
                                                 ui.painter().rect_filled(
-                                                    rect,
-                                                    0.0,
+                                                    pill,
+                                                    egui::CornerRadius::same(pal.control_radius),
                                                     pal.tree_sel_focused,
                                                 );
                                             }
@@ -449,11 +451,7 @@ fn paint_branch_row_contents(
     // Right-side indicators: optional chevron + vector ahead/behind badges
     let mut right_x = rect.max.x - 12.0;
     if show_submenu_chevron {
-        let chev_col = if highlighted {
-            Color32::WHITE
-        } else {
-            pal.text_muted
-        };
+        let chev_col = pal.row_muted_fg(highlighted, true);
         paint_icon(
             ui.painter(),
             Pos2::new(right_x - 4.0, rect.center().y),
@@ -484,7 +482,7 @@ fn paint_branch_row_contents(
             Pos2::new(right_x, rect.center().y),
             badge_ic_sz,
             UiIcon::PullDown,
-            if highlighted {
+            if highlighted && pal.is_high_contrast {
                 Color32::WHITE
             } else {
                 pal.warn_color
@@ -510,7 +508,7 @@ fn paint_branch_row_contents(
             Pos2::new(right_x, rect.center().y),
             badge_ic_sz,
             UiIcon::PushUp,
-            if highlighted {
+            if highlighted && pal.is_high_contrast {
                 Color32::WHITE
             } else {
                 pal.vcs_modified
@@ -519,13 +517,12 @@ fn paint_branch_row_contents(
         right_x -= badge_ic_sz * 0.6 + 6.0;
     }
 
-    let name_col = if highlighted {
-        Color32::WHITE
-    } else if b.is_head {
+    let base_col = if b.is_head {
         pal.ok_green
     } else {
         pal.text_primary
     };
+    let name_col = pal.row_fg(highlighted, true, base_col);
     let font_id = FontId::proportional(pal.m.font_md);
     let avail_w = (right_x - text_x).max(24.0);
     let left_clip = Rect::from_min_max(

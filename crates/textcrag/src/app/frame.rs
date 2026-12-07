@@ -31,6 +31,19 @@ impl TextCragApp {
     pub(crate) fn render_frame(&mut self, ctx: &egui::Context) {
         self.poll_background_workers(ctx);
         let pal = apply_app_theme(ctx, &self.cfg);
+        if let Some(hwnd) = self.runtime.native_hwnd {
+            let dwm_key_id = egui::Id::new("textcrag_dwm_theme_key");
+            let theme_id = self.cfg.theme as u8;
+            if ctx.data(|d| d.get_temp::<u8>(dwm_key_id) != Some(theme_id)) {
+                crate::win_dwm::sync_dwm_window_colors(
+                    hwnd,
+                    pal.dwm_caption_rgb,
+                    pal.dwm_border_rgb,
+                    !pal.is_light,
+                );
+                ctx.data_mut(|d| d.insert_temp(dwm_key_id, theme_id));
+            }
+        }
         let in_dpi_transition = self.sync_window_and_dpi(ctx);
         self.poll_autosave_and_fs(ctx, in_dpi_transition);
 
@@ -599,8 +612,8 @@ impl TextCragApp {
                     ],
                     Stroke::new(1.0_f32, pal.border_dark),
                 );
-                ui.spacing_mut().item_spacing.y = 3.0;
-                ui.add_space(4.0);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.add_space(8.0);
                 if vertical_stripe_button(
                     ui,
                     ToolWindowId::Project,
@@ -622,8 +635,8 @@ impl TextCragApp {
                     self.toggle_tool_window(ToolWindowId::Commit);
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    ui.add_space(4.0);
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.add_space(8.0);
                     if vertical_stripe_button(
                         ui,
                         ToolWindowId::Find,
@@ -657,7 +670,7 @@ impl TextCragApp {
     ) {
         let screen_rect = ctx.screen_rect();
 
-        // Open Left Panel (`Project` / `Commit`)
+        // Open Left Panel (`Project` / `Commit`) — sits on outer Inverted-L shell
         if let Some(tw) = self.panels.open_left_tw {
             let min_left_w = (160.0 * pal.m.scale).round();
             let max_left_w = (screen_rect.width() * 0.65).max(min_left_w + 20.0);
@@ -671,25 +684,29 @@ impl TextCragApp {
                     .frame(egui::Frame::NONE.fill(pal.panel_bg))
                     .show(ctx, |ui| {
                         self.render_tool_window_body(ui, tw, pal, dispatched);
-                        let pr = ui.max_rect();
-                        ui.painter().line_segment(
-                            [
-                                Pos2::new(pr.max.x - 0.5, pr.min.y),
-                                Pos2::new(pr.max.x - 0.5, pr.max.y),
-                            ],
-                            Stroke::new(1.0_f32, pal.border_dark),
-                        );
+                        if pal.inset_gap <= 0.0 {
+                            let pr = ui.max_rect();
+                            ui.painter().line_segment(
+                                [
+                                    Pos2::new(pr.max.x - 0.5, pr.min.y),
+                                    Pos2::new(pr.max.x - 0.5, pr.max.y),
+                                ],
+                                Stroke::new(1.0_f32, pal.border_hairline),
+                            );
+                        }
                     });
             if !in_dpi_transition && screen_rect.width() >= 640.0 {
                 self.panels.left_panel_width = panel_resp.response.rect.width();
             }
         }
 
-        // Open Bottom Panel (`Git Log` / `Find`)
+        // Open Bottom Panel (`Git Log` / `Find`) — sibling Inverted-L rounded inset card
         if let Some(tw) = self.panels.open_bottom_tw {
             let min_bot_h = (110.0 * pal.m.scale).round();
             let max_bot_h = (screen_rect.height() * 0.65).max(min_bot_h + 20.0);
             let height = self.panels.bottom_panel_height.clamp(min_bot_h, max_bot_h);
+            let gap = pal.inset_gap;
+            let rad = pal.inset_radius;
             let panel_resp = egui::TopBottomPanel::bottom(egui::Id::new((
                 "bottom_tw_panel",
                 self.runtime.dpi_epoch,
@@ -698,17 +715,42 @@ impl TextCragApp {
             .height_range(min_bot_h..=max_bot_h)
             .resizable(true)
             .show_separator_line(false)
-            .frame(egui::Frame::NONE.fill(pal.panel_bg))
+            .frame(egui::Frame::NONE.fill(pal.shell_bg))
             .show(ctx, |ui| {
-                self.render_tool_window_body(ui, tw, pal, dispatched);
-                let pr = ui.max_rect();
-                ui.painter().line_segment(
-                    [
-                        Pos2::new(pr.min.x, pr.min.y + 0.5),
-                        Pos2::new(pr.max.x, pr.min.y + 0.5),
-                    ],
-                    Stroke::new(1.0_f32, pal.border_dark),
-                );
+                let (_, outer) = ui.allocate_space(ui.available_size());
+                if gap > 0.0 {
+                    let card_rect = Rect::from_min_max(
+                        Pos2::new(outer.min.x + gap, outer.min.y),
+                        Pos2::new(
+                            (outer.max.x - gap).max(outer.min.x + gap + 20.0),
+                            (outer.max.y - gap).max(outer.min.y + 20.0),
+                        ),
+                    );
+                    ui.painter().rect_filled(card_rect, rad, pal.editor_bg);
+                    let inner_rect = card_rect.shrink(1.0);
+                    let mut card_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(inner_rect)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    card_ui.set_clip_rect(inner_rect.intersect(ui.clip_rect()));
+                    self.render_tool_window_body(&mut card_ui, tw, pal, dispatched);
+                    ui.painter().rect_stroke(
+                        card_rect,
+                        rad,
+                        Stroke::new(1.0_f32, pal.border_hairline),
+                        egui::StrokeKind::Inside,
+                    );
+                } else {
+                    self.render_tool_window_body(ui, tw, pal, dispatched);
+                    ui.painter().line_segment(
+                        [
+                            Pos2::new(outer.min.x, outer.min.y + 0.5),
+                            Pos2::new(outer.max.x, outer.min.y + 0.5),
+                        ],
+                        Stroke::new(1.0_f32, pal.border_hairline),
+                    );
+                }
             });
             if !in_dpi_transition && screen_rect.height() >= 420.0 {
                 self.panels.bottom_panel_height = panel_resp.response.rect.height();
@@ -722,17 +764,45 @@ impl TextCragApp {
         pal: &ThemePalette,
         dispatched: &mut Vec<ActionId>,
     ) {
+        let gap = pal.inset_gap;
+        let rad = pal.inset_radius;
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(pal.editor_bg))
+            .frame(egui::Frame::NONE.fill(pal.shell_bg))
             .show(ctx, |ui| {
+                let (_, outer) = ui.allocate_space(ui.available_size());
+                let card_rect = if gap > 0.0 {
+                    Rect::from_min_max(
+                        Pos2::new(outer.min.x + gap, outer.min.y + gap),
+                        Pos2::new(
+                            (outer.max.x - gap).max(outer.min.x + gap + 20.0),
+                            (outer.max.y - gap).max(outer.min.y + gap + 20.0),
+                        ),
+                    )
+                } else {
+                    outer
+                };
+                ui.painter().rect_filled(card_rect, rad, pal.editor_bg);
+                let inner_rect = if gap > 0.0 {
+                    card_rect.shrink(1.0)
+                } else {
+                    card_rect
+                };
+                let mut canvas_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(inner_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                canvas_ui.set_clip_rect(inner_rect.intersect(ui.clip_rect()));
+                canvas_ui.spacing_mut().item_spacing.y = 0.0;
+                let ui = &mut canvas_ui;
                 // External disk conflict banner (theme-safe contrast + right-aligned action buttons)
                 if let Some(conflict) = self.workspace.vfs.conflicts().first().cloned() {
                     let conf_resp = egui::Frame::NONE
                         .fill(pal.diff_conflict_bg)
-                        .inner_margin(egui::Margin::symmetric(10, 5))
+                        .inner_margin(egui::Margin::symmetric(14, 8))
                         .show(ui, |ui| {
                             let avail_w = ui.available_width().max(120.0);
-                            let row_h = pal.m.row_h.max(26.0);
+                            let row_h = pal.m.row_h.max(28.0);
                             let (_, row_rect) = ui.allocate_space(egui::vec2(avail_w, row_h));
                             let mut btns_left_x = row_rect.max.x;
 
@@ -744,7 +814,7 @@ impl TextCragApp {
                                     .layout(egui::Layout::right_to_left(egui::Align::Center)),
                             );
                             btn_ui.set_clip_rect(row_rect.intersect(ui.clip_rect()));
-                            btn_ui.spacing_mut().item_spacing.x = 6.0;
+                            btn_ui.spacing_mut().item_spacing.x = 8.0;
                             let diff_btn = compact_button(&mut btn_ui, "View Diff", false, pal);
                             btns_left_x = btns_left_x.min(diff_btn.rect.min.x);
                             if diff_btn.clicked() {
@@ -935,6 +1005,14 @@ impl TextCragApp {
                 }
                 for act in sctx.actions {
                     self.apply_split_ui_action(act, dispatched);
+                }
+                if gap > 0.0 {
+                    ui.painter().rect_stroke(
+                        card_rect,
+                        rad,
+                        Stroke::new(1.0_f32, pal.border_hairline),
+                        egui::StrokeKind::Inside,
+                    );
                 }
             });
     }

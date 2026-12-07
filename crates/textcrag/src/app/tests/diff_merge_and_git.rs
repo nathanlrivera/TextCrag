@@ -154,7 +154,7 @@ fn git_diff_series_and_startup_modes() {
 
     // GitRevertLines on modified buffer
     app.execute_action(&ctx, ActionId::GitRevertLines);
-    assert_eq!(app.runtime.status_msg, "Rolled back VCS hunk");
+    assert_eq!(app.runtime.status_msg, "Rolled back Git hunk");
 
     // step_diff_series: missing, no series, single-item, dirty guard, WorkingTree, Commit
     app.step_diff_series(DiffTabId(9999), 1);

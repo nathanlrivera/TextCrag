@@ -727,7 +727,7 @@ fn split_canvas_vertical_divider_diff_hunks_buffer_outcomes_and_merge_tab_ui() {
 
     open_vcs_popup(&mut app, hid);
     assert!(click_label(&ctx, &mut app, "Revert", 1400.0, 900.0));
-    assert_eq!(app.runtime.status_msg, "Rolled back VCS hunk");
+    assert_eq!(app.runtime.status_msg, "Rolled back Git hunk");
     assert!(app
         .workspace
         .vfs

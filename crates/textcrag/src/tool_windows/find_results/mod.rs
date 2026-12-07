@@ -204,11 +204,11 @@ impl FindResultsState {
 
     fn render_toolbar(&mut self, ui: &mut Ui, pal: &ThemePalette, act: &mut FindResultsAction) {
         let tb_resp = egui::Frame::NONE
-            .fill(pal.chrome_bg)
-            .inner_margin(egui::Margin::symmetric(10, 5))
+            .fill(Color32::TRANSPARENT)
+            .inner_margin(egui::Margin::symmetric(12, 8))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     let (ic_r, _) = ui.allocate_exact_size(
                         egui::vec2(pal.m.icon_sz, (pal.m.icon_sz + 8.0).round()),
                         Sense::hover(),
@@ -256,8 +256,8 @@ impl FindResultsState {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.replacement)
                                 .font(FontId::proportional(pal.m.font_sm))
-                                .margin(egui::Margin::symmetric(6, 4))
-                                .desired_width((160.0 * pal.m.scale).round()),
+                                .margin(egui::Margin::symmetric(8, 5))
+                                .desired_width((168.0 * pal.m.scale).round()),
                         );
                         let mask_valid =
                             crag_search::FileMaskFilter::parse(&self.file_mask).is_ok();
@@ -477,10 +477,20 @@ impl FindResultsState {
             focused,
             pal,
         } = *spec;
+        let pill = if pal.is_high_contrast {
+            rect
+        } else {
+            rect.shrink2(egui::vec2(6.0, 0.5))
+        };
+        let pill_rad = if pal.is_high_contrast {
+            egui::CornerRadius::ZERO
+        } else {
+            egui::CornerRadius::same(pal.control_radius)
+        };
         if is_sel {
             ui.painter().rect_filled(
-                rect,
-                0.0,
+                pill,
+                pill_rad,
                 if focused {
                     pal.tree_sel_focused
                 } else {
@@ -488,7 +498,7 @@ impl FindResultsState {
                 },
             );
         } else if hovered {
-            ui.painter().rect_filled(rect, 0.0, pal.stripe_hover);
+            ui.painter().rect_filled(pill, pill_rad, pal.stripe_hover);
         }
 
         let text_x = rect.min.x + (32.0 * pal.m.scale).round();
@@ -501,7 +511,7 @@ impl FindResultsState {
         let body_col = if is_excl {
             pal.row_muted_fg(is_sel, focused)
         } else {
-            ThemePalette::row_fg(is_sel, focused, pal.text_primary)
+            pal.row_fg(is_sel, focused, pal.text_primary)
         };
         let loc_strike = if is_excl {
             Stroke::new(1.0_f32, loc_col)

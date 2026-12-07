@@ -13,11 +13,11 @@ use self::model::KeymapConflictChecker;
 use self::model::{matches_filter, SettingsDraft};
 
 use crate::popups::code_popups::{dialog_frame, popup_search_box};
-use crate::theme::{compact_button, dialog_button, ThemePalette};
+use crate::theme::{compact_button, dialog_button, font_ui_medium, ThemePalette};
 use crate::widgets::icons::{paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::menu_row;
 use crag_core::{ActionId, AppConfig, KeyChord, KeymapRegistry, ThemeKind, TrimWhitespaceMode};
-use egui::{Color32, CornerRadius, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{CornerRadius, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum SettingsSection {
@@ -144,8 +144,8 @@ impl SettingsDialog {
 
         // Clamp strictly inside the active viewport so Settings ALWAYS fits on screen (including 4K @ 200-250% DPI).
         let safe_screen = ctx.screen_rect().shrink(16.0);
-        let max_inner_w = (safe_screen.width() - 28.0).max(320.0);
-        let max_inner_h = (safe_screen.height() - 68.0).max(220.0);
+        let max_inner_w = (safe_screen.width() - 40.0).max(320.0);
+        let max_inner_h = (safe_screen.height() - 104.0).max(220.0);
         let min_inner_w = 500.0_f32.min(max_inner_w);
         let min_inner_h = 320.0_f32.min(max_inner_h);
         let def_inner_w = (780.0 * pal.m.scale.min(1.25))
@@ -172,7 +172,7 @@ impl SettingsDialog {
             .default_size(Vec2::new(def_inner_w, def_inner_h));
 
         if just_opened {
-            let init_outer = Vec2::new(def_inner_w + 20.0, def_inner_h + 48.0);
+            let init_outer = Vec2::new(def_inner_w + 34.0, def_inner_h + 76.0);
             let centered = (safe_screen.center() - init_outer * 0.5).max(safe_screen.min);
             win = win.current_pos(centered);
         }
@@ -184,7 +184,7 @@ impl SettingsDialog {
             let body_h = ui.available_height().clamp(min_inner_h, max_inner_h);
             let (_, full_rect) = ui.allocate_space(Vec2::new(body_w, body_h));
 
-            let footer_h = (pal.m.row_h + 14.0).round();
+            let footer_h = (pal.m.row_h + 20.0).round();
             let footer_rect = Rect::from_min_max(
                 Pos2::new(
                     full_rect.min.x,
@@ -192,10 +192,10 @@ impl SettingsDialog {
                 ),
                 full_rect.max,
             );
-            let content_bottom = (footer_rect.min.y - 6.0).max(full_rect.min.y + 40.0);
-            let left_w = (210.0 * pal.m.scale.min(1.15))
+            let content_bottom = (footer_rect.min.y - 10.0).max(full_rect.min.y + 40.0);
+            let left_w = (220.0 * pal.m.scale.min(1.15))
                 .round()
-                .clamp(150.0, (body_w * 0.34).max(150.0));
+                .clamp(160.0, (body_w * 0.34).max(160.0));
             let left_rect = Rect::from_min_max(
                 full_rect.min,
                 Pos2::new(
@@ -203,10 +203,10 @@ impl SettingsDialog {
                     content_bottom,
                 ),
             );
-            let sep_x = left_rect.max.x + 6.0;
+            let sep_x = left_rect.max.x + 12.0;
             let right_rect = Rect::from_min_max(
                 Pos2::new(
-                    (sep_x + (18.0 * pal.m.scale).round()).min(full_rect.max.x),
+                    (sep_x + (22.0 * pal.m.scale).round()).min(full_rect.max.x),
                     full_rect.min.y + 4.0,
                 ),
                 Pos2::new(full_rect.max.x, content_bottom),
@@ -214,28 +214,28 @@ impl SettingsDialog {
 
             // Fill left sidebar region & paint crisp edge-to-edge 1px dividers with unbroken T-junctions
             let sidebar_bg = Rect::from_min_max(
-                Pos2::new(full_rect.min.x - 10.0, full_rect.min.y - 10.0),
+                Pos2::new(full_rect.min.x - 16.0, full_rect.min.y - 16.0),
                 Pos2::new(sep_x, footer_rect.min.y),
             );
             ui.painter().rect_filled(sidebar_bg, 0.0, pal.panel_bg);
             ui.painter().line_segment(
                 [
-                    Pos2::new(full_rect.min.x - 10.0, full_rect.min.y - 10.0),
-                    Pos2::new(full_rect.max.x + 10.0, full_rect.min.y - 10.0),
+                    Pos2::new(full_rect.min.x - 16.0, full_rect.min.y - 16.0),
+                    Pos2::new(full_rect.max.x + 16.0, full_rect.min.y - 16.0),
                 ],
                 Stroke::new(1.0_f32, pal.border_dark),
             );
             ui.painter().line_segment(
                 [
-                    Pos2::new(sep_x, full_rect.min.y - 10.0),
+                    Pos2::new(sep_x, full_rect.min.y - 16.0),
                     Pos2::new(sep_x, footer_rect.min.y),
                 ],
                 Stroke::new(1.0_f32, pal.border_dark),
             );
             ui.painter().line_segment(
                 [
-                    Pos2::new(full_rect.min.x - 10.0, footer_rect.min.y),
-                    Pos2::new(full_rect.max.x + 10.0, footer_rect.min.y),
+                    Pos2::new(full_rect.min.x - 16.0, footer_rect.min.y),
+                    Pos2::new(full_rect.max.x + 16.0, footer_rect.min.y),
                 ],
                 Stroke::new(1.0_f32, pal.border_dark),
             );
@@ -256,7 +256,7 @@ impl SettingsDialog {
                 "settings_sidebar_search",
                 pal,
             );
-            left_ui.add_space(10.0);
+            left_ui.add_space(12.0);
             let q = self.search_query.trim().to_ascii_lowercase();
             if search_resp.changed() {
                 if let Some(first_match) = SettingsDraft::resolve_search_section(self.section, &q) {
@@ -314,9 +314,9 @@ impl SettingsDialog {
                     .strong()
                     .color(pal.text_primary),
             );
-            right_ui.add_space(4.0);
+            right_ui.add_space(6.0);
             right_ui.separator();
-            right_ui.add_space(10.0);
+            right_ui.add_space(14.0);
 
             if self.section == SettingsSection::Keymap {
                 if self.show_keymap_tab(&mut right_ui, cfg, keymap, pal) {
@@ -332,14 +332,14 @@ impl SettingsDialog {
                         egui::Frame::NONE
                             .inner_margin(egui::Margin {
                                 left: 2,
-                                right: 6,
+                                right: 8,
                                 top: 2,
-                                bottom: 6,
+                                bottom: 10,
                             })
                             .show(ui, |ui| {
                                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                                ui.spacing_mut().item_spacing = Vec2::new(8.0, 7.0);
-                                ui.spacing_mut().icon_spacing = 7.0;
+                                ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+                                ui.spacing_mut().icon_spacing = 8.0;
                                 match self.section {
                                     SettingsSection::SystemSettings => {
                                         if show_system_settings_section(ui, cfg, &q, pal) {
@@ -374,8 +374,8 @@ impl SettingsDialog {
 
             // 3. Bottom Dialog Button Bar (`OK`, `Cancel`, `Apply`)
             let btn_rect = Rect::from_min_max(
-                Pos2::new(footer_rect.min.x, footer_rect.min.y + 8.0),
-                Pos2::new(full_rect.max.x - 4.0, full_rect.max.y + 2.0),
+                Pos2::new(footer_rect.min.x, footer_rect.min.y + 12.0),
+                Pos2::new(full_rect.max.x, full_rect.max.y),
             );
             let mut footer_ui = ui.new_child(
                 egui::UiBuilder::new()
@@ -383,7 +383,7 @@ impl SettingsDialog {
                     .layout(egui::Layout::right_to_left(egui::Align::Center)),
             );
             footer_ui.set_clip_rect(btn_rect.expand(2.0).intersect(ui.clip_rect()));
-            footer_ui.spacing_mut().item_spacing.x = 8.0;
+            footer_ui.spacing_mut().item_spacing.x = 10.0;
 
             let is_dirty = SettingsDraft::is_dirty(self.backup_cfg.as_ref(), cfg);
             footer_ui.add_enabled_ui(is_dirty, |ui| {
@@ -933,18 +933,18 @@ fn paint_tree_item(
     let row_h = (pal.m.row_h + 2.0).round();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::click());
     let pill = rect.shrink2(Vec2::new(4.0, 1.0));
+    let pill_rad = CornerRadius::same(pal.control_radius);
     if selected {
         ui.painter()
-            .rect_filled(pill, CornerRadius::same(4), pal.tree_sel_focused);
+            .rect_filled(pill, pill_rad, pal.tree_sel_focused);
     } else if resp.hovered() {
-        ui.painter()
-            .rect_filled(pill, CornerRadius::same(4), pal.stripe_hover);
+        ui.painter().rect_filled(pill, pill_rad, pal.stripe_hover);
     }
     let matched = !query_lower.is_empty()
         && (sec.tree_label().to_ascii_lowercase().contains(query_lower)
             || sec.search_keywords().contains(query_lower));
     let col = if selected {
-        Color32::WHITE
+        pal.row_fg(true, true, pal.text_primary)
     } else if matched {
         pal.warn_color
     } else {
@@ -960,11 +960,16 @@ fn paint_tree_item(
         Pos2::new(rect.max.x - 8.0, rect.max.y),
     )
     .intersect(ui.clip_rect());
+    let font = if selected {
+        font_ui_medium(pal.m.font_sm)
+    } else {
+        FontId::proportional(pal.m.font_sm)
+    };
     ui.painter().with_clip_rect(clip).text(
         Pos2::new(rect.min.x + x_pad, rect.center().y),
         egui::Align2::LEFT_CENTER,
         sec.tree_label(),
-        FontId::proportional(pal.m.font_md),
+        font,
         col,
     );
     resp.clicked()

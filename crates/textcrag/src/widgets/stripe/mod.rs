@@ -60,8 +60,8 @@ impl ToolWindowId {
     }
 }
 
-/// Paints a 36×36 upright tool-window icon rail button with active accent bar,
-/// optional bottom-right count badge, and hover tooltip.
+/// Paints a compact upright tool-window icon rail button with a centered
+/// rounded-square active/hover pill tile, optional quiet count badge, and hover tooltip.
 pub(crate) fn vertical_stripe_button(
     ui: &mut Ui,
     tw: ToolWindowId,
@@ -70,41 +70,54 @@ pub(crate) fn vertical_stripe_button(
     badge: Option<&str>,
     pal: &ThemePalette,
 ) -> bool {
-    let side = (pal.m.stripe_w - 1.0).max(30.0);
+    let side = (pal.m.stripe_w - 1.0).max(36.0);
     let btn_size = Vec2::splat(side);
     let (rect, resp) = ui.allocate_exact_size(btn_size, Sense::click());
 
-    // Active state is shown by a 3px accent bar on the rail's outer edge and an accent-tinted
-    // icon (no filled tile highlight).
-    let bg = if resp.hovered() {
-        pal.stripe_hover
-    } else {
-        pal.stripe_bg
-    };
-    ui.painter().rect_filled(rect, 0.0, bg);
+    let tile_sz = (side - 10.0).clamp(26.0, 34.0);
+    let tile_rect = Rect::from_center_size(rect.center(), Vec2::splat(tile_sz));
+    let tile_rad = CornerRadius::same(pal.control_radius);
 
-    if active {
-        let bar_w = 3.0;
-        let accent_rect = if left_side {
-            Rect::from_min_size(rect.min, Vec2::new(bar_w, rect.height()))
+    if pal.is_high_contrast {
+        let bg = if resp.hovered() {
+            pal.stripe_hover
         } else {
-            Rect::from_min_size(
-                Pos2::new(rect.max.x - bar_w, rect.min.y),
-                Vec2::new(bar_w, rect.height()),
-            )
+            pal.stripe_bg
         };
+        ui.painter().rect_filled(rect, 0.0, bg);
+        if active {
+            let bar_w = 3.0;
+            let accent_rect = if left_side {
+                Rect::from_min_size(rect.min, Vec2::new(bar_w, rect.height()))
+            } else {
+                Rect::from_min_size(
+                    Pos2::new(rect.max.x - bar_w, rect.min.y),
+                    Vec2::new(bar_w, rect.height()),
+                )
+            };
+            ui.painter()
+                .rect_filled(accent_rect, 0.0, pal.tab_underline);
+        }
+    } else if active {
         ui.painter()
-            .rect_filled(accent_rect, 0.0, pal.tab_underline);
+            .rect_filled(tile_rect, tile_rad, pal.rail_pill_active);
+    } else if resp.hovered() {
+        ui.painter()
+            .rect_filled(tile_rect, tile_rad, pal.stripe_hover);
     }
 
     let icon_col = if active {
-        pal.tab_underline
+        if pal.is_high_contrast {
+            pal.tab_underline
+        } else {
+            pal.text_bright
+        }
     } else if resp.hovered() {
         pal.text_bright
     } else {
         pal.text_muted
     };
-    let ic_sz = (pal.m.icon_sz + 2.0).clamp(16.0, 24.0);
+    let ic_sz = (pal.m.icon_sz + 1.0).clamp(15.0, 22.0);
     paint_icon(ui.painter(), rect.center(), ic_sz, tw.icon(), icon_col);
 
     if let Some(raw_badge) = badge.filter(|b| !b.is_empty()) {
@@ -114,18 +127,24 @@ pub(crate) fn vertical_stripe_button(
             } else {
                 raw_badge
             };
-        let b_font = FontId::proportional((pal.m.font_xs - 2.0).max(8.5));
+        let b_font = FontId::proportional((pal.m.font_xs - 1.5).max(9.0));
         let galley = ui
             .painter()
-            .layout_no_wrap(badge_text.to_string(), b_font, Color32::WHITE);
-        let pill_w = (galley.size().x + 6.0).max(13.0).min(rect.width() - 4.0);
-        let pill_h = (galley.size().y + 2.0).max(11.0);
+            .layout_no_wrap(badge_text.to_string(), b_font, pal.rail_badge_fg);
+        let pill_w = (galley.size().x + 6.0).max(14.0).min(rect.width() - 4.0);
+        let pill_h = (galley.size().y + 2.0).max(12.0);
         let pill_rect = Rect::from_min_size(
-            Pos2::new(rect.max.x - pill_w - 2.0, rect.max.y - pill_h - 2.0),
+            Pos2::new(rect.max.x - pill_w - 3.0, rect.max.y - pill_h - 3.0),
             Vec2::new(pill_w, pill_h),
         );
         ui.painter()
-            .rect_filled(pill_rect, CornerRadius::same(6), pal.button_primary_bg);
+            .rect_filled(pill_rect, CornerRadius::same(4), pal.rail_badge_bg);
+        ui.painter().rect_stroke(
+            pill_rect,
+            CornerRadius::same(4),
+            egui::Stroke::new(1.0_f32, pal.border_hairline),
+            egui::StrokeKind::Inside,
+        );
         ui.painter().galley(
             Pos2::new(
                 (pill_rect.center().x - galley.size().x * 0.5).round(),

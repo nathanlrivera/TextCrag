@@ -726,20 +726,9 @@ fn confirm_delete_skips_file_read_and_prunes_deleted_subtree_and_toolbar_clears_
     assert!(!st.expanded.contains(&canon_nested_dir));
     assert!(!st.selected.contains(&canon_nested_file));
 
-    // Regression: Opening a new file-op modal from toolbar clears any stale `file_op_error`.
+    // Regression: Opening a new file-op modal from the merged Project header clears any stale `file_op_error`.
     st.file_op_error = Some("stale error".into());
-    let (out, _) = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &tctx);
-    let bar_y = find_text_pos(&out, "Project").expect("Project label").y;
-    let _ = run_tree_frame(
-        &ctx,
-        raw_with(click_at(
-            Pos2::new(470.0, bar_y),
-            egui::PointerButton::Primary,
-            egui::Modifiers::NONE,
-        )),
-        &mut st,
-        &tctx,
-    );
+    st.trigger_new_dir(Some(root));
     assert!(matches!(st.file_op_modal, Some(FileOpModal::NewDir { .. })));
     assert!(st.file_op_error.is_none());
 }

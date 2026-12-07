@@ -323,9 +323,13 @@ fn find_in_files_ui_controls_tabs_replace_keyboard_and_live_preview() {
     });
     assert!(!dlg.recursive);
 
+    assert!(
+        find_exact(&f_tabs, "VCS Changed").is_none(),
+        "Find in Files modal must label the Git scope as 'Git Changed', not 'VCS Changed'"
+    );
     for (lbl, expected) in [
         ("Open Files", FindInFilesScopeTab::OpenFiles),
-        ("VCS Changed", FindInFilesScopeTab::VcsChanged),
+        ("Git Changed", FindInFilesScopeTab::VcsChanged),
         ("In Project", FindInFilesScopeTab::InProject),
     ] {
         let p = find_exact(&f_tabs, lbl).expect(lbl);

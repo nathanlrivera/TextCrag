@@ -268,7 +268,7 @@ impl TextCragApp {
                 {
                     if let Some(buf) = self.workspace.vfs.get_mut(bid) {
                         buf.replace_all_text(&rolled, &mut tab.view.carets);
-                        self.runtime.status_msg = "Rolled back VCS hunk".into();
+                        self.runtime.status_msg = "Rolled back Git hunk".into();
                     }
                 }
             }

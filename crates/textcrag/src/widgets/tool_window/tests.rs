@@ -102,8 +102,8 @@ fn tool_window_header_focus_hide_and_project_options_popup() {
 
     let (_, rect, _) = run_header(vec![]);
     let btn_sz = (pal.m.header_h - 6.0).clamp(22.0, 28.0);
-    let right_pad = (8.0 * pal.m.scale).round();
-    let gap = (4.0 * pal.m.scale).round();
+    let right_pad = (10.0 * pal.m.scale).round();
+    let gap = (5.0 * pal.m.scale).round();
     let hide_c = Pos2::new(rect.max.x - right_pad - btn_sz * 0.5, rect.center().y);
     let gear_c = Pos2::new(hide_c.x - btn_sz - gap, rect.center().y);
     let title_c = Pos2::new(rect.min.x + 40.0, rect.center().y);

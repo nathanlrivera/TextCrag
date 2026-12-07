@@ -1,4 +1,4 @@
-//! Top Menu Bar (`File  Edit  View  Navigate  Git/VCS  Window  Help`),
+//! Top Menu Bar (`File  Edit  View  Navigate  Git  Window  Help`),
 //! Breadcrumb Navigation Bar, and Interactive Footer Status Bar.
 
 mod bars;
@@ -20,14 +20,14 @@ use egui::{Color32, CornerRadius, FontId, Pos2, Sense, Stroke, Ui, Vec2};
 /// and horizontal inset so divider lines never graze adjacent menu item text.
 pub(crate) fn menu_separator(ui: &mut Ui, pal: &ThemePalette) {
     ui.spacing_mut().item_spacing.y = 0.0;
-    let min_w = (268.0 * pal.m.scale).max(248.0);
+    let min_w = (276.0 * pal.m.scale).max(256.0);
     let row_w = ui.available_width().max(min_w);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(row_w, 9.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(row_w, 11.0), Sense::hover());
     let y = rect.center().y.round() + 0.5;
     ui.painter().line_segment(
         [
-            Pos2::new(rect.min.x + 8.0, y),
-            Pos2::new(rect.max.x - 8.0, y),
+            Pos2::new(rect.min.x + 10.0, y),
+            Pos2::new(rect.max.x - 10.0, y),
         ],
         Stroke::new(1.0_f32, pal.border_dark),
     );
@@ -43,10 +43,10 @@ pub(crate) fn menu_row(
     pal: &ThemePalette,
 ) -> bool {
     ui.spacing_mut().item_spacing.y = 0.0;
-    let min_w = (268.0 * pal.m.scale).max(248.0);
-    let h = (pal.m.row_h + 2.0).round();
-    let gutter_w = (28.0 * pal.m.scale).round();
-    let right_pad = (14.0 * pal.m.scale).round();
+    let min_w = (276.0 * pal.m.scale).max(256.0);
+    let h = pal.m.row_h.round();
+    let gutter_w = (30.0 * pal.m.scale).round();
+    let right_pad = (16.0 * pal.m.scale).round();
 
     let lbl_font = FontId::proportional(pal.m.font_md);
     let sc_font = FontId::proportional(pal.m.font_sm);
@@ -66,21 +66,16 @@ pub(crate) fn menu_row(
 
     let hovered = resp.hovered();
     if hovered {
-        let pill = rect.shrink2(Vec2::new(4.0, 1.0));
-        ui.painter()
-            .rect_filled(pill, CornerRadius::same(3), pal.tree_sel_focused);
+        let pill = rect.shrink2(Vec2::new(6.0, 1.0));
+        ui.painter().rect_filled(
+            pill,
+            CornerRadius::same(pal.control_radius),
+            pal.tree_sel_focused,
+        );
     }
 
-    let text_col = if hovered {
-        Color32::WHITE
-    } else {
-        pal.text_primary
-    };
-    let sc_col = if hovered {
-        Color32::from_gray(230)
-    } else {
-        pal.text_muted
-    };
+    let text_col = pal.row_fg(hovered, true, pal.text_primary);
+    let sc_col = pal.row_muted_fg(hovered, true);
 
     if checked == Some(true) {
         paint_icon(
@@ -118,9 +113,9 @@ pub(crate) fn menu_row(
 /// Renders a muted section header inside a dropdown/context menu aligned to `gutter_w`.
 pub(crate) fn menu_header(ui: &mut Ui, title: &str, pal: &ThemePalette) {
     ui.spacing_mut().item_spacing.y = 0.0;
-    let min_w = (268.0 * pal.m.scale).max(248.0);
-    let h = (pal.m.row_h - 2.0).max(22.0);
-    let gutter_w = (28.0 * pal.m.scale).round();
+    let min_w = (276.0 * pal.m.scale).max(256.0);
+    let h = (pal.m.row_h - 2.0).max(24.0);
+    let gutter_w = (30.0 * pal.m.scale).round();
     let row_w = ui.available_width().max(min_w);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(row_w, h), Sense::hover());
     ui.painter().text(
@@ -142,10 +137,10 @@ pub(crate) fn menu_icon_row(
     pal: &ThemePalette,
 ) -> bool {
     ui.spacing_mut().item_spacing.y = 0.0;
-    let min_w = (268.0 * pal.m.scale).max(248.0);
-    let h = (pal.m.row_h + 2.0).round();
-    let gutter_w = (28.0 * pal.m.scale).round();
-    let right_pad = (14.0 * pal.m.scale).round();
+    let min_w = (276.0 * pal.m.scale).max(256.0);
+    let h = pal.m.row_h.round();
+    let gutter_w = (30.0 * pal.m.scale).round();
+    let right_pad = (16.0 * pal.m.scale).round();
 
     let lbl_font = FontId::proportional(pal.m.font_md);
     let sc_font = FontId::proportional(pal.m.font_sm);
@@ -165,21 +160,16 @@ pub(crate) fn menu_icon_row(
 
     let hovered = resp.hovered();
     if hovered {
-        let pill = rect.shrink2(Vec2::new(4.0, 1.0));
-        ui.painter()
-            .rect_filled(pill, CornerRadius::same(3), pal.tree_sel_focused);
+        let pill = rect.shrink2(Vec2::new(6.0, 1.0));
+        ui.painter().rect_filled(
+            pill,
+            CornerRadius::same(pal.control_radius),
+            pal.tree_sel_focused,
+        );
     }
 
-    let text_col = if hovered {
-        Color32::WHITE
-    } else {
-        pal.text_primary
-    };
-    let sc_col = if hovered {
-        Color32::from_gray(230)
-    } else {
-        pal.text_muted
-    };
+    let text_col = pal.row_fg(hovered, true, pal.text_primary);
+    let sc_col = pal.row_muted_fg(hovered, true);
     let ic_center = Pos2::new(rect.min.x + 4.0 + (gutter_w - 4.0) * 0.5, rect.center().y);
     if let Some((ic, col)) = icon {
         paint_icon(
@@ -188,7 +178,7 @@ pub(crate) fn menu_icon_row(
             (pal.m.icon_sz - 2.0).max(13.0),
             ic,
             if hovered && col != pal.folder_color {
-                Color32::WHITE
+                text_col
             } else {
                 col
             },
@@ -235,10 +225,10 @@ pub(crate) fn menu_submenu(
     add_contents: impl FnOnce(&mut Ui),
 ) {
     ui.spacing_mut().item_spacing.y = 0.0;
-    let min_w = (268.0 * pal.m.scale).max(248.0);
-    let h = (pal.m.row_h + 2.0).round();
-    let gutter_w = (28.0 * pal.m.scale).round();
-    let right_pad = (14.0 * pal.m.scale).round();
+    let min_w = (276.0 * pal.m.scale).max(256.0);
+    let h = pal.m.row_h.round();
+    let gutter_w = (30.0 * pal.m.scale).round();
+    let right_pad = (16.0 * pal.m.scale).round();
     let lbl_font = FontId::proportional(pal.m.font_md);
     let lbl_g =
         ui.painter()
@@ -285,20 +275,15 @@ pub(crate) fn menu_submenu(
 
     let highlighted = resp.hovered() || is_open;
     if highlighted {
-        let pill = resp.rect.shrink2(Vec2::new(4.0, 1.0));
-        ui.painter()
-            .rect_filled(pill, CornerRadius::same(3), pal.tree_sel_focused);
+        let pill = resp.rect.shrink2(Vec2::new(6.0, 1.0));
+        ui.painter().rect_filled(
+            pill,
+            CornerRadius::same(pal.control_radius),
+            pal.tree_sel_focused,
+        );
     }
-    let text_col = if highlighted {
-        Color32::WHITE
-    } else {
-        pal.text_primary
-    };
-    let chev_col = if highlighted {
-        Color32::WHITE
-    } else {
-        pal.text_muted
-    };
+    let text_col = pal.row_fg(highlighted, true, pal.text_primary);
+    let chev_col = pal.row_muted_fg(highlighted, true);
 
     ui.painter().galley(
         Pos2::new(
@@ -350,15 +335,21 @@ pub(crate) fn compact_pill_menu_button(
     let is_open = menu_open || inner_resp.inner.is_some();
 
     let text_col = if is_open {
-        ui.painter()
-            .rect_filled(resp.rect, CornerRadius::same(3), pal.header_focused);
+        ui.painter().rect_filled(
+            resp.rect,
+            CornerRadius::same(pal.control_radius),
+            pal.header_focused,
+        );
         pal.header_fg(true)
     } else if resp.hovered() {
-        ui.painter()
-            .rect_filled(resp.rect, CornerRadius::same(3), pal.stripe_hover);
+        ui.painter().rect_filled(
+            resp.rect,
+            CornerRadius::same(pal.control_radius),
+            pal.stripe_hover,
+        );
         pal.text_bright
     } else {
-        pal.text_primary
+        pal.text_muted
     };
     ui.painter().galley(
         Pos2::new(
@@ -377,8 +368,8 @@ pub(crate) fn status_bar_pill_button(
     pal: &ThemePalette,
 ) -> bool {
     let font = FontId::proportional(pal.m.font_sm);
-    let h = (pal.m.status_bar_h - 6.0).max(20.0);
-    let pad_x = (6.0 * pal.m.scale).round();
+    let h = (pal.m.status_bar_h - 6.0).max(22.0);
+    let pad_x = (8.0 * pal.m.scale).round();
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_string(), font, Color32::PLACEHOLDER);
@@ -387,13 +378,16 @@ pub(crate) fn status_bar_pill_button(
         Sense::click(),
     );
     if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(3), pal.stripe_hover);
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(pal.control_radius),
+            pal.stripe_hover,
+        );
     }
     let col = if resp.hovered() {
         pal.text_bright
     } else {
-        pal.text_primary
+        pal.text_muted
     };
     ui.painter().galley(
         Pos2::new(

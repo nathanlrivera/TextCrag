@@ -236,11 +236,11 @@ pub(super) fn render_large_or_log_banner(
     outcome: &mut EditorViewportOutcome,
 ) {
     let banner_resp = egui::Frame::NONE
-        .fill(pal.chrome_bg)
-        .inner_margin(egui::Margin::symmetric(10, 4))
+        .fill(pal.editor_bg)
+        .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                 if buf.is_large_file {
                     let (ic_r, _) = ui.allocate_exact_size(
                         egui::vec2(pal.m.icon_sz, pal.m.icon_sz),
@@ -292,20 +292,20 @@ pub(super) fn render_large_or_log_banner(
                 let border_col = if has_err {
                     pal.error_color
                 } else {
-                    pal.border_light
+                    pal.border_control
                 };
                 egui::Frame::NONE
-                    .fill(pal.editor_bg)
+                    .fill(pal.surface_raised)
                     .stroke(Stroke::new(1.0_f32, border_col))
-                    .corner_radius(2.0)
-                    .inner_margin(egui::Margin::symmetric(5, 2))
+                    .corner_radius(egui::CornerRadius::same(pal.control_radius))
+                    .inner_margin(egui::Margin::symmetric(10, 5))
                     .show(ui, |ui| {
                         let resp = ui.add(
                             egui::TextEdit::singleline(&mut view.log_filter.opts.query)
                                 .id_salt((id_salt, "live_log_filter_query"))
                                 .hint_text("Filter lines")
                                 .frame(false)
-                                .desired_width((190.0 * pal.m.scale).round()),
+                                .desired_width((150.0 * pal.m.scale).round()),
                         );
                         if resp.changed() {
                             filter_changed = true;
@@ -389,14 +389,17 @@ pub(super) fn render_large_or_log_banner(
                     )
                     .on_hover_text(err);
                 } else if !view.log_filter.opts.query.is_empty() {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} / {} lines",
-                            view.log_filter.match_count,
-                            buf.len_lines()
-                        ))
-                        .size(pal.m.font_sm)
-                        .color(pal.text_muted),
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!(
+                                "{} / {} lines",
+                                view.log_filter.match_count,
+                                buf.len_lines()
+                            ))
+                            .size(pal.m.font_sm)
+                            .color(pal.text_muted),
+                        )
+                        .extend(),
                     );
                     if view
                         .log_filter
@@ -424,11 +427,11 @@ pub(super) fn render_large_or_log_banner(
 
 pub(super) fn render_binary_file_banner(ui: &mut Ui, buf: &TextBuffer, pal: &ThemePalette) {
     let banner_resp = egui::Frame::NONE
-        .fill(pal.chrome_bg)
-        .inner_margin(egui::Margin::symmetric(10, 4))
+        .fill(pal.editor_bg)
+        .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().item_spacing.x = 8.0;
                 let (ic_r, _) = ui.allocate_exact_size(
                     egui::vec2(pal.m.icon_sz, pal.m.icon_sz),
                     Sense::hover(),

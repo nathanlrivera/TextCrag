@@ -741,8 +741,8 @@ fn settings_dialog_drag_values_slider_confirm_exit_and_font_dropdown() {
     }
 
     let (f_nums, _) = settle(&ctx, |c| dlg.show(c, &mut cfg, &mut keymap, &pal));
-    let font_sz_pos = find_exact(&f_nums, "13.0")
-        .or_else(|| find_exact(&f_nums, "13"))
+    let font_sz_pos = find_exact(&f_nums, "14.0")
+        .or_else(|| find_exact(&f_nums, "14"))
         .expect("font_size DragValue");
     assert!(edit_numeric_widget(
         &ctx,

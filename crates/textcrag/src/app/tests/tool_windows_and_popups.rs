@@ -477,15 +477,22 @@ fn tool_window_bodies_and_git_branches_full_outcomes() {
     app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Commit);
     app.refresh_git_state();
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
-    let m = right_click_label(&ctx, &mut app, "main.rs", 1400.0, 900.0).unwrap();
+    let right_click_commit_main = |app: &mut TextCragApp| {
+        let out = run_frame(&ctx, app, make_raw(1400.0, 900.0));
+        let max_x = app.panels.left_panel_width + 44.0;
+        let r = find_text_rect_where(&out, "main.rs", |rect| rect.min.x < max_x)
+            .expect("CommitPane main.rs row");
+        send_right_click(&ctx, app, r.center(), 1400.0, 900.0)
+    };
+    let m = right_click_commit_main(&mut app);
     assert!(click_in(&ctx, &mut app, &m, "Show Diff", 1400.0, 900.0).is_some());
     assert!(app.active_diff_tab_id().is_some());
 
-    let m = right_click_label(&ctx, &mut app, "main.rs", 1400.0, 900.0).unwrap();
+    let m = right_click_commit_main(&mut app);
     assert!(click_in(&ctx, &mut app, &m, "Open in Editor", 1400.0, 900.0).is_some());
     assert_eq!(app.active_buffer_id(), Some(main_bid));
 
-    let m = right_click_label(&ctx, &mut app, "main.rs", 1400.0, 900.0).unwrap();
+    let m = right_click_commit_main(&mut app);
     assert!(click_in(&ctx, &mut app, &m, "Revert File", 1400.0, 900.0).is_some());
     assert!(app.modals.pending_git_confirm.is_some());
     assert!(click_label(&ctx, &mut app, "Revert File", 1400.0, 900.0));
@@ -834,8 +841,8 @@ fn tool_window_header_project_options_hide_compare_rerun_and_confirm_modals() {
     }
     .expect("Project panel header title");
     let btn_sz = (pal.m.header_h - 6.0).clamp(22.0, 28.0);
-    let right_pad = (8.0 * pal.m.scale).round();
-    let gap = (4.0 * pal.m.scale).round();
+    let right_pad = (10.0 * pal.m.scale).round();
+    let gap = (5.0 * pal.m.scale).round();
     let left_hide_pos = Pos2::new(
         left_panel_right - right_pad - btn_sz * 0.5,
         proj_hdr_r.center().y,

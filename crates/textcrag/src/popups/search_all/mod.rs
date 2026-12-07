@@ -6,7 +6,7 @@ mod index;
 
 use self::index::{CachedSearchResults, SearchAllIndex};
 use crate::popups::code_popups::clicked_outside_window;
-use crate::theme::ThemePalette;
+use crate::theme::{font_ui_medium, paint_modal_scrim, paint_shortcut_keycaps, ThemePalette};
 use crate::widgets::icons::{icon_button, paint_file_icon, paint_icon, UiIcon};
 use crag_core::{ActionId, AppConfig, KeymapPreset, KeymapRegistry, ThemeKind};
 use crag_syntax::{LanguageId, WorkspaceIndex};
@@ -198,14 +198,16 @@ impl SearchAllState {
             }
         });
 
+        paint_modal_scrim(ctx, "search_all", pal);
         let safe_screen = ctx.screen_rect().shrink(12.0);
         let max_w = (safe_screen.width() - 20.0).max(260.0);
-        let def_w = (620.0 * pal.m.scale.min(1.15)).min(max_w);
+        let def_w = (660.0 * pal.m.scale.min(1.15)).min(max_w);
         let win_resp = egui::Window::new("Search All")
+            .order(egui::Order::Foreground)
             .title_bar(false)
             .fade_in(false)
             .collapsible(false)
-            .resizable(true)
+            .resizable(false)
             .constrain_to(safe_screen)
             .min_width(def_w)
             .max_width(max_w)
@@ -213,92 +215,20 @@ impl SearchAllState {
             .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 72.0))
             .frame(
                 egui::Frame::window(ctx.style().as_ref())
-                    .fill(pal.chrome_bg)
-                    .stroke(Stroke::new(1.0_f32, pal.tab_underline))
-                    .corner_radius(CornerRadius::same(4))
+                    .fill(pal.popup_bg)
+                    .stroke(Stroke::new(1.0_f32, pal.border_control))
+                    .corner_radius(CornerRadius::same(pal.popup_radius))
+                    .shadow(pal.popup_shadow())
                     .inner_margin(Margin::same(0)),
             )
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
 
-                // Flat tab header strip (`pal.m.tab_h`) with 3px bottom underline
-                let header_w = ui.available_width().max(def_w);
-                let (hdr_rect, _) =
-                    ui.allocate_exact_size(Vec2::new(header_w, pal.m.tab_h), Sense::hover());
-                ui.painter()
-                    .rect_filled(hdr_rect, 0.0, pal.header_unfocused);
-                ui.painter().line_segment(
-                    [
-                        Pos2::new(hdr_rect.min.x, hdr_rect.max.y - 0.5),
-                        Pos2::new(hdr_rect.max.x, hdr_rect.max.y - 0.5),
-                    ],
-                    Stroke::new(1.0_f32, pal.border_dark),
-                );
-                let mut hdr_ui = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(hdr_rect)
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
-                hdr_ui.set_clip_rect(hdr_rect.intersect(ui.clip_rect()));
-                hdr_ui.spacing_mut().item_spacing.x = 0.0;
-                hdr_ui.add_space(8.0);
-                for &t in SearchAllTab::all() {
-                    let active = self.tab == t;
-                    let font = FontId::proportional(pal.m.font_md);
-                    let lbl_col = if active {
-                        pal.text_bright
-                    } else {
-                        pal.text_muted
-                    };
-                    let galley =
-                        hdr_ui
-                            .painter()
-                            .layout_no_wrap(t.label().to_string(), font, lbl_col);
-                    let tab_w = galley.size().x + 26.0;
-                    let (tr, resp) =
-                        hdr_ui.allocate_exact_size(Vec2::new(tab_w, pal.m.tab_h), Sense::click());
-                    if active {
-                        hdr_ui.painter().rect_filled(tr, 0.0, pal.tab_active);
-                    } else if resp.hovered() {
-                        hdr_ui.painter().rect_filled(tr, 0.0, pal.tab_hover);
-                    }
-                    hdr_ui.painter().galley(
-                        Pos2::new(
-                            tr.center().x - galley.size().x * 0.5,
-                            tr.center().y - galley.size().y * 0.5,
-                        ),
-                        galley,
-                        Color32::TRANSPARENT,
-                    );
-                    if active {
-                        let bar = Rect::from_min_max(Pos2::new(tr.min.x, tr.max.y - 3.0), tr.max);
-                        hdr_ui
-                            .painter()
-                            .rect_filled(bar, CornerRadius::same(1), pal.tab_underline);
-                    }
-                    if resp.clicked() {
-                        self.tab = t;
-                        self.selected = 0;
-                        self.focus_input = true;
-                    }
-                }
-                hdr_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(8.0);
-                    if icon_button(ui, UiIcon::Close, pal.text_muted, None, "Close (Esc)", pal) {
-                        close_now = true;
-                    }
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new("Tab: switch · > actions")
-                            .size(pal.m.font_xs)
-                            .color(pal.text_muted),
-                    );
-                });
-
-                // Query row with left Search vector icon (aligned at x = 18.0 / text x = 36.0)
+                // Title-bar-free Command Palette header: borderless search input on left,
+                // compact rounded pill tab switcher (`All | Files | Actions`) & close on right.
                 egui::Frame::NONE
-                    .fill(pal.editor_bg)
-                    .inner_margin(Margin::symmetric(10, 8))
+                    .fill(Color32::TRANSPARENT)
+                    .inner_margin(Margin::symmetric(16, 12))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 10.0;
@@ -312,11 +242,25 @@ impl SearchAllState {
                                 UiIcon::Search,
                                 pal.text_muted,
                             );
+
+                            let mut tabs_w = 0.0_f32;
+                            let tab_font = FontId::proportional(pal.m.font_xs);
+                            for &t in SearchAllTab::all() {
+                                let g = ui.painter().layout_no_wrap(
+                                    t.label().to_string(),
+                                    tab_font.clone(),
+                                    pal.text_muted,
+                                );
+                                tabs_w += g.size().x + 18.0 + 5.0;
+                            }
+                            let right_w = tabs_w + pal.m.row_h + 24.0;
+                            let input_w = (ui.available_width() - right_w).max(120.0);
+
                             let resp = ui.add(
                                 egui::TextEdit::singleline(&mut self.query)
                                     .frame(false)
                                     .font(FontId::proportional(pal.m.font_md))
-                                    .desired_width(ui.available_width())
+                                    .desired_width(input_w)
                                     .hint_text("Type file:line, :line:col, or > action..."),
                             );
                             if self.focus_input {
@@ -326,29 +270,90 @@ impl SearchAllState {
                             if resp.changed() {
                                 self.selected = 0;
                             }
+
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.x = 5.0;
+                                    if icon_button(
+                                        ui,
+                                        UiIcon::Close,
+                                        pal.text_muted,
+                                        None,
+                                        "Close (Esc)",
+                                        pal,
+                                    ) {
+                                        close_now = true;
+                                    }
+                                    ui.add_space(6.0);
+                                    for &t in SearchAllTab::all().iter().rev() {
+                                        let active = self.tab == t;
+                                        let font = if active {
+                                            font_ui_medium(pal.m.font_xs)
+                                        } else {
+                                            FontId::proportional(pal.m.font_xs)
+                                        };
+                                        let lbl_col = if active {
+                                            pal.text_bright
+                                        } else {
+                                            pal.text_muted
+                                        };
+                                        let galley = ui.painter().layout_no_wrap(
+                                            t.label().to_string(),
+                                            font,
+                                            lbl_col,
+                                        );
+                                        let pill_w = galley.size().x + 18.0;
+                                        let pill_h = (galley.size().y + 9.0).max(24.0);
+                                        let (tr, tresp) = ui.allocate_exact_size(
+                                            Vec2::new(pill_w, pill_h),
+                                            Sense::click(),
+                                        );
+                                        let rad = CornerRadius::same(pal.control_radius);
+                                        if active {
+                                            ui.painter().rect_filled(tr, rad, pal.tree_sel_focused);
+                                        } else if tresp.hovered() {
+                                            ui.painter().rect_filled(tr, rad, pal.stripe_hover);
+                                        }
+                                        ui.painter().galley(
+                                            Pos2::new(
+                                                (tr.center().x - galley.size().x * 0.5).round(),
+                                                (tr.center().y - galley.size().y * 0.5).round(),
+                                            ),
+                                            galley,
+                                            Color32::TRANSPARENT,
+                                        );
+                                        if tresp.clicked() {
+                                            self.tab = t;
+                                            self.selected = 0;
+                                            self.focus_input = true;
+                                        }
+                                    }
+                                },
+                            );
                         });
                     });
 
-                // 1px divider below query input
+                // 1px hairline divider below query input
                 let sep_w = ui.available_width().max(def_w);
                 let (sr, _) = ui.allocate_exact_size(Vec2::new(sep_w, 1.0), Sense::hover());
-                ui.painter().rect_filled(sr, 0.0, pal.border_dark);
+                ui.painter().rect_filled(sr, 0.0, pal.border_hairline);
 
                 // Results list
-                let list_h = (340.0 * pal.m.scale).min(safe_screen.height() * 0.55);
+                let list_h = (370.0 * pal.m.scale).min(safe_screen.height() * 0.56);
                 egui::Frame::NONE
-                    .fill(pal.chrome_bg)
-                    .inner_margin(Margin::symmetric(0, 3))
+                    .fill(Color32::TRANSPARENT)
+                    .inner_margin(Margin::symmetric(0, 8))
                     .show(ui, |ui| {
                         egui::ScrollArea::vertical()
                             .id_salt("se_results")
                             .auto_shrink([false, false])
                             .max_height(list_h)
                             .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 0.0;
+                                ui.spacing_mut().item_spacing.y = 2.0;
                                 if items.is_empty() {
                                     egui::Frame::NONE
-                                        .inner_margin(Margin::symmetric(12, 10))
+                                        .inner_margin(Margin::symmetric(16, 12))
                                         .show(ui, |ui| {
                                             ui.label(
                                                 egui::RichText::new("Nothing found")
@@ -437,7 +442,7 @@ fn render_result_row(
     goto_shortcut: &str,
     pal: &ThemePalette,
 ) -> bool {
-    let row_h = (pal.m.row_h + 2.0).round();
+    let row_h = (pal.m.row_h + 6.0).round();
     let (rect, resp) = ui.allocate_exact_size(
         Vec2::new(ui.available_width().max(260.0), row_h),
         Sense::click(),
@@ -445,18 +450,23 @@ fn render_result_row(
     if is_sel && scroll_into_view {
         resp.scroll_to_me(None);
     }
-    let pill = rect.shrink2(Vec2::new(4.0, 1.0));
+    let pill = rect.shrink2(Vec2::new(8.0, 1.0));
+    let pill_rad = CornerRadius::same(pal.control_radius);
     if is_sel {
         ui.painter()
-            .rect_filled(pill, CornerRadius::same(4), pal.tree_sel_focused);
+            .rect_filled(pill, pill_rad, pal.tree_sel_focused);
     } else if resp.hovered() {
-        ui.painter()
-            .rect_filled(pill, CornerRadius::same(4), pal.stripe_hover);
+        ui.painter().rect_filled(pill, pill_rad, pal.stripe_hover);
     }
 
-    let main_col = ThemePalette::row_fg(is_sel, true, pal.text_primary);
+    let main_col = pal.row_fg(is_sel, true, pal.text_primary);
     let sub_col = pal.row_muted_fg(is_sel, true);
-    let text_x = rect.min.x + 36.0;
+    let main_font = if is_sel {
+        font_ui_medium(pal.m.font_sm)
+    } else {
+        FontId::proportional(pal.m.font_sm)
+    };
+    let text_x = rect.min.x + 42.0;
 
     match item {
         SearchResultItem::File {
@@ -465,18 +475,18 @@ fn render_result_row(
             let lang = LanguageId::detect(Some(path.as_path()), "");
             paint_file_icon(
                 ui.painter(),
-                Pos2::new(rect.min.x + 18.0, rect.center().y),
+                Pos2::new(rect.min.x + 22.0, rect.center().y),
                 (pal.m.icon_sz - 1.0).max(13.0),
                 lang,
                 pal,
             );
             let right_g = ui.painter().layout_no_wrap(
                 sub.clone(),
-                FontId::proportional(pal.m.font_sm),
+                FontId::proportional(pal.m.font_xs),
                 sub_col,
             );
             let right_w = right_g.size().x;
-            let left_max_x = (rect.max.x - right_w - 28.0).max(text_x + 30.0);
+            let left_max_x = (rect.max.x - right_w - 30.0).max(text_x + 30.0);
             let left_clip = Rect::from_min_max(
                 Pos2::new(text_x, rect.min.y),
                 Pos2::new(left_max_x, rect.max.y),
@@ -486,13 +496,13 @@ fn render_result_row(
                 Pos2::new(text_x, rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 display,
-                FontId::proportional(pal.m.font_md),
+                main_font,
                 main_col,
             );
             ui.painter().galley(
                 Pos2::new(
-                    rect.max.x - 16.0 - right_w,
-                    rect.center().y - right_g.size().y * 0.5,
+                    rect.max.x - 18.0 - right_w,
+                    (rect.center().y - right_g.size().y * 0.5).round(),
                 ),
                 right_g,
                 Color32::TRANSPARENT,
@@ -501,22 +511,23 @@ fn render_result_row(
         SearchResultItem::GotoLine { display, .. } => {
             paint_icon(
                 ui.painter(),
-                Pos2::new(rect.min.x + 18.0, rect.center().y),
+                Pos2::new(rect.min.x + 22.0, rect.center().y),
                 (pal.m.icon_sz * 0.75).max(12.0),
                 UiIcon::JumpToSource,
-                if is_sel {
+                if is_sel && pal.is_high_contrast {
                     Color32::WHITE
                 } else {
                     pal.text_accent
                 },
             );
-            let right_g = ui.painter().layout_no_wrap(
-                goto_shortcut.to_owned(),
-                FontId::proportional(pal.m.font_sm),
-                sub_col,
+            let caps_left = paint_shortcut_keycaps(
+                ui.painter(),
+                rect.max.x - 18.0,
+                rect.center().y,
+                goto_shortcut,
+                pal,
             );
-            let right_w = right_g.size().x;
-            let left_max_x = (rect.max.x - right_w - 28.0).max(text_x + 30.0);
+            let left_max_x = (caps_left - 10.0).max(text_x + 30.0);
             let left_clip = Rect::from_min_max(
                 Pos2::new(text_x, rect.min.y),
                 Pos2::new(left_max_x, rect.max.y),
@@ -526,16 +537,8 @@ fn render_result_row(
                 Pos2::new(text_x, rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 display,
-                FontId::proportional(pal.m.font_md),
+                main_font,
                 main_col,
-            );
-            ui.painter().galley(
-                Pos2::new(
-                    rect.max.x - 16.0 - right_w,
-                    rect.center().y - right_g.size().y * 0.5,
-                ),
-                right_g,
-                Color32::TRANSPARENT,
             );
         }
         SearchResultItem::Action {
@@ -547,27 +550,29 @@ fn render_result_row(
         } => {
             paint_icon(
                 ui.painter(),
-                Pos2::new(rect.min.x + 18.0, rect.center().y),
+                Pos2::new(rect.min.x + 22.0, rect.center().y),
                 (pal.m.icon_sz * 0.65).max(12.0),
                 UiIcon::ChevronRight,
-                if is_sel { Color32::WHITE } else { pal.ok_green },
+                if is_sel {
+                    pal.text_bright
+                } else {
+                    pal.text_muted
+                },
             );
 
-            let right_reserve = if let Some(on) = toggle_state {
+            let left_max_x = if let Some(on) = toggle_state {
                 let pill_w = 28.0_f32;
                 let pill_h = 14.0_f32;
                 let pill_rect = Rect::from_center_size(
-                    Pos2::new(rect.max.x - 16.0 - pill_w * 0.5, rect.center().y),
+                    Pos2::new(rect.max.x - 18.0 - pill_w * 0.5, rect.center().y),
                     Vec2::new(pill_w, pill_h),
                 );
                 let track_col = if *on {
-                    pal.ok_green
-                } else if is_sel {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 70)
+                    pal.tab_underline
                 } else if pal.is_light {
-                    Color32::from_gray(185)
+                    Color32::from_gray(195)
                 } else {
-                    Color32::from_gray(95)
+                    Color32::from_gray(75)
                 };
                 ui.painter().rect_filled(pill_rect, pill_h * 0.5, track_col);
                 let thumb_r = (pill_h * 0.5 - 2.0).max(4.0);
@@ -581,50 +586,38 @@ fn render_result_row(
                     thumb_r,
                     Color32::WHITE,
                 );
-                pill_w + 28.0
+                (pill_rect.min.x - 12.0).max(text_x + 30.0)
             } else if !shortcut.is_empty() {
-                let sc_g = ui.painter().layout_no_wrap(
-                    shortcut.clone(),
-                    FontId::proportional(pal.m.font_sm),
-                    sub_col,
+                let caps_left = paint_shortcut_keycaps(
+                    ui.painter(),
+                    rect.max.x - 18.0,
+                    rect.center().y,
+                    shortcut,
+                    pal,
                 );
-                let sc_w = sc_g.size().x;
-                ui.painter().galley(
-                    Pos2::new(
-                        rect.max.x - 16.0 - sc_w,
-                        rect.center().y - sc_g.size().y * 0.5,
-                    ),
-                    sc_g,
-                    Color32::TRANSPARENT,
-                );
-                sc_w + 28.0
+                (caps_left - 10.0).max(text_x + 30.0)
             } else {
-                16.0
+                (rect.max.x - 18.0).max(text_x + 30.0)
             };
 
-            let left_max_x = (rect.max.x - right_reserve).max(text_x + 30.0);
             let left_clip = Rect::from_min_max(
                 Pos2::new(text_x, rect.min.y),
                 Pos2::new(left_max_x, rect.max.y),
             )
             .intersect(ui.clip_rect());
             let left_p = ui.painter().with_clip_rect(left_clip);
-            let title_g = left_p.layout_no_wrap(
-                display.clone(),
-                FontId::proportional(pal.m.font_md),
-                main_col,
-            );
+            let title_g = left_p.layout_no_wrap(display.clone(), main_font, main_col);
             let title_w = title_g.size().x;
             left_p.galley(
-                Pos2::new(text_x, rect.center().y - title_g.size().y * 0.5),
+                Pos2::new(text_x, (rect.center().y - title_g.size().y * 0.5).round()),
                 title_g,
                 Color32::TRANSPARENT,
             );
             left_p.text(
                 Pos2::new(text_x + title_w + 8.0, rect.center().y),
                 egui::Align2::LEFT_CENTER,
-                format!("[{category}]"),
-                FontId::proportional(pal.m.font_sm),
+                *category,
+                FontId::proportional(pal.m.font_xs),
                 sub_col,
             );
         }
@@ -636,10 +629,10 @@ fn render_result_row(
         } => {
             paint_icon(
                 ui.painter(),
-                Pos2::new(rect.min.x + 18.0, rect.center().y),
+                Pos2::new(rect.min.x + 22.0, rect.center().y),
                 (pal.m.icon_sz * 0.72).max(12.0),
                 UiIcon::SettingsGear,
-                if is_sel {
+                if is_sel && pal.is_high_contrast {
                     Color32::WHITE
                 } else {
                     pal.text_accent
@@ -649,14 +642,14 @@ fn render_result_row(
             let right_g = ui.painter().layout_no_wrap(
                 right_lbl.to_string(),
                 FontId::proportional(pal.m.font_xs),
-                if *active && !is_sel {
+                if *active && !(is_sel && pal.is_high_contrast) {
                     pal.ok_green
                 } else {
                     sub_col
                 },
             );
             let right_w = right_g.size().x;
-            let left_max_x = (rect.max.x - right_w - 28.0).max(text_x + 30.0);
+            let left_max_x = (rect.max.x - right_w - 30.0).max(text_x + 30.0);
             let left_clip = Rect::from_min_max(
                 Pos2::new(text_x, rect.min.y),
                 Pos2::new(left_max_x, rect.max.y),
@@ -666,7 +659,7 @@ fn render_result_row(
                 Pos2::new(text_x, rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 display,
-                FontId::proportional(pal.m.font_md),
+                main_font,
                 main_col,
             );
             ui.painter().galley(

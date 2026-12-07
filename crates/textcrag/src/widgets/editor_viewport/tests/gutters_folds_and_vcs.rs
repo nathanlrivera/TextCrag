@@ -484,6 +484,14 @@ fn editor_viewport_gutter_clicks_fold_vcs_and_find_bar_icons() {
         &mut view,
         &mut t,
     );
+    assert!(
+        find_exact(&f_vcs, "Git Change (Modified)").is_some(),
+        "gutter diff popup header must say 'Git Change (Modified)'"
+    );
+    assert!(
+        find_exact(&f_vcs, "VCS Change (Modified)").is_none(),
+        "gutter diff popup header must not say 'VCS Change'"
+    );
     let stage_btn = find_exact(&f_vcs, "Stage File").expect("Stage File btn");
     let (_, o_stage) = run_vp(
         click_evs(stage_btn, PointerButton::Primary, Modifiers::NONE),

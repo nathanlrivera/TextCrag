@@ -160,9 +160,9 @@ fn about_dialog_copy_close_and_escape() {
 }
 
 fn header_close_button_center(win_rect: Rect, pal: &ThemePalette) -> Pos2 {
-    let btn_sz = (pal.m.header_h - 8.0).clamp(18.0, 24.0);
+    let btn_sz = (pal.m.header_h - 8.0).clamp(18.0, 26.0);
     Pos2::new(
-        win_rect.max.x - 6.0 - btn_sz * 0.5,
+        win_rect.max.x - 10.0 - btn_sz * 0.5,
         win_rect.min.y + pal.m.header_h * 0.5,
     )
 }

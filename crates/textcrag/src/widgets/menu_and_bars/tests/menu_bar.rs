@@ -316,7 +316,7 @@ fn menu_bar_opens_all_7_menus_submenus_and_dispatches_actions() {
 
     // 5b. Git menu (git_active = false)
     let o = click_menu_path(
-        &["Git", "Enable Version Control Integration (git init)..."],
+        &["Git", "Initialize Git Repository (git init)..."],
         &cfg_empty,
         false,
         false,
