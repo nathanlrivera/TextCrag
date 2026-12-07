@@ -8,7 +8,6 @@ use crag_vcs::{GitWorkspace, PartialCommitFile, ThreeWayDocument};
 use egui::{Key, Pos2, Rect};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 thread_local! {
     static CLICK_TIME_OFFSET: Cell<f64> = const { Cell::new(0.0) };
@@ -315,27 +314,20 @@ pub(super) fn find_vertical_split_divider_y(
         .map(|[a, _]| a.y)
 }
 
-pub(super) struct TestTempDir(PathBuf);
+pub(super) struct TestTempDir(tempfile::TempDir);
 
 impl TestTempDir {
     pub(super) fn new() -> Self {
-        static SEQ: AtomicU64 = AtomicU64::new(1);
-        let id = SEQ.fetch_add(1, Ordering::Relaxed);
-        let p =
-            std::env::temp_dir().join(format!("textcrag_app_test_{}_{}", std::process::id(), id));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).unwrap();
-        Self(p)
+        Self(
+            tempfile::Builder::new()
+                .prefix("textcrag_app_test_")
+                .tempdir()
+                .unwrap(),
+        )
     }
 
     pub(super) fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TestTempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        self.0.path()
     }
 }
 

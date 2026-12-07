@@ -44,7 +44,7 @@ body:
       label: Environment (TextCrag version, OS, architecture)
       description: Paste the output of `Help -> About TextCrag -> Copy` or `textcrag --version`.
       placeholder: |
-        TextCrag 1.0.0
+        TextCrag 1.1.0
         OS: windows (x86_64)
     validations:
       required: true

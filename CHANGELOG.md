@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-07
+
+Modern desktop UI redesign and layout spacing overhaul for calmer visual hierarchy, improved readability, and consistent Git terminology across the workspace.
+
+### Added
+
+- **Bundled `IBM Plex Sans Medium` Typography:** Embedded `IBM Plex Sans Medium` (`v3.006`, documented in `THIRD-PARTY-NOTICES.md`) for active editor tabs, panel and dialog headings, selected rows, and primary action buttons.
+- **Native Windows DWM Window Styling:** Synchronizes the native Windows titlebar and window border colors with the active dark or light theme.
+- **Dimmed Modal Backdrop Scrims & Quick-Trigger Search Chip:** Added translucent backdrop scrims behind floating modals and **Search All**, plus a right-aligned **Search All** shortcut chip in the top menu bar.
+
+### Changed
+
+- **Modern Surface Hierarchy & Controls:** Redesigned the outer shell, inset editor and bottom panel cards, editor tabs, tool window headers, left icon rail, outline icons, **Search All** command palette, **Settings**, **Find in Files**, and Git dialogs with refined borders, rounded pill controls, and subtle elevation.
+- **4px/8px Layout & Spacing Overhaul:** Increased breathing room across the entire UI—taller menu (`34px`), navigation (`30px`), and status (`30px`) bars, wider icon rail (`44px`), roomier panel headers and tabs (`36px`), `28px` list/tree rows (`32px` Git Log commit rows), `8px` shell gutters, wider editor gutter margins, and `16–20px` modal padding.
+- **Default Code Font Size:** Raised the default editor code display font size from `13px` to `14px` for improved legibility alongside the UI chrome.
+- **Consistent Git Terminology:** Replaced remaining user-facing `"VCS"` and `"Version Control"` labels with `"Git"` across the **Find in Files** scope tab (`Git Changed`), editor gutter change tooltip and inline diff popup (`Git Change`), hunk rollback status message (`Rolled back Git hunk`), and the uninitialized repository menu/action (`Initialize Git Repository (git init)`).
+- **Documentation & Screenshots:** Polished `README.md` install, build, and release packaging instructions and refreshed `docs/screenshots/` assets to reflect the updated UI and `14px` code font.
+
+### Fixed
+
+- **Compact Split-Pane Find Bar & Encoding Menu Overflow:** Kept the inline **Find & Replace** top row on a single line in narrow split panes, aligned **Commit** pane checkboxes cleanly with **Select All**, updated modal viewport clamping bounds for larger dialog margins, and placed the status-bar **Encoding** menu's Convert and Reload lists into bounded scroll areas so they remain usable on shorter viewports.
+
 ## [1.0.0] - 2026-12-06
 
 Initial MIT-licensed open-source release of **TextCrag**, a fast, native Rust companion editor and Git diff/3-way merge tool built with `egui`/`eframe`.
@@ -58,5 +80,6 @@ Initial MIT-licensed open-source release of **TextCrag**, a fast, native Rust co
 - **Six-Crate Rust Workspace:** Modular `crag-core`, `crag-lang`, `crag-syntax`, `crag-search`, `crag-vcs`, and `textcrag` crates targeting Windows, Linux (X11 & Wayland), and macOS, verified in GitHub Actions CI (`cargo fmt`, `cargo clippy`, workspace tests, and headless `--self-test`).
 - **Automated Release Packaging & Attribution:** Windows x64 static-CRT (`+crt-static`) GitHub Release workflow and deterministic packager (`scripts/package_release.py`) producing the clean Git source archive, binary ZIP with provenance verification, and `SHA256SUMS.txt`, alongside `cargo-deny` policy checks and full target-scoped third-party license bundles (`cargo-about`, SIL OFL 1.1 font licenses, adapted Tree-sitter highlight query notices, `regex-syntax` Unicode Data Files notice, Tree-sitter Unicode/ICU notice, and Rust standard-library notices).
 
-[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/nathanlrivera/TextCrag/releases/tag/v1.0.0
