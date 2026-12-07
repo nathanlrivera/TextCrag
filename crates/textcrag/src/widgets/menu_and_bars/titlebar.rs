@@ -87,9 +87,11 @@ pub(crate) fn show_macos_titlebar(ui: &mut Ui, ctx: &MacTitlebarContext<'_>) -> 
         // `drag_started_by` without pointer motion) never triggers a spurious drag, while
         // moving the pointer afterward during the same press still initiates a single drag.
         let drag_init_id = drag_resp.id.with("drag_initiated");
-        if !drag_resp.dragged_by(egui::PointerButton::Primary) {
+        let new_press = ui.input(|i| i.pointer.primary_pressed());
+        if new_press || !drag_resp.dragged_by(egui::PointerButton::Primary) {
             ui.ctx().data_mut(|d| d.insert_temp(drag_init_id, false));
-        } else if !ctx.is_fullscreen {
+        }
+        if !ctx.is_fullscreen && drag_resp.dragged_by(egui::PointerButton::Primary) {
             let drag_initiated = ui
                 .ctx()
                 .data(|d| d.get_temp::<bool>(drag_init_id).unwrap_or(false));

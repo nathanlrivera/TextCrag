@@ -335,7 +335,7 @@ pub(crate) fn resolve_macos_system_chord_key(
 #[cfg(any(target_os = "macos", test))]
 fn normalize_macos_event_char(ch: char) -> char {
     match ch {
-        '\u{007F}' => '\u{0008}', // NSBackspaceCharacter -> ASCII BS
+        '\u{007F}' => '\u{0008}', // NSDeleteCharacter (macOS Backspace key) -> NSBackspaceCharacter (ASCII BS)
         '\u{0003}' => '\r',       // NSEnterCharacter (Numpad Enter) -> CR
         '\u{0019}' => '\t',       // NSBackTabCharacter (Shift+Tab) -> Tab
         _ => ch.to_ascii_lowercase(),
@@ -1026,20 +1026,41 @@ pub(crate) fn format_macos_window_title(
     project_root: Option<&Path>,
     active_title: Option<&str>,
 ) -> String {
-    let project_name = project_root.and_then(|p| {
-        p.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .filter(|s| !s.is_empty())
-    });
-    let file_part = active_title
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+    let project_name = project_root
+        .and_then(Path::file_name)
+        .map(std::ffi::OsStr::to_string_lossy)
+        .filter(|s| !s.is_empty());
+    let file_part = active_title.map(str::trim).filter(|s| !s.is_empty());
 
     match (file_part, project_name) {
         (Some(file), Some(proj)) => format!("{file} — {proj}"),
-        (Some(file), None) => file,
-        (None, Some(proj)) => proj,
+        (Some(file), None) => file.to_owned(),
+        (None, Some(proj)) => proj.into_owned(),
         (None, None) => brand::APP_WINDOW_TITLE.to_owned(),
+    }
+}
+
+/// Compares a cached macOS window title against `(project_root, active_title)` with zero
+/// heap allocations on steady-state frames (for UTF-8 project directory names).
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn macos_window_title_matches(
+    cached: &str,
+    project_root: Option<&Path>,
+    active_title: Option<&str>,
+) -> bool {
+    let project_name = project_root
+        .and_then(Path::file_name)
+        .map(std::ffi::OsStr::to_string_lossy)
+        .filter(|s| !s.is_empty());
+    let file_part = active_title.map(str::trim).filter(|s| !s.is_empty());
+
+    match (file_part, project_name) {
+        (Some(file), Some(proj)) => cached
+            .strip_prefix(file)
+            .and_then(|rest| rest.strip_prefix(" — "))
+            .is_some_and(|rest| rest == proj.as_ref()),
+        (Some(file), None) => cached == file,
+        (None, Some(proj)) => cached == proj.as_ref(),
+        (None, None) => cached == brand::APP_WINDOW_TITLE,
     }
 }

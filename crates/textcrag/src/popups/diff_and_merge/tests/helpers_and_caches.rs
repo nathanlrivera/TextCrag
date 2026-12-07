@@ -635,4 +635,75 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
         out.step_series.is_none(),
         "Cmd+Option+Shift+Right (mac_cmd) must not step diff file series"
     );
+
+    // Shift+F4 must not trigger plain F4 jump_to_source
+    let _ = ctx.run(
+        raw(
+            vec![super::key_ev(
+                Key::F4,
+                Modifiers {
+                    shift: true,
+                    ..Modifiers::NONE
+                },
+            )],
+            1280.0,
+            800.0,
+        ),
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                out = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            });
+        },
+    );
+    assert!(
+        out.jump_to_source.is_none(),
+        "Shift+F4 must not trigger plain F4 jump_to_source"
+    );
+
+    // Ctrl/Alt/Cmd+F7 must not jump hunks in two-way diff
+    let mut multi_st = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "f7_guard.rs".into(),
+        tooltip: "tip".into(),
+        left: DiffPaneSpec {
+            label: "L".into(),
+            text: "a\n1\n2\n3\nb\n",
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "R".into(),
+            text: "A\n1\n2\n3\nB\n",
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("right.rs")),
+    });
+    assert!(multi_st.cached_diff.changed_indices.len() >= 2);
+    multi_st.current_diff_idx = 0;
+    for mods in [
+        Modifiers {
+            ctrl: true,
+            ..Modifiers::NONE
+        },
+        Modifiers {
+            alt: true,
+            ..Modifiers::NONE
+        },
+        Modifiers {
+            mac_cmd: true,
+            ..Modifiers::NONE
+        },
+    ] {
+        let _ = ctx.run(
+            raw(vec![super::key_ev(Key::F7, mods)], 1280.0, 800.0),
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = multi_st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                });
+            },
+        );
+        assert_eq!(
+            multi_st.current_diff_idx, 0,
+            "modified F7 ({mods:?}) must not step diff hunks"
+        );
+    }
 }

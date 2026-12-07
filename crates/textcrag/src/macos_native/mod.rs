@@ -13,10 +13,12 @@ mod model;
 mod tests;
 
 #[cfg(target_os = "macos")]
-pub(crate) use bridge::{extract_macos_window, MacWindowHandle};
+pub(crate) use bridge::{extract_macos_window, is_primary_mouse_button_down, MacWindowHandle};
 pub(crate) use model::format_macos_window_title;
 #[cfg(any(target_os = "macos", test))]
-pub(crate) use model::{should_dispatch_macos_menu_command, MacMenuCommand, MacMenuSyncView};
+pub(crate) use model::{
+    macos_window_title_matches, should_dispatch_macos_menu_command, MacMenuCommand, MacMenuSyncView,
+};
 
 #[cfg(any(target_os = "macos", test))]
 use crag_core::KeymapRegistry;

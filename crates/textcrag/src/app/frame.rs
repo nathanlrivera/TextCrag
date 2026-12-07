@@ -13,7 +13,9 @@ use super::{FocusTarget, PendingCloseAction, TextCragApp};
 use crate::input::{collect_triggered_actions_in_context, collect_triggered_actions_matching};
 use crate::macos_native::format_macos_window_title;
 #[cfg(any(target_os = "macos", test))]
-use crate::macos_native::{should_dispatch_macos_menu_command, MacMenuCommand, MacMenuSyncView};
+use crate::macos_native::{
+    macos_window_title_matches, should_dispatch_macos_menu_command, MacMenuCommand, MacMenuSyncView,
+};
 use crate::popups::diff_and_merge::{DiffPaneSpec, DiffTabSpec};
 use crate::theme::{apply_app_theme, compact_button, ThemePalette};
 use crate::widgets::icons::{paint_icon, UiIcon};
@@ -86,7 +88,7 @@ impl TextCragApp {
         }
     }
 
-    fn active_macos_window_title(&self) -> String {
+    fn active_macos_title_parts(&self) -> (Option<&std::path::Path>, Option<&str>) {
         let active_tab_kind = self
             .workspace
             .splits
@@ -107,7 +109,70 @@ impl TextCragApp {
                 .map(|m| m.tab_title.as_str()),
             None => None,
         };
-        format_macos_window_title(self.workspace.project_root.as_deref(), active_title)
+        (self.workspace.project_root.as_deref(), active_title)
+    }
+
+    /// Reconciles an omitted macOS `mouseUp:` after `performWindowDragWithEvent:` by injecting a
+    /// synthetic primary-button release before the next event when the button is no longer held
+    /// (or when a fresh primary press arrives without an intervening release).
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn reconcile_pending_macos_drag_release(
+        &mut self,
+        ctx: &egui::Context,
+        raw_input: &mut egui::RawInput,
+        primary_button_still_down: bool,
+    ) {
+        if !self.runtime.pending_macos_drag_release {
+            return;
+        }
+        let saw_release = raw_input.events.iter().any(|ev| {
+            matches!(
+                ev,
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    ..
+                }
+            )
+        });
+        if saw_release {
+            self.runtime.pending_macos_drag_release = false;
+            return;
+        }
+        let saw_new_press = raw_input.events.iter().any(|ev| {
+            matches!(
+                ev,
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    ..
+                }
+            )
+        });
+        if !primary_button_still_down || saw_new_press {
+            self.runtime.pending_macos_drag_release = false;
+            if ctx.input(|i| i.pointer.primary_down()) {
+                let pos = raw_input
+                    .events
+                    .iter()
+                    .find_map(|ev| match ev {
+                        egui::Event::PointerMoved(p)
+                        | egui::Event::PointerButton { pos: p, .. } => Some(*p),
+                        _ => None,
+                    })
+                    .or_else(|| ctx.input(|i| i.pointer.latest_pos()))
+                    .unwrap_or(Pos2::ZERO);
+                raw_input.events.insert(
+                    0,
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: raw_input.modifiers,
+                    },
+                );
+            }
+        }
     }
 
     #[cfg(any(target_os = "macos", test))]
@@ -135,8 +200,16 @@ impl TextCragApp {
                 .macos_menu
                 .sync_if_changed(sync_view, &self.keymap);
 
-            let title_text = self.active_macos_window_title();
-            if self.runtime.last_macos_title.as_deref() != Some(title_text.as_str()) {
+            let (project_root, active_title) = self.active_macos_title_parts();
+            let title_matches = self
+                .runtime
+                .last_macos_title
+                .as_deref()
+                .is_some_and(|cached| {
+                    macos_window_title_matches(cached, project_root, active_title)
+                });
+            if !title_matches {
+                let title_text = format_macos_window_title(project_root, active_title);
                 #[cfg(target_os = "macos")]
                 if let Some(ref ns_win) = self.runtime.native_macos_window {
                     ns_win.set_title(&title_text);
@@ -594,7 +667,25 @@ impl TextCragApp {
                 }
             }
 
-            let title_text = self.active_macos_window_title();
+            #[cfg(any(target_os = "macos", test))]
+            let title_text: std::borrow::Cow<'_, str> = {
+                let (project_root, active_title) = self.active_macos_title_parts();
+                if let Some(cached) = self
+                    .runtime
+                    .last_macos_title
+                    .as_deref()
+                    .filter(|c| macos_window_title_matches(c, project_root, active_title))
+                {
+                    std::borrow::Cow::Borrowed(cached)
+                } else {
+                    std::borrow::Cow::Owned(format_macos_window_title(project_root, active_title))
+                }
+            };
+            #[cfg(not(any(target_os = "macos", test)))]
+            let title_text = {
+                let (project_root, active_title) = self.active_macos_title_parts();
+                format_macos_window_title(project_root, active_title)
+            };
             let window_focused = self.runtime.currently_focused;
 
             let mut title_out = MacTitlebarOutput::default();
@@ -618,13 +709,24 @@ impl TextCragApp {
             }
             if title_out.start_drag && !any_modal_open {
                 #[cfg(target_os = "macos")]
-                if let Some(ref ns_win) = self.runtime.native_macos_window {
-                    ns_win.start_window_drag();
+                let drag_started = if let Some(ref ns_win) = self.runtime.native_macos_window {
+                    ns_win.start_window_drag()
                 } else {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                }
+                    true
+                };
                 #[cfg(not(target_os = "macos"))]
-                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                let drag_started = {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    true
+                };
+                if drag_started {
+                    ctx.stop_dragging();
+                    #[cfg(any(target_os = "macos", test))]
+                    {
+                        self.runtime.pending_macos_drag_release = true;
+                    }
+                }
             }
             #[cfg(target_os = "macos")]
             if title_out.double_clicked && !any_modal_open {

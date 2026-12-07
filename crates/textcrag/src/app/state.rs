@@ -519,6 +519,8 @@ pub(crate) struct RuntimeHostState {
     pub(crate) last_macos_document_edited: Option<bool>,
     #[cfg(any(target_os = "macos", test))]
     pub(crate) last_macos_title: Option<String>,
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) pending_macos_drag_release: bool,
     pub(crate) restore_saved_size_on_unmaximize: bool,
     pub(crate) last_auto_save_check: Instant,
     pub(crate) last_fs_poll: Instant,
@@ -568,6 +570,8 @@ impl RuntimeHostState {
             last_macos_document_edited: None,
             #[cfg(any(target_os = "macos", test))]
             last_macos_title: None,
+            #[cfg(any(target_os = "macos", test))]
+            pending_macos_drag_release: false,
             restore_saved_size_on_unmaximize: false,
             last_auto_save_check: now,
             last_fs_poll: now,

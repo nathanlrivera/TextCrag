@@ -2331,6 +2331,14 @@ impl TextCragApp {
 }
 
 impl eframe::App for TextCragApp {
+    #[cfg(target_os = "macos")]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if self.runtime.pending_macos_drag_release {
+            let primary_down = crate::macos_native::is_primary_mouse_button_down();
+            self.reconcile_pending_macos_drag_release(ctx, raw_input, primary_down);
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.render_frame(ctx);
     }

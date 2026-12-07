@@ -848,23 +848,28 @@ impl MacWindowHandle {
 
     /// Starts a native macOS window drag only when the active `NSApplication` event is a left
     /// mouse down/drag event, avoiding `AppKit` exceptions on timer- or non-mouse-driven calls.
-    pub(crate) fn start_window_drag(&self) {
+    ///
+    /// Returns `true` when `performWindowDragWithEvent:` was invoked (in which case `AppKit` may
+    /// consume `mouseUp:` without delivering a release event back to `winit`/`egui`).
+    pub(crate) fn start_window_drag(&self) -> bool {
         let Some(mtm) = MainThreadMarker::new() else {
-            return;
+            return false;
         };
         let Some(window) = self.window.load() else {
-            return;
+            return false;
         };
         let app = NSApplication::sharedApplication(mtm);
         let Some(ev) = app.currentEvent() else {
-            return;
+            return false;
         };
         if matches!(
             ev.r#type(),
             NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged
         ) {
             window.performWindowDragWithEvent(&ev);
+            return true;
         }
+        false
     }
 
     /// Performs the user's configured macOS titlebar double-click action (`AppleActionOnDoubleClick`:
@@ -885,6 +890,12 @@ impl MacWindowHandle {
             MacTitlebarDoubleClickAction::None => {}
         }
     }
+}
+
+/// Returns `true` when the primary (left) hardware mouse button is currently pressed according
+/// to `NSEvent::pressedMouseButtons()`.
+pub(crate) fn is_primary_mouse_button_down() -> bool {
+    (NSEvent::pressedMouseButtons() & 1) != 0
 }
 
 #[cfg(test)]

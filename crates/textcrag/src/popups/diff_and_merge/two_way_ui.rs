@@ -227,10 +227,16 @@ impl DiffTabState {
         let mut jump_src = false;
         let mut step_file: Option<isize> = None;
         ui.ctx().input(|i| {
-            if i.key_pressed(Key::F7) && !self.cached_diff.changed_indices.is_empty() {
+            if i.key_pressed(Key::F7)
+                && !i.modifiers.ctrl
+                && !i.modifiers.alt
+                && !i.modifiers.mac_cmd
+                && !self.cached_diff.changed_indices.is_empty()
+            {
                 jump_delta = Some(if i.modifiers.shift { -1 } else { 1 });
             }
             if i.key_pressed(Key::F4)
+                && !i.modifiers.shift
                 && !i.modifiers.ctrl
                 && !i.modifiers.alt
                 && !i.modifiers.mac_cmd

@@ -428,7 +428,7 @@ impl ThemePalette {
                 vcs_modified: Color32::from_rgb(0x55, 0xCC, 0xFF),
                 vcs_deleted: Color32::from_rgb(0xC8, 0xC8, 0xC8),
                 vcs_conflict: Color32::from_rgb(0xFF, 0x8A, 0x8A),
-                vcs_ignored: Color32::from_rgb(0x9E, 0x9E, 0x9E),
+                vcs_ignored: Color32::from_rgb(0xAE, 0xAE, 0xAE),
                 diff_add_bg: Color32::from_rgba_unmultiplied(0x00, 0x66, 0x22, 180),
                 diff_mod_bg: Color32::from_rgba_unmultiplied(0x00, 0x44, 0x88, 180),
                 diff_del_bg: Color32::from_rgba_unmultiplied(0x88, 0x11, 0x22, 200),
@@ -473,10 +473,10 @@ impl ThemePalette {
     }
 
     pub(crate) fn row_fg(&self, is_sel: bool, focused: bool, base: Color32) -> Color32 {
-        if is_sel && focused {
-            if self.is_high_contrast {
-                Color32::WHITE
-            } else if base == self.text_primary {
+        if is_sel && self.is_high_contrast {
+            Color32::WHITE
+        } else if is_sel && focused {
+            if base == self.text_primary {
                 self.text_bright
             } else {
                 base
@@ -1906,6 +1906,13 @@ mod tests {
                     sel_cr >= min_req,
                     "{theme:?}: row_fg({fg_name}) on tree_sel_focused contrast {sel_cr:.2} < {min_req:.1}"
                 );
+                let row_unfocused_fg = pal.row_fg(true, false, fg);
+                let unfoc_cr =
+                    ThemePalette::contrast_ratio(row_unfocused_fg, pal.tree_sel_unfocused);
+                assert!(
+                    unfoc_cr >= min_req,
+                    "{theme:?}: row_fg({fg_name}, unfocused) on tree_sel_unfocused contrast {unfoc_cr:.2} < {min_req:.1}"
+                );
             }
 
             for (bg_name, bg) in [
@@ -1946,12 +1953,29 @@ mod tests {
                 "{theme:?}: popup header hint contrast {hdr_hint_cr:.2} < {min_req:.1}"
             );
 
-            // High Contrast vcs_ignored on panel_bg and 3-way merge Ignore button fill (`surface_raised`)
+            // High Contrast vcs_ignored on panel_bg / stripe_hover / tree_sel_unfocused,
+            // Keymap rebind "(none)" label on header_focused, and 3-way merge Ignore button fill.
             if pal.is_high_contrast {
-                let ignored_cr = ThemePalette::contrast_ratio(pal.vcs_ignored, pal.panel_bg);
+                for (bg_name, bg, fg) in [
+                    ("panel_bg", pal.panel_bg, pal.vcs_ignored),
+                    ("stripe_hover", pal.stripe_hover, pal.vcs_ignored),
+                    (
+                        "tree_sel_unfocused",
+                        pal.tree_sel_unfocused,
+                        pal.row_fg(true, false, pal.vcs_ignored),
+                    ),
+                ] {
+                    let ignored_cr = ThemePalette::contrast_ratio(fg, bg);
+                    assert!(
+                        ignored_cr >= min_req,
+                        "{theme:?}: vcs_ignored on {bg_name} contrast {ignored_cr:.2} < {min_req:.1}"
+                    );
+                }
+                let rebind_none_cr =
+                    ThemePalette::contrast_ratio(pal.row_muted_fg(true, true), pal.header_focused);
                 assert!(
-                    ignored_cr >= min_req,
-                    "{theme:?}: vcs_ignored on panel_bg contrast {ignored_cr:.2} < {min_req:.1}"
+                    rebind_none_cr >= min_req,
+                    "{theme:?}: keymap rebind (none) on header_focused contrast {rebind_none_cr:.2} < {min_req:.1}"
                 );
                 let ign_btn_fg = ThemePalette::contrast_fg_on(pal.surface_raised);
                 let ign_btn_cr = ThemePalette::contrast_ratio(ign_btn_fg, pal.surface_raised);

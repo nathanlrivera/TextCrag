@@ -267,7 +267,7 @@ impl SettingsDialog {
                                 let none_g = ui.painter().layout_no_wrap(
                                     "(none)".to_string(),
                                     FontId::proportional(pal.m.font_xs),
-                                    pal.text_muted,
+                                    pal.row_muted_fg(is_rebinding, true),
                                 );
                                 let nw = none_g.size().x;
                                 ui.painter().galley(
