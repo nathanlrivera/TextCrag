@@ -9,12 +9,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0] - 2026-12-06
 
+Initial MIT-licensed open-source release of **TextCrag**, a fast, native Rust companion editor and Git diff/3-way merge tool built with `egui`/`eframe`.
+
 ### Added
 
-- Initial MIT-licensed open-source release of **TextCrag** (`crag-core`, `crag-lang`, `crag-syntax`, `crag-search`, `crag-vcs`, and `textcrag`).
-- Rope-backed text buffer (`ropey`) with buffered streaming large-file handling, encoding detection/transcoding, `.editorconfig` support, multi-caret editing, subword navigation, and undo/redo coalescing.
-- Syntax highlighting and code folding for 42 languages & formats (25 via Tree-sitter `.scm` highlight queries in `crates/crag-syntax/queries/` and upstream grammar queries, 17 via built-in pure-Rust structural highlighters including Plain Text / Log), plus AST expand/shrink selection, smart join lines, and lossless JSON formatting.
-- In-file regex/preserve-case/lexical-context search & replace, parallel project-wide Find & Replace in Files, Search All fuzzy navigation, and log filter.
-- Integrated Git workflow via host system `git` CLI with interactive commit graph, partial hunk staging/committing, 2-way intra-line diff, 3-way merge conflict resolver, and `--install-git-tools` CLI registration.
-- Four built-in themes (`Basalt Monolith`, `Graphite Slate`, `Limestone Light`, `High Contrast`), three keymap presets, and Portable Mode (`textcrag.portable` / `portable_data/`).
-- CI license/source policy checks (`cargo-deny`) and target-scoped third-party license bundles for binary releases (`cargo-about`, SIL OFL font notices, adapted highlight query notices, `regex-syntax` Unicode Data Files notice, Tree-sitter Unicode/ICU notice, and Rust standard-library notices).
+#### Core Editor, Buffers & Data Safety
+
+- **Rope-Backed Buffers & Large-File Support:** UTF-8 rope buffers (`ropey`) with buffered streaming file loads, automatic large-file mode (viewport-only syntax highlighting above `2 MiB`), read-only hex preview for binary files, and live **Follow Log Tail** streaming with truncation and log-rotation detection.
+- **Multi-Caret & Line Editing:** Multiple carets (`Add Next Match to Selection`, `Skip Last Occurrence`, `Select All Matches`, and `Column Selection Mode`), subword (`CamelCase` / `snake_case`) navigation, line and selection transforms (duplicate, move up/down, delete, toggle case, toggle line comments, sort A–Z / Z–A, deduplicate, reverse, convert indents to spaces/tabs), bracket and block-boundary navigation, and coalesced undo/redo transactions.
+- **Encodings, Line Endings & `.editorconfig`:** Automatic detection and transcoding across 11 encodings (`UTF-8`, `UTF-8 BOM`, `UTF-16 LE`, `UTF-16 BE`, `Windows-1252`, `ISO-8859-1`, `Windows-1251`, `Shift_JIS`, `GB18030`, `EUC-KR`, and `Big5`), `LF` / `CRLF` / `CR` line-ending detection and conversion, pre-save lossy-encoding guards, and `.editorconfig` inheritance.
+- **Safe-by-Default Persistence & Hot-Exit:** Explicit save by default (with opt-in focus-loss and idle Auto-Save), checked atomic writes that detect external disk modifications and protect read-only files, external-change conflict resolution, and Hot-Exit session persistence (`session.json`) restoring splits, tabs, carets, scroll positions, folds, language overrides, and unsaved drafts with external-change baselines.
+
+#### Languages, Syntax & JSON Tools
+
+- **42 Built-In Languages & Formats:** Syntax highlighting, file badges, line-comment metadata, and code folding (syntax regions, `#region` markers, and manual fold/unfold):
+  - *25 Tree-sitter grammars:* Rust, C#, C, C++, Go, Java, Kotlin, Swift, Scala, Dart, Python, Ruby, JavaScript, TypeScript, TSX, PHP, Lua, Zig, Elixir, R, HCL / Terraform, HTML, CSS, JSON, and Shell / Bash.
+  - *17 pure-Rust structural highlighters:* SQL, PowerShell, Shader (HLSL / GLSL / WGSL), CMake, Makefile, Dockerfile, Protocol Buffers, GraphQL, Batch / CMD, Diff / Patch, Markdown, XML, YAML, TOML, INI / Config, CSV / TSV, and Plain Text / Log.
+- **Structural Editing:** AST-aware **Expand Selection** / **Shrink Selection**, **Smart Join Lines**, and per-buffer manual language override.
+- **Lossless JSON Tools:** **Format JSON**, **Minify JSON**, and **Sort JSON Keys** (preserving key order when formatting and arbitrary numeric precision), plus **Copy JSON Path at Caret** and **Fold / Unfold JSON Container at Caret**.
+
+#### Search, Replace & Log Filtering
+
+- **In-File Find & Replace:** Literal and regular-expression search with case sensitivity, whole-word matching, **Preserve Case** replacement, and **lexical context filtering** (restrict matches to code, comments, or strings).
+- **Project-Wide Search & Replace:** Parallel **Find in Files** and **Replace in Files** with `.gitignore`-aware traversal, glob file masks, live match previews, and a virtualized **Find Results** tool window.
+- **Dedicated Log Filter:** Non-destructive live regex/text log filtering with configurable context lines and one-click export of filtered lines to a new tab.
+
+#### Git Workflow, 2-Way Diff & 3-Way Merge
+
+- **Host `git` CLI Integration:** Zero `libgit2` dependency; supports repository discovery and initialization (`git init`), gutter change indicators with hunk navigation and rollback, file revert, and inline `git blame` annotations.
+- **Commit Pane & Interactive Commit Graph:** Per-file and partial hunk/line staging and committing (preserving UTF-8 BOMs and line endings) in the **Commit** tool window, alongside a virtualized **Git Log** tool window featuring lane-based commit graph rendering, ref badges, log filtering, and commit diff inspection.
+- **Branches, Remotes & Stashes:** Quick-filtered **Branches** popup (checkout, create, merge, delete), **Push** dialog with outgoing commits preview, **Pull** dialog (merge vs. rebase), **Fetch**, and **Stash / Unstash** workflows.
+- **2-Way Diff & 3-Way Merge Resolver:** Intra-line **2-way diff** (side-by-side and unified views, hunk apply/rollback/stage/unstage, file-to-file, file-to-editor, and compare-with-clipboard) and a **3-way merge conflict resolver** (`BASE` / `LOCAL` / `REMOTE` -> `MERGED`).
+
+#### Workspace, Navigation & Desktop UI
+
+- **Workspace & Panels:** Recursive horizontal/vertical editor splits, drag-reorderable tab groups with LRU management, **Project Tree** tool window (with create, rename, and delete file/folder dialogs), **Navigation Bar** breadcrumbs, file bookmarks, Back/Forward and Last Edit Location history, soft wrap, indent guides, whitespace rendering, line numbers, overview scrollbar markers, and UI zoom.
+- **Keyboard-First Navigation:** **Search All** (fuzzy search across project files, open tabs, actions, and inline settings toggles), **Command Palette**, **Go to File**, **Go to Line : Column**, and **Keymap Reference**.
+- **Themes & Bundled Typography:** Four built-in palettes (**Basalt Monolith**, **Graphite Slate**, **Limestone Light**, and **High Contrast**) paired with statically embedded **IBM Plex Mono**, **IBM Plex Sans**, **Noto Emoji**, and **Noto Sans Symbols 2** fonts, plus optional system font selection.
+
+#### Configuration, CLI & Portability
+
+- **Customizable Keymaps:** Three presets (**Standard (VS Code / Sublime Text style)**, **Crag Classic (Windows/Linux)**, and **Crag Classic (macOS)**) with first-launch onboarding, context-scoped bindings, and per-action overrides in **Settings**.
+- **CLI & External Tool Integration:** Open files or directories with `PATH[:LINE[:COL]]` jump targets (`--` path separator supported), ephemeral standalone `diff` (`--diff` / `-d`) and `merge` (`--merge` / `-m`) modes that leave user config and Hot-Exit session untouched, `--install-git-tools` / `--uninstall-git-tools` global Git registration, `--self-test` headless UI/layout diagnostics, `--version` (`-V`), and `--help` (`-h`).
+- **Portable Mode & Zero Telemetry:** Single-folder portability via an adjacent `textcrag.portable` marker file or `portable_data/` directory; no telemetry and no self-initiated network connections.
+
+#### Architecture, Packaging & Compliance
+
+- **Six-Crate Rust Workspace:** Modular `crag-core`, `crag-lang`, `crag-syntax`, `crag-search`, `crag-vcs`, and `textcrag` crates targeting Windows, Linux (X11 & Wayland), and macOS, verified in GitHub Actions CI (`cargo fmt`, `cargo clippy`, workspace tests, and headless `--self-test`).
+- **Automated Release Packaging & Attribution:** Windows x64 static-CRT (`+crt-static`) GitHub Release workflow and deterministic packager (`scripts/package_release.py`) producing the clean Git source archive, binary ZIP with provenance verification, and `SHA256SUMS.txt`, alongside `cargo-deny` policy checks and full target-scoped third-party license bundles (`cargo-about`, SIL OFL 1.1 font licenses, adapted Tree-sitter highlight query notices, `regex-syntax` Unicode Data Files notice, Tree-sitter Unicode/ICU notice, and Rust standard-library notices).
+
+[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/nathanlrivera/TextCrag/releases/tag/v1.0.0
