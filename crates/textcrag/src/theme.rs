@@ -202,10 +202,10 @@ impl ThemePalette {
                 text_bright: Color32::from_rgb(0xF3, 0xF5, 0xF7),
                 text_muted: Color32::from_rgb(0x98, 0x9C, 0xA3),
                 text_accent: Color32::from_rgb(0x62, 0xB6, 0xB4),
-                vcs_added: Color32::from_rgb(0x5B, 0xA8, 0x70),
+                vcs_added: Color32::from_rgb(0x6C, 0xC2, 0x82),
                 vcs_modified: Color32::from_rgb(0x74, 0xA9, 0xCF),
-                vcs_deleted: Color32::from_rgb(0x8A, 0x8A, 0x8A),
-                vcs_conflict: Color32::from_rgb(0xE8, 0x68, 0x68),
+                vcs_deleted: Color32::from_rgb(0x9D, 0xA1, 0xA8),
+                vcs_conflict: Color32::from_rgb(0xF4, 0x7B, 0x7B),
                 vcs_ignored: Color32::from_rgb(0x80, 0x80, 0x80),
                 diff_add_bg: Color32::from_rgba_unmultiplied(0x29, 0x44, 0x36, 175),
                 diff_mod_bg: Color32::from_rgba_unmultiplied(0x2B, 0x3C, 0x55, 175),
@@ -213,9 +213,9 @@ impl ThemePalette {
                 diff_conflict_bg: Color32::from_rgba_unmultiplied(0x5E, 0x2B, 0x2B, 190),
                 diff_inline_add: Color32::from_rgba_unmultiplied(0x44, 0x71, 0x52, 220),
                 diff_inline_mod: Color32::from_rgba_unmultiplied(0x38, 0x55, 0x70, 220),
-                error_color: Color32::from_rgb(0xEF, 0x6B, 0x6B),
+                error_color: Color32::from_rgb(0xF4, 0x7B, 0x7B),
                 warn_color: Color32::from_rgb(0xCE, 0x9B, 0x2C),
-                ok_green: Color32::from_rgb(0x52, 0xAD, 0x6E),
+                ok_green: Color32::from_rgb(0x6C, 0xC2, 0x82),
                 folder_color: Color32::from_rgb(0x8F, 0x94, 0x9B),
                 button_bg: Color32::from_rgb(0x2B, 0x2F, 0x36),
                 button_primary_bg: Color32::from_rgb(0x2F, 0x66, 0x68),
@@ -287,7 +287,7 @@ impl ThemePalette {
                 diff_conflict_bg: Color32::from_rgba_unmultiplied(0x56, 0x22, 0x26, 195),
                 diff_inline_add: Color32::from_rgba_unmultiplied(0x2A, 0x63, 0x40, 225),
                 diff_inline_mod: Color32::from_rgba_unmultiplied(0x28, 0x4D, 0x76, 225),
-                error_color: Color32::from_rgb(0xE0, 0x52, 0x52),
+                error_color: Color32::from_rgb(0xFF, 0x6E, 0x6B),
                 warn_color: Color32::from_rgb(0xDD, 0xA8, 0x3B),
                 ok_green: Color32::from_rgb(0x56, 0xB8, 0x70),
                 folder_color: Color32::from_rgb(0x7A, 0x7F, 0x8A),
@@ -349,11 +349,11 @@ impl ThemePalette {
                 text_primary: Color32::from_rgb(0x26, 0x29, 0x32),
                 text_bright: Color32::from_rgb(0x11, 0x13, 0x18),
                 text_muted: Color32::from_rgb(0x5E, 0x64, 0x72),
-                text_accent: Color32::from_rgb(0x25, 0x63, 0xEB),
+                text_accent: Color32::from_rgb(0x1D, 0x4E, 0xD8),
                 vcs_added: Color32::from_rgb(0x14, 0x72, 0x36),
                 vcs_modified: Color32::from_rgb(0x1D, 0x4E, 0xD8),
-                vcs_deleted: Color32::from_rgb(0x6B, 0x72, 0x80),
-                vcs_conflict: Color32::from_rgb(0xDC, 0x26, 0x26),
+                vcs_deleted: Color32::from_rgb(0x57, 0x5D, 0x6B),
+                vcs_conflict: Color32::from_rgb(0xB9, 0x1C, 0x1C),
                 vcs_ignored: Color32::from_rgb(0x8A, 0x90, 0x99),
                 diff_add_bg: Color32::from_rgba_unmultiplied(0xBE, 0xE6, 0xBE, 155),
                 diff_mod_bg: Color32::from_rgba_unmultiplied(0xC2, 0xD8, 0xF2, 155),
@@ -361,8 +361,8 @@ impl ThemePalette {
                 diff_conflict_bg: Color32::from_rgba_unmultiplied(0xF5, 0xB7, 0xB1, 180),
                 diff_inline_add: Color32::from_rgba_unmultiplied(0x8E, 0xD0, 0x8E, 210),
                 diff_inline_mod: Color32::from_rgba_unmultiplied(0x9C, 0xC2, 0xEC, 210),
-                error_color: Color32::from_rgb(0xDC, 0x26, 0x26),
-                warn_color: Color32::from_rgb(0xB4, 0x53, 0x09),
+                error_color: Color32::from_rgb(0xB9, 0x1C, 0x1C),
+                warn_color: Color32::from_rgb(0x9E, 0x47, 0x07),
                 ok_green: Color32::from_rgb(0x14, 0x72, 0x36),
                 folder_color: Color32::from_rgb(0x6B, 0x72, 0x80),
                 button_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
@@ -427,15 +427,15 @@ impl ThemePalette {
                 vcs_added: Color32::from_rgb(0x54, 0xFF, 0x78),
                 vcs_modified: Color32::from_rgb(0x55, 0xCC, 0xFF),
                 vcs_deleted: Color32::from_rgb(0xC8, 0xC8, 0xC8),
-                vcs_conflict: Color32::from_rgb(0xFF, 0x6B, 0x6B),
-                vcs_ignored: Color32::from_rgb(0x88, 0x88, 0x88),
+                vcs_conflict: Color32::from_rgb(0xFF, 0x8A, 0x8A),
+                vcs_ignored: Color32::from_rgb(0x9E, 0x9E, 0x9E),
                 diff_add_bg: Color32::from_rgba_unmultiplied(0x00, 0x66, 0x22, 180),
                 diff_mod_bg: Color32::from_rgba_unmultiplied(0x00, 0x44, 0x88, 180),
                 diff_del_bg: Color32::from_rgba_unmultiplied(0x88, 0x11, 0x22, 200),
                 diff_conflict_bg: Color32::from_rgba_unmultiplied(0x88, 0x00, 0x00, 200),
                 diff_inline_add: Color32::from_rgba_unmultiplied(0x00, 0x99, 0x33, 220),
                 diff_inline_mod: Color32::from_rgba_unmultiplied(0x00, 0x66, 0xCC, 220),
-                error_color: Color32::from_rgb(0xFF, 0x6B, 0x6B),
+                error_color: Color32::from_rgb(0xFF, 0x8A, 0x8A),
                 warn_color: Color32::from_rgb(0xFF, 0xEE, 0x33),
                 ok_green: Color32::from_rgb(0x44, 0xFF, 0x66),
                 folder_color: Color32::from_rgb(0xFF, 0xCC, 0x44),
@@ -1873,43 +1873,91 @@ mod tests {
             let pal = ThemePalette::for_theme(theme, 14.0);
             let min_req = if pal.is_high_contrast { 7.0 } else { 4.5 };
 
-            let surface_pairs: [(&str, Color32, &str, Color32); 20] = [
-                ("error_color", pal.error_color, "editor_bg", pal.editor_bg),
-                ("error_color", pal.error_color, "popup_bg", pal.popup_bg),
-                ("vcs_conflict", pal.vcs_conflict, "editor_bg", pal.editor_bg),
-                ("vcs_conflict", pal.vcs_conflict, "popup_bg", pal.popup_bg),
-                ("vcs_added", pal.vcs_added, "chip_bg", pal.chip_bg),
-                ("vcs_added", pal.vcs_added, "panel_bg", pal.panel_bg),
-                ("vcs_added", pal.vcs_added, "editor_bg", pal.editor_bg),
-                ("ok_green", pal.ok_green, "chip_bg", pal.chip_bg),
-                ("ok_green", pal.ok_green, "panel_bg", pal.panel_bg),
-                ("ok_green", pal.ok_green, "editor_bg", pal.editor_bg),
-                ("ok_green", pal.ok_green, "popup_bg", pal.popup_bg),
-                ("text_muted", pal.text_muted, "chip_bg", pal.chip_bg),
-                (
-                    "text_muted",
-                    pal.text_muted,
-                    "stripe_hover",
-                    pal.stripe_hover,
-                ),
-                (
-                    "text_muted",
-                    pal.text_muted,
-                    "tree_sel_unfocused",
-                    pal.tree_sel_unfocused,
-                ),
-                ("text_primary", pal.text_primary, "editor_bg", pal.editor_bg),
-                ("text_primary", pal.text_primary, "popup_bg", pal.popup_bg),
-                ("text_primary", pal.text_primary, "panel_bg", pal.panel_bg),
-                ("text_accent", pal.text_accent, "editor_bg", pal.editor_bg),
-                ("text_accent", pal.text_accent, "popup_bg", pal.popup_bg),
-                ("warn_color", pal.warn_color, "editor_bg", pal.editor_bg),
+            let painted_surfaces: [(&str, Color32); 6] = [
+                ("panel_bg", pal.panel_bg),
+                ("chrome_bg", pal.chrome_bg),
+                ("editor_bg", pal.editor_bg),
+                ("popup_bg", pal.popup_bg),
+                ("chip_bg", pal.chip_bg),
+                ("stripe_hover", pal.stripe_hover),
             ];
-            for (fg_name, fg, bg_name, bg) in surface_pairs {
-                let cr = ThemePalette::contrast_ratio(fg, bg);
+            let semantic_fgs: [(&str, Color32); 9] = [
+                ("text_primary", pal.text_primary),
+                ("text_accent", pal.text_accent),
+                ("vcs_added", pal.vcs_added),
+                ("vcs_modified", pal.vcs_modified),
+                ("vcs_deleted", pal.vcs_deleted),
+                ("vcs_conflict", pal.vcs_conflict),
+                ("error_color", pal.error_color),
+                ("warn_color", pal.warn_color),
+                ("ok_green", pal.ok_green),
+            ];
+            for (fg_name, fg) in semantic_fgs {
+                for (bg_name, bg) in painted_surfaces {
+                    let cr = ThemePalette::contrast_ratio(fg, bg);
+                    assert!(
+                        cr >= min_req,
+                        "{theme:?}: {fg_name} on {bg_name} contrast {cr:.2} < {min_req:.1}"
+                    );
+                }
+                let row_sel_fg = pal.row_fg(true, true, fg);
+                let sel_cr = ThemePalette::contrast_ratio(row_sel_fg, pal.tree_sel_focused);
+                assert!(
+                    sel_cr >= min_req,
+                    "{theme:?}: row_fg({fg_name}) on tree_sel_focused contrast {sel_cr:.2} < {min_req:.1}"
+                );
+            }
+
+            for (bg_name, bg) in [
+                ("panel_bg", pal.panel_bg),
+                ("chrome_bg", pal.chrome_bg),
+                ("editor_bg", pal.editor_bg),
+                ("popup_bg", pal.popup_bg),
+                ("chip_bg", pal.chip_bg),
+                ("stripe_hover", pal.stripe_hover),
+                ("tree_sel_unfocused", pal.tree_sel_unfocused),
+            ] {
+                let cr = ThemePalette::contrast_ratio(pal.text_muted, bg);
                 assert!(
                     cr >= min_req,
-                    "{theme:?}: {fg_name} on {bg_name} contrast {cr:.2} < {min_req:.1}"
+                    "{theme:?}: text_muted on {bg_name} contrast {cr:.2} < {min_req:.1}"
+                );
+            }
+
+            // Popup header title & hint (`paint_popup_header`)
+            let popup_hdr_bg = if pal.is_high_contrast {
+                pal.header_focused
+            } else {
+                pal.popup_bg
+            };
+            let popup_hdr_hint = if pal.is_high_contrast {
+                pal.row_muted_fg(true, true)
+            } else {
+                pal.text_muted
+            };
+            let hdr_title_cr = ThemePalette::contrast_ratio(pal.header_fg(true), popup_hdr_bg);
+            assert!(
+                hdr_title_cr >= min_req,
+                "{theme:?}: popup header title contrast {hdr_title_cr:.2} < {min_req:.1}"
+            );
+            let hdr_hint_cr = ThemePalette::contrast_ratio(popup_hdr_hint, popup_hdr_bg);
+            assert!(
+                hdr_hint_cr >= min_req,
+                "{theme:?}: popup header hint contrast {hdr_hint_cr:.2} < {min_req:.1}"
+            );
+
+            // High Contrast vcs_ignored on panel_bg and 3-way merge Ignore button fill (`surface_raised`)
+            if pal.is_high_contrast {
+                let ignored_cr = ThemePalette::contrast_ratio(pal.vcs_ignored, pal.panel_bg);
+                assert!(
+                    ignored_cr >= min_req,
+                    "{theme:?}: vcs_ignored on panel_bg contrast {ignored_cr:.2} < {min_req:.1}"
+                );
+                let ign_btn_fg = ThemePalette::contrast_fg_on(pal.surface_raised);
+                let ign_btn_cr = ThemePalette::contrast_ratio(ign_btn_fg, pal.surface_raised);
+                assert!(
+                    ign_btn_cr >= min_req,
+                    "{theme:?}: contrast_fg_on(surface_raised) contrast {ign_btn_cr:.2} < {min_req:.1}"
                 );
             }
 

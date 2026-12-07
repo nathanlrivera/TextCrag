@@ -56,12 +56,6 @@ impl TextCragApp {
                 );
                 self.runtime.last_macos_theme = Some(self.cfg.theme);
             }
-            let any_dirty =
-                self.has_dirty_buffers_for_exit() || self.has_dirty_diff_or_merge_for_exit();
-            if self.runtime.last_macos_document_edited != Some(any_dirty) {
-                ns_win.sync_document_edited(any_dirty);
-                self.runtime.last_macos_document_edited = Some(any_dirty);
-            }
         }
         let in_dpi_transition = self.sync_window_and_dpi(ctx);
         self.poll_autosave_and_fs(ctx, in_dpi_transition);
@@ -84,18 +78,101 @@ impl TextCragApp {
         }
 
         #[cfg(any(target_os = "macos", test))]
-        {
-            let recording_shortcut = self.modals.settings_dialog.open
-                && (self.modals.settings_dialog.listening_find_shortcut
-                    || self.modals.settings_dialog.rebinding_action.is_some());
-            self.runtime
-                .macos_menu
-                .set_shortcut_recording(recording_shortcut);
-        }
+        self.sync_macos_native_chrome(ctx);
 
         if self.diff_merge.pending_cli_close {
             self.diff_merge.pending_cli_close = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    fn active_macos_window_title(&self) -> String {
+        let active_tab_kind = self
+            .workspace
+            .splits
+            .find_group(self.workspace.active_group_id)
+            .and_then(|g| g.active_tab())
+            .map(|t| t.kind);
+        let active_title: Option<&str> = match active_tab_kind {
+            Some(TabKind::Buffer(bid)) => self.workspace.vfs.get(bid).map(|b| b.title.as_str()),
+            Some(TabKind::Diff(did)) => self
+                .diff_merge
+                .diff_tabs
+                .get(&did)
+                .map(|d| d.tab_title.as_str()),
+            Some(TabKind::Merge(mid)) => self
+                .diff_merge
+                .merge_tabs
+                .get(&mid)
+                .map(|m| m.tab_title.as_str()),
+            None => None,
+        };
+        format_macos_window_title(self.workspace.project_root.as_deref(), active_title)
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn sync_macos_native_chrome(&mut self, ctx: &egui::Context) {
+        let mut needs_repaint = false;
+        if self.runtime.native_menu_bar_active {
+            let active_bid = self.active_buffer_id();
+            let active_buf = active_bid.and_then(|id| self.workspace.vfs.get(id));
+            let column_mode = self
+                .workspace
+                .splits
+                .find_group(self.workspace.active_group_id)
+                .and_then(|g| g.active_tab())
+                .is_some_and(|t| t.view.carets.column_mode);
+            let is_fullscreen = ctx.input(|i| i.viewport().fullscreen == Some(true));
+            let sync_view = MacMenuSyncView::capture(
+                self.runtime.keymap_revision,
+                &self.cfg,
+                self.vcs.git.is_some(),
+                active_buf,
+                column_mode,
+                is_fullscreen,
+            );
+            self.runtime
+                .macos_menu
+                .sync_if_changed(sync_view, &self.keymap);
+
+            let title_text = self.active_macos_window_title();
+            if self.runtime.last_macos_title.as_deref() != Some(title_text.as_str()) {
+                #[cfg(target_os = "macos")]
+                if let Some(ref ns_win) = self.runtime.native_macos_window {
+                    ns_win.set_title(&title_text);
+                }
+                self.runtime.last_macos_title = Some(title_text);
+                needs_repaint = true;
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        let track_dirty =
+            self.runtime.native_macos_window.is_some() || self.runtime.native_menu_bar_active;
+        #[cfg(not(target_os = "macos"))]
+        let track_dirty = self.runtime.native_menu_bar_active;
+        if track_dirty {
+            let any_dirty =
+                self.has_dirty_buffers_for_exit() || self.has_dirty_diff_or_merge_for_exit();
+            if self.runtime.last_macos_document_edited != Some(any_dirty) {
+                #[cfg(target_os = "macos")]
+                if let Some(ref ns_win) = self.runtime.native_macos_window {
+                    ns_win.sync_document_edited(any_dirty);
+                }
+                self.runtime.last_macos_document_edited = Some(any_dirty);
+                needs_repaint = true;
+            }
+        }
+
+        let recording_shortcut = self.modals.settings_dialog.open
+            && (self.modals.settings_dialog.listening_find_shortcut
+                || self.modals.settings_dialog.rebinding_action.is_some());
+        self.runtime
+            .macos_menu
+            .set_shortcut_recording(recording_shortcut);
+
+        if needs_repaint {
+            ctx.request_repaint();
         }
     }
 
@@ -450,7 +527,7 @@ impl TextCragApp {
                 key_ctx,
                 text_focused,
             ));
-        } else if self.modals.search_all.open {
+        } else if self.modals.search_all.open && !self.modals.blocking_confirm_modal_open() {
             // Allow live palette mode switching (Files / Actions / All / GotoLine) while palette is open
             dispatched.extend(collect_triggered_actions_matching(
                 ctx,
@@ -490,19 +567,6 @@ impl TextCragApp {
 
             #[cfg(any(target_os = "macos", test))]
             {
-                let active_buf = active_bid.and_then(|id| self.workspace.vfs.get(id));
-                let sync_view = MacMenuSyncView::capture(
-                    self.runtime.keymap_revision,
-                    &self.cfg,
-                    self.vcs.git.is_some(),
-                    active_buf,
-                    column_mode,
-                    is_fullscreen,
-                );
-                self.runtime
-                    .macos_menu
-                    .sync_if_changed(sync_view, &self.keymap);
-
                 let blocking_confirm_open = self.modals.blocking_confirm_modal_open();
                 let text_input_focused = ctx.wants_keyboard_input();
                 let mut mac_cmds = Vec::new();
@@ -530,35 +594,7 @@ impl TextCragApp {
                 }
             }
 
-            let active_tab_kind = self
-                .workspace
-                .splits
-                .find_group(self.workspace.active_group_id)
-                .and_then(|g| g.active_tab())
-                .map(|t| t.kind);
-            let active_title: Option<&str> = match active_tab_kind {
-                Some(TabKind::Buffer(bid)) => self.workspace.vfs.get(bid).map(|b| b.title.as_str()),
-                Some(TabKind::Diff(did)) => self
-                    .diff_merge
-                    .diff_tabs
-                    .get(&did)
-                    .map(|d| d.tab_title.as_str()),
-                Some(TabKind::Merge(mid)) => self
-                    .diff_merge
-                    .merge_tabs
-                    .get(&mid)
-                    .map(|m| m.tab_title.as_str()),
-                None => None,
-            };
-            let title_text =
-                format_macos_window_title(self.workspace.project_root.as_deref(), active_title);
-            #[cfg(target_os = "macos")]
-            if let Some(ref ns_win) = self.runtime.native_macos_window {
-                if self.runtime.last_macos_title.as_deref() != Some(title_text.as_str()) {
-                    ns_win.set_title(&title_text);
-                    self.runtime.last_macos_title = Some(title_text.clone());
-                }
-            }
+            let title_text = self.active_macos_window_title();
             let window_focused = self.runtime.currently_focused;
 
             let mut title_out = MacTitlebarOutput::default();
@@ -985,8 +1021,19 @@ impl TextCragApp {
                     let mut has_conflict_banner = false;
                     if let Some(conflict) = self.workspace.vfs.conflicts().first().cloned() {
                         has_conflict_banner = true;
+                        let top_rad = if gap > 0.0 {
+                            (pal.inset_radius as u8).saturating_sub(1)
+                        } else {
+                            0
+                        };
                         let conf_resp = egui::Frame::NONE
                             .fill(pal.diff_conflict_bg)
+                            .corner_radius(egui::CornerRadius {
+                                nw: top_rad,
+                                ne: top_rad,
+                                sw: 0,
+                                se: 0,
+                            })
                             .inner_margin(egui::Margin::symmetric(14, 8))
                             .show(ui, |ui| {
                                 let avail_w = ui.available_width().max(120.0);

@@ -667,7 +667,7 @@ impl CommitPaneState {
                     Stroke::new(1.0_f32, pal.accent_border.gamma_multiply(alpha)),
                     egui::StrokeKind::Inside,
                 );
-                let fg = Color32::WHITE.gamma_multiply(alpha);
+                let fg = ThemePalette::contrast_fg_on(pal.button_primary_bg).gamma_multiply(alpha);
                 if state == TriState::Checked {
                     paint_icon(
                         painter,

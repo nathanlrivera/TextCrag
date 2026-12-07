@@ -798,3 +798,109 @@ fn branches_popup_open_submenu_guards_escape_arrows_enter_and_uses_contrast_fg()
     });
     assert!(!popup.open, "Second Escape must close BranchesPopup");
 }
+
+#[test]
+fn branches_popup_outside_click_closes_only_open_submenu_first() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = test_pal();
+    let mut popup = BranchesPopup::default();
+    popup.open = true;
+    popup.branches = vec![
+        BranchInfo {
+            name: "main".into(),
+            is_remote: false,
+            is_head: true,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+        },
+        BranchInfo {
+            name: "feature/submenu-dismiss".into(),
+            is_remote: false,
+            is_head: false,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+        },
+    ];
+
+    let (f_open, _) = settle(&ctx, |ctx| popup.show(ctx, &pal));
+    let feat_pos = find_text(&f_open, "feature/submenu-dismiss").expect("feature row");
+
+    // Open branch row submenu
+    let _ = ctx.run(raw(click_evs(feat_pos)), |ctx| {
+        let _ = popup.show(ctx, &pal);
+    });
+    let f_sub = ctx.run(raw(vec![]), |ctx| {
+        let _ = popup.show(ctx, &pal);
+    });
+    assert!(
+        find_exact_text(&f_sub, "Checkout").is_some(),
+        "Branch submenu should be visible before outside click"
+    );
+
+    // Click 1 outside (real 2-frame press -> release, matching AppKit/winit pointer frames where
+    // `i.pointer.any_pressed() && i.pointer.primary_down()` is true on mouse-down) closes ONLY
+    // the branch submenu while keeping BranchesPopup open.
+    let outside = Pos2::new(12.0, 12.0);
+    let _ = ctx.run(
+        raw(vec![
+            Event::PointerMoved(outside),
+            Event::PointerButton {
+                pos: outside,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+        ]),
+        |ctx| {
+            let _ = popup.show(ctx, &pal);
+        },
+    );
+    assert!(
+        popup.open,
+        "First outside press with an open branch submenu must keep BranchesPopup open"
+    );
+    let f_after_first = ctx.run(
+        raw(vec![
+            Event::PointerMoved(outside),
+            Event::PointerButton {
+                pos: outside,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ]),
+        |ctx| {
+            let _ = popup.show(ctx, &pal);
+        },
+    );
+    assert!(
+        popup.open,
+        "Completing the first outside click must still keep BranchesPopup open"
+    );
+    assert!(
+        find_exact_text(&f_after_first, "Checkout").is_none(),
+        "Submenu must be closed after first outside click"
+    );
+
+    // Click 2 outside now dismisses BranchesPopup
+    let _ = ctx.run(
+        raw(vec![
+            Event::PointerMoved(outside),
+            Event::PointerButton {
+                pos: outside,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+        ]),
+        |ctx| {
+            let _ = popup.show(ctx, &pal);
+        },
+    );
+    assert!(
+        !popup.open,
+        "Second outside click (with no submenu open) must dismiss BranchesPopup"
+    );
+}

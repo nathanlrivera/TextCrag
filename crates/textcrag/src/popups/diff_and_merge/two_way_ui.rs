@@ -11,7 +11,7 @@ use crate::theme::{compact_button, font_ui_medium, ThemePalette};
 use crate::widgets::editor_viewport::{show_editor_viewport, EditorViewportContext};
 use crate::widgets::icons::{icon_button, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator};
-use crag_core::{AppConfig, KeymapRegistry};
+use crag_core::{ActionId, AppConfig, KeymapRegistry};
 use crag_vcs::{DiffHighlightMode, DiffIgnoreMode, HunkKind};
 use egui::{Color32, CornerRadius, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2};
 
@@ -190,6 +190,32 @@ fn paint_toolbar_separator(ui: &mut egui::Ui, toolbar_h: f32, pal: &ThemePalette
     );
 }
 
+struct DiffToolbarCtx<'a> {
+    toolbar_rect: Rect,
+    line_height: f32,
+    cfg: &'a AppConfig,
+    keymap: &'a KeymapRegistry,
+    pal: &'a ThemePalette,
+}
+
+pub(super) fn format_diff_save_tooltip(keymap: &KeymapRegistry) -> String {
+    let sc = keymap.shortcut_label(ActionId::Save);
+    if sc.is_empty() {
+        "Save edits in diff panes to disk".to_owned()
+    } else {
+        format!("Save edits in diff panes to disk ({sc})")
+    }
+}
+
+pub(super) fn format_series_step_tooltip(next: bool, is_macos: bool) -> &'static str {
+    match (next, is_macos) {
+        (false, true) => "Compare Previous File (Option+Shift+Left)",
+        (false, false) => "Compare Previous File (Alt+Shift+Left)",
+        (true, true) => "Compare Next File (Option+Shift+Right)",
+        (true, false) => "Compare Next File (Alt+Shift+Right)",
+    }
+}
+
 impl DiffTabState {
     fn handle_keyboard_shortcuts(
         &mut self,
@@ -204,10 +230,14 @@ impl DiffTabState {
             if i.key_pressed(Key::F7) && !self.cached_diff.changed_indices.is_empty() {
                 jump_delta = Some(if i.modifiers.shift { -1 } else { 1 });
             }
-            if i.key_pressed(Key::F4) && !i.modifiers.ctrl && !i.modifiers.alt {
+            if i.key_pressed(Key::F4)
+                && !i.modifiers.ctrl
+                && !i.modifiers.alt
+                && !i.modifiers.mac_cmd
+            {
                 jump_src = true;
             }
-            if i.modifiers.alt && i.modifiers.shift && !i.modifiers.ctrl {
+            if i.modifiers.alt && i.modifiers.shift && !i.modifiers.ctrl && !i.modifiers.mac_cmd {
                 if i.key_pressed(Key::ArrowLeft) {
                     step_file = Some(-1);
                 } else if i.key_pressed(Key::ArrowRight) {
@@ -237,12 +267,16 @@ impl DiffTabState {
     fn show_toolbar(
         &mut self,
         ui: &mut egui::Ui,
-        toolbar_rect: Rect,
-        line_height: f32,
-        cfg: &AppConfig,
-        pal: &ThemePalette,
+        tb_ctx: &DiffToolbarCtx<'_>,
         out: &mut DiffTabOutput,
     ) -> bool {
+        let DiffToolbarCtx {
+            toolbar_rect,
+            line_height,
+            cfg,
+            keymap,
+            pal,
+        } = *tb_ctx;
         let toolbar_h = toolbar_rect.height();
         ui.painter().rect_filled(toolbar_rect, 0.0, pal.editor_bg);
         ui.painter().line_segment(
@@ -352,7 +386,7 @@ impl DiffTabState {
                     UiIcon::Back,
                     pal.text_primary,
                     None,
-                    "Compare Previous File (Alt+Shift+Left)",
+                    format_series_step_tooltip(false, cfg!(target_os = "macos")),
                     pal,
                 ) {
                     out.step_series = Some(-1);
@@ -368,7 +402,7 @@ impl DiffTabState {
                     UiIcon::Forward,
                     pal.text_primary,
                     None,
-                    "Compare Next File (Alt+Shift+Right)",
+                    format_series_step_tooltip(true, cfg!(target_os = "macos")),
                     pal,
                 ) {
                     out.step_series = Some(1);
@@ -587,7 +621,7 @@ impl DiffTabState {
                     "Apply Changes"
                 };
                 if compact_button(ui, btn_lbl, dirty, pal)
-                    .on_hover_text("Save edits in diff panes to disk (Ctrl+S)")
+                    .on_hover_text(format_diff_save_tooltip(keymap))
                     .clicked()
                 {
                     out.apply_changes = self.collect_all_editable_saves();
@@ -719,7 +753,17 @@ impl DiffTabState {
             full_rect.max,
         );
 
-        let trigger_swap = self.show_toolbar(ui, toolbar_rect, line_height, cfg, pal, &mut out);
+        let trigger_swap = self.show_toolbar(
+            ui,
+            &DiffToolbarCtx {
+                toolbar_rect,
+                line_height,
+                cfg,
+                keymap,
+                pal,
+            },
+            &mut out,
+        );
 
         if trigger_swap {
             self.swap_sides();

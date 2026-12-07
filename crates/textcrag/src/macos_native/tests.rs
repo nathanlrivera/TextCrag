@@ -1050,7 +1050,7 @@ fn macos_key_equivalent_matching_handles_custom_exit_app_remaps_and_unbind() {
         &cmd_f4, '\u{F707}', true, false, false, false
     ));
 
-    // 4. Event key resolution handles digits, punctuation, function keys, Dvorak, and non-Latin
+    // 4. Event key resolution handles digits, punctuation, function keys, Numpad Enter, BackTab, Dvorak, and non-Latin
     assert_eq!(resolve_macos_menu_event_key(Some("'"), 12), Some('\''));
     assert_eq!(resolve_macos_menu_event_key(Some("9"), 25), Some('9'));
     assert_eq!(
@@ -1058,11 +1058,48 @@ fn macos_key_equivalent_matching_handles_custom_exit_app_remaps_and_unbind() {
         Some('\u{0008}')
     );
     assert_eq!(
+        resolve_macos_menu_event_key(Some("\u{0003}"), 76),
+        Some('\r'),
+        "AppKit NSEnterCharacter (Numpad Enter) must normalize to CR"
+    );
+    assert_eq!(
+        resolve_macos_menu_event_key(Some("\u{0019}"), 48),
+        Some('\t'),
+        "AppKit NSBackTabCharacter (Shift+Tab) must normalize to Tab"
+    );
+    assert_eq!(
         resolve_macos_menu_event_key(Some("\u{F704}"), 122),
         Some('\u{F704}')
     );
     assert_eq!(resolve_macos_menu_event_key(Some("й"), 12), Some('q'));
     assert_eq!(resolve_macos_menu_event_key(Some("р"), 4), Some('h'));
+
+    let cmd_shift_tab =
+        chord_to_macos_key_equivalent(KeyChord::new(Modifiers::CMD_SHIFT, KeyCode::Tab))
+            .expect("Cmd+Shift+Tab");
+    assert!(
+        matches_macos_key_equivalent(&cmd_shift_tab, '\u{0019}', true, true, false, false),
+        "Cmd+Shift+Tab must match raw AppKit NSBackTabCharacter"
+    );
+    assert!(
+        matches_macos_key_equivalent(&cmd_shift_tab, '\t', true, true, false, false),
+        "Cmd+Shift+Tab must match normalized Tab"
+    );
+    assert!(
+        !matches_macos_key_equivalent(&cmd_shift_tab, '\u{0019}', true, false, false, false),
+        "Cmd+Shift+Tab must reject missing Shift modifier"
+    );
+
+    let cmd_enter = chord_to_macos_key_equivalent(KeyChord::new(Modifiers::CMD, KeyCode::Enter))
+        .expect("Cmd+Enter");
+    assert!(
+        matches_macos_key_equivalent(&cmd_enter, '\u{0003}', true, false, false, false),
+        "Cmd+Enter must match raw AppKit NSEnterCharacter (Numpad Enter)"
+    );
+    assert!(
+        matches_macos_key_equivalent(&cmd_enter, '\r', true, false, false, false),
+        "Cmd+Enter must match normalized CR"
+    );
 
     // 5. Explicitly unbound ExitApp (`""` or `"none"`) disables Cmd+Q interception completely
     let mut cfg_unbound = AppConfig::default();
@@ -1206,4 +1243,125 @@ fn macos_menu_host_tracks_settings_shortcut_recording_state() {
         app.render_frame(ctx);
     });
     assert!(!app.runtime.macos_menu.is_shortcut_recording());
+}
+
+#[test]
+fn macos_native_chrome_syncs_menu_title_and_dirty_on_same_frame_as_popups_and_actions() {
+    let ctx = egui::Context::default();
+    init_app_context(&ctx);
+    let mut cfg = AppConfig {
+        keymap_onboarded: true,
+        ..AppConfig::default()
+    };
+    cfg.custom_shortcuts
+        .insert(format!("{:?}", ActionId::ExitApp), "Cmd+Shift+Q".into());
+    let mut app = TextCragApp::new_with_config(cfg, None, None, None, true);
+    app.runtime.native_menu_bar_active = true;
+
+    let bid = app
+        .workspace
+        .vfs
+        .new_untitled("initial.rs", "fn main() {}\n");
+    app.open_buffer_in_active_group(bid);
+
+    // Warm up two steady frames so initial menu/title/dirty sync settles.
+    for _ in 0..2 {
+        let _ = run_frame(&ctx, raw_input_sized(1280.0, 820.0, vec![]), |ctx| {
+            app.render_frame(ctx);
+        });
+    }
+    assert_eq!(app.runtime.last_macos_title.as_deref(), Some("initial.rs"));
+    assert_eq!(app.runtime.last_macos_document_edited, Some(false));
+    let syncs_steady = app.runtime.macos_menu.sync_apply_count();
+
+    // 1. Mutating keymap inside `render_all_popups` (clicking "Reset Custom" in Settings -> Keymap)
+    //    must rebuild `macos_menu` on the SAME frame (zero 1-frame staleness).
+    app.modals.settings_dialog.open = true;
+    app.modals.settings_dialog.section = crate::popups::settings_dialog::SettingsSection::Keymap;
+    let _ = run_frame(&ctx, raw_input_sized(1400.0, 900.0, vec![]), |ctx| {
+        app.render_frame(ctx);
+    });
+    let (out_settings, ()) = run_frame(&ctx, raw_input_sized(1400.0, 900.0, vec![]), |ctx| {
+        app.render_frame(ctx);
+    });
+    let syncs_before_reset = app.runtime.macos_menu.sync_apply_count();
+    let reset_pos =
+        find_text_pos(&out_settings, "Reset Custom").expect("Reset Custom button in Keymap tab");
+    let _ = run_frame(
+        &ctx,
+        raw_input_sized(1400.0, 900.0, click_at(reset_pos)),
+        |ctx| {
+            app.render_frame(ctx);
+        },
+    );
+    assert!(app.cfg.custom_shortcuts.is_empty());
+    assert_eq!(
+        app.runtime.macos_menu.sync_apply_count(),
+        syncs_before_reset + 1,
+        "Settings -> Keymap Reset Custom must sync macOS menu on the exact same frame"
+    );
+    app.modals.settings_dialog.open = false;
+    let _ = run_frame(&ctx, raw_input_sized(1280.0, 820.0, vec![]), |ctx| {
+        app.render_frame(ctx);
+    });
+
+    // 2. Dispatching a menu-checked toggle via `execute_action` syncs `macos_menu` on the SAME frame.
+    let syncs_before_toggle = app.runtime.macos_menu.sync_apply_count();
+    let wrap_before = app.cfg.soft_wrap;
+    app.runtime
+        .macos_menu
+        .push_test_command(MacMenuCommand::Action(ActionId::ToggleSoftWrap));
+    let _ = run_frame(&ctx, raw_input_sized(1280.0, 820.0, vec![]), |ctx| {
+        app.render_frame(ctx);
+    });
+    assert_ne!(app.cfg.soft_wrap, wrap_before);
+    assert_eq!(
+        app.runtime.macos_menu.sync_apply_count(),
+        syncs_before_toggle + 1,
+        "execute_action(ToggleSoftWrap) must sync macOS menu on the exact same frame"
+    );
+    assert!(app.runtime.macos_menu.sync_apply_count() > syncs_steady);
+
+    // 3. Opening a new tab via `execute_action` updates `last_macos_title` AND requests an immediate
+    //    repaint on the SAME frame so the painted egui titlebar catches up without waiting for input.
+    app.runtime
+        .macos_menu
+        .push_test_command(MacMenuCommand::Action(ActionId::NewFile));
+    let (out_new, ()) = run_frame(&ctx, raw_input_sized(1280.0, 820.0, vec![]), |ctx| {
+        app.render_frame(ctx);
+    });
+    assert_ne!(
+        app.runtime.last_macos_title.as_deref(),
+        Some("initial.rs"),
+        "execute_action(NewFile) must sync macOS window title on the exact same frame"
+    );
+    let repaint_after_new = out_new
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .expect("root viewport")
+        .repaint_delay;
+    assert_eq!(
+        repaint_after_new,
+        std::time::Duration::ZERO,
+        "changing window title after render_top_bars must request an immediate repaint"
+    );
+
+    // 4. Editing via `execute_action` updates `last_macos_document_edited` on the SAME frame.
+    app.runtime
+        .macos_menu
+        .push_test_command(MacMenuCommand::Action(ActionId::DuplicateLineOrSelection));
+    let (out_dirty, ()) = run_frame(&ctx, raw_input_sized(1280.0, 820.0, vec![]), |ctx| {
+        app.render_frame(ctx);
+    });
+    assert_eq!(
+        app.runtime.last_macos_document_edited,
+        Some(true),
+        "mutating buffer in execute_action must sync documentEdited on the exact same frame"
+    );
+    let repaint_after_dirty = out_dirty
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .expect("root viewport")
+        .repaint_delay;
+    assert_eq!(repaint_after_dirty, std::time::Duration::ZERO);
 }

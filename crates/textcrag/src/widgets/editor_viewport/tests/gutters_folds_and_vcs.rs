@@ -1254,3 +1254,56 @@ fn vcs_popup_uses_middle_order_and_sits_below_modal_scrim() {
         "modal scrim must sit on top of vcs_popup for hit-testing"
     );
 }
+
+#[test]
+fn bookmark_tooltip_reflects_platform_keymap_custom_binding_and_unbound() {
+    use crate::widgets::editor_viewport::gutters_and_overlays::format_bookmark_tooltip;
+
+    let mac_km =
+        KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &HashMap::new());
+    assert_eq!(
+        format_bookmark_tooltip(true, &mac_km),
+        "Remove bookmark (Cmd+F2)"
+    );
+    assert_eq!(
+        format_bookmark_tooltip(false, &mac_km),
+        "Toggle bookmark (Cmd+F2)"
+    );
+
+    let win_km =
+        KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, false, &HashMap::new());
+    assert_eq!(
+        format_bookmark_tooltip(true, &win_km),
+        "Remove bookmark (Ctrl+F2)"
+    );
+    assert_eq!(
+        format_bookmark_tooltip(false, &win_km),
+        "Toggle bookmark (Ctrl+F2)"
+    );
+
+    let mut custom_ov = HashMap::new();
+    custom_ov.insert("ToggleBookmark".to_owned(), "Alt+B".to_owned());
+    let custom_km =
+        KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &custom_ov);
+    assert_eq!(
+        format_bookmark_tooltip(true, &custom_km),
+        "Remove bookmark (Alt+B)"
+    );
+    assert_eq!(
+        format_bookmark_tooltip(false, &custom_km),
+        "Toggle bookmark (Alt+B)"
+    );
+
+    let mut unbound_ov = HashMap::new();
+    unbound_ov.insert("ToggleBookmark".to_owned(), String::new());
+    let unbound_km =
+        KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &unbound_ov);
+    assert_eq!(
+        format_bookmark_tooltip(true, &unbound_km),
+        "Remove bookmark"
+    );
+    assert_eq!(
+        format_bookmark_tooltip(false, &unbound_km),
+        "Toggle bookmark"
+    );
+}

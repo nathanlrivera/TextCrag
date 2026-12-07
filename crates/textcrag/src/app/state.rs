@@ -515,9 +515,9 @@ pub(crate) struct RuntimeHostState {
     pub(crate) last_dwm_theme: Option<crag_core::ThemeKind>,
     #[cfg(target_os = "macos")]
     pub(crate) last_macos_theme: Option<crag_core::ThemeKind>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) last_macos_document_edited: Option<bool>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) last_macos_title: Option<String>,
     pub(crate) restore_saved_size_on_unmaximize: bool,
     pub(crate) last_auto_save_check: Instant,
@@ -564,9 +564,9 @@ impl RuntimeHostState {
             last_dwm_theme: None,
             #[cfg(target_os = "macos")]
             last_macos_theme: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", test))]
             last_macos_document_edited: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", test))]
             last_macos_title: None,
             restore_saved_size_on_unmaximize: false,
             last_auto_save_check: now,

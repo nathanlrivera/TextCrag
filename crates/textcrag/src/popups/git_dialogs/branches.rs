@@ -393,7 +393,11 @@ impl BranchesPopup {
         let any_submenu_open = open_submenu_layer.is_some();
         if let Some(wr) = win_resp {
             keep_popups_above_modal(ctx, wr.response.layer_id, open_submenu_layer);
-            if clicked_outside_window(ctx, wr.response.rect, just_opened || any_submenu_open) {
+            if clicked_outside_window(
+                ctx,
+                wr.response.rect,
+                just_opened || popup_open || any_submenu_open,
+            ) {
                 close = true;
             }
         }

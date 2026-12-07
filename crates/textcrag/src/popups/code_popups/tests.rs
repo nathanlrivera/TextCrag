@@ -248,3 +248,35 @@ fn modal_dialog_chrome_handles_escape_header_close_and_footer_buttons() {
     });
     assert!(esc_outcome.unwrap().dismissed);
 }
+
+#[test]
+fn paint_popup_header_uses_aaa_row_muted_fg_for_hint_in_high_contrast() {
+    let ctx = crate::theme::test_egui_ctx();
+    let hc_pal = ThemePalette::for_theme(ThemeKind::HighContrast, 14.0);
+    let out = ctx.run(raw(vec![]), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = paint_popup_header(ui, "Test Popup", "Esc", &hc_pal);
+        });
+    });
+    let esc_color = out.shapes.iter().find_map(|cs| {
+        fn walk(s: &egui::Shape, needle: &str) -> Option<Color32> {
+            match s {
+                egui::Shape::Text(ts) if ts.galley.text() == needle => ts
+                    .galley
+                    .job
+                    .sections
+                    .first()
+                    .map(|sec| sec.format.color)
+                    .or(Some(ts.fallback_color)),
+                egui::Shape::Vec(v) => v.iter().find_map(|c| walk(c, needle)),
+                _ => None,
+            }
+        }
+        walk(&cs.shape, "Esc")
+    });
+    assert_eq!(
+        esc_color,
+        Some(hc_pal.row_muted_fg(true, true)),
+        "High Contrast popup header hint must use AAA row_muted_fg(true, true)"
+    );
+}

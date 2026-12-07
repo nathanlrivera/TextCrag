@@ -66,7 +66,11 @@ pub(crate) fn paint_popup_header(ui: &mut Ui, title: &str, hint: &str, pal: &The
         pal.header_icon_fg(true, close_resp.hovered()),
     );
 
-    let hint_col = pal.text_muted;
+    let hint_col = if pal.is_high_contrast {
+        pal.row_muted_fg(true, true)
+    } else {
+        pal.text_muted
+    };
     let hint_font = FontId::monospace(pal.m.font_xs);
     let hint_right = close_r.min.x - 8.0;
     let hint_left = if hint.is_empty() {

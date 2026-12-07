@@ -440,7 +440,7 @@ impl FindResultsState {
                                 } else {
                                     "Exclude Match"
                                 };
-                                if menu_row(ui, None, lbl, "Del", pal) {
+                                if menu_row(ui, None, lbl, "Delete", pal) {
                                     if is_excl {
                                         self.excluded.remove(&match_idx);
                                     } else {

@@ -505,3 +505,134 @@ fn two_way_apply_hunk_replaces_appends_and_ignores_out_of_bounds() {
     assert!(st.apply_hunk(h_idx2, false, false));
     assert_eq!(st.left_buf.text(), st.right_buf.text());
 }
+
+#[test]
+fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
+    use crate::popups::diff_and_merge::two_way_ui::{
+        format_diff_save_tooltip, format_series_step_tooltip,
+    };
+    use crag_core::{KeymapPreset, KeymapRegistry};
+    use egui::{Key, Modifiers};
+    use std::collections::HashMap;
+
+    // Save tooltip queries KeymapRegistry dynamically (macOS, non-macOS, custom, unbound)
+    let mac_km =
+        KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &HashMap::new());
+    assert_eq!(
+        format_diff_save_tooltip(&mac_km),
+        "Save edits in diff panes to disk (Cmd+S)"
+    );
+    let win_km =
+        KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, false, &HashMap::new());
+    assert_eq!(
+        format_diff_save_tooltip(&win_km),
+        "Save edits in diff panes to disk (Ctrl+S)"
+    );
+    let mut custom_ov = HashMap::new();
+    custom_ov.insert("Save".to_owned(), "Alt+W".to_owned());
+    let custom_km =
+        KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &custom_ov);
+    assert_eq!(
+        format_diff_save_tooltip(&custom_km),
+        "Save edits in diff panes to disk (Alt+W)"
+    );
+    let mut unbound_ov = HashMap::new();
+    unbound_ov.insert("Save".to_owned(), String::new());
+    let unbound_km =
+        KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &unbound_ov);
+    assert_eq!(
+        format_diff_save_tooltip(&unbound_km),
+        "Save edits in diff panes to disk"
+    );
+
+    // Platform-aware previous/next file tooltips
+    assert_eq!(
+        format_series_step_tooltip(false, true),
+        "Compare Previous File (Option+Shift+Left)"
+    );
+    assert_eq!(
+        format_series_step_tooltip(true, true),
+        "Compare Next File (Option+Shift+Right)"
+    );
+    assert_eq!(
+        format_series_step_tooltip(false, false),
+        "Compare Previous File (Alt+Shift+Left)"
+    );
+    assert_eq!(
+        format_series_step_tooltip(true, false),
+        "Compare Next File (Alt+Shift+Right)"
+    );
+
+    // `mac_cmd` modifier must block F4 and Alt+Shift+Arrow in two-way diff
+    let mut st = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "mac_guard.rs".into(),
+        tooltip: "tip".into(),
+        left: DiffPaneSpec {
+            label: "L".into(),
+            text: "a\n",
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "R".into(),
+            text: "b\n",
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("right.rs")),
+    });
+    st.nav_series = Some(DiffFileSeries::WorkingTree {
+        paths: vec![PathBuf::from("a.rs"), PathBuf::from("b.rs")],
+        index: 0,
+    });
+    let ctx = make_ctx();
+    let cfg = AppConfig::default();
+    let pal = test_pal();
+    let mut out = crate::popups::diff_and_merge::two_way_model::DiffTabOutput::default();
+    let _ = ctx.run(
+        raw(
+            vec![super::key_ev(
+                Key::F4,
+                Modifiers {
+                    mac_cmd: true,
+                    ..Modifiers::NONE
+                },
+            )],
+            1280.0,
+            800.0,
+        ),
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                out = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            });
+        },
+    );
+    assert!(
+        out.jump_to_source.is_none(),
+        "Cmd+F4 (mac_cmd) must not trigger plain F4 jump_to_source"
+    );
+
+    let _ = ctx.run(
+        raw(
+            vec![super::key_ev(
+                Key::ArrowRight,
+                Modifiers {
+                    alt: true,
+                    shift: true,
+                    mac_cmd: true,
+                    ..Modifiers::NONE
+                },
+            )],
+            1280.0,
+            800.0,
+        ),
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                out = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            });
+        },
+    );
+    assert!(
+        out.step_series.is_none(),
+        "Cmd+Option+Shift+Right (mac_cmd) must not step diff file series"
+    );
+}

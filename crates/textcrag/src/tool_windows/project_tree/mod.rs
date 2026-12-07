@@ -565,9 +565,8 @@ impl ProjectTreeState {
         }
 
         let right_clicked_unselected = resp.secondary_clicked() && !is_sel;
-        let single_target = [row.path.clone()];
         let menu_selected: &[PathBuf] = if right_clicked_unselected {
-            &single_target
+            std::slice::from_ref(&row.path)
         } else {
             selected
         };

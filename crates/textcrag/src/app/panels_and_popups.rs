@@ -595,10 +595,9 @@ impl TextCragApp {
             // Suspend all non-blocking modals behind blocking confirmation modals so only one
             // scrim and one modal render and handle input. Reset `was_open` on outside-click-
             // dismissable popups so closing the confirm modal never triggers a stray outside-click
-            // dismissal on resume, while leaving `settings_dialog.was_open` intact so `backup_cfg`
-            // is preserved if the user cancels `pending_close`.
+            // dismissal on resume, while leaving `settings_dialog.was_open` and
+            // `find_in_files.was_open` intact so `backup_cfg` and dragged positions are preserved.
             self.modals.branches_popup.suspend_for_blocking_modal();
-            self.modals.find_in_files.was_open = false;
             if self.modals.search_all.open {
                 self.modals.search_all.open = false;
                 let _ = self.modals.search_all.show(

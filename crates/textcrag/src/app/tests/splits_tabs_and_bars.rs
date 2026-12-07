@@ -1270,3 +1270,132 @@ fn pure_window_guard_focus_loss_autosave_debounce() {
     );
     assert_eq!(lost_since, None);
 }
+
+#[test]
+fn blocking_confirm_modal_blocks_search_all_shortcuts_and_preserves_find_in_files_was_open() {
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(None, None, None, true);
+    let bid = app.workspace.vfs.new_untitled("dirty.rs", "let x = 1;\n");
+    if let Some(b) = app.workspace.vfs.get_mut(bid) {
+        b.version += 1;
+    }
+    app.open_buffer_in_active_group(bid);
+
+    // 1. Open SearchAll in All tab + activate blocking `pending_close` modal
+    app.modals.search_all.open = true;
+    app.modals.search_all.tab = crate::popups::search_all::SearchAllTab::All;
+    app.modals.search_all.query.clear();
+    app.modals.pending_close = Some(PendingCloseAction::ExitApp {
+        dirty_buffers: vec![bid],
+    });
+
+    // Press GotoFile chord (Ctrl+P on Windows/Linux, Cmd+P on macOS — query active keymap)
+    let goto_chord = app
+        .keymap
+        .shortcut_for(ActionId::GotoFile)
+        .expect("GotoFile binding");
+    let goto_mods = egui::Modifiers {
+        ctrl: goto_chord.mods.ctrl,
+        alt: goto_chord.mods.alt,
+        shift: goto_chord.mods.shift,
+        mac_cmd: goto_chord.mods.cmd,
+        command: if cfg!(target_os = "macos") {
+            goto_chord.mods.cmd
+        } else {
+            goto_chord.mods.ctrl
+        },
+    };
+    let goto_key = match goto_chord.key {
+        crag_core::KeyCode::P => Key::P,
+        crag_core::KeyCode::N => Key::N,
+        other => panic!("unexpected GotoFile key {other:?}"),
+    };
+    let mut raw = make_raw(1280.0, 800.0);
+    raw.modifiers = goto_mods;
+    raw.events.push(egui::Event::Key {
+        key: goto_key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: goto_mods,
+    });
+    let _ = run_frame(&ctx, &mut app, raw.clone());
+    assert_eq!(
+        app.modals.search_all.tab,
+        crate::popups::search_all::SearchAllTab::All,
+        "blocking confirm modal must prevent palette mode-switch shortcuts from dispatching into SearchAll"
+    );
+
+    // Positive control: once the blocking modal closes, the exact same chord switches SearchAll to Files
+    app.modals.pending_close = None;
+    let _ = run_frame(&ctx, &mut app, raw);
+    assert_eq!(
+        app.modals.search_all.tab,
+        crate::popups::search_all::SearchAllTab::Files,
+        "GotoFile chord should switch SearchAll to Files once no blocking confirm modal is open"
+    );
+    app.modals.search_all.open = false;
+
+    // 2. Find in Files preserves `was_open == true` across blocking-modal suspension so dragged
+    //    window coordinates are not snapped back to center on resume.
+    app.modals.find_in_files.open = true;
+    let _ = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+    assert!(app.modals.find_in_files.was_open);
+
+    app.modals.pending_close = Some(PendingCloseAction::ExitApp {
+        dirty_buffers: vec![bid],
+    });
+    let _ = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+    assert!(
+        app.modals.find_in_files.was_open,
+        "suspending Find in Files behind a blocking confirm modal must keep was_open == true"
+    );
+}
+
+#[test]
+fn disk_conflict_banner_matches_inset_card_top_corner_radius() {
+    let ctx = make_ctx();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("conflict.rs");
+    std::fs::write(&path, "original\n").unwrap();
+
+    let mut app = TextCragApp::new(None, None, None, true);
+    app.cfg.theme = ThemeKind::BasaltMonolith;
+    app.open_file_at(&path, Some(0), Some(0));
+    let bid = app.active_buffer_id().expect("active buffer");
+    if let Some(b) = app.workspace.vfs.get_mut(bid) {
+        let mut cs = CaretSet::single(0);
+        b.replace_all_text("in memory\n", &mut cs);
+    }
+    std::fs::write(&path, "on disk changed\n").unwrap();
+    let mut carets = app.collect_carets_map();
+    let _ = app.workspace.vfs.poll_external_changes(&mut carets);
+    assert!(
+        !app.workspace.vfs.conflicts().is_empty(),
+        "expected external disk conflict"
+    );
+
+    let pal = ThemePalette::for_theme(app.cfg.theme, app.cfg.ui_font_size);
+    let out = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+    let expected_top = (pal.inset_radius as u8).saturating_sub(1);
+    let expected_rad = egui::CornerRadius {
+        nw: expected_top,
+        ne: expected_top,
+        sw: 0,
+        se: 0,
+    };
+    let has_rounded_banner = out.shapes.iter().any(|cs| {
+        fn walk(s: &egui::Shape, fill: egui::Color32, rad: egui::CornerRadius) -> bool {
+            match s {
+                egui::Shape::Rect(rs) => rs.fill == fill && rs.corner_radius == rad,
+                egui::Shape::Vec(v) => v.iter().any(|c| walk(c, fill, rad)),
+                _ => false,
+            }
+        }
+        walk(&cs.shape, pal.diff_conflict_bg, expected_rad)
+    });
+    assert!(
+        has_rounded_banner,
+        "disk conflict banner must use top CornerRadius {expected_rad:?} to sit flush inside rounded inset card"
+    );
+}

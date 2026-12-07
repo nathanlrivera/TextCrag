@@ -7,7 +7,7 @@ use super::layout::{
 use super::{EditorViewState, EditorViewportContext, EditorViewportOutcome};
 use crate::theme::compact_button;
 use crate::widgets::icons::{icon_button, UiIcon};
-use crag_core::byte_offset_to_visual_col;
+use crag_core::{byte_offset_to_visual_col, ActionId, KeymapRegistry};
 use crag_syntax::FoldRegion;
 use crag_vcs::HunkKind;
 use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Ui};
@@ -100,6 +100,20 @@ pub(super) struct LeftGutterRowPos {
     pub seg_index: usize,
     pub is_continuation: bool,
     pub y: f32,
+}
+
+pub(super) fn format_bookmark_tooltip(is_bookmarked: bool, keymap: &KeymapRegistry) -> String {
+    let base = if is_bookmarked {
+        "Remove bookmark"
+    } else {
+        "Toggle bookmark"
+    };
+    let sc = keymap.shortcut_label(ActionId::ToggleBookmark);
+    if sc.is_empty() {
+        base.to_owned()
+    } else {
+        format!("{base} ({sc})")
+    }
 }
 
 pub(super) fn paint_left_gutter_row(
@@ -256,10 +270,8 @@ pub(super) fn paint_left_gutter_row(
                 Stroke::NONE,
             ));
         }
-        if is_bookmarked {
-            bm_resp.on_hover_text("Remove bookmark (Ctrl+F2)");
-        } else if bm_resp.hovered() {
-            bm_resp.on_hover_text("Toggle bookmark (Ctrl+F2)");
+        if bm_resp.hovered() {
+            bm_resp.on_hover_text(format_bookmark_tooltip(is_bookmarked, ctx_data.keymap));
         }
     }
 
@@ -598,7 +610,7 @@ pub(super) fn paint_vcs_popup(
                             let revert_sc = pctx
                                 .ctx_data
                                 .keymap
-                                .shortcut_label(crag_core::ActionId::GitRevertLines);
+                                .shortcut_label(ActionId::GitRevertLines);
                             let revert_tip = if revert_sc.is_empty() {
                                 "Revert Lines".to_string()
                             } else {

@@ -332,6 +332,16 @@ pub(crate) fn resolve_macos_system_chord_key(
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn normalize_macos_event_char(ch: char) -> char {
+    match ch {
+        '\u{007F}' => '\u{0008}', // NSBackspaceCharacter -> ASCII BS
+        '\u{0003}' => '\r',       // NSEnterCharacter (Numpad Enter) -> CR
+        '\u{0019}' => '\t',       // NSBackTabCharacter (Shift+Tab) -> Tab
+        _ => ch.to_ascii_lowercase(),
+    }
+}
+
 /// Resolves the character for a macOS `NSEvent` key-equivalent match.
 ///
 /// Accepts any single ASCII or `AppKit` function-key scalar from `charactersIgnoringModifiers`
@@ -347,12 +357,7 @@ pub(crate) fn resolve_macos_menu_event_key(
         let mut iter = s.chars();
         if let (Some(ch), None) = (iter.next(), iter.next()) {
             if ch.is_ascii() || ('\u{F700}'..='\u{F747}').contains(&ch) {
-                let normalized = if ch == '\u{007F}' {
-                    '\u{0008}'
-                } else {
-                    ch.to_ascii_lowercase()
-                };
-                return Some(normalized);
+                return Some(normalize_macos_event_char(ch));
             }
         }
     }
@@ -376,8 +381,8 @@ pub(crate) fn matches_macos_key_equivalent(
     let (Some(expected), None) = (chars.next(), chars.next()) else {
         return false;
     };
-    let expected_norm = expected.to_ascii_lowercase();
-    let actual_norm = key.to_ascii_lowercase();
+    let expected_norm = normalize_macos_event_char(expected);
+    let actual_norm = normalize_macos_event_char(key);
     if expected_norm == actual_norm {
         return true;
     }

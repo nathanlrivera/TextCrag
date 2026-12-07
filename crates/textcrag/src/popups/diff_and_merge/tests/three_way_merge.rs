@@ -503,3 +503,59 @@ fn three_way_merge_model_resolve_and_auto_apply_sync_center_edits() {
     assert!(tab.can_resolve());
     assert!(tab.center_buf.text().contains("b_R"));
 }
+
+#[test]
+fn three_way_merge_hc_ignore_button_fill_and_mac_cmd_f7_guard() {
+    let ctx = make_ctx();
+    let cfg = AppConfig::default();
+    let hc_pal = crate::theme::ThemePalette::for_theme(crag_core::ThemeKind::HighContrast, 15.0);
+    let pad = "line\n".repeat(40);
+    let base = format!("c0\n{pad}c1\n");
+    let ours = format!("c0_L\n{pad}c1_L\n");
+    let theirs = format!("c0_R\n{pad}c1_R\n");
+    let mut tab = MergeTabState::new(
+        "hc_merge.rs".into(),
+        ThreeWayDocument::from_three_blobs(&base, &ours, &theirs),
+        None,
+    );
+
+    let (full, ()) = settle(&ctx, 1280.0, 800.0, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = tab.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &hc_pal);
+        });
+    });
+    assert!(
+        !collect_small_square_rects_with_fill(&full.shapes, hc_pal.surface_raised).is_empty(),
+        "High Contrast 3-way Ignore button must use pal.surface_raised fill for AAA contrast"
+    );
+    assert!(
+        collect_small_square_rects_with_fill(&full.shapes, Color32::from_rgb(0x66, 0x6A, 0x6E))
+            .is_empty(),
+        "High Contrast 3-way Ignore button must not use low-contrast gray #666A6E"
+    );
+
+    // Cmd+F7 (`mac_cmd`) must NOT advance conflict scroll
+    let scroll_before = tab.center_view.scroll_y;
+    let _ = ctx.run(
+        raw(
+            vec![key_ev(
+                Key::F7,
+                Modifiers {
+                    mac_cmd: true,
+                    ..Modifiers::NONE
+                },
+            )],
+            1280.0,
+            800.0,
+        ),
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = tab.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &hc_pal);
+            });
+        },
+    );
+    assert!(
+        (tab.center_view.scroll_y - scroll_before).abs() < 0.01,
+        "Cmd+F7 (mac_cmd) must not jump conflicts in 3-way merge"
+    );
+}

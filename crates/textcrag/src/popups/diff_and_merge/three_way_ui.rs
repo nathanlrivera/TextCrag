@@ -235,11 +235,13 @@ impl MergeTabState {
                     i.key_pressed(Key::F7)
                         && !i.modifiers.shift
                         && !i.modifiers.ctrl
-                        && !i.modifiers.alt,
+                        && !i.modifiers.alt
+                        && !i.modifiers.mac_cmd,
                     i.key_pressed(Key::F7)
                         && i.modifiers.shift
                         && !i.modifiers.ctrl
-                        && !i.modifiers.alt,
+                        && !i.modifiers.alt
+                        && !i.modifiers.mac_cmd,
                 )
             });
             if f7_next {
@@ -544,10 +546,20 @@ impl MergeTabState {
 
             let il_bg = if resp_il.hovered() {
                 pal.error_color
+            } else if pal.is_high_contrast {
+                pal.surface_raised
             } else {
                 Color32::from_rgb(0x66, 0x6A, 0x6E)
             };
             p1.rect_filled(b_ign_l, 2.0, il_bg);
+            if pal.is_high_contrast {
+                p1.rect_stroke(
+                    b_ign_l,
+                    2.0,
+                    Stroke::new(1.0_f32, pal.border_control),
+                    egui::StrokeKind::Inside,
+                );
+            }
             paint_icon(
                 &p1,
                 b_ign_l.center(),
