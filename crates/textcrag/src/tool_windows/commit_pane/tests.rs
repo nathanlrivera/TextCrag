@@ -1217,7 +1217,7 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
             causes = c
                 .repaint_causes()
                 .into_iter()
-                .map(|cause| format!("{cause:?}"))
+                .map(|cause| format!("{cause:?}").replace('\\', "/"))
                 .collect();
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)

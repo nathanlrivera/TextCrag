@@ -64,7 +64,7 @@ fn assert_causes_and_settle(
         causes = c
             .repaint_causes()
             .into_iter()
-            .map(|cause| format!("{cause:?}"))
+            .map(|cause| format!("{cause:?}").replace('\\', "/"))
             .collect();
         app.render_frame(c);
     });
@@ -83,7 +83,7 @@ fn assert_causes_and_settle(
             frame_causes = c
                 .repaint_causes()
                 .into_iter()
-                .map(|cause| format!("{cause:?}"))
+                .map(|cause| format!("{cause:?}").replace('\\', "/"))
                 .collect();
             app.render_frame(c);
         });

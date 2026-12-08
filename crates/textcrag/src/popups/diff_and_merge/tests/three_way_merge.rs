@@ -573,7 +573,7 @@ fn three_way_merge_resolution_non_conflicting_cancel_and_unequal_scroll_sync() {
                 causes = c
                     .repaint_causes()
                     .into_iter()
-                    .map(|cause| format!("{cause:?}"))
+                    .map(|cause| format!("{cause:?}").replace('\\', "/"))
                     .collect();
                 egui::CentralPanel::default().show(c, |ui| {
                     let _ = tab
