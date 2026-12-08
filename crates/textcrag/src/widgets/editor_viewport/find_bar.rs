@@ -66,6 +66,7 @@ pub(crate) struct InFileFindState {
     pub(crate) regex_error: Option<String>,
     pub(crate) lexical_unavailable_reason: Option<String>,
     pub(crate) request_focus_query: bool,
+    pub(super) input_had_focus: bool,
     cached_buf_version: Option<u64>,
     cached_opts: Option<SearchOptions>,
     cached_syntax_ready: bool,
@@ -206,8 +207,10 @@ pub(super) fn render_find_replace_overlay(
     outcome: &mut EditorViewportOutcome,
 ) {
     let pal = ctx_data.pal;
-    let allow_controls = ctx_data.allow_input || ctx_data.is_focused;
+    let modal_open = crate::theme::background_blocked_by_modal(ui);
+    let allow_controls = !modal_open && (ctx_data.allow_input || ctx_data.is_focused);
     let lh = editor_line_height(ctx_data.cfg);
+    let mut input_has_focus_now = false;
     let layout = compute_find_bar_layout(text_rect.width(), pal.m.scale);
     let card_w = layout.card_w;
     let compact = layout.compact;
@@ -276,6 +279,7 @@ pub(super) fn render_find_replace_overlay(
                         if allow_controls && view.find_bar.request_focus_query {
                             q_resp.request_focus();
                             view.find_bar.request_focus_query = false;
+                            input_has_focus_now = true;
                         }
                         if allow_controls
                             && (q_resp.clicked() || q_resp.gained_focus() || q_resp.changed())
@@ -292,9 +296,14 @@ pub(super) fn render_find_replace_overlay(
                             jump_find_match(buf, view, !ui.input(|i| i.modifiers.shift), lh);
                             outcome.caret_moved = true;
                             q_resp.request_focus();
+                            input_has_focus_now = true;
+                        }
+                        if q_resp.has_focus() || ui.ctx().memory(|m| m.has_focus(q_id)) {
+                            input_has_focus_now = true;
                         }
                         if allow_controls
-                            && q_resp.has_focus()
+                            && (q_resp.has_focus() || q_resp.lost_focus())
+                            && !ui.ctx().memory(egui::Memory::any_popup_open)
                             && ui.input(|i| i.key_pressed(Key::Escape))
                         {
                             view.find_bar.open = false;
@@ -363,6 +372,10 @@ pub(super) fn render_find_replace_overlay(
                             &filter_btn,
                             egui::PopupCloseBehavior::CloseOnClickOutside,
                             |ui| {
+                                if !allow_controls {
+                                    ui.memory_mut(egui::Memory::close_popup);
+                                    return;
+                                }
                                 ui.set_min_width(160.0 * pal.m.scale);
                                 for cf in LexicalContextFilter::all() {
                                     if menu_row(
@@ -503,8 +516,12 @@ pub(super) fn render_find_replace_overlay(
                             {
                                 outcome.clicked_focus = true;
                             }
+                            if r_resp.has_focus() || ui.ctx().memory(|m| m.has_focus(r_id)) {
+                                input_has_focus_now = true;
+                            }
                             if allow_controls
-                                && r_resp.has_focus()
+                                && (r_resp.has_focus() || r_resp.lost_focus())
+                                && !ui.ctx().memory(egui::Memory::any_popup_open)
                                 && ui.input(|i| i.key_pressed(Key::Escape))
                             {
                                 view.find_bar.open = false;
@@ -625,6 +642,7 @@ pub(super) fn render_find_replace_overlay(
                     }
                 });
         });
+    view.find_bar.input_had_focus = view.find_bar.open && allow_controls && input_has_focus_now;
     if allow_controls {
         let area_rect = area_resp.response.rect;
         let area_layer = area_resp.response.layer_id;

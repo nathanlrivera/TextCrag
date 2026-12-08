@@ -190,7 +190,8 @@ pub(super) fn paint_left_gutter_row(
                 ],
                 Stroke::new(1.0_f32, pal.gutter_border.gamma_multiply(0.5)),
             );
-            if is_committed && b_resp.clicked() {
+            let modal_open = crate::theme::background_blocked_by_modal(ui);
+            if !modal_open && is_committed && b_resp.clicked() {
                 outcome.jump_to_commit_oid = Some(bl.oid.clone());
             }
             let hover_text = if is_committed {
@@ -229,7 +230,7 @@ pub(super) fn paint_left_gutter_row(
                 Sense::CLICK,
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if bm_resp.clicked() {
+        if !crate::theme::background_blocked_by_modal(ui) && bm_resp.clicked() {
             outcome.toggle_bookmark_line = Some(line_idx);
         }
         if is_bookmarked || bm_resp.hovered() {
@@ -344,7 +345,7 @@ pub(super) fn paint_left_gutter_row(
         if is_collapsed {
             painter.line_segment([Pos2::new(c.x, c.y - arm), Pos2::new(c.x, c.y + arm)], st);
         }
-        if f_resp.clicked() {
+        if !crate::theme::background_blocked_by_modal(ui) && f_resp.clicked() {
             if is_collapsed {
                 view.collapsed_folds.remove(&line_idx);
             } else {
@@ -397,7 +398,7 @@ pub(super) fn paint_left_gutter_row(
             } else {
                 painter.rect_filled(bar_rect, 0.0, color);
             }
-            if v_resp.clicked() {
+            if !crate::theme::background_blocked_by_modal(ui) && v_resp.clicked() {
                 *view.active_vcs_popup_hunk = if *view.active_vcs_popup_hunk == Some(hunk.id) {
                     None
                 } else {
@@ -548,7 +549,10 @@ pub(super) fn paint_right_gutter(
         1.5,
         Color32::from_rgba_unmultiplied(thumb_gray, thumb_gray, thumb_gray, thumb_alpha),
     );
-    if max_scroll > 0.0 && (sb_resp.clicked() || sb_resp.dragged()) {
+    if !crate::theme::background_blocked_by_modal(ui)
+        && max_scroll > 0.0
+        && (sb_resp.clicked() || sb_resp.dragged())
+    {
         if let Some(pos) = sb_resp.interact_pointer_pos() {
             let usable = (track_rect.height() - thumb_h).max(1.0);
             let f = ((pos.y - track_rect.min.y - thumb_h * 0.5) / usable).clamp(0.0, 1.0);
@@ -575,7 +579,8 @@ pub(super) fn paint_vcs_popup(
         return;
     };
     let pal = pctx.ctx_data.pal;
-    let allow_input = pctx.ctx_data.allow_input || pctx.ctx_data.is_focused;
+    let allow_input = !crate::theme::background_blocked_by_modal(ui)
+        && (pctx.ctx_data.allow_input || pctx.ctx_data.is_focused);
     let text_rect = pctx.text_rect;
     let line_height = pctx.line_height;
     if let Some(hunk) = pctx.ctx_data.gutter_hunks.iter().find(|h| h.id == hunk_id) {

@@ -22,6 +22,7 @@ pub(super) struct EditorKeyboardCtx<'a> {
     pub(super) visible_lines: &'a VisibleLines,
     pub(super) wrap_layout: Option<&'a SoftWrapLayout>,
     pub(super) tab_width: usize,
+    pub(super) skip_escape: bool,
 }
 
 fn is_filtered_or_folded(visible_lines: &VisibleLines) -> bool {
@@ -603,7 +604,12 @@ pub(super) fn handle_editor_keyboard_for_platform(
                                 outcome.caret_moved = true;
                             }
                         }
-                        Key::Escape if !modifiers.shift && !modifiers.ctrl && !modifiers.alt => {
+                        Key::Escape
+                            if !kctx.skip_escape
+                                && !modifiers.shift
+                                && !modifiers.ctrl
+                                && !modifiers.alt =>
+                        {
                             if view.ime_preedit.is_some() {
                                 view.ime_preedit = None;
                             } else if view.active_vcs_popup_hunk.is_some() {
@@ -640,8 +646,14 @@ pub(super) fn show_editor_context_menu(
 ) {
     let pal = ctx_data.pal;
     let col_mode = view.carets.column_mode;
+    let modal_open = crate::theme::app_modal_open_this_pass(&resp.ctx)
+        && resp.layer_id.order < egui::Order::Foreground;
 
     resp.context_menu(|ui| {
+        if modal_open {
+            ui.close_menu();
+            return;
+        }
         ui.spacing_mut().item_spacing.y = 0.0;
         let keymap = ctx_data.keymap;
         let emit =

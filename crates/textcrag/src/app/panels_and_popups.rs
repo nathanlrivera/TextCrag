@@ -127,6 +127,9 @@ impl TextCragApp {
 
         let blocking_confirm = self.modals.blocking_confirm_modal_open();
         let modal_open = modal_open_at_start || self.any_modal_open();
+        if modal_open {
+            crate::theme::mark_app_modal_open_this_pass(ui.ctx());
+        }
         let body_focused = focused && !modal_open;
         let body_rect = ui.available_rect_before_wrap();
         let body_press_pos = (!modal_open)
@@ -184,6 +187,9 @@ impl TextCragApp {
                         pal,
                     },
                 );
+                if modal_open {
+                    return;
+                }
                 if let Some((p, l, c)) = act.open_match {
                     self.open_file_at(&p, Some(l), Some(c));
                 }
@@ -270,6 +276,9 @@ impl TextCragApp {
                         pal,
                     },
                 );
+                if modal_open {
+                    return;
+                }
                 if act.refresh_requested {
                     if self.auto_save_enabled() {
                         let mut map = self.collect_carets_map();
@@ -666,6 +675,8 @@ impl TextCragApp {
             // dismissal on resume, while leaving `settings_dialog.was_open` and
             // `find_in_files.was_open` intact so `backup_cfg` and dragged positions are preserved.
             self.modals.branches_popup.suspend_for_blocking_modal();
+            self.panels.project_tree.reset_file_op_modal_focus();
+            self.panels.git_log_pane.reset_ref_modal_focus();
             if self.modals.search_all.open {
                 self.modals.search_all.open = false;
                 let _ = self.modals.search_all.show(
@@ -916,6 +927,8 @@ impl TextCragApp {
         if let Some(name) = br_out.delete_branch {
             self.modals.pending_git_confirm = Some(PendingGitConfirm::DeleteBranch { name });
             self.modals.branches_popup.suspend_for_blocking_modal();
+            self.panels.project_tree.reset_file_op_modal_focus();
+            self.panels.git_log_pane.reset_ref_modal_focus();
             ctx.request_repaint();
             return;
         }

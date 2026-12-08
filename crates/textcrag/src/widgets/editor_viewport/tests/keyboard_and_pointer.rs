@@ -644,6 +644,7 @@ fn macos_editor_navigation_and_deletion_shortcuts() {
                 visible_lines: &visible,
                 wrap_layout: None,
                 tab_width: 4,
+                skip_escape: false,
             };
             let mut outcome = EditorViewportOutcome::default();
             let _ = ctx.run(raw(events, *t), |ctx| {
@@ -784,6 +785,7 @@ fn macos_editor_navigation_and_deletion_shortcuts() {
         visible_lines: &visible,
         wrap_layout: None,
         tab_width: 4,
+        skip_escape: false,
     };
     let mut o4 = EditorViewportOutcome::default();
     let _ = ctx.run(raw(vec![key_ev(Key::Backspace, cmd)], t), |ctx| {
@@ -828,6 +830,7 @@ fn macos_editor_navigation_and_deletion_shortcuts() {
         visible_lines: &visible_custom,
         wrap_layout: None,
         tab_width: 4,
+        skip_escape: false,
     };
     let mut o5 = EditorViewportOutcome::default();
     let _ = ctx.run(raw(vec![key_ev(Key::Backspace, cmd)], t), |ctx| {

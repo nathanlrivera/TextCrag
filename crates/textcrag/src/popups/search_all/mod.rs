@@ -142,6 +142,27 @@ impl SearchAllState {
         let just_opened = !self.was_open;
         self.was_open = true;
 
+        let mut close_now = false;
+        let mut activate_selected = false;
+        let mut enter_pressed = false;
+        let mut tab_pill_clicked = false;
+        let mut nav_scroll = false;
+        let mut search_edit_id: Option<egui::Id> = None;
+
+        // Process Tab switching BEFORE building/caching `items` so the tab pill header and the
+        // results list update atomically on the same frame with zero 1-frame mismatch.
+        ctx.input(|i| {
+            if i.key_pressed(Key::Escape) {
+                close_now = true;
+            } else if i.key_pressed(Key::Tab) {
+                let all = SearchAllTab::all();
+                let pos = all.iter().position(|t| *t == self.tab).unwrap_or(0);
+                self.tab = all[(pos + 1) % all.len()];
+                self.selected = 0;
+                self.focus_input = true;
+            }
+        });
+
         let cache_key = SearchAllIndex::cache_key(
             self.tab,
             &self.query,
@@ -177,31 +198,19 @@ impl SearchAllState {
             self.selected = items.len().saturating_sub(1);
         }
 
-        let mut close_now = false;
-        let mut activate_selected = false;
-        let mut enter_pressed = false;
-        let mut tab_pill_clicked = false;
-        let mut nav_scroll = false;
-
-        ctx.input(|i| {
-            if i.key_pressed(Key::Escape) {
-                close_now = true;
-            } else if i.key_pressed(Key::ArrowDown) && !items.is_empty() {
-                self.selected = (self.selected + 1) % items.len();
-                nav_scroll = true;
-            } else if i.key_pressed(Key::ArrowUp) && !items.is_empty() {
-                self.selected = (self.selected + items.len() - 1) % items.len();
-                nav_scroll = true;
-            } else if i.key_pressed(Key::Tab) {
-                let all = SearchAllTab::all();
-                let pos = all.iter().position(|t| *t == self.tab).unwrap_or(0);
-                self.tab = all[(pos + 1) % all.len()];
-                self.selected = 0;
-                self.focus_input = true;
-            } else if i.key_pressed(Key::Enter) && !items.is_empty() {
-                enter_pressed = true;
-            }
-        });
+        if !close_now {
+            ctx.input(|i| {
+                if i.key_pressed(Key::ArrowDown) && !items.is_empty() {
+                    self.selected = (self.selected + 1) % items.len();
+                    nav_scroll = true;
+                } else if i.key_pressed(Key::ArrowUp) && !items.is_empty() {
+                    self.selected = (self.selected + items.len() - 1) % items.len();
+                    nav_scroll = true;
+                } else if i.key_pressed(Key::Enter) && !items.is_empty() {
+                    enter_pressed = true;
+                }
+            });
+        }
 
         paint_modal_scrim(ctx, "search_all", pal);
         let safe_screen = ctx.screen_rect().shrink(12.0);
@@ -272,10 +281,12 @@ impl SearchAllState {
                                 egui::TextEdit::singleline(&mut self.query)
                                     .frame(false)
                                     .lock_focus(true)
+                                    .return_key(None)
                                     .font(FontId::proportional(pal.m.font_md))
                                     .desired_width(input_w)
                                     .hint_text("Type file:line, :line:col, or > action..."),
                             );
+                            search_edit_id = Some(resp.id);
                             if self.focus_input {
                                 resp.request_focus();
                                 self.focus_input = false;
@@ -341,6 +352,7 @@ impl SearchAllState {
                                             self.selected = 0;
                                             self.focus_input = true;
                                             tab_pill_clicked = true;
+                                            ui.ctx().request_repaint();
                                         }
                                     }
                                 },
@@ -423,9 +435,11 @@ impl SearchAllState {
                         id, toggle_state, ..
                     } => {
                         outcome.run_action = Some(*id);
-                        // Keep Command Palette open on inline toggle switches
+                        // Keep Command Palette open and focused on inline toggle switches
                         if toggle_state.is_none() {
                             close_now = true;
+                        } else {
+                            self.focus_input = true;
                         }
                     }
                     SearchResultItem::SetTheme { theme, .. } => {
@@ -445,6 +459,11 @@ impl SearchAllState {
             self.was_open = false;
             crate::theme::clear_egui_focus(ctx);
             ctx.request_repaint();
+        } else if self.focus_input {
+            if let Some(id) = search_edit_id {
+                ctx.memory_mut(|m| m.request_focus(id));
+                self.focus_input = false;
+            }
         }
         outcome
     }

@@ -1029,7 +1029,12 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                         }
 
                         // Right-Click Tab Context Menu
+                        let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
                         resp.context_menu(|ui| {
+                            if modal_open {
+                                ui.close_menu();
+                                return;
+                            }
                             let close_sc = close_tab_shortcut_label(ctx.keymap);
                             if menu_row(ui, None, "Close", &close_sc, pal) {
                                 act.close_tab = Some(idx);

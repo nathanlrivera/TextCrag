@@ -626,6 +626,7 @@ pub(crate) fn paint_list_row_bg(
 
 const DEFERRED_MODAL_SCRIM_PASS_KEY: &str = "textcrag_deferred_modal_scrim_pass";
 const FRAME_MODAL_SCRIM_LAYER_KEY: &str = "textcrag_frame_modal_scrim_layer";
+const APP_MODAL_OPEN_PASS_KEY: &str = "textcrag_app_modal_open_pass";
 
 /// Surrenders any active `egui` widget focus and stops IME text input.
 pub(crate) fn clear_egui_focus(ctx: &egui::Context) {
@@ -639,16 +640,45 @@ pub(crate) fn clear_egui_focus(ctx: &egui::Context) {
 
 /// Marks the current `egui` pass as managed by `TextCragApp::render_frame`, deferring
 /// `Memory::set_modal_layer` until end-of-frame so closing a modal immediately clears
-/// `top_modal_layer` for the very next frame.
-pub(crate) fn begin_app_modal_layer_frame(ctx: &egui::Context) {
+/// `top_modal_layer` for the very next frame, and publishing whether an app modal is open
+/// on this pass for Frame-1 background click/popup isolation.
+pub(crate) fn begin_app_modal_layer_frame(ctx: &egui::Context, modal_open_at_start: bool) {
     let pass = ctx.cumulative_pass_nr();
     ctx.data_mut(|d| {
         d.insert_temp(egui::Id::new(DEFERRED_MODAL_SCRIM_PASS_KEY), pass);
+        d.insert_temp(
+            egui::Id::new(APP_MODAL_OPEN_PASS_KEY),
+            (pass, modal_open_at_start),
+        );
         d.insert_temp(
             egui::Id::new(FRAME_MODAL_SCRIM_LAYER_KEY),
             None::<(u64, egui::LayerId)>,
         );
     });
+}
+
+/// Marks the current `egui` pass as having an active app modal (used when a modal opens
+/// mid-frame, e.g. from a tool-window header button or shortcut).
+pub(crate) fn mark_app_modal_open_this_pass(ctx: &egui::Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::new(APP_MODAL_OPEN_PASS_KEY), (pass, true));
+    });
+}
+
+/// Returns `true` when an app modal is open on the current `egui` pass (including Modal Frame 1
+/// before `top_modal_layer` activates and after a modal opens mid-frame).
+pub(crate) fn app_modal_open_this_pass(ctx: &egui::Context) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<(u64, bool)>(egui::Id::new(APP_MODAL_OPEN_PASS_KEY)))
+        .is_some_and(|(recorded_pass, open)| recorded_pass == pass && open)
+}
+
+/// Returns `true` when an app modal is open on the current pass and `ui` belongs to a background
+/// layer strictly below `Order::Foreground`, blocking background clicks/menus/viewports while
+/// keeping widgets inside the foreground modal itself (e.g. `FindInFilesDialog` preview) active.
+pub(crate) fn background_blocked_by_modal(ui: &egui::Ui) -> bool {
+    app_modal_open_this_pass(ui.ctx()) && ui.layer_id().order < egui::Order::Foreground
 }
 
 /// Finalizes the app-managed modal layer at the end of `TextCragApp::render_frame`.
@@ -698,12 +728,16 @@ pub(crate) fn paint_modal_scrim(ctx: &egui::Context, id_salt: &str, pal: &ThemeP
     let pass = ctx.cumulative_pass_nr();
     let deferred =
         ctx.data(|d| d.get_temp::<u64>(egui::Id::new(DEFERRED_MODAL_SCRIM_PASS_KEY))) == Some(pass);
+    if deferred {
+        mark_app_modal_open_this_pass(ctx);
+    }
     ctx.memory_mut(|m| {
         if m.top_modal_layer() != Some(scrim_layer) {
             if let Some(id) = m.focused() {
                 m.surrender_focus(id);
             }
             m.stop_text_input();
+            m.close_popup();
         }
         if !deferred {
             m.set_modal_layer(scrim_layer);

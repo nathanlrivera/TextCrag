@@ -419,7 +419,8 @@ pub(crate) fn paint_tool_window_header(
             UiIcon::SettingsGear,
             pal.header_icon_fg(focused, gear_resp.hovered()),
         );
-        if gear_resp.clicked() {
+        let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
+        if gear_resp.clicked() && !modal_open {
             ui.memory_mut(|m| m.toggle_popup(gear_popup_id));
         }
         egui::popup_below_widget(
@@ -428,6 +429,10 @@ pub(crate) fn paint_tool_window_header(
             &gear_resp,
             egui::PopupCloseBehavior::CloseOnClickOutside,
             |ui| {
+                if modal_open {
+                    ui.memory_mut(egui::Memory::close_popup);
+                    return;
+                }
                 ui.set_min_width(180.0 * pal.m.scale);
                 menu_header(ui, "Project Panel", pal);
                 if menu_row(

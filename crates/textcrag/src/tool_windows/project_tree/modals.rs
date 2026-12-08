@@ -52,6 +52,7 @@ enum ModalDecision {
 struct NamePromptOutcome {
     decision: Option<ModalDecision>,
     refocus_input: bool,
+    edit_id: Option<egui::Id>,
 }
 
 /// Renders a single-line prompt field with optional inline error, Cancel, and primary action buttons.
@@ -92,6 +93,7 @@ fn render_name_prompt(
 
     let submit_via_enter =
         spec.enter && (spec.focus_input || edit_resp.has_focus() || edit_resp.lost_focus());
+    let edit_id = Some(edit_resp.id);
     paint_modal_footer(ui, |ui| {
         let cancel_clicked = dialog_button(ui, "Cancel", false, pal).clicked();
         let confirm_clicked = dialog_button(ui, spec.confirm_label, true, pal).clicked();
@@ -99,23 +101,27 @@ fn render_name_prompt(
             NamePromptOutcome {
                 decision: Some(ModalDecision::Cancel),
                 refocus_input: false,
+                edit_id,
             }
         } else if confirm_clicked || submit_via_enter {
             if value.trim().is_empty() {
                 NamePromptOutcome {
                     decision: None,
                     refocus_input: submit_via_enter,
+                    edit_id,
                 }
             } else {
                 NamePromptOutcome {
                     decision: Some(ModalDecision::Confirm),
                     refocus_input: submit_via_enter,
+                    edit_id,
                 }
             }
         } else {
             NamePromptOutcome {
                 decision: None,
                 refocus_input: false,
+                edit_id,
             }
         }
     })
@@ -329,12 +335,13 @@ impl ProjectTreeState {
                         NamePromptOutcome {
                             decision,
                             refocus_input: false,
+                            edit_id: None,
                         }
                     }
                 }
             });
 
-        let mut refocus_after_error = false;
+        let mut refocus_edit_id: Option<egui::Id> = None;
         if modal_out.dismissed {
             keep = false;
         } else if let Some(prompt_out) = modal_out.inner {
@@ -483,20 +490,20 @@ impl ProjectTreeState {
                         }
                     }
                     if keep && prompt_out.refocus_input {
-                        refocus_after_error = true;
+                        refocus_edit_id = prompt_out.edit_id;
                     }
                 }
                 None => {
                     if prompt_out.refocus_input {
-                        refocus_after_error = true;
+                        refocus_edit_id = prompt_out.edit_id;
                     }
                 }
             }
         }
 
         if keep {
-            if refocus_after_error {
-                self.file_op_modal_focused_title = None;
+            if let Some(id) = refocus_edit_id {
+                ctx.memory_mut(|m| m.request_focus(id));
             }
             self.file_op_modal = Some(modal);
             self.file_op_error = error_msg;

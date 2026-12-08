@@ -88,6 +88,7 @@ fn paint_unified_visual_row(
 ) {
     let pal = layout.pal;
     let pane_cfg = layout.pane_cfg;
+    let modal_open = crate::theme::background_blocked_by_modal(ui);
     let is_editing_this = !row.is_continuation
         && row
             .editable_right_line
@@ -202,7 +203,7 @@ fn paint_unified_visual_row(
                 left_to_right,
                 ThemePalette::contrast_fg_on(b_bg),
             );
-            if b_resp.clicked() {
+            if !modal_open && b_resp.clicked() {
                 *ev.apply_action = Some((h_idx, left_to_right));
                 *ev.clicked_focus = true;
             }
@@ -237,7 +238,7 @@ fn paint_unified_visual_row(
                 Pos2::new(code_x - 2.0, rect.min.y + 1.0),
                 Pos2::new((rect.max.x - 6.0).max(code_x + 120.0), rect.max.y - 1.0),
             );
-            if layout.is_focused {
+            if layout.is_focused && !modal_open {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(edit_rect));
                 let te_resp = child.add_sized(
                     edit_rect.size(),
@@ -329,7 +330,7 @@ fn paint_unified_visual_row(
     );
 
     if let Some(r_idx) = row.editable_right_line {
-        if resp.clicked() {
+        if !modal_open && resp.clicked() {
             *ev.start_edit = Some((r_idx, row.full_text.to_string()));
             *ev.clicked_focus = true;
         }
@@ -380,7 +381,7 @@ fn paint_collapsed_banner(
             pal.text_accent
         },
     );
-    b_resp.clicked()
+    !crate::theme::background_blocked_by_modal(ui) && b_resp.clicked()
 }
 
 struct SegmentSlice {
@@ -746,20 +747,22 @@ impl DiffTabState {
             }
         }
 
-        let press_pos = ui.input(|i| {
-            i.pointer
-                .any_pressed()
-                .then(|| i.pointer.interact_pos())
-                .flatten()
-        });
-        if press_pos.is_some_and(|pos| {
-            scroll_resp.inner_rect.contains(pos)
-                && ui
-                    .ctx()
-                    .layer_id_at(pos)
-                    .is_none_or(|layer| layer == ui.layer_id())
-        }) {
-            out.clicked_focus = true;
+        if !crate::theme::background_blocked_by_modal(ui) {
+            let press_pos = ui.input(|i| {
+                i.pointer
+                    .any_pressed()
+                    .then(|| i.pointer.interact_pos())
+                    .flatten()
+            });
+            if press_pos.is_some_and(|pos| {
+                scroll_resp.inner_rect.contains(pos)
+                    && ui
+                        .ctx()
+                        .layer_id_at(pos)
+                        .is_none_or(|layer| layer == ui.layer_id())
+            }) {
+                out.clicked_focus = true;
+            }
         }
     }
 }

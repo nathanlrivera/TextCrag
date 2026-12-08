@@ -353,6 +353,7 @@ pub(crate) fn show_editor_viewport(
     let mut outcome = EditorViewportOutcome::default();
     let pal = ctx_data.pal;
     let cfg = ctx_data.cfg;
+    let modal_open = crate::theme::background_blocked_by_modal(ui);
     view.sync_snap_folds(ctx_data.snap);
     if view.find_bar.open {
         view.find_bar.sync_if_stale(buf, Some(ctx_data.snap));
@@ -375,7 +376,7 @@ pub(crate) fn show_editor_viewport(
             &id_salt,
             buf,
             view,
-            ctx_data.allow_input || ctx_data.is_focused,
+            !modal_open && (ctx_data.allow_input || ctx_data.is_focused),
             pal,
             &mut outcome,
         );
@@ -397,7 +398,7 @@ pub(crate) fn show_editor_viewport(
         avail.size().max(egui::vec2(80.0, 60.0)),
         Sense::CLICK | Sense::DRAG,
     );
-    if resp.clicked() || resp.drag_started() || resp.secondary_clicked() {
+    if !modal_open && (resp.clicked() || resp.drag_started() || resp.secondary_clicked()) {
         outcome.clicked_focus = true;
     }
 
@@ -441,7 +442,7 @@ pub(crate) fn show_editor_viewport(
     outcome.pre_input_scroll_y = view.scroll_y.clamp(0.0, scroll_limit);
 
     // Handle mouse wheel scrolling
-    if resp.hovered() || ui.rect_contains_pointer(full_rect) {
+    if !modal_open && (resp.hovered() || ui.rect_contains_pointer(full_rect)) {
         let (scroll_delta, shift_down) = ui.input(|i| (i.smooth_scroll_delta, i.modifiers.shift));
         if scroll_delta.y != 0.0 {
             if shift_down {
@@ -461,10 +462,35 @@ pub(crate) fn show_editor_viewport(
     view.scroll_y = view.scroll_y.clamp(0.0, scroll_limit);
     let rows_in_view = (text_rect.height() / line_height).ceil() as usize + 2;
 
+    // Close FindBar first when Escape is pressed while its query/replace input held focus
+    // (`egui` Focus::begin_pass clears focus on Escape before widgets render, so checking
+    // `view.find_bar.input_had_focus` here prevents handle_editor_keyboard from collapsing
+    // multi-carets or dismissing VCS popups instead, and also works in unfocused splits).
+    let find_bar_consumed_escape = !modal_open
+        && !ctx_data.compact_embed
+        && view.find_bar.open
+        && view.find_bar.input_had_focus
+        && !ui.ctx().memory(egui::Memory::any_popup_open)
+        && ui.ctx().input(|i| {
+            i.key_pressed(Key::Escape)
+                && !i.modifiers.shift
+                && !i.modifiers.ctrl
+                && !i.modifiers.alt
+                && !i.modifiers.mac_cmd
+        });
+    if find_bar_consumed_escape {
+        view.find_bar.open = false;
+        view.find_bar.input_had_focus = false;
+    }
+
     // Handle keyboard editing input when focused
     let pre_input_version = buf.version;
     let mut editor_consumed_tab = false;
-    if ctx_data.is_focused && ctx_data.allow_input && !ui.ctx().wants_keyboard_input() {
+    if !modal_open
+        && ctx_data.is_focused
+        && ctx_data.allow_input
+        && !ui.ctx().wants_keyboard_input()
+    {
         editor_consumed_tab = ui.ctx().input(|i| i.key_pressed(Key::Tab));
         handle_editor_keyboard(
             ui.ctx(),
@@ -476,6 +502,7 @@ pub(crate) fn show_editor_viewport(
                 visible_lines: &visible_lines,
                 wrap_layout: wrap_layout.as_deref(),
                 tab_width,
+                skip_escape: find_bar_consumed_escape,
             },
             buf,
             view,
@@ -533,7 +560,7 @@ pub(crate) fn show_editor_viewport(
     };
 
     // Move caret on right-click (when no selection is active)
-    if resp.secondary_clicked() && view.carets.primary().is_empty() {
+    if !modal_open && resp.secondary_clicked() && view.carets.primary().is_empty() {
         if let Some(pos) = resp.interact_pointer_pos() {
             if pos.x >= text_rect.min.x && pos.x <= text_rect.max.x && pos.y >= text_rect.min.y {
                 let (line_idx, col, _) = hit_test(pos);
@@ -550,90 +577,102 @@ pub(crate) fn show_editor_viewport(
         show_editor_context_menu(&resp, view, ctx_data, &mut outcome);
     }
 
-    let (mods, middle_down) =
-        ui.input(|i| (i.modifiers, i.pointer.button_down(PointerButton::Middle)));
-    if resp.clicked() {
-        if let Some(pos) = resp.interact_pointer_pos() {
-            if pos.x >= text_rect.min.x && pos.x <= text_rect.max.x && pos.y >= text_rect.min.y {
-                let (line_idx, col, _) = hit_test(pos);
-                let char_pos = buf.line_col_to_char(line_idx, col);
-                if mods.alt && mods.shift {
-                    // `Alt+Shift+Click` -> Add/Remove caret
-                    view.carets.toggle_caret_at(char_pos);
-                } else if mods.shift {
-                    view.carets.primary_mut().set_head(char_pos, true);
-                    view.carets.normalize();
-                } else {
-                    let col_mode = view.carets.column_mode;
-                    view.carets = CaretSet::from_carets(vec![Caret::point(char_pos)], 0, col_mode);
-                }
-                outcome.caret_moved = true;
-            }
-        }
-    }
-    if resp.double_clicked() {
-        if let Some(pos) = resp.interact_pointer_pos() {
-            if pos.x >= text_rect.min.x && pos.x <= text_rect.max.x && pos.y >= text_rect.min.y {
-                let (line_idx, col, _) = hit_test(pos);
-                let char_pos = buf.line_col_to_char(line_idx, col);
-                if let Some((ws, we)) = word_range_at(&buf.rope, char_pos, cfg.subword_navigation) {
-                    let col_mode = view.carets.column_mode;
-                    view.carets =
-                        CaretSet::from_carets(vec![Caret::selection(ws, we)], 0, col_mode);
+    if !modal_open {
+        let (mods, middle_down) =
+            ui.input(|i| (i.modifiers, i.pointer.button_down(PointerButton::Middle)));
+        if resp.clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                if pos.x >= text_rect.min.x && pos.x <= text_rect.max.x && pos.y >= text_rect.min.y
+                {
+                    let (line_idx, col, _) = hit_test(pos);
+                    let char_pos = buf.line_col_to_char(line_idx, col);
+                    if mods.alt && mods.shift {
+                        // `Alt+Shift+Click` -> Add/Remove caret
+                        view.carets.toggle_caret_at(char_pos);
+                    } else if mods.shift {
+                        view.carets.primary_mut().set_head(char_pos, true);
+                        view.carets.normalize();
+                    } else {
+                        let col_mode = view.carets.column_mode;
+                        view.carets =
+                            CaretSet::from_carets(vec![Caret::point(char_pos)], 0, col_mode);
+                    }
                     outcome.caret_moved = true;
                 }
             }
         }
-    }
-    if resp.triple_clicked() {
-        if let Some(pos) = resp.interact_pointer_pos() {
-            if pos.x >= text_rect.min.x && pos.x <= text_rect.max.x && pos.y >= text_rect.min.y {
-                let (line_idx, _, _) = hit_test(pos);
-                let line_idx = line_idx.min(buf.rope.len_lines().saturating_sub(1));
-                let s = buf.rope.line_to_char(line_idx);
-                let e = (s + buf.line_len_chars_no_nl(line_idx) + 1).min(buf.rope.len_chars());
-                let col_mode = view.carets.column_mode;
-                view.carets = CaretSet::from_carets(vec![Caret::selection(s, e)], 0, col_mode);
-                outcome.caret_moved = true;
-            }
-        }
-    }
-    if resp.drag_started() {
-        if let Some(pos) = ui
-            .input(|i| i.pointer.press_origin())
-            .or_else(|| resp.interact_pointer_pos())
-        {
-            if pos.x >= text_rect.min.x && pos.x <= text_rect.max.x && pos.y >= text_rect.min.y {
-                let (line_idx, col, vcol) = hit_test(pos);
-                view.rect_dragging = mods.alt || middle_down || view.carets.column_mode;
-                if view.rect_dragging {
-                    view.drag_anchor_line_col = Some((line_idx, vcol));
-                } else {
-                    view.drag_anchor_line_col = Some((line_idx, col));
-                    let cp = buf.line_col_to_char(line_idx, col);
-                    let col_mode = view.carets.column_mode;
-                    view.carets = CaretSet::from_carets(vec![Caret::point(cp)], 0, col_mode);
+        if resp.double_clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                if pos.x >= text_rect.min.x && pos.x <= text_rect.max.x && pos.y >= text_rect.min.y
+                {
+                    let (line_idx, col, _) = hit_test(pos);
+                    let char_pos = buf.line_col_to_char(line_idx, col);
+                    if let Some((ws, we)) =
+                        word_range_at(&buf.rope, char_pos, cfg.subword_navigation)
+                    {
+                        let col_mode = view.carets.column_mode;
+                        view.carets =
+                            CaretSet::from_carets(vec![Caret::selection(ws, we)], 0, col_mode);
+                        outcome.caret_moved = true;
+                    }
                 }
             }
         }
-    }
-    if resp.dragged() {
-        if let (Some(anchor_lc), Some(pos)) =
-            (view.drag_anchor_line_col, resp.interact_pointer_pos())
-        {
-            let (cur_line, cur_col, cur_vcol) = hit_test(pos);
-            if view.rect_dragging {
-                rectangular_select(buf, &mut view.carets, anchor_lc, (cur_line, cur_vcol));
-            } else {
-                let a = buf.line_col_to_char(anchor_lc.0, anchor_lc.1);
-                let h = buf.line_col_to_char(cur_line, cur_col);
-                let col_mode = view.carets.column_mode;
-                view.carets = CaretSet::from_carets(vec![Caret::selection(a, h)], 0, col_mode);
+        if resp.triple_clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                if pos.x >= text_rect.min.x && pos.x <= text_rect.max.x && pos.y >= text_rect.min.y
+                {
+                    let (line_idx, _, _) = hit_test(pos);
+                    let line_idx = line_idx.min(buf.rope.len_lines().saturating_sub(1));
+                    let s = buf.rope.line_to_char(line_idx);
+                    let e = (s + buf.line_len_chars_no_nl(line_idx) + 1).min(buf.rope.len_chars());
+                    let col_mode = view.carets.column_mode;
+                    view.carets = CaretSet::from_carets(vec![Caret::selection(s, e)], 0, col_mode);
+                    outcome.caret_moved = true;
+                }
             }
-            outcome.caret_moved = true;
         }
-    }
-    if resp.drag_stopped() {
+        if resp.drag_started() {
+            if let Some(pos) = ui
+                .input(|i| i.pointer.press_origin())
+                .or_else(|| resp.interact_pointer_pos())
+            {
+                if pos.x >= text_rect.min.x && pos.x <= text_rect.max.x && pos.y >= text_rect.min.y
+                {
+                    let (line_idx, col, vcol) = hit_test(pos);
+                    view.rect_dragging = mods.alt || middle_down || view.carets.column_mode;
+                    if view.rect_dragging {
+                        view.drag_anchor_line_col = Some((line_idx, vcol));
+                    } else {
+                        view.drag_anchor_line_col = Some((line_idx, col));
+                        let cp = buf.line_col_to_char(line_idx, col);
+                        let col_mode = view.carets.column_mode;
+                        view.carets = CaretSet::from_carets(vec![Caret::point(cp)], 0, col_mode);
+                    }
+                }
+            }
+        }
+        if resp.dragged() {
+            if let (Some(anchor_lc), Some(pos)) =
+                (view.drag_anchor_line_col, resp.interact_pointer_pos())
+            {
+                let (cur_line, cur_col, cur_vcol) = hit_test(pos);
+                if view.rect_dragging {
+                    rectangular_select(buf, &mut view.carets, anchor_lc, (cur_line, cur_vcol));
+                } else {
+                    let a = buf.line_col_to_char(anchor_lc.0, anchor_lc.1);
+                    let h = buf.line_col_to_char(cur_line, cur_col);
+                    let col_mode = view.carets.column_mode;
+                    view.carets = CaretSet::from_carets(vec![Caret::selection(a, h)], 0, col_mode);
+                }
+                outcome.caret_moved = true;
+            }
+        }
+        if resp.drag_stopped() {
+            view.drag_anchor_line_col = None;
+            view.rect_dragging = false;
+        }
+    } else {
         view.drag_anchor_line_col = None;
         view.rect_dragging = false;
     }
@@ -664,7 +703,7 @@ pub(crate) fn show_editor_viewport(
         &mut outcome,
     );
 
-    if !ctx_data.compact_embed {
+    if !modal_open && !ctx_data.compact_embed {
         if let Some(bm_line) = outcome.toggle_bookmark_line {
             buf.toggle_bookmark(bm_line);
         }
@@ -725,6 +764,8 @@ pub(crate) fn show_editor_viewport(
     // === FLOATING TOP-RIGHT FIND / REPLACE OVERLAY CARD (`Ctrl+F` / `Ctrl+R`) ===
     if !ctx_data.compact_embed && view.find_bar.open {
         render_find_replace_overlay(ui, &id_salt, text_rect, buf, view, ctx_data, &mut outcome);
+    } else {
+        view.find_bar.input_had_focus = false;
     }
 
     if editor_consumed_tab {

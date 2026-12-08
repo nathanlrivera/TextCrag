@@ -46,6 +46,7 @@ impl MergeTabState {
                 .intersect(ui.clip_rect()),
         );
         let ui = &mut tb_ui;
+        let modal_open = crate::theme::background_blocked_by_modal(ui);
         ui.spacing_mut().item_spacing.x = 8.0;
         let unresolved = self.doc.unresolved_conflict_count();
         let mut pending = self.doc.pending_change_count();
@@ -77,7 +78,8 @@ impl MergeTabState {
             Some("Prev"),
             "Previous Conflict (Shift+F7)",
             pal,
-        ) {
+        ) && !modal_open
+        {
             self.jump_conflict(false, line_height);
             out.clicked_focus = true;
         }
@@ -88,13 +90,15 @@ impl MergeTabState {
             Some("Next"),
             "Next Conflict (F7)",
             pal,
-        ) {
+        ) && !modal_open
+        {
             self.jump_conflict(true, line_height);
             out.clicked_focus = true;
         }
         ui.separator();
 
-        if compact_button(ui, "Apply Non-Conflicting Changes", false, pal).clicked() {
+        if compact_button(ui, "Apply Non-Conflicting Changes", false, pal).clicked() && !modal_open
+        {
             if self.apply_non_conflicting_changes() > 0 {
                 pending = self.doc.pending_change_count();
                 can_resolve = self.can_resolve();
@@ -105,7 +109,7 @@ impl MergeTabState {
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if compact_button(ui, "Cancel", false, pal).clicked() {
+            if compact_button(ui, "Cancel", false, pal).clicked() && !modal_open {
                 out.close_tab = true;
                 out.clicked_focus = true;
                 ui.ctx().request_repaint();
@@ -123,7 +127,7 @@ impl MergeTabState {
             ui.add_enabled_ui(can_resolve, |ui| {
                 let resp = compact_button(ui, apply_lbl, can_resolve, pal)
                     .on_disabled_hover_text(disabled_tip);
-                if can_resolve && resp.clicked() {
+                if !modal_open && can_resolve && resp.clicked() {
                     out.apply_resolved = Some((
                         self.rel_path.clone(),
                         self.target_output_path.clone(),
@@ -166,6 +170,7 @@ impl MergeTabState {
         );
         w_ui.set_clip_rect(w_inner.intersect(ui.clip_rect()));
         w_ui.spacing_mut().item_spacing.x = 6.0;
+        let modal_open = crate::theme::background_blocked_by_modal(&w_ui);
         match warn.kind {
             MergeDestinationWarningKind::CaptureFailed(ref reason) => {
                 w_ui.label(
@@ -177,7 +182,9 @@ impl MergeTabState {
                     .color(pal.error_color),
                 );
                 w_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if compact_button(ui, "Retry Baseline Check", false, pal).clicked() {
+                    if compact_button(ui, "Retry Baseline Check", false, pal).clicked()
+                        && !modal_open
+                    {
                         out.retry_destination_baseline = true;
                         out.clicked_focus = true;
                         ui.ctx().request_repaint();
@@ -201,7 +208,8 @@ impl MergeTabState {
                 let can_resolve = self.can_resolve();
                 w_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_enabled_ui(can_resolve, |ui| {
-                        if compact_button(ui, approve_lbl, can_resolve, pal).clicked()
+                        if !modal_open
+                            && compact_button(ui, approve_lbl, can_resolve, pal).clicked()
                             && can_resolve
                         {
                             out.approve_apply_resolved = Some((
@@ -213,7 +221,9 @@ impl MergeTabState {
                             ui.ctx().request_repaint();
                         }
                     });
-                    if compact_button(ui, "Recheck Destination", false, pal).clicked() {
+                    if compact_button(ui, "Recheck Destination", false, pal).clicked()
+                        && !modal_open
+                    {
                         out.retry_destination_baseline = true;
                         out.clicked_focus = true;
                         ui.ctx().request_repaint();
@@ -236,9 +246,10 @@ impl MergeTabState {
         pal: &ThemePalette,
     ) -> MergeTabOutput {
         let mut out = MergeTabOutput::default();
+        let modal_open = crate::theme::background_blocked_by_modal(ui);
         let line_height = crate::theme::editor_line_height(cfg);
 
-        if is_focused {
+        if is_focused && !modal_open {
             let (f7_next, f7_prev) = ui.input(|i| {
                 (
                     i.key_pressed(Key::F7)
@@ -600,11 +611,11 @@ impl MergeTabState {
                 ThemePalette::contrast_fg_on(il_bg),
             );
 
-            if resp_al.clicked() {
+            if !modal_open && resp_al.clicked() {
                 resolve_req = Some((r.id, MergeResolution::AcceptedLeft));
                 out.clicked_focus = true;
             }
-            if resp_il.clicked() {
+            if !modal_open && resp_il.clicked() {
                 resolve_req = Some((r.id, MergeResolution::Ignored));
                 out.clicked_focus = true;
             }
@@ -658,11 +669,11 @@ impl MergeTabState {
                 ThemePalette::contrast_fg_on(ab_bg),
             );
 
-            if resp_ar.clicked() {
+            if !modal_open && resp_ar.clicked() {
                 resolve_req = Some((r.id, MergeResolution::AcceptedRight));
                 out.clicked_focus = true;
             }
-            if resp_ab.clicked() {
+            if !modal_open && resp_ab.clicked() {
                 resolve_req = Some((r.id, MergeResolution::AcceptedLeftThenRight));
                 out.clicked_focus = true;
             }

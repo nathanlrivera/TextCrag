@@ -341,14 +341,19 @@ pub(crate) fn compact_pill_menu_button(
     .fill(Color32::TRANSPARENT)
     .stroke(Stroke::NONE)
     .frame(false);
+    let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
     let mut menu_open = false;
     let inner_resp = egui::menu::menu_custom_button(ui, btn, |ui| {
+        if modal_open {
+            ui.close_menu();
+            return;
+        }
         menu_open = true;
         ui.spacing_mut().item_spacing.y = 0.0;
         add_contents(ui);
     });
     let resp = inner_resp.response;
-    let is_open = menu_open || inner_resp.inner.is_some();
+    let is_open = !modal_open && (menu_open || inner_resp.inner.is_some());
 
     let text_col = if is_open {
         ui.painter().rect_filled(

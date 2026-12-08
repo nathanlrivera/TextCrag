@@ -293,12 +293,14 @@ impl FindResultsState {
                         Some("Re-run"),
                         "Re-run search",
                         pal,
-                    ) {
+                    ) && !modal_open
+                    {
                         act.rerun_search = true;
                     }
                     if compact_button(ui, "Replace", self.replace_mode, pal)
                         .on_hover_text("Toggle Replace controls")
                         .clicked()
+                        && !modal_open
                     {
                         self.replace_mode = !self.replace_mode;
                     }
@@ -331,6 +333,7 @@ impl FindResultsState {
                             if compact_button(ui, "Replace All", false, pal)
                                 .on_hover_text("Replaces all non-excluded matches")
                                 .clicked()
+                                && !modal_open
                             {
                                 act.replace_all_non_excluded = true;
                             }
@@ -338,6 +341,7 @@ impl FindResultsState {
                     }
                     if !self.excluded.is_empty()
                         && compact_button(ui, "Restore Excluded", false, pal).clicked()
+                        && !modal_open
                     {
                         self.excluded.clear();
                     }
@@ -476,18 +480,23 @@ impl FindResultsState {
                                 },
                             );
 
-                            if resp.clicked() {
+                            let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
+                            if !modal_open && resp.clicked() {
                                 self.selected_idx = match_idx;
                                 self.preview.invalidate();
                                 act.open_match = Some((m.path.clone(), m.line, m.col_start));
                             }
-                            if resp.double_clicked() {
+                            if !modal_open && resp.double_clicked() {
                                 self.selected_idx = match_idx;
                                 self.preview.invalidate();
                                 act.open_match = Some((m.path.clone(), m.line, m.col_start));
                                 act.focus_editor = true;
                             }
                             resp.context_menu(|ui| {
+                                if modal_open {
+                                    ui.close_menu();
+                                    return;
+                                }
                                 let lbl = if is_excl {
                                     "Include Match"
                                 } else {

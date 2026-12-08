@@ -198,7 +198,8 @@ impl CommitPaneState {
                             tooltip: tip,
                         },
                         pal,
-                    ) {
+                    ) && !ctx.modal_open
+                    {
                         self.model.set_all_checked(all_state != TriState::Checked);
                     }
                     paint_vsep(ui);
@@ -209,7 +210,8 @@ impl CommitPaneState {
                         (!compact).then_some("Refresh"),
                         "Refresh Git status",
                         pal,
-                    ) {
+                    ) && !ctx.modal_open
+                    {
                         outcome.refresh_requested = true;
                     }
                     if let Some(sel_idx) = self.model.selected_index() {
@@ -221,7 +223,8 @@ impl CommitPaneState {
                             (!compact).then_some("Diff"),
                             &diff_tip,
                             pal,
-                        ) {
+                        ) && !ctx.modal_open
+                        {
                             outcome.open_diff = Some(self.model.files[sel_idx].clone());
                         }
                     }
@@ -266,7 +269,8 @@ impl CommitPaneState {
                     &format!("Tracked Changes ({tracked_count})"),
                     (tracked_count > 0).then_some((tracked_state, cb_left_offset, allow_partial)),
                     pal,
-                ) {
+                ) && !ctx.modal_open
+                {
                     self.model
                         .set_group_checked(false, tracked_state != TriState::Checked);
                 }
@@ -329,7 +333,8 @@ impl CommitPaneState {
                     (untracked_count > 0)
                         .then_some((untracked_state, cb_left_offset, allow_partial)),
                     pal,
-                ) {
+                ) && !ctx.modal_open
+                {
                     self.model
                         .set_group_checked(true, untracked_state != TriState::Checked);
                 }
@@ -395,13 +400,18 @@ impl CommitPaneState {
                             tooltip: &amend_tip,
                         },
                         pal,
-                    ) {
+                    ) && !modal_open
+                    {
                         self.model.set_amend(!self.model.amend);
                     }
 
                     if !self.model.message_history.is_empty() || self.model.head_commit.is_some() {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.menu_button("History", |ui| {
+                                if modal_open {
+                                    ui.close_menu();
+                                    return;
+                                }
                                 if let Some((oid, head_msg)) = &self.model.head_commit {
                                     let first = head_msg.lines().next().unwrap_or(head_msg);
                                     let lbl = format!("HEAD ({oid}): {first}");
@@ -535,13 +545,14 @@ impl CommitPaneState {
                         if compact_button(ui, primary_lbl, true, pal)
                             .on_hover_text(commit_tip)
                             .clicked()
+                            && !modal_open
                         {
                             let sels = self.model.build_commit_selections();
                             let msg = self.model.message.clone();
                             self.model.push_history(&msg);
                             outcome.commit = Some((sels, msg, self.model.amend, false));
                         }
-                        if compact_button(ui, push_lbl, false, pal).clicked() {
+                        if compact_button(ui, push_lbl, false, pal).clicked() && !modal_open {
                             let sels = self.model.build_commit_selections();
                             let msg = self.model.message.clone();
                             self.model.push_history(&msg);
@@ -895,13 +906,15 @@ impl CommitPaneState {
                         .max_rect(merge_box)
                         .layout(egui::Layout::right_to_left(egui::Align::Center)),
                 );
-                if compact_button(&mut merge_ui, "Merge...", false, pal).clicked() {
+                if compact_button(&mut merge_ui, "Merge...", false, pal).clicked()
+                    && !ctx.modal_open
+                {
                     outcome.resolve_conflict = Some(f.rel_path.clone());
                 }
             }
 
             let mut row_action = RowInteraction::None;
-            if row_resp.clicked() {
+            if !ctx.modal_open && row_resp.clicked() {
                 let ppos = row_resp.interact_pointer_pos();
                 if ppos.is_some_and(|p| cb_hit.contains(p))
                     && !self.model.is_whole_index_commit_mode()
@@ -911,7 +924,7 @@ impl CommitPaneState {
                     row_action = RowInteraction::Select;
                 }
             }
-            if row_resp.double_clicked() {
+            if !ctx.modal_open && row_resp.double_clicked() {
                 let ppos = row_resp.interact_pointer_pos();
                 let on_control = ppos.is_some_and(|p| cb_hit.contains(p));
                 if !on_control {
@@ -924,6 +937,10 @@ impl CommitPaneState {
             }
 
             row_resp.context_menu(|ui| {
+                if ctx.modal_open {
+                    ui.close_menu();
+                    return;
+                }
                 let diff_sc = ctx.keymap.shortcut_label(ActionId::CompareFiles);
                 if menu_row(ui, None, "Show Diff", &diff_sc, pal) {
                     outcome.open_diff = Some(f.clone());

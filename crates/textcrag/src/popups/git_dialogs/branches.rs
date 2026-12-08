@@ -155,24 +155,25 @@ impl BranchesPopup {
                                     compact_button(ui, "Create", true, pal).clicked();
                                 let cancel_clicked =
                                     compact_button(ui, "Cancel", false, pal).clicked();
+                                let submit_via_enter = enter
+                                    && (focus_new_branch || te.has_focus() || te.lost_focus());
                                 if cancel_clicked {
                                     self.creating_new = false;
                                     self.creating_new_was_open = false;
                                     self.focus_input = true;
-                                } else if !close
-                                    && (create_clicked
-                                        || (enter
-                                            && (focus_new_branch
-                                                || te.has_focus()
-                                                || te.lost_focus())))
-                                    && !self.new_branch_name.trim().is_empty()
-                                {
-                                    out.create_and_checkout =
-                                        Some(self.new_branch_name.trim().to_string());
-                                    self.creating_new = false;
-                                    self.creating_new_was_open = false;
-                                    self.new_branch_name.clear();
-                                    close = true;
+                                } else if !close && (create_clicked || submit_via_enter) {
+                                    let trimmed = self.new_branch_name.trim();
+                                    if trimmed.is_empty() {
+                                        if submit_via_enter {
+                                            te.request_focus();
+                                        }
+                                    } else {
+                                        out.create_and_checkout = Some(trimmed.to_string());
+                                        self.creating_new = false;
+                                        self.creating_new_was_open = false;
+                                        self.new_branch_name.clear();
+                                        close = true;
+                                    }
                                 }
                             });
                         } else {

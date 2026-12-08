@@ -101,6 +101,11 @@ impl GitLogPaneState {
         pal: &ThemePalette,
     ) -> GitLogAction {
         let mut act = GitLogAction::default();
+        if self.has_open_modal() {
+            crate::theme::mark_app_modal_open_this_pass(ui.ctx());
+        }
+        let modal_open =
+            modal_open || self.has_open_modal() || crate::theme::background_blocked_by_modal(ui);
 
         self.render_filter_toolbar(ui, modal_open, pal, &mut act);
 
@@ -242,10 +247,14 @@ impl GitLogPaneState {
                         .branch
                         .clone()
                         .unwrap_or_else(|| "All".to_string());
-                    egui::ComboBox::from_id_salt("git_log_branch")
+                    let combo_resp = egui::ComboBox::from_id_salt("git_log_branch")
                         .selected_text(&cur_br)
                         .width((116.0 * pal.m.scale).round())
                         .show_ui(ui, |ui| {
+                            if modal_open {
+                                ui.memory_mut(egui::Memory::close_popup);
+                                return;
+                            }
                             if menu_row(ui, Some(cur_br == "All"), "All", "", pal) {
                                 self.filter.branch = None;
                                 changed = true;
@@ -259,6 +268,9 @@ impl GitLogPaneState {
                                 }
                             }
                         });
+                    if modal_open && combo_resp.response.clicked() {
+                        ui.memory_mut(egui::Memory::close_popup);
+                    }
                     ui.add_space(10.0);
                     ui.label(
                         egui::RichText::new("User:")
@@ -309,7 +321,8 @@ impl GitLogPaneState {
                             None,
                             "Refresh Git Log",
                             pal,
-                        ) {
+                        ) && !modal_open
+                        {
                             refresh_clicked = true;
                         }
                     });
@@ -450,7 +463,9 @@ impl GitLogPaneState {
                                     );
                                 }
 
-                                if resp.clicked() {
+                                let modal_open = self.has_open_modal()
+                                    || crate::theme::app_modal_open_this_pass(ui.ctx());
+                                if !modal_open && resp.clicked() {
                                     self.selected_idx = idx;
                                     self.selected_oid = Some(row.oid.clone());
                                     act.select_commit_oid = Some(row.oid.clone());
@@ -458,6 +473,10 @@ impl GitLogPaneState {
 
                                 let oid_clone = row.oid.clone();
                                 resp.context_menu(|ui| {
+                                    if modal_open {
+                                        ui.close_menu();
+                                        return;
+                                    }
                                     if menu_row(ui, None, "Checkout Revision", "", pal) {
                                         act.checkout_revision = Some(oid_clone.clone());
                                         ui.close_menu();
@@ -883,13 +902,21 @@ impl GitLogPaneState {
                                 FontId::proportional(pal.m.font_sm),
                                 pal.vcs_color(*st),
                             );
-                            if resp.clicked() || resp.double_clicked() {
+                            let modal_open = self.has_open_modal()
+                                || crate::theme::app_modal_open_this_pass(ui.ctx());
+                            if !modal_open && (resp.clicked() || resp.double_clicked()) {
                                 act.open_commit_file_diff = Some((sel.oid.clone(), rel.clone()));
                             }
                         }
                     });
             }
         });
+    }
+
+    /// Resets the one-shot input focus latch for an active ref modal (used when suspended behind
+    /// a blocking confirmation modal so resuming re-focuses the input field once).
+    pub(crate) fn reset_ref_modal_focus(&mut self) {
+        self.ref_modal_focused_id = None;
     }
 
     /// Renders any active ref creation modal even when the Git panel itself is hidden, preventing
@@ -963,7 +990,6 @@ impl GitLogPaneState {
     ) -> Option<Option<String>> {
         let focus_input = self.ref_modal_focused_id != Some(spec.id_salt);
         self.ref_modal_focused_id = Some(spec.id_salt);
-        let mut refocus_on_empty_enter = false;
         let outcome =
             ModalDialog::new(spec.id_salt, spec.window_title, 320.0).show(ctx, pal, |ui| {
                 let short = short_oid(oid);
@@ -996,7 +1022,7 @@ impl GitLogPaneState {
                         let trimmed = self.modal_input.trim();
                         if trimmed.is_empty() {
                             if submit_via_enter {
-                                refocus_on_empty_enter = true;
+                                r.request_focus();
                             }
                             None
                         } else {
@@ -1010,11 +1036,7 @@ impl GitLogPaneState {
         if outcome.dismissed {
             Some(None)
         } else {
-            let res = outcome.inner.flatten();
-            if res.is_none() && refocus_on_empty_enter {
-                self.ref_modal_focused_id = None;
-            }
-            res
+            outcome.inner.flatten()
         }
     }
 }

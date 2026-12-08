@@ -79,6 +79,12 @@ impl ProjectTreeState {
         self.model.invalidate();
     }
 
+    /// Resets the one-shot input focus latch for an active file-op modal (used when suspended
+    /// behind a blocking confirmation modal so resuming re-focuses the prompt field once).
+    pub(crate) fn reset_file_op_modal_focus(&mut self) {
+        self.file_op_modal_focused_title = None;
+    }
+
     /// Expands all ancestor directories of `file` up to `root` and selects `file`.
     pub(crate) fn reveal_file(&mut self, root: &Path, file: &Path) {
         self.invalidate_dir_cache();
@@ -129,6 +135,9 @@ impl ProjectTreeState {
         let mut outcome = ProjectTreeOutcome::default();
 
         self.handle_keyboard_shortcuts(ui, ctx, canon_root.as_deref(), &mut outcome);
+        if self.file_op_modal.is_some() {
+            crate::theme::mark_app_modal_open_this_pass(ui.ctx());
+        }
 
         let tree_rect = ui.available_rect_before_wrap();
 
@@ -442,18 +451,25 @@ impl ProjectTreeState {
             pal.row_fg(is_sel, focused, pal.text_primary),
         );
 
+        let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
         let mut action = RowAction::None;
-        if resp.clicked() {
-            action = RowAction::DirClick {
-                path: row.path.clone(),
-                multi_select: ui
-                    .input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd),
-                was_open: row.is_open,
-            };
-        } else if resp.secondary_clicked() {
-            action = RowAction::RightClickSelect(row.path.clone());
+        if !modal_open {
+            if resp.clicked() {
+                action = RowAction::DirClick {
+                    path: row.path.clone(),
+                    multi_select: ui
+                        .input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd),
+                    was_open: row.is_open,
+                };
+            } else if resp.secondary_clicked() {
+                action = RowAction::RightClickSelect(row.path.clone());
+            }
         }
         resp.context_menu(|ui| {
+            if modal_open {
+                ui.close_menu();
+                return;
+            }
             let new_file_sc = ctx.keymap.shortcut_label(ActionId::NewFile);
             let new_dir_sc = ctx.keymap.shortcut_label(ActionId::NewDirectory);
             if menu_row(ui, None, "New File...", &new_file_sc, pal) {
@@ -557,18 +573,21 @@ impl ProjectTreeState {
             text_col,
         );
 
+        let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
         let mut action = RowAction::None;
-        let multi_select =
-            ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd);
-        if multi_select && resp.clicked() {
-            action = RowAction::FileMultiSelect(row.path.clone());
-        } else if resp.clicked() && !resp.double_clicked() {
-            action = RowAction::FileOpen(row.path.clone());
-        } else if resp.secondary_clicked() {
-            action = RowAction::RightClickSelect(row.path.clone());
+        if !modal_open {
+            let multi_select =
+                ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd);
+            if multi_select && resp.clicked() {
+                action = RowAction::FileMultiSelect(row.path.clone());
+            } else if resp.clicked() && !resp.double_clicked() {
+                action = RowAction::FileOpen(row.path.clone());
+            } else if resp.secondary_clicked() {
+                action = RowAction::RightClickSelect(row.path.clone());
+            }
         }
 
-        let right_clicked_unselected = resp.secondary_clicked() && !is_sel;
+        let right_clicked_unselected = !modal_open && resp.secondary_clicked() && !is_sel;
         let menu_selected: &[PathBuf] = if right_clicked_unselected {
             std::slice::from_ref(&row.path)
         } else {
@@ -576,6 +595,10 @@ impl ProjectTreeState {
         };
 
         resp.context_menu(|ui| {
+            if modal_open {
+                ui.close_menu();
+                return;
+            }
             let compare_sc = ctx.keymap.shortcut_label(ActionId::CompareFiles);
             let compare_ed_sc = ctx.keymap.shortcut_label(ActionId::CompareFileWithEditor);
             if menu_row(ui, None, "Open", "", pal) {

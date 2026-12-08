@@ -45,6 +45,32 @@ fn click_primary(ctx: &egui::Context, app: &mut TextCragApp, pos: Pos2) -> egui:
     run_frame(ctx, app, r)
 }
 
+fn click_secondary(ctx: &egui::Context, app: &mut TextCragApp, pos: Pos2) -> egui::FullOutput {
+    let mut r = make_raw(1400.0, 900.0);
+    r.events = vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        },
+    ];
+    run_frame(ctx, app, r)
+}
+
+fn send_text(ctx: &egui::Context, app: &mut TextCragApp, txt: &str) -> egui::FullOutput {
+    let mut r = make_raw(1400.0, 900.0);
+    r.events.push(egui::Event::Text(txt.to_string()));
+    run_frame(ctx, app, r)
+}
+
 #[test]
 fn project_tree_file_op_modal_header_close_enter_does_not_mutate_disk_and_error_refocuses() {
     let (dir, main_rs, _lib_rs, _ws) = make_git_project();
@@ -71,6 +97,16 @@ fn project_tree_file_op_modal_header_close_enter_does_not_mutate_disk_and_error_
         focused_first,
         Some(scrim_move_id),
         "Tab inside ConfirmDelete must never land on the non-focusable scrim"
+    );
+    // Pressing Enter while the Window frame itself has focus must NOT delete or dismiss.
+    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    assert!(
+        app.panels.project_tree.file_op_modal.is_some(),
+        "Enter on focused ConfirmDelete Window frame must NOT dismiss or confirm"
+    );
+    assert!(
+        main_rs.exists(),
+        "Enter on focused ConfirmDelete Window frame must NEVER delete file from disk"
     );
     let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::NONE);
     let focused_x = ctx.memory(egui::Memory::focused);
@@ -115,7 +151,8 @@ fn project_tree_file_op_modal_header_close_enter_does_not_mutate_disk_and_error_
         "Enter on focused header close button in NewFile must NEVER create file on disk"
     );
 
-    // 3. Validation error on Enter restores focus to TextEdit on next frame while keeping Tab working.
+    // 3. Validation error on Enter IMMEDIATELY restores focus to TextEdit on the same frame
+    //    (zero 1-frame lag) while keeping Tab working.
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     app.panels.project_tree.file_op_modal = Some(FileOpModal::NewFile {
         parent_dir: dir.path().to_path_buf(),
@@ -132,11 +169,19 @@ fn project_tree_file_op_modal_header_close_enter_does_not_mutate_disk_and_error_
             && app.panels.project_tree.file_op_error.is_some(),
         "precondition: creating existing path must stay open with validation error"
     );
-    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    // Immediately send text on the VERY NEXT frame (no intermediate settle frame).
+    let _ = send_text(&ctx, &mut app, "_2");
+    assert!(
+        matches!(
+            &app.panels.project_tree.file_op_modal,
+            Some(FileOpModal::NewFile { name, .. }) if name.contains("_2")
+        ),
+        "validation error on Enter must restore TextEdit focus immediately with zero 1-frame lag"
+    );
     assert_eq!(
         ctx.memory(egui::Memory::focused),
         Some(err_edit_id),
-        "validation error on Enter must restore focus to TextEdit so user can edit immediately"
+        "NewFile TextEdit should remain focused after immediate post-error typing"
     );
     let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::NONE);
     assert_ne!(
@@ -449,5 +494,461 @@ fn branches_stash_search_all_find_in_files_and_git_log_keyboard_safety() {
             .iter()
             .any(|b| b.name == "gitlog_unintended"),
         "Enter on focused header close button in GitLog ref modal must NOT create branch"
+    );
+}
+
+#[test]
+fn background_context_menu_and_combobox_close_when_modal_opens_without_resurrecting() {
+    let (dir, main_rs, _lib_rs, _ws) = make_git_project();
+    std::fs::write(&main_rs, "fn main() {\n    let modified_ctx = 1;\n}\n").unwrap();
+
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.open_file_at(&main_rs, Some(0), Some(0));
+    app.refresh_git_state();
+    app.panels.open_left_tw = Some(ToolWindowId::Commit);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Commit);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_commit = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 1. Open background Commit file context menu and verify "Revert File" is visibly rendered.
+    let main_row =
+        find_text_rect_where(&f_commit, "main.rs", |r| r.max.x < 400.0 && r.min.y > 80.0)
+            .expect("main.rs row in Commit panel");
+    let _ = click_secondary(&ctx, &mut app, main_row.center());
+    let f_menu = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let revert_rect = find_text_rect_where(&f_menu, "Revert File", |_| true)
+        .expect("precondition: Commit context menu should render Revert File");
+
+    // 2. Opening Settings must immediately close the background context menu instead of leaving
+    //    it interactive above the modal, and clicking its old position must NOT trigger rollback.
+    app.execute_action(&ctx, ActionId::Settings);
+    let f_modal1 = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        find_text_rect_where(&f_modal1, "Revert File", |_| true).is_none(),
+        "opening Settings must immediately close background Commit context menu on Frame 1"
+    );
+    let f_modal2 = click_primary(&ctx, &mut app, revert_rect.center());
+    assert!(
+        find_text_rect_where(&f_modal2, "Revert File", |_| true).is_none(),
+        "background Commit context menu must stay closed behind open Settings"
+    );
+    assert!(
+        app.modals.pending_git_confirm.is_none(),
+        "clicking old position of closed background context menu must NOT trigger Revert File"
+    );
+    // Closing Settings must NOT resurrect the stale background context menu.
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    assert!(!app.modals.settings_dialog.open);
+    let f_after = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        find_text_rect_where(&f_after, "Revert File", |_| true).is_none(),
+        "closing Settings must NOT resurrect stale background context menu"
+    );
+
+    // 3. Background GitLog Branch ComboBox must close when Settings opens (not stay pinned above
+    //    Settings) so the very first Escape closes Settings cleanly.
+    app.panels.open_left_tw = None;
+    app.panels.open_bottom_tw = Some(ToolWindowId::GitLog);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::GitLog);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_git = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let branch_lbl =
+        find_text_rect_where(&f_git, "Branch:", |r| r.min.y > 400.0).expect("GitLog Branch: label");
+    let combo_btn = find_text_rect_where(&f_git, "All", |r| {
+        r.min.x > branch_lbl.max.x && (r.center().y - branch_lbl.center().y).abs() < 20.0
+    })
+    .expect("GitLog Branch ComboBox button");
+    let _ = click_primary(&ctx, &mut app, combo_btn.center());
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        ctx.memory(egui::Memory::any_popup_open),
+        "precondition: GitLog Branch ComboBox popup must be open"
+    );
+
+    app.execute_action(&ctx, ActionId::Settings);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        !ctx.memory(egui::Memory::any_popup_open),
+        "opening Settings must close stale background GitLog Branch ComboBox popup"
+    );
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    assert!(
+        !app.modals.settings_dialog.open,
+        "first Escape must close Settings immediately (not get swallowed by stale ComboBox)"
+    );
+}
+
+#[test]
+fn modal_frame1_blocks_commit_find_results_and_diff_while_foreground_preview_scrolls() {
+    let (dir, main_rs, lib_rs, ws) = make_git_project();
+    std::fs::write(&main_rs, "fn main() {\n    let dirty_commit = 1;\n}\n").unwrap();
+    let mut long_lib = String::from("pub fn token_alpha() {}\n");
+    for i in 0..80 {
+        use std::fmt::Write as _;
+        let _ = writeln!(long_lib, "pub fn line_{i}() {{}}");
+    }
+    std::fs::write(&lib_rs, &long_lib).unwrap();
+
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.open_file_at(&main_rs, Some(0), Some(0));
+    app.refresh_git_state();
+
+    // 1. Frame-1 click on Commit button behind newly opened Settings must NOT create a git commit.
+    let commits_before = ws
+        .commit_graph(&crag_vcs::LogFilter::default(), 20)
+        .unwrap()
+        .len();
+    app.panels.open_left_tw = Some(ToolWindowId::Commit);
+    app.panels.commit_pane.model.message = "Frame-1 guarded commit".into();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_commit = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let commit_btn =
+        find_text_rect_where(&f_commit, "Commit", |r| r.max.x < 400.0 && r.min.y > 400.0)
+            .expect("Commit panel primary Commit button");
+
+    app.execute_action(&ctx, ActionId::Settings);
+    let _ = click_primary(&ctx, &mut app, commit_btn.center());
+    assert_eq!(
+        ws.commit_graph(&crag_vcs::LogFilter::default(), 20)
+            .unwrap()
+            .len(),
+        commits_before,
+        "Frame-1 click on Commit button while Settings opens must NOT commit"
+    );
+    // Non-vacuous proof: close Settings, settle 1 frame, click exact same Commit button -> commits!
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = click_primary(&ctx, &mut app, commit_btn.center());
+    assert_eq!(
+        ws.commit_graph(&crag_vcs::LogFilter::default(), 20)
+            .unwrap()
+            .len(),
+        commits_before + 1,
+        "precondition: clicking exact same Commit button with no modal open must commit"
+    );
+
+    // 2. Frame-1 click on FindResults "Replace All" behind Settings must NOT mutate lib.rs on disk.
+    app.panels.open_left_tw = None;
+    app.panels.open_bottom_tw = Some(ToolWindowId::Find);
+    app.panels.find_results.opts.query = "token_alpha".into();
+    app.panels.find_results.replacement = "token_omega".into();
+    app.panels.find_results.replace_mode = true;
+    app.panels.find_results.matches = crag_search::search_in_files_report(
+        &crag_search::SearchScope::InProject(dir.path().to_path_buf()),
+        Some(dir.path()),
+        "",
+        &app.panels.find_results.opts,
+        &HashMap::new(),
+        100,
+        None,
+    )
+    .expect("search_in_files_report for token_alpha")
+    .matches;
+    assert!(
+        !app.panels.find_results.matches.is_empty(),
+        "precondition: FindResults must have matches for token_alpha"
+    );
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_find = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let rep_all_btn = find_text_rect_where(&f_find, "Replace All", |r| r.min.y > 400.0)
+        .expect("FindResults Replace All button");
+
+    app.execute_action(&ctx, ActionId::Settings);
+    let _ = click_primary(&ctx, &mut app, rep_all_btn.center());
+    assert!(
+        std::fs::read_to_string(&lib_rs)
+            .unwrap()
+            .contains("token_alpha"),
+        "Frame-1 click on FindResults Replace All while Settings opens must NOT mutate disk"
+    );
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = click_primary(&ctx, &mut app, rep_all_btn.center());
+    assert!(
+        std::fs::read_to_string(&lib_rs)
+            .unwrap()
+            .contains("token_omega"),
+        "precondition: clicking exact same FindResults Replace All with no modal open must replace on disk"
+    );
+
+    // 3. Frame-1 click on 2-way Diff "Apply Changes" behind Settings must NOT write edited diff to disk.
+    app.panels.open_bottom_tw = None;
+    app.open_diff_tab(DiffTabSpec {
+        dedup_key: Some("test_frame1_diff".into()),
+        tab_title: "main.rs (Diff)".into(),
+        tooltip: "main.rs".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: "fn main() {}\n",
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "Working".into(),
+            text: "fn main() {\n    let edited_diff_tok = 99;\n}\n",
+            editable: true,
+        },
+        target_right_path: Some(main_rs.clone()),
+    });
+    // Mark right pane dirty so Apply Changes writes to disk when clicked.
+    if let Some(d) = app.diff_merge.diff_tabs.values_mut().next() {
+        d.right_buf.replace_all_text(
+            "fn main() {\n    let edited_diff_tok = 100;\n}\n",
+            &mut d.right_view.carets,
+        );
+    }
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_diff = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let apply_btn = find_text_rect_where(&f_diff, "Apply Changes", |r| r.min.y < 220.0)
+        .or_else(|| find_text_rect_where(&f_diff, "Apply", |r| r.min.y < 220.0))
+        .expect("Diff toolbar Apply Changes button");
+
+    app.execute_action(&ctx, ActionId::Settings);
+    let _ = click_primary(&ctx, &mut app, apply_btn.center());
+    assert!(
+        !std::fs::read_to_string(&main_rs)
+            .unwrap()
+            .contains("edited_diff_tok = 100"),
+        "Frame-1 click on Diff Apply Changes while Settings opens must NOT write to disk"
+    );
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = click_primary(&ctx, &mut app, apply_btn.center());
+    assert!(
+        std::fs::read_to_string(&main_rs)
+            .unwrap()
+            .contains("edited_diff_tok = 100"),
+        "precondition: clicking exact same Diff Apply Changes with no modal open must write to disk"
+    );
+
+    // 4. Foreground modal's OWN embedded EditorViewport (FindInFiles preview) must stay scrollable.
+    app.execute_action(&ctx, ActionId::FindInFiles);
+    app.modals.find_in_files.opts.query = "token_omega".into();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_fif = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        !app.modals.find_in_files.matches.is_empty(),
+        "precondition: FindInFiles should match token_omega in long lib.rs"
+    );
+    let preview_line = find_text_rect_where(&f_fif, "line_0", |r| r.min.y > 300.0)
+        .expect("FindInFiles preview EditorViewport line_0");
+    let mut r_wheel = make_raw(1400.0, 900.0);
+    r_wheel.events = vec![
+        egui::Event::PointerMoved(preview_line.center()),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -120.0),
+            modifiers: Modifiers::NONE,
+        },
+    ];
+    let _ = run_frame(&ctx, &mut app, r_wheel);
+    assert!(
+        app.modals.find_in_files.preview.view.scroll_y > 0.0,
+        "FindInFiles foreground modal's own preview EditorViewport must remain scrollable"
+    );
+}
+
+#[test]
+fn search_all_focus_and_same_frame_tab_plus_findbar_escape_and_refocus_regressions() {
+    let (dir, main_rs, _lib_rs, ws) = make_git_project();
+    std::fs::write(&main_rs, "foo one\nfoo two\n").unwrap();
+
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.open_file_at(&main_rs, Some(0), Some(0));
+    app.refresh_git_state();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 1. SearchAll: inline toggle Enter + inline toggle click + empty-results Enter keep focus
+    //    immediately (zero 1-frame lag), and Tab updates results on the SAME frame.
+    app.execute_action(&ctx, ActionId::SearchAll);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let sa_edit_id = ctx
+        .memory(egui::Memory::focused)
+        .expect("SearchAll must focus search input on open");
+
+    let initial_wrap = app.cfg.soft_wrap;
+    let _ = send_text(&ctx, &mut app, "> Soft-Wrap");
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_toggle = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    assert_eq!(
+        app.cfg.soft_wrap, !initial_wrap,
+        "Enter should toggle Soft-Wrap"
+    );
+    assert!(
+        app.modals.search_all.open,
+        "inline toggle Enter must keep SearchAll open"
+    );
+    assert_eq!(
+        ctx.memory(egui::Memory::focused),
+        Some(sa_edit_id),
+        "inline toggle Enter must preserve search-input focus immediately"
+    );
+    let _ = send_text(&ctx, &mut app, "x");
+    assert_eq!(
+        app.modals.search_all.query, "> Soft-Wrapx",
+        "typing immediately after inline toggle Enter must go straight into search query"
+    );
+
+    // Click inline toggle row with mouse -> must toggle back and IMMEDIATELY refocus search input.
+    app.modals.search_all.query = "> Soft-Wrap".into();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let toggle_row = find_text_rect_where(&f_toggle, "Soft-Wrap", |r| r.min.y > 110.0)
+        .expect("Soft-Wrap row in SearchAll");
+    let _ = click_primary(&ctx, &mut app, toggle_row.center());
+    assert_eq!(
+        app.cfg.soft_wrap, initial_wrap,
+        "clicking Soft-Wrap row must toggle back"
+    );
+    assert!(app.modals.search_all.open);
+    let _ = send_text(&ctx, &mut app, "y");
+    assert!(
+        app.modals.search_all.query.contains('y'),
+        "typing immediately after clicking inline toggle row must go into search query (no 1-frame lag), got {:?}",
+        app.modals.search_all.query
+    );
+
+    // Empty-results Enter must NOT drop search-input focus.
+    app.modals.search_all.query = "zzzz_no_match_999".into();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    assert!(app.modals.search_all.open);
+    assert_eq!(
+        ctx.memory(egui::Memory::focused),
+        Some(sa_edit_id),
+        "Enter on empty SearchAll results must keep search-input focus"
+    );
+
+    // Same-frame Tab update: switching All -> Files must drop Action items on the EXACT Tab frame.
+    app.modals.search_all.query = "Soft-Wrap".into();
+    app.modals.search_all.tab = SearchAllTab::All;
+    let f_all = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        find_text_rect_where(&f_all, "Soft-Wrap", |r| r.min.y > 110.0).is_some(),
+        "precondition: All tab should show Soft-Wrap action"
+    );
+    let f_tab = send_key(&ctx, &mut app, Key::Tab, Modifiers::NONE);
+    assert_eq!(app.modals.search_all.tab, SearchAllTab::Files);
+    assert!(
+        find_text_rect_where(&f_tab, "Soft-Wrap", |r| r.min.y > 110.0).is_none(),
+        "pressing Tab in SearchAll must rebuild results on the SAME frame (no 1-frame mismatch)"
+    );
+    assert!(
+        find_text_rect_where(&f_tab, "Nothing found", |r| r.min.y > 110.0).is_some(),
+        "Files tab on the Tab frame must immediately show empty state for action-only query"
+    );
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 2. FindBar Escape: closes FindBar when its input holds focus WITHOUT collapsing multi-carets.
+    app.panels.focus = FocusTarget::Editor;
+    app.execute_action(&ctx, ActionId::FindInFile);
+    app.with_active_editor(|_, tab, _, _| {
+        tab.view.find_bar.opts.query = "foo".into();
+    });
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_fb = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let sel_all_btn = find_text_rect_where(&f_fb, "Select All", |r| r.min.x > 200.0)
+        .expect("FindBar Select All button");
+    let _ = click_primary(&ctx, &mut app, sel_all_btn.center());
+    let mut caret_count = 0;
+    app.with_active_editor(|_, tab, _, _| {
+        caret_count = tab.view.carets.len();
+    });
+    assert_eq!(
+        caret_count, 2,
+        "precondition: Select All must create 2 carets"
+    );
+
+    // Focus FindBar query input via FindInFile action, render 1 frame, then IMMEDIATELY press Escape.
+    app.execute_action(&ctx, ActionId::FindInFile);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    let mut find_open = true;
+    app.with_active_editor(|_, tab, _, _| {
+        find_open = tab.view.find_bar.open;
+        caret_count = tab.view.carets.len();
+    });
+    assert!(
+        !find_open,
+        "Escape while FindBar input is focused must close FindBar"
+    );
+    assert_eq!(
+        caret_count, 2,
+        "Escape closing FindBar must NOT collapse active multi-carets"
+    );
+
+    // 3. Immediate same-frame refocus on empty Enter in BranchesPopup and GitLog ref modal.
+    app.modals.branches_popup.open = true;
+    app.modals.branches_popup.branches = ws.list_branches().unwrap();
+    app.modals.branches_popup.creating_new = true;
+    app.modals.branches_popup.new_branch_name.clear();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    // Zero settle frame: immediately type on the very next frame.
+    let _ = send_text(&ctx, &mut app, "a");
+    assert_eq!(
+        app.modals.branches_popup.new_branch_name, "a",
+        "empty Enter in BranchesPopup creating_new must keep focus with zero 1-frame lag"
+    );
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    let head_oid = ws
+        .commit_graph(&crag_vcs::LogFilter::default(), 1)
+        .unwrap()
+        .pop()
+        .expect("HEAD commit")
+        .oid;
+    app.panels.open_bottom_tw = Some(ToolWindowId::GitLog);
+    app.panels.git_log_pane.modal_new_branch_oid = Some(head_oid);
+    app.panels.git_log_pane.modal_input.clear();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    let _ = send_text(&ctx, &mut app, "b");
+    assert_eq!(
+        app.panels.git_log_pane.modal_input, "b",
+        "empty Enter in GitLog ref modal must keep focus with zero 1-frame lag"
+    );
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 4. Orphaned ProjectTree modal suspended behind a blocking confirm modal must re-focus on resume.
+    app.panels.open_left_tw = None;
+    app.panels.project_tree.file_op_modal = Some(FileOpModal::NewFile {
+        parent_dir: dir.path().to_path_buf(),
+        name: "orphan".into(),
+    });
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let orphan_edit_id = ctx
+        .memory(egui::Memory::focused)
+        .expect("precondition: orphaned NewFile modal must focus TextEdit initially");
+    // Suspend behind a blocking confirmation modal, then dismiss the blocking modal.
+    app.modals.pending_git_confirm = Some(PendingGitConfirm::DeleteBranch {
+        name: "dummy".into(),
+    });
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    assert!(app.modals.pending_git_confirm.is_none());
+    // Resume frame renders the orphaned modal and re-focuses its TextEdit.
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = send_text(&ctx, &mut app, ".rs");
+    assert_eq!(
+        ctx.memory(egui::Memory::focused),
+        Some(orphan_edit_id),
+        "orphaned ProjectTree modal must re-focus its TextEdit after blocking confirm modal closes"
+    );
+    assert!(
+        matches!(
+            &app.panels.project_tree.file_op_modal,
+            Some(FileOpModal::NewFile { name, .. }) if name.contains(".rs")
+        ),
+        "typing after resuming orphaned ProjectTree modal must edit the prompt field"
     );
 }

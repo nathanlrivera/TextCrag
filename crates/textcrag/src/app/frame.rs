@@ -67,10 +67,11 @@ impl TextCragApp {
             self.handle_window_close_request(ctx);
         }
 
-        crate::theme::begin_app_modal_layer_frame(ctx);
         let modal_open_at_start = self.any_modal_open();
+        crate::theme::begin_app_modal_layer_frame(ctx, modal_open_at_start);
         if modal_open_at_start && ctx.memory(|m| m.top_modal_layer().is_none()) {
             crate::theme::clear_egui_focus(ctx);
+            ctx.memory_mut(egui::Memory::close_popup);
         }
 
         let mut dispatched = Vec::new();

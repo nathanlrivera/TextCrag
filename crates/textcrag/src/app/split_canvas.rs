@@ -384,32 +384,34 @@ fn render_leaf_group(
                             deps.keymap,
                             pal,
                         );
-                        if d_out.clicked_focus && !deps.any_modal_open {
-                            sctx.actions.push(SplitUiAction::FocusGroup(gid));
-                        }
-                        for (target_path, new_text) in d_out.apply_changes {
-                            sctx.actions.push(SplitUiAction::ApplyDiffChanges(
-                                did,
-                                target_path,
-                                new_text,
-                            ));
-                        }
-                        if let Some((p, l, c)) = d_out.jump_to_source {
-                            sctx.actions.push(SplitUiAction::OpenFileAt(p, l, c));
-                        }
-                        if let Some(step) = d_out.step_series {
-                            sctx.actions.push(SplitUiAction::StepDiffSeries(did, step));
-                        }
-                        if let Some((p, sel)) = d_out.stage_hunk {
-                            sctx.actions.push(SplitUiAction::StageDiffHunk(did, p, sel));
-                        }
-                        if let Some((p, sel)) = d_out.unstage_hunk {
-                            sctx.actions
-                                .push(SplitUiAction::UnstageDiffHunk(did, p, sel));
-                        }
-                        if let Some((p, sel)) = d_out.rollback_hunk {
-                            sctx.actions
-                                .push(SplitUiAction::RollbackDiffHunk(did, p, sel));
+                        if !deps.any_modal_open {
+                            if d_out.clicked_focus {
+                                sctx.actions.push(SplitUiAction::FocusGroup(gid));
+                            }
+                            for (target_path, new_text) in d_out.apply_changes {
+                                sctx.actions.push(SplitUiAction::ApplyDiffChanges(
+                                    did,
+                                    target_path,
+                                    new_text,
+                                ));
+                            }
+                            if let Some((p, l, c)) = d_out.jump_to_source {
+                                sctx.actions.push(SplitUiAction::OpenFileAt(p, l, c));
+                            }
+                            if let Some(step) = d_out.step_series {
+                                sctx.actions.push(SplitUiAction::StepDiffSeries(did, step));
+                            }
+                            if let Some((p, sel)) = d_out.stage_hunk {
+                                sctx.actions.push(SplitUiAction::StageDiffHunk(did, p, sel));
+                            }
+                            if let Some((p, sel)) = d_out.unstage_hunk {
+                                sctx.actions
+                                    .push(SplitUiAction::UnstageDiffHunk(did, p, sel));
+                            }
+                            if let Some((p, sel)) = d_out.rollback_hunk {
+                                sctx.actions
+                                    .push(SplitUiAction::RollbackDiffHunk(did, p, sel));
+                            }
                         }
                     }
                 }
@@ -427,21 +429,26 @@ fn render_leaf_group(
                             deps.keymap,
                             pal,
                         );
-                        if m_out.clicked_focus && !deps.any_modal_open {
-                            sctx.actions.push(SplitUiAction::FocusGroup(gid));
-                        }
-                        if let Some((rel, target, resolved)) = m_out.apply_resolved {
-                            sctx.actions
-                                .push(SplitUiAction::ResolveMergeTab(mid, rel, target, resolved));
-                        } else if let Some((rel, target, resolved)) = m_out.approve_apply_resolved {
-                            sctx.actions.push(SplitUiAction::ApproveResolveMergeTab(
-                                mid, rel, target, resolved,
-                            ));
-                        } else if m_out.retry_destination_baseline {
-                            sctx.actions
-                                .push(SplitUiAction::ReviewMergeDestination(mid));
-                        } else if m_out.close_tab {
-                            sctx.actions.push(SplitUiAction::CloseMergeTab(gid, mid));
+                        if !deps.any_modal_open {
+                            if m_out.clicked_focus {
+                                sctx.actions.push(SplitUiAction::FocusGroup(gid));
+                            }
+                            if let Some((rel, target, resolved)) = m_out.apply_resolved {
+                                sctx.actions.push(SplitUiAction::ResolveMergeTab(
+                                    mid, rel, target, resolved,
+                                ));
+                            } else if let Some((rel, target, resolved)) =
+                                m_out.approve_apply_resolved
+                            {
+                                sctx.actions.push(SplitUiAction::ApproveResolveMergeTab(
+                                    mid, rel, target, resolved,
+                                ));
+                            } else if m_out.retry_destination_baseline {
+                                sctx.actions
+                                    .push(SplitUiAction::ReviewMergeDestination(mid));
+                            } else if m_out.close_tab {
+                                sctx.actions.push(SplitUiAction::CloseMergeTab(gid, mid));
+                            }
                         }
                     }
                 }
@@ -532,11 +539,15 @@ fn render_buffer_tab(
         ev_out = show_editor_viewport(ui, ("ed_vp", gid, bid.0), buf, view, &vp_ctx);
     }
 
+    if deps.any_modal_open {
+        return;
+    }
+
     if ev_out.toggle_follow_tail {
         actions.push(SplitUiAction::ToggleFollowTail(bid));
     }
 
-    if ev_out.clicked_focus && !deps.any_modal_open {
+    if ev_out.clicked_focus {
         actions.push(SplitUiAction::FocusGroup(gid));
     }
     if ev_out.edited {

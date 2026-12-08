@@ -40,14 +40,19 @@ fn diff_toolbar_dropdown(
     .fill(Color32::TRANSPARENT)
     .stroke(Stroke::NONE)
     .frame(false);
+    let modal_open = crate::theme::background_blocked_by_modal(ui);
     let mut menu_open = false;
     let inner_resp = egui::menu::menu_custom_button(ui, btn, |ui| {
+        if modal_open {
+            ui.close_menu();
+            return;
+        }
         menu_open = true;
         ui.spacing_mut().item_spacing.y = 0.0;
         add_contents(ui);
     });
     let resp = inner_resp.response.on_hover_text(tooltip);
-    let is_open = menu_open || inner_resp.inner.is_some();
+    let is_open = !modal_open && (menu_open || inner_resp.inner.is_some());
 
     let (bg, border, text_col) = if is_open {
         (pal.header_focused, pal.tab_underline, pal.header_fg(true))
@@ -97,14 +102,19 @@ fn diff_toolbar_icon_dropdown(
         .fill(Color32::TRANSPARENT)
         .stroke(Stroke::NONE)
         .frame(false);
+    let modal_open = crate::theme::background_blocked_by_modal(ui);
     let mut menu_open = false;
     let inner_resp = egui::menu::menu_custom_button(ui, btn, |ui| {
+        if modal_open {
+            ui.close_menu();
+            return;
+        }
         menu_open = true;
         ui.spacing_mut().item_spacing.y = 0.0;
         add_contents(ui);
     });
     let resp = inner_resp.response.on_hover_text(tooltip);
-    let is_open = menu_open || inner_resp.inner.is_some();
+    let is_open = !modal_open && (menu_open || inner_resp.inner.is_some());
     let rad = CornerRadius::same(pal.control_radius);
     if is_open {
         ui.painter().rect_filled(resp.rect, rad, pal.header_focused);
@@ -319,6 +329,7 @@ impl DiffTabState {
                 .intersect(ui.clip_rect()),
         );
         let ui = &mut tb_ui;
+        let modal_open = crate::theme::background_blocked_by_modal(ui);
         ui.spacing_mut().item_spacing.x = if compact_tb { 6.0 } else { 8.0 };
 
         let count = self.cached_diff.changed_indices.len();
@@ -374,7 +385,8 @@ impl DiffTabState {
             if compact_tb { None } else { Some("Prev") },
             "Previous Difference (Shift+F7)",
             pal,
-        ) && count > 0
+        ) && !modal_open
+            && count > 0
         {
             if self.clear_same_frame_inline_commit() {
                 ui.ctx().request_repaint();
@@ -393,7 +405,8 @@ impl DiffTabState {
             if compact_tb { None } else { Some("Next") },
             "Next Difference (F7)",
             pal,
-        ) && count > 0
+        ) && !modal_open
+            && count > 0
         {
             if self.clear_same_frame_inline_commit() {
                 ui.ctx().request_repaint();
@@ -420,7 +433,8 @@ impl DiffTabState {
                 None,
                 format_series_step_tooltip(false, cfg!(target_os = "macos")),
                 pal,
-            ) {
+            ) && !modal_open
+            {
                 let _ = self.clear_same_frame_inline_commit();
                 self.commit_unified_inline_edit();
                 out.step_series = Some(-1);
@@ -439,7 +453,8 @@ impl DiffTabState {
                 None,
                 format_series_step_tooltip(true, cfg!(target_os = "macos")),
                 pal,
-            ) {
+            ) && !modal_open
+            {
                 let _ = self.clear_same_frame_inline_commit();
                 self.commit_unified_inline_edit();
                 out.step_series = Some(1);
@@ -489,7 +504,7 @@ impl DiffTabState {
             };
             ui.painter()
                 .text(r.center(), egui::Align2::CENTER_CENTER, label, font, col);
-            if resp.clicked() {
+            if !modal_open && resp.clicked() {
                 let mode_changed =
                     self.unified_mode != unified_val || self.editing_unified_line.is_some();
                 let cleared = self.clear_same_frame_inline_commit();
@@ -570,7 +585,8 @@ impl DiffTabState {
             "Collapse Unchanged Fragments",
             pill_h,
             pal,
-        ) {
+        ) && !modal_open
+        {
             if self.clear_same_frame_inline_commit() {
                 ui.ctx().request_repaint();
             }
@@ -581,7 +597,9 @@ impl DiffTabState {
 
         // Swap Sides button
         let mut trigger_swap = false;
-        if diff_toolbar_toggle_icon(ui, UiIcon::DiffArrows, false, "Swap Sides", pill_h, pal) {
+        if diff_toolbar_toggle_icon(ui, UiIcon::DiffArrows, false, "Swap Sides", pill_h, pal)
+            && !modal_open
+        {
             trigger_swap = true;
             out.clicked_focus = true;
         }
@@ -595,7 +613,8 @@ impl DiffTabState {
                 "Open in Editor (F4)",
                 pill_h,
                 pal,
-            ) {
+            ) && !modal_open
+            {
                 let _ = self.clear_same_frame_inline_commit();
                 self.commit_unified_inline_edit();
                 out.jump_to_source = Some(target);
@@ -699,6 +718,7 @@ impl DiffTabState {
                 if compact_button(ui, btn_lbl, dirty, pal)
                     .on_hover_text(format_diff_save_tooltip(keymap))
                     .clicked()
+                    && !modal_open
                 {
                     let _ = self.clear_same_frame_inline_commit();
                     self.commit_unified_inline_edit();
@@ -763,7 +783,7 @@ impl DiffTabState {
                                 .clicked(),
                             )
                         };
-                        if clicked_revert || clicked_unstage || clicked_stage {
+                        if !modal_open && (clicked_revert || clicked_unstage || clicked_stage) {
                             let (match_exact, edited_line) =
                                 if let Some(snap) = self.same_frame_inline_commit.take() {
                                     ui.ctx().request_repaint();
@@ -847,6 +867,7 @@ impl DiffTabState {
         pal: &ThemePalette,
     ) -> DiffTabOutput {
         let mut out = DiffTabOutput::default();
+        let modal_open = crate::theme::background_blocked_by_modal(ui);
         let cur_frame_nr = ui.ctx().cumulative_pass_nr();
         let pointer_gesture_active = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
         if self
@@ -872,7 +893,11 @@ impl DiffTabState {
             }
         }
 
-        if is_focused && self.editing_unified_line.is_none() && !ui.ctx().wants_keyboard_input() {
+        if is_focused
+            && !modal_open
+            && self.editing_unified_line.is_none()
+            && !ui.ctx().wants_keyboard_input()
+        {
             self.handle_keyboard_shortcuts(ui, line_height, &mut out);
         }
 
@@ -1271,7 +1296,7 @@ impl DiffTabState {
                             true,
                             ThemePalette::contrast_fg_on(bg),
                         );
-                        if resp.clicked() {
+                        if !modal_open && resp.clicked() {
                             apply_action = Some((h_idx, true));
                             out.clicked_focus = true;
                         }
@@ -1310,7 +1335,7 @@ impl DiffTabState {
                             } else {
                                 paint_plus_icon(&ch_painter, br.center(), btn_sz, stage_fg);
                             }
-                            if resp.clicked() {
+                            if !modal_open && resp.clicked() {
                                 let sel = crag_vcs::HunkSelection::from_diff_hunk(
                                     &self.left_buf.text(),
                                     &self.right_buf.text(),
@@ -1355,7 +1380,7 @@ impl DiffTabState {
                             false,
                             ThemePalette::contrast_fg_on(bg),
                         );
-                        if resp.clicked() {
+                        if !modal_open && resp.clicked() {
                             apply_action = Some((h_idx, false));
                             out.clicked_focus = true;
                         }
