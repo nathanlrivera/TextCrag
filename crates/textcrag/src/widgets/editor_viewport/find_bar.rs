@@ -220,7 +220,7 @@ pub(super) fn render_find_replace_overlay(
 
     let area_id = ui.id().with((id_salt, "find_overlay_card"));
     let card_radius = (pal.control_radius + 2).min(pal.popup_radius);
-    egui::Area::new(area_id)
+    let area_resp = egui::Area::new(area_id)
         .order(egui::Order::Middle)
         .fade_in(false)
         .fixed_pos(anchor)
@@ -273,6 +273,11 @@ pub(super) fn render_find_replace_overlay(
                         if ctx_data.allow_input && view.find_bar.request_focus_query {
                             q_resp.request_focus();
                             view.find_bar.request_focus_query = false;
+                        }
+                        if ctx_data.allow_input
+                            && (q_resp.clicked() || q_resp.gained_focus() || q_resp.changed())
+                        {
+                            outcome.clicked_focus = true;
                         }
                         if q_resp.changed() {
                             changed = true;
@@ -481,6 +486,11 @@ pub(super) fn render_find_replace_overlay(
                                     .hint_text("Replace with ($1, ${name}, \\u...)"),
                             );
                             if ctx_data.allow_input
+                                && (r_resp.clicked() || r_resp.gained_focus() || r_resp.changed())
+                            {
+                                outcome.clicked_focus = true;
+                            }
+                            if ctx_data.allow_input
                                 && r_resp.has_focus()
                                 && ui.input(|i| i.key_pressed(Key::Escape))
                             {
@@ -596,6 +606,24 @@ pub(super) fn render_find_replace_overlay(
                     }
                 });
         });
+    if ctx_data.allow_input {
+        let area_rect = area_resp.response.rect;
+        let area_layer = area_resp.response.layer_id;
+        let press_pos = ui.input(|i| {
+            (i.pointer.primary_pressed() || i.pointer.secondary_pressed())
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        });
+        if press_pos.is_some_and(|pos| {
+            area_rect.contains(pos)
+                && ui
+                    .ctx()
+                    .layer_id_at(pos)
+                    .is_none_or(|layer| layer == area_layer)
+        }) {
+            outcome.clicked_focus = true;
+        }
+    }
 }
 
 #[cfg(test)]

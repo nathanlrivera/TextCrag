@@ -378,7 +378,7 @@ fn render_leaf_group(
                             deps.keymap,
                             pal,
                         );
-                        if d_out.clicked_focus {
+                        if d_out.clicked_focus && !deps.any_modal_open {
                             sctx.actions.push(SplitUiAction::FocusGroup(gid));
                         }
                         for (target_path, new_text) in d_out.apply_changes {
@@ -421,7 +421,7 @@ fn render_leaf_group(
                             deps.keymap,
                             pal,
                         );
-                        if m_out.clicked_focus {
+                        if m_out.clicked_focus && !deps.any_modal_open {
                             sctx.actions.push(SplitUiAction::FocusGroup(gid));
                         }
                         if let Some((rel, target, resolved)) = m_out.apply_resolved {
@@ -444,7 +444,14 @@ fn render_leaf_group(
                 }
             }
         } else {
-            render_empty_editor_watermark(ui, gid, deps.keymap, pal, &mut sctx.actions);
+            render_empty_editor_watermark(
+                ui,
+                gid,
+                deps.keymap,
+                pal,
+                !deps.any_modal_open,
+                &mut sctx.actions,
+            );
         }
     });
 }
@@ -523,7 +530,7 @@ fn render_buffer_tab(
         actions.push(SplitUiAction::ToggleFollowTail(bid));
     }
 
-    if ev_out.clicked_focus {
+    if ev_out.clicked_focus && !deps.any_modal_open {
         actions.push(SplitUiAction::FocusGroup(gid));
     }
     if ev_out.edited {
@@ -579,6 +586,7 @@ fn render_empty_editor_watermark(
     gid: u64,
     keymap: &KeymapRegistry,
     pal: &ThemePalette,
+    allow_input: bool,
     actions: &mut Vec<SplitUiAction>,
 ) {
     let empty_r = ui.available_rect_before_wrap();
@@ -587,7 +595,7 @@ fn render_empty_editor_watermark(
         ui.id().with(("empty_ed", gid)),
         egui::Sense::click(),
     );
-    if bg_resp.clicked() {
+    if allow_input && bg_resp.clicked() {
         actions.push(SplitUiAction::FocusGroup(gid));
     }
     let shortcuts: [(&str, ActionId); 6] = [
@@ -724,7 +732,7 @@ fn render_empty_editor_watermark(
             sc_g,
             Color32::TRANSPARENT,
         );
-        if r_resp.clicked() {
+        if allow_input && r_resp.clicked() {
             actions.push(SplitUiAction::FocusGroup(gid));
             actions.push(SplitUiAction::DispatchActions(vec![*act]));
         }

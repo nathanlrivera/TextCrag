@@ -746,11 +746,19 @@ impl DiffTabState {
             }
         }
 
-        if scroll_resp.inner_rect.contains(
-            ui.input(|i| i.pointer.interact_pos())
-                .unwrap_or(Pos2::new(-1.0, -1.0)),
-        ) && ui.input(|i| i.pointer.any_pressed())
-        {
+        let press_pos = ui.input(|i| {
+            i.pointer
+                .any_pressed()
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        });
+        if press_pos.is_some_and(|pos| {
+            scroll_resp.inner_rect.contains(pos)
+                && ui
+                    .ctx()
+                    .layer_id_at(pos)
+                    .is_none_or(|layer| layer == ui.layer_id())
+        }) {
             out.clicked_focus = true;
         }
     }

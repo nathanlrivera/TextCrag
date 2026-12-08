@@ -22,6 +22,7 @@ pub(crate) struct BranchesPopup {
     pub(crate) focus_input: bool,
     pub(crate) selected_idx: usize,
     was_open: bool,
+    creating_new_was_open: bool,
     submenu_open: bool,
 }
 
@@ -38,6 +39,7 @@ impl BranchesPopup {
     /// so resuming does not misinterpret stale pointer events as an outside-click dismissal.
     pub(crate) fn suspend_for_blocking_modal(&mut self) {
         self.was_open = false;
+        self.creating_new_was_open = false;
         self.submenu_open = false;
     }
 
@@ -45,6 +47,7 @@ impl BranchesPopup {
         let mut out = BranchesOutcome::default();
         if !self.open {
             self.was_open = false;
+            self.creating_new_was_open = false;
             self.submenu_open = false;
             self.focus_input = true;
             self.creating_new = false;
@@ -59,6 +62,7 @@ impl BranchesPopup {
         if !popup_open && esc_pressed {
             if self.creating_new {
                 self.creating_new = false;
+                self.creating_new_was_open = false;
                 self.focus_input = true;
             } else {
                 close = true;
@@ -130,6 +134,8 @@ impl BranchesPopup {
                         ui.add_space(10.0);
 
                         if self.creating_new {
+                            let focus_new_branch = !self.creating_new_was_open;
+                            self.creating_new_was_open = true;
                             ui.horizontal(|ui| {
                                 let te = ui.add(
                                     egui::TextEdit::singleline(&mut self.new_branch_name)
@@ -138,24 +144,40 @@ impl BranchesPopup {
                                         )
                                         .hint_text("New branch name..."),
                                 );
-                                te.request_focus();
-                                let enter = ui.input(|i| i.key_pressed(Key::Enter));
-                                if (compact_button(ui, "Create", true, pal).clicked() || enter)
+                                if focus_new_branch {
+                                    te.request_focus();
+                                }
+                                let enter = ui.input(|i| {
+                                    i.key_pressed(Key::Enter) && !i.key_pressed(Key::Escape)
+                                });
+                                let create_clicked =
+                                    compact_button(ui, "Create", true, pal).clicked();
+                                let cancel_clicked =
+                                    compact_button(ui, "Cancel", false, pal).clicked();
+                                if cancel_clicked {
+                                    self.creating_new = false;
+                                    self.creating_new_was_open = false;
+                                    self.focus_input = true;
+                                } else if (create_clicked
+                                    || (enter
+                                        && (focus_new_branch
+                                            || (!search_resp.has_focus()
+                                                && !search_resp.lost_focus()))))
                                     && !self.new_branch_name.trim().is_empty()
                                 {
                                     out.create_and_checkout =
                                         Some(self.new_branch_name.trim().to_string());
                                     self.creating_new = false;
+                                    self.creating_new_was_open = false;
                                     self.new_branch_name.clear();
                                     close = true;
                                 }
-                                if compact_button(ui, "Cancel", false, pal).clicked() {
-                                    self.creating_new = false;
-                                    self.focus_input = true;
-                                }
                             });
-                        } else if compact_button(ui, "+ New Branch...", false, pal).clicked() {
-                            self.creating_new = true;
+                        } else {
+                            self.creating_new_was_open = false;
+                            if compact_button(ui, "+ New Branch...", false, pal).clicked() {
+                                self.creating_new = true;
+                            }
                         }
                         ui.add_space(10.0);
 
@@ -406,7 +428,11 @@ impl BranchesPopup {
         if close {
             self.open = false;
             self.was_open = false;
+            self.creating_new = false;
+            self.creating_new_was_open = false;
             self.submenu_open = false;
+            crate::theme::clear_egui_focus(ctx);
+            ctx.request_repaint();
         }
         out
     }

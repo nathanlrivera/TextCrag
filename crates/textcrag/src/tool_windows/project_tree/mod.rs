@@ -29,6 +29,7 @@ pub(crate) struct ProjectTreeState {
     pub(crate) file_op_modal: Option<FileOpModal>,
     pub(crate) file_op_error: Option<String>,
     pub(crate) sort_by_type: bool,
+    file_op_modal_focused_title: Option<&'static str>,
     nav_scroll_needed: bool,
     model: TreeModel,
 }

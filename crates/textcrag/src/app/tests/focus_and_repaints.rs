@@ -578,17 +578,24 @@ fn modals_isolate_tool_window_shortcuts_and_background_text_edits() {
         egui::PointerButton::Primary,
         egui::Modifiers::NONE,
     );
+    let mut r_log_ok = make_raw(1400.0, 900.0);
+    r_log_ok.events.push(egui::Event::Text("ok".into()));
+    let _ = run_frame(&ctx, &mut app, r_log_ok);
+    assert_eq!(
+        app.panels.git_log_pane.filter.text, "ok",
+        "precondition: GitLog Search filter TextEdit must actually hold focus before opening Settings"
+    );
     app.execute_action(&ctx, ActionId::Settings);
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     let mut r_log_leak = make_raw(1400.0, 900.0);
     r_log_leak.events.push(egui::Event::Text("LEAK".into()));
     let _ = run_frame(&ctx, &mut app, r_log_leak);
-    assert!(
-        app.panels.git_log_pane.filter.text.is_empty(),
-        "typing behind Settings modal must NOT mutate GitLog filter TextEdit, got {:?}",
-        app.panels.git_log_pane.filter.text
+    assert_eq!(
+        app.panels.git_log_pane.filter.text, "ok",
+        "typing behind Settings modal must NOT mutate GitLog filter TextEdit"
     );
     app.modals.settings_dialog.open = false;
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
 
     // 5. Issue #2c: EditorViewport in-file FindBar holds focus + Settings modal open -> typing must not leak.
     app.panels.focus = FocusTarget::Editor;
@@ -597,6 +604,16 @@ fn modals_isolate_tool_window_shortcuts_and_background_text_edits() {
     let mut r_find_ok = make_raw(1400.0, 900.0);
     r_find_ok.events.push(egui::Event::Text("ok".into()));
     let _ = run_frame(&ctx, &mut app, r_find_ok);
+    let find_query_before = app
+        .workspace
+        .splits
+        .find_group(app.workspace.active_group_id)
+        .and_then(|g| g.active_tab())
+        .map_or_default(|t| t.view.find_bar.opts.query.clone());
+    assert_eq!(
+        find_query_before, "ok",
+        "precondition: EditorViewport FindBar query must hold focus before opening Settings"
+    );
     app.execute_action(&ctx, ActionId::Settings);
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     let mut r_find_leak = make_raw(1400.0, 900.0);
@@ -608,8 +625,566 @@ fn modals_isolate_tool_window_shortcuts_and_background_text_edits() {
         .find_group(app.workspace.active_group_id)
         .and_then(|g| g.active_tab())
         .map_or_default(|t| t.view.find_bar.opts.query.clone());
+    assert_eq!(
+        find_query, "ok",
+        "typing behind Settings modal must NOT mutate EditorViewport FindBar query"
+    );
+}
+
+#[test]
+fn round17_modal_layer_tab_isolation_header_guards_and_unified_click() {
+    let (dir, main_rs, _lib_rs, ws) = make_git_project();
+    std::fs::write(&main_rs, "fn main() {\n    println!(\"v2\");\n}\n").unwrap();
+
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.open_file_at(&main_rs, Some(0), Some(0));
+    app.panels.open_left_tw = Some(ToolWindowId::Commit);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Commit);
+    app.refresh_git_state();
+    app.panels.commit_pane.set_rel_checked("src/main.rs", true);
+    app.panels.commit_pane.message = "should not commit".into();
+    assert!(app.panels.commit_pane.can_commit());
+    let head_before = ws
+        .commit_graph(&crag_vcs::LogFilter::default(), 5)
+        .unwrap()
+        .len();
+
+    // 1. Focus a background Commit pane button via Tab from the Commit message box, then open
+    //    Settings modal. Frame 1 must immediately drop background focus, Frame 2+ must register
+    //    `top_modal_layer` so Tab stays inside the modal, and Enter/Space must NEVER activate
+    //    background Commit/Amend controls.
+    let f0 = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let msg_pos = find_text_rect_where(&f0, "should not commit", |r| r.max.x < 450.0)
+        .expect("Commit message box")
+        .center();
+    let _ = click_once(
+        &ctx,
+        &mut app,
+        msg_pos,
+        egui::PointerButton::Primary,
+        egui::Modifiers::NONE,
+    );
+    let msg_focus_id = ctx
+        .memory(egui::Memory::focused)
+        .expect("Commit message box should hold focus");
+    // Tab once from the Commit message box -> moves focus directly to the "Commit" button.
+    let mut tab_raw = make_raw(1400.0, 900.0);
+    tab_raw.events.push(egui::Event::Key {
+        key: Key::Tab,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let _ = run_frame(&ctx, &mut app, tab_raw);
+    let commit_btn_id = ctx
+        .memory(egui::Memory::focused)
+        .expect("Tab from Commit message box should move focus to the Commit button");
+    assert_ne!(commit_btn_id, msg_focus_id);
+
+    // Open Settings and immediately send Enter + Space on Frame 1 (before top_modal_layer existed).
+    app.execute_action(&ctx, ActionId::Settings);
+    let mut r_f1 = make_raw(1400.0, 900.0);
+    r_f1.events = vec![
+        egui::Event::Key {
+            key: Key::Space,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ];
+    let _ = run_frame(&ctx, &mut app, r_f1);
+    assert_eq!(
+        ws.commit_graph(&crag_vcs::LogFilter::default(), 5)
+            .unwrap()
+            .len(),
+        head_before,
+        "Enter/Space on modal Frame 1 must NOT trigger background Commit button"
+    );
+    let modal_layer = ctx
+        .memory(egui::Memory::top_modal_layer)
+        .expect("open Settings modal must register egui top_modal_layer via paint_modal_scrim");
+    assert_eq!(modal_layer.order, egui::Order::Middle);
+
+    // Press Tab repeatedly while Settings is open; focus must never escape to the background
+    // Commit button or land on the non-focusable scrim, and Enter/Space must not commit.
+    for _ in 0..8 {
+        let mut r_tab = make_raw(1400.0, 900.0);
+        r_tab.events.push(egui::Event::Key {
+            key: Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let _ = run_frame(&ctx, &mut app, r_tab);
+        assert_ne!(
+            ctx.memory(egui::Memory::focused),
+            Some(commit_btn_id),
+            "Tab inside open modal must never escape to background Commit button"
+        );
+    }
+    let mut r_act = make_raw(1400.0, 900.0);
+    r_act.events.push(egui::Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let _ = run_frame(&ctx, &mut app, r_act);
+    assert_eq!(
+        ws.commit_graph(&crag_vcs::LogFilter::default(), 5)
+            .unwrap()
+            .len(),
+        head_before
+    );
+
+    // Dismiss Settings via Escape and verify top_modal_layer + focus clear immediately on close.
+    let mut r_esc = make_raw(1400.0, 900.0);
+    r_esc.events.push(egui::Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let _ = run_frame(&ctx, &mut app, r_esc);
+    assert!(!app.modals.settings_dialog.open);
     assert!(
-        !find_query.contains("LEAK"),
-        "typing behind Settings modal must NOT mutate EditorViewport FindBar query, got {find_query:?}"
+        ctx.memory(egui::Memory::top_modal_layer).is_none(),
+        "closing Settings must immediately clear top_modal_layer for the very next frame"
+    );
+    assert!(
+        !ctx.wants_keyboard_input(),
+        "closing Settings must not leave stale widget focus"
+    );
+
+    // Non-vacuous proof: closing Settings schedules a cleanup repaint so the closed scrim area
+    // leaves hit-testing immediately; then Tab -> Commit button + Enter genuinely executes git commit.
+    assert!(
+        ctx.has_requested_repaint(),
+        "closing Settings must request a repaint to clear the closed modal/scrim layers"
+    );
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = click_once(
+        &ctx,
+        &mut app,
+        msg_pos,
+        egui::PointerButton::Primary,
+        egui::Modifiers::NONE,
+    );
+    let mut r_tab_commit = make_raw(1400.0, 900.0);
+    r_tab_commit.events.push(egui::Event::Key {
+        key: Key::Tab,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let _ = run_frame(&ctx, &mut app, r_tab_commit);
+    assert_eq!(ctx.memory(egui::Memory::focused), Some(commit_btn_id));
+    let mut r_do_commit = make_raw(1400.0, 900.0);
+    r_do_commit.events.push(egui::Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let _ = run_frame(&ctx, &mut app, r_do_commit);
+    assert_eq!(
+        ws.commit_graph(&crag_vcs::LogFilter::default(), 5)
+            .unwrap()
+            .len(),
+        head_before + 1,
+        "non-vacuous proof: Tab -> Commit button + Enter must genuinely execute git commit when no modal is open"
+    );
+
+    // 2. Tool-window header buttons behind an open modal must be ignored even on Frame 1.
+    app.panels.open_left_tw = Some(ToolWindowId::Project);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Project);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_proj = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let pal = ThemePalette::for_theme(app.cfg.theme, app.cfg.ui_font_size);
+    let proj_hdr = find_text_rect_where(&f_proj, "Project", |r| r.min.y < 100.0 && r.max.x < 350.0)
+        .expect("Project tool-window header title");
+    let proj_hdr_rect = Rect::from_min_max(
+        Pos2::new(pal.m.stripe_w, proj_hdr.center().y - pal.m.header_h * 0.5),
+        Pos2::new(
+            pal.m.stripe_w + app.panels.left_panel_width,
+            proj_hdr.center().y + pal.m.header_h * 0.5,
+        ),
+    );
+    let hdr_layout =
+        crate::widgets::tool_window::compute_tool_header_layout(proj_hdr_rect, true, false, &pal);
+    let hide_icon_pos = hdr_layout.hide_r.center();
+    app.execute_action(&ctx, ActionId::Settings);
+    let _ = click_once(
+        &ctx,
+        &mut app,
+        hide_icon_pos,
+        egui::PointerButton::Primary,
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(
+        app.panels.open_left_tw,
+        Some(ToolWindowId::Project),
+        "clicking Project header Hide button on modal Frame 1 must NOT hide tool window"
+    );
+    app.modals.settings_dialog.open = false;
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = click_once(
+        &ctx,
+        &mut app,
+        hide_icon_pos,
+        egui::PointerButton::Primary,
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(
+        app.panels.open_left_tw, None,
+        "precondition: clicking the exact same Hide button with no modal open must hide Project"
+    );
+
+    // 3. Issue #2: Unified Diff scroll area must NOT steal FocusTarget::Editor when occluded by
+    //    an open foreground modal/scrim, and MUST focus Editor once the modal closes.
+    let did = app.open_diff_tab(DiffTabSpec {
+        dedup_key: Some("r17_unified_test".into()),
+        tab_title: "Diff: main.rs".into(),
+        tooltip: "Diff".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: "fn main() {\n    println!(\"v1\");\n}\n",
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "main.rs".into(),
+            text: "fn main() {\n    println!(\"v2\");\n}\n",
+            editable: true,
+        },
+        target_right_path: Some(main_rs.clone()),
+    });
+    app.diff_merge.diff_tabs.get_mut(&did).unwrap().unified_mode = true;
+    app.panels.open_left_tw = Some(ToolWindowId::Commit);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Commit);
+    let f_uni = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let uni_pos = find_text_rect_where(&f_uni, "v2", |r| r.min.x > 300.0 && r.min.y > 100.0)
+        .expect("Unified diff code line")
+        .center();
+
+    app.execute_action(&ctx, ActionId::Settings);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = click_once(
+        &ctx,
+        &mut app,
+        uni_pos,
+        egui::PointerButton::Primary,
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(
+        app.panels.focus,
+        FocusTarget::ToolWindow(ToolWindowId::Commit),
+        "clicking occluded Unified diff scroll area behind Settings modal must NOT steal focus"
+    );
+
+    // Close Settings and confirm clicking the same Unified diff point DOES focus Editor.
+    app.modals.settings_dialog.open = false;
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = click_once(
+        &ctx,
+        &mut app,
+        uni_pos,
+        egui::PointerButton::Primary,
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(
+        app.panels.focus,
+        FocusTarget::Editor,
+        "precondition: clicking unoccluded Unified diff scroll area must focus Editor"
+    );
+}
+
+#[test]
+fn round17_find_bar_log_filter_focus_blocks_commit_ctrl_enter_and_one_shot_modals() {
+    let (dir, main_rs, _lib_rs, ws) = make_git_project();
+    std::fs::write(&main_rs, "fn main() {\n    println!(\"edited\");\n}\n").unwrap();
+
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.open_file_at(&main_rs, Some(0), Some(0));
+    app.panels.open_left_tw = Some(ToolWindowId::Commit);
+    app.refresh_git_state();
+    app.panels.commit_pane.set_rel_checked("src/main.rs", true);
+    app.panels.commit_pane.message = "accidental commit".into();
+    assert!(app.panels.commit_pane.can_commit());
+    let head_before = ws
+        .commit_graph(&crag_vcs::LogFilter::default(), 5)
+        .unwrap()
+        .len();
+    let commit_mods = egui::Modifiers {
+        ctrl: true,
+        command: true,
+        ..Default::default()
+    };
+
+    // 1. Issue #3a: Clicking FindBar TextEdit while Commit is focused transfers focus to Editor
+    //    AND prevents Cmd/Ctrl+Enter from committing (both via focus transfer and via
+    //    `!wants_keyboard_input()` guard).
+    app.execute_action(&ctx, ActionId::FindInFile);
+    app.with_active_editor(|_, tab, _, _| {
+        tab.view.find_bar.opts.query = "find_target_tok".into();
+        tab.view.find_bar.request_focus_query = false;
+    });
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Commit);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_fb = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let fb_pos = find_text_rect_where(&f_fb, "find_target_tok", |r| r.min.x > 300.0)
+        .expect("FindBar query input")
+        .center();
+    let _ = click_once(
+        &ctx,
+        &mut app,
+        fb_pos,
+        egui::PointerButton::Primary,
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(
+        app.panels.focus,
+        FocusTarget::Editor,
+        "clicking FindBar query input must transfer focus from Commit to Editor"
+    );
+    assert!(ctx.wants_keyboard_input());
+    // Also force FocusTarget::ToolWindow(Commit) while FindBar still holds egui keyboard focus
+    // to prove the belt-and-suspenders guard in CommitPane blocks Cmd/Ctrl+Enter.
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Commit);
+    let mut r_ce = make_raw(1400.0, 900.0);
+    r_ce.modifiers = commit_mods;
+    r_ce.events.push(egui::Event::Key {
+        key: Key::Enter,
+        physical_key: Some(Key::Enter),
+        pressed: true,
+        repeat: false,
+        modifiers: commit_mods,
+    });
+    let _ = run_frame(&ctx, &mut app, r_ce);
+    assert_eq!(
+        ws.commit_graph(&crag_vcs::LogFilter::default(), 5)
+            .unwrap()
+            .len(),
+        head_before,
+        "Cmd/Ctrl+Enter while FindBar TextEdit holds focus must NOT execute git commit"
+    );
+    // Close FindBar.
+    app.with_active_editor(|_, tab, _, _| tab.view.find_bar.open = false);
+
+    // 2. Issue #3b: Clicking LiveLogFilter TextEdit while Commit is focused transfers focus to
+    //    Editor and prevents Cmd/Ctrl+Enter from committing.
+    app.with_active_editor(|buf, _, _, _| buf.is_large_file = true);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Commit);
+    let f_lf = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let lf_pos = find_text_rect_where(&f_lf, "Filter lines", |r| r.min.x > 300.0)
+        .expect("LiveLogFilter input")
+        .center();
+    let _ = click_once(
+        &ctx,
+        &mut app,
+        lf_pos,
+        egui::PointerButton::Primary,
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(
+        app.panels.focus,
+        FocusTarget::Editor,
+        "clicking LiveLogFilter input must transfer focus from Commit to Editor"
+    );
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Commit);
+    let mut r_ce2 = make_raw(1400.0, 900.0);
+    r_ce2.modifiers = commit_mods;
+    r_ce2.events.push(egui::Event::Key {
+        key: Key::Enter,
+        physical_key: Some(Key::Enter),
+        pressed: true,
+        repeat: false,
+        modifiers: commit_mods,
+    });
+    let _ = run_frame(&ctx, &mut app, r_ce2);
+    assert_eq!(
+        ws.commit_graph(&crag_vcs::LogFilter::default(), 5)
+            .unwrap()
+            .len(),
+        head_before,
+        "Cmd/Ctrl+Enter while LiveLogFilter holds focus must NOT execute git commit"
+    );
+    app.with_active_editor(|buf, _, _, _| buf.is_large_file = false);
+
+    // 3. Issue #4a: ProjectTree NewFile modal focuses input ONCE (allowing Tab to Cancel, and
+    //    Enter on focused Cancel cancels instead of creating), confirming via Enter does NOT
+    //    leak a newline into the Editor on the same frame, and leaves zero dead focus on Frame N+1.
+    app.panels.open_left_tw = Some(ToolWindowId::Project);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Project);
+    app.panels.project_tree.file_op_modal =
+        Some(crate::tool_windows::project_tree::FileOpModal::NewFile {
+            parent_dir: dir.path().to_path_buf(),
+            name: "cancelled.rs".into(),
+        });
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let edit_id = ctx
+        .memory(egui::Memory::focused)
+        .expect("NewFile modal should focus its TextEdit on Frame 1");
+    let mut r_tab = make_raw(1400.0, 900.0);
+    r_tab.events.push(egui::Event::Key {
+        key: Key::Tab,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let _ = run_frame(&ctx, &mut app, r_tab);
+    assert_ne!(
+        ctx.memory(egui::Memory::focused),
+        Some(edit_id),
+        "Tab inside ProjectTree NewFile modal must move focus off TextEdit (not yanked back)"
+    );
+    // Tab until Cancel is focused (first button in right-to-left footer is Cancel -> 1 Tab from TextEdit).
+    let mut r_enter_cancel = make_raw(1400.0, 900.0);
+    r_enter_cancel.events.push(egui::Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let _ = run_frame(&ctx, &mut app, r_enter_cancel);
+    assert!(
+        app.panels.project_tree.file_op_modal.is_none(),
+        "Enter on focused Cancel button must close NewFile modal"
+    );
+    assert!(
+        !dir.path().join("cancelled.rs").exists(),
+        "Enter on focused Cancel button must cancel instead of creating cancelled.rs"
+    );
+
+    // Now confirm NewFile via Enter: newly opened file must NOT receive a same-frame stray '\n'
+    // and Frame N+1 must have no dead TextEdit focus or stale top_modal_layer.
+    app.panels.project_tree.file_op_modal =
+        Some(crate::tool_windows::project_tree::FileOpModal::NewFile {
+            parent_dir: dir.path().to_path_buf(),
+            name: "created.rs".into(),
+        });
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let mut r_confirm = make_raw(1400.0, 900.0);
+    r_confirm.events.push(egui::Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let _ = run_frame(&ctx, &mut app, r_confirm);
+    assert!(dir.path().join("created.rs").exists());
+    assert!(app.panels.project_tree.file_op_modal.is_none());
+    let created_text = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .map_or_default(TextBuffer::text);
+    assert_eq!(
+        created_text, "",
+        "closing ProjectTree NewFile modal via Enter must NOT leak '\\n' into central Editor on the same frame"
+    );
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        !ctx.wants_keyboard_input(),
+        "Frame N+1 after ProjectTree modal close must have zero dead TextEdit focus"
+    );
+    assert!(ctx.memory(egui::Memory::top_modal_layer).is_none());
+
+    // 4. Issue #4b: GitLog ref modal focuses input ONCE (Tab escapes TextEdit) and clears focus on close.
+    app.panels.open_bottom_tw = Some(ToolWindowId::GitLog);
+    app.panels.git_log_pane.modal_new_branch_oid = Some("abcdef1234567".into());
+    app.panels.git_log_pane.modal_input = "topic".into();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let ref_edit_id = ctx
+        .memory(egui::Memory::focused)
+        .expect("GitLog New Branch modal should focus its TextEdit on Frame 1");
+    let mut r_tab2 = make_raw(1400.0, 900.0);
+    r_tab2.events.push(egui::Event::Key {
+        key: Key::Tab,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let _ = run_frame(&ctx, &mut app, r_tab2);
+    assert_ne!(
+        ctx.memory(egui::Memory::focused),
+        Some(ref_edit_id),
+        "Tab inside GitLog ref modal must move focus off TextEdit"
+    );
+    let mut r_esc2 = make_raw(1400.0, 900.0);
+    r_esc2.events.push(egui::Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let _ = run_frame(&ctx, &mut app, r_esc2);
+    assert!(app.panels.git_log_pane.modal_new_branch_oid.is_none());
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        !ctx.wants_keyboard_input(),
+        "Frame N+1 after GitLog ref modal close must have zero dead TextEdit focus"
+    );
+
+    // 5. Issue #4c: BranchesPopup `creating_new` focuses new-branch input ONCE so clicking back
+    //    into "Filter branches..." actually retains focus and Enter there does NOT create a branch.
+    app.modals.branches_popup.open = true;
+    app.modals.branches_popup.creating_new = true;
+    app.modals.branches_popup.new_branch_name = "feat/not-yet".into();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_br = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let new_br_id = ctx
+        .memory(egui::Memory::focused)
+        .expect("BranchesPopup creating_new should focus new branch input on Frame 1");
+    let filter_pos = find_text_rect_where(&f_br, "Filter branches...", |_| true)
+        .expect("BranchesPopup filter box")
+        .center();
+    let _ = click_once(
+        &ctx,
+        &mut app,
+        filter_pos,
+        egui::PointerButton::Primary,
+        egui::Modifiers::NONE,
+    );
+    assert_ne!(
+        ctx.memory(egui::Memory::focused),
+        Some(new_br_id),
+        "clicking Filter branches... while creating_new must NOT have focus yanked back"
+    );
+    let mut r_br_txt = make_raw(1400.0, 900.0);
+    r_br_txt.events = vec![
+        egui::Event::Text("main".into()),
+        egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ];
+    let _ = run_frame(&ctx, &mut app, r_br_txt);
+    assert_eq!(app.modals.branches_popup.query, "main");
+    assert!(
+        app.modals.branches_popup.open && app.modals.branches_popup.creating_new,
+        "pressing Enter inside Filter branches... must NOT submit new branch creation"
     );
 }

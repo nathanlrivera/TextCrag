@@ -35,20 +35,26 @@ impl FileOpModal {
     }
 }
 
+/// Presentation & keyboard inputs for [`render_name_prompt`].
+struct NamePromptSpec<'a> {
+    subtitle: &'a str,
+    confirm_label: &'a str,
+    enter: bool,
+    focus_input: bool,
+}
+
 /// Renders a single-line prompt field with optional inline error, Cancel, and primary action buttons.
 /// Returns `Some(true)` if confirmed with non-empty input, `Some(false)` if cancelled,
 /// or `None` if the dialog should stay open.
 fn render_name_prompt(
     ui: &mut egui::Ui,
-    subtitle: &str,
+    spec: &NamePromptSpec<'_>,
     value: &mut String,
     error_msg: &mut Option<String>,
-    confirm_label: &str,
-    enter: bool,
     pal: &ThemePalette,
 ) -> Option<bool> {
     ui.label(
-        egui::RichText::new(subtitle)
+        egui::RichText::new(spec.subtitle)
             .size(pal.m.font_sm)
             .color(pal.text_muted),
     );
@@ -58,7 +64,9 @@ fn render_name_prompt(
             .font(FontId::proportional(pal.m.font_md))
             .desired_width(ui.available_width()),
     );
-    edit_resp.request_focus();
+    if spec.focus_input {
+        edit_resp.request_focus();
+    }
     if edit_resp.changed() {
         *error_msg = None;
     }
@@ -72,16 +80,15 @@ fn render_name_prompt(
     }
 
     paint_modal_footer(ui, |ui| {
-        let mut decision = None;
-        if dialog_button(ui, "Cancel", false, pal).clicked() {
-            decision = Some(false);
+        let cancel_clicked = dialog_button(ui, "Cancel", false, pal).clicked();
+        let confirm_clicked = dialog_button(ui, spec.confirm_label, true, pal).clicked();
+        if cancel_clicked {
+            Some(false)
+        } else if (confirm_clicked || spec.enter) && !value.trim().is_empty() {
+            Some(true)
+        } else {
+            None
         }
-        if (dialog_button(ui, confirm_label, true, pal).clicked() || enter)
-            && !value.trim().is_empty()
-        {
-            decision = Some(true);
-        }
-        decision
     })
 }
 
@@ -155,11 +162,14 @@ impl ProjectTreeState {
         outcome: &mut ProjectTreeOutcome,
     ) {
         let Some(mut modal) = self.file_op_modal.take() else {
+            self.file_op_modal_focused_title = None;
             return;
         };
         let mut keep = true;
         let mut error_msg = self.file_op_error.take();
         let title = modal.title();
+        let focus_input = self.file_op_modal_focused_title != Some(title);
+        self.file_op_modal_focused_title = Some(title);
 
         let modal_out =
             ModalDialog::new(("project_tree_file_op", title), title, 360.0).show(ctx, pal, |ui| {
@@ -170,11 +180,14 @@ impl ProjectTreeState {
                         let subtitle = format!("Directory: {}", parent_dir.display());
                         match render_name_prompt(
                             ui,
-                            &subtitle,
+                            &NamePromptSpec {
+                                subtitle: &subtitle,
+                                confirm_label: "Create",
+                                enter,
+                                focus_input,
+                            },
                             name,
                             &mut error_msg,
-                            "Create",
-                            enter,
                             pal,
                         ) {
                             Some(true) => {
@@ -206,11 +219,14 @@ impl ProjectTreeState {
                         let subtitle = format!("Parent: {}", parent_dir.display());
                         match render_name_prompt(
                             ui,
-                            &subtitle,
+                            &NamePromptSpec {
+                                subtitle: &subtitle,
+                                confirm_label: "Create",
+                                enter,
+                                focus_input,
+                            },
                             name,
                             &mut error_msg,
-                            "Create",
-                            enter,
                             pal,
                         ) {
                             Some(true) => {
@@ -238,11 +254,14 @@ impl ProjectTreeState {
                         let subtitle = format!("Rename: {}", target.display());
                         match render_name_prompt(
                             ui,
-                            &subtitle,
+                            &NamePromptSpec {
+                                subtitle: &subtitle,
+                                confirm_label: "Rename",
+                                enter,
+                                focus_input,
+                            },
                             new_name,
                             &mut error_msg,
-                            "Rename",
-                            enter,
                             pal,
                         ) {
                             Some(true) => {
@@ -282,11 +301,14 @@ impl ProjectTreeState {
                         let subtitle = format!("Copy: {}", target.display());
                         match render_name_prompt(
                             ui,
-                            &subtitle,
+                            &NamePromptSpec {
+                                subtitle: &subtitle,
+                                confirm_label: "OK",
+                                enter,
+                                focus_input,
+                            },
                             dest_name,
                             &mut error_msg,
-                            "OK",
-                            enter,
                             pal,
                         ) {
                             Some(true) => {
@@ -319,11 +341,14 @@ impl ProjectTreeState {
                         let subtitle = format!("Move from: {}", target.display());
                         match render_name_prompt(
                             ui,
-                            &subtitle,
+                            &NamePromptSpec {
+                                subtitle: &subtitle,
+                                confirm_label: "OK",
+                                enter,
+                                focus_input,
+                            },
                             dest_path,
                             &mut error_msg,
-                            "OK",
-                            enter,
                             pal,
                         ) {
                             Some(true) => {
@@ -383,10 +408,11 @@ impl ProjectTreeState {
                             );
                         }
                         paint_modal_footer(ui, |ui| {
-                            if dialog_button(ui, "Cancel", false, pal).clicked() {
+                            let cancel_clicked = dialog_button(ui, "Cancel", false, pal).clicked();
+                            let delete_clicked = dialog_button(ui, "Delete", true, pal).clicked();
+                            if cancel_clicked {
                                 keep = false;
-                            }
-                            if dialog_button(ui, "Delete", true, pal).clicked() || enter {
+                            } else if delete_clicked || enter {
                                 let canon_target = canonicalize_loose(target.as_path());
                                 let del_res = if target.is_dir() {
                                     fs::remove_dir_all(target.as_path())
@@ -423,6 +449,9 @@ impl ProjectTreeState {
             self.file_op_error = error_msg;
         } else {
             self.file_op_error = None;
+            self.file_op_modal_focused_title = None;
+            crate::theme::clear_egui_focus(ctx);
+            ctx.request_repaint();
         }
     }
 }

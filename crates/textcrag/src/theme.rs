@@ -624,8 +624,61 @@ pub(crate) fn paint_list_row_bg(
     painter.rect_filled(pill, rad, fill);
 }
 
+const DEFERRED_MODAL_SCRIM_PASS_KEY: &str = "textcrag_deferred_modal_scrim_pass";
+const FRAME_MODAL_SCRIM_LAYER_KEY: &str = "textcrag_frame_modal_scrim_layer";
+
+/// Surrenders any active `egui` widget focus and stops IME text input.
+pub(crate) fn clear_egui_focus(ctx: &egui::Context) {
+    ctx.memory_mut(|m| {
+        if let Some(id) = m.focused() {
+            m.surrender_focus(id);
+        }
+        m.stop_text_input();
+    });
+}
+
+/// Marks the current `egui` pass as managed by `TextCragApp::render_frame`, deferring
+/// `Memory::set_modal_layer` until end-of-frame so closing a modal immediately clears
+/// `top_modal_layer` for the very next frame.
+pub(crate) fn begin_app_modal_layer_frame(ctx: &egui::Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::new(DEFERRED_MODAL_SCRIM_PASS_KEY), pass);
+        d.insert_temp(
+            egui::Id::new(FRAME_MODAL_SCRIM_LAYER_KEY),
+            None::<(u64, egui::LayerId)>,
+        );
+    });
+}
+
+/// Finalizes the app-managed modal layer at the end of `TextCragApp::render_frame`.
+/// Registers the painted scrim as `egui`'s modal layer iff a modal remains open; otherwise
+/// leaves `top_modal_layer` unset for the next frame and clears stale focus if a modal closed.
+pub(crate) fn finish_app_modal_layer_frame(
+    ctx: &egui::Context,
+    modal_open_at_start: bool,
+    modal_open_now: bool,
+) {
+    let pass = ctx.cumulative_pass_nr();
+    let scrim_this_pass = ctx
+        .data(|d| {
+            d.get_temp::<Option<(u64, egui::LayerId)>>(egui::Id::new(FRAME_MODAL_SCRIM_LAYER_KEY))
+        })
+        .flatten()
+        .and_then(|(recorded_pass, lid)| (recorded_pass == pass).then_some(lid));
+    if modal_open_now {
+        if let Some(scrim_layer) = scrim_this_pass {
+            ctx.memory_mut(|m| m.set_modal_layer(scrim_layer));
+        }
+    } else if modal_open_at_start || scrim_this_pass.is_some() {
+        clear_egui_focus(ctx);
+        ctx.request_repaint();
+    }
+}
+
 /// Paints an interactive translucent backdrop scrim on `Order::Middle` behind floating
-/// `Order::Foreground` modals and the Command Palette, absorbing background pointer clicks.
+/// `Order::Foreground` modals and the Command Palette, absorbing background pointer clicks
+/// and locking keyboard focus / `Tab` traversal out of underlying layers.
 pub(crate) fn paint_modal_scrim(ctx: &egui::Context, id_salt: &str, pal: &ThemePalette) {
     let screen = ctx.screen_rect();
     let resp = egui::Area::new(egui::Id::new(("textcrag_scrim", id_salt)))
@@ -635,10 +688,34 @@ pub(crate) fn paint_modal_scrim(ctx: &egui::Context, id_salt: &str, pal: &ThemeP
         .movable(false)
         .interactable(true)
         .show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
+            let (rect, _) =
+                ui.allocate_exact_size(screen.size(), egui::Sense::CLICK | egui::Sense::DRAG);
             ui.painter().rect_filled(rect, 0.0, pal.scrim_bg);
         });
-    ctx.move_to_top(resp.response.layer_id);
+    let scrim_layer = resp.response.layer_id;
+    ctx.move_to_top(scrim_layer);
+    let pass = ctx.cumulative_pass_nr();
+    let deferred =
+        ctx.data(|d| d.get_temp::<u64>(egui::Id::new(DEFERRED_MODAL_SCRIM_PASS_KEY))) == Some(pass);
+    ctx.memory_mut(|m| {
+        if m.top_modal_layer() != Some(scrim_layer) {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+            m.stop_text_input();
+        }
+        if !deferred {
+            m.set_modal_layer(scrim_layer);
+        }
+    });
+    if deferred {
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new(FRAME_MODAL_SCRIM_LAYER_KEY),
+                Some((pass, scrim_layer)),
+            );
+        });
+    }
 }
 
 /// Pins a modal's own open `ComboBox` popups and optional explicit child submenu layer directly

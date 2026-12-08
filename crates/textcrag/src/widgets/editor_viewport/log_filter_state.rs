@@ -317,6 +317,10 @@ pub(super) fn render_large_or_log_banner(
                                 .frame(false)
                                 .desired_width((150.0 * pal.m.scale).round()),
                         );
+                        if allow_input && (resp.clicked() || resp.gained_focus() || resp.changed())
+                        {
+                            outcome.clicked_focus = true;
+                        }
                         if resp.changed() {
                             filter_changed = true;
                         }
@@ -426,6 +430,22 @@ pub(super) fn render_large_or_log_banner(
             });
         });
     let br = banner_resp.response.rect;
+    if allow_input {
+        let press_pos = ui.input(|i| {
+            (i.pointer.primary_pressed() || i.pointer.secondary_pressed())
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        });
+        if press_pos.is_some_and(|pos| {
+            br.contains(pos)
+                && ui
+                    .ctx()
+                    .layer_id_at(pos)
+                    .is_none_or(|layer| layer == ui.layer_id())
+        }) {
+            outcome.clicked_focus = true;
+        }
+    }
     ui.painter().line_segment(
         [
             Pos2::new(br.min.x, br.max.y - 0.5),

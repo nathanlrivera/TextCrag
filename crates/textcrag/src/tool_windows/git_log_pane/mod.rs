@@ -34,6 +34,7 @@ pub(crate) struct GitLogPaneState {
     pub(crate) modal_new_branch_oid: Option<String>,
     pub(crate) modal_new_tag_oid: Option<String>,
     pub(crate) modal_input: String,
+    ref_modal_focused_id: Option<&'static str>,
     meta_cache: CommitMetaCache,
     nav_scroll_needed: bool,
 }
@@ -54,12 +55,12 @@ pub(crate) struct GitLogAction {
 }
 
 /// Text labels for a single-input ref creation modal (New Branch / New Tag).
-struct RefModalSpec<'a> {
-    id_salt: &'a str,
-    window_title: &'a str,
-    subtitle_prefix: &'a str,
-    hint_text: &'a str,
-    confirm_label: &'a str,
+struct RefModalSpec {
+    id_salt: &'static str,
+    window_title: &'static str,
+    subtitle_prefix: &'static str,
+    hint_text: &'static str,
+    confirm_label: &'static str,
 }
 
 fn ref_badge_accent(kind: RefKind, pal: &ThemePalette) -> Color32 {
@@ -897,6 +898,10 @@ impl GitLogPaneState {
         pal: &ThemePalette,
         act: &mut GitLogAction,
     ) {
+        if self.modal_new_branch_oid.is_none() && self.modal_new_tag_oid.is_none() {
+            self.ref_modal_focused_id = None;
+            return;
+        }
         if let Some(oid) = self.modal_new_branch_oid.clone() {
             let spec = RefModalSpec {
                 id_salt: "git_log_new_branch_modal",
@@ -910,6 +915,9 @@ impl GitLogPaneState {
                     act.create_branch_at = Some((name, oid));
                 }
                 self.modal_new_branch_oid = None;
+                self.ref_modal_focused_id = None;
+                crate::theme::clear_egui_focus(ctx);
+                ctx.request_repaint();
             }
         }
         if let Some(oid) = self.modal_new_tag_oid.clone() {
@@ -925,6 +933,9 @@ impl GitLogPaneState {
                     act.create_tag_at = Some((name, oid));
                 }
                 self.modal_new_tag_oid = None;
+                self.ref_modal_focused_id = None;
+                crate::theme::clear_egui_focus(ctx);
+                ctx.request_repaint();
             }
         }
     }
@@ -935,9 +946,11 @@ impl GitLogPaneState {
         &mut self,
         ctx: &egui::Context,
         oid: &str,
-        spec: &RefModalSpec<'_>,
+        spec: &RefModalSpec,
         pal: &ThemePalette,
     ) -> Option<Option<String>> {
+        let focus_input = self.ref_modal_focused_id != Some(spec.id_salt);
+        self.ref_modal_focused_id = Some(spec.id_salt);
         let outcome =
             ModalDialog::new(spec.id_salt, spec.window_title, 320.0).show(ctx, pal, |ui| {
                 let short = short_oid(oid);
@@ -953,19 +966,23 @@ impl GitLogPaneState {
                         .desired_width(ui.available_width())
                         .hint_text(spec.hint_text),
                 );
-                r.request_focus();
-                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if focus_input {
+                    r.request_focus();
+                }
+                let enter = ui.input(|i| {
+                    i.key_pressed(egui::Key::Enter) && !i.key_pressed(egui::Key::Escape)
+                });
                 paint_modal_footer(ui, |ui| {
-                    let mut decision = None;
-                    if dialog_button(ui, "Cancel", false, pal).clicked() {
-                        decision = Some(None);
+                    let cancel_clicked = dialog_button(ui, "Cancel", false, pal).clicked();
+                    let confirm_clicked =
+                        dialog_button(ui, spec.confirm_label, true, pal).clicked();
+                    if cancel_clicked {
+                        Some(None)
+                    } else if (confirm_clicked || enter) && !self.modal_input.trim().is_empty() {
+                        Some(Some(self.modal_input.trim().to_string()))
+                    } else {
+                        None
                     }
-                    if (dialog_button(ui, spec.confirm_label, true, pal).clicked() || enter)
-                        && !self.modal_input.trim().is_empty()
-                    {
-                        decision = Some(Some(self.modal_input.trim().to_string()));
-                    }
-                    decision
                 })
             });
         if outcome.dismissed {

@@ -459,7 +459,10 @@ impl CommitPaneState {
                     )
                 };
                 let mut ctrl_enter_commit = false;
-                if !modal_open && self.model.can_commit() && (focused || msg_has_focus) {
+                if !modal_open
+                    && self.model.can_commit()
+                    && (msg_has_focus || (focused && !ui.ctx().wants_keyboard_input()))
+                {
                     ctrl_enter_commit = ui.ctx().input_mut(|i| {
                         let mut found = false;
                         i.events.retain(|ev| {
@@ -486,7 +489,9 @@ impl CommitPaneState {
                 if !modal_open
                     && !ctrl_enter_commit
                     && self.model.can_commit()
-                    && (focused || msg_has_focus || te_resp.has_focus())
+                    && (msg_has_focus
+                        || te_resp.has_focus()
+                        || (focused && !ui.ctx().wants_keyboard_input()))
                 {
                     let post_hit = ui.ctx().input_mut(|i| {
                         let mut found = false;

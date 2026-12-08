@@ -67,12 +67,24 @@ impl TextCragApp {
             self.handle_window_close_request(ctx);
         }
 
+        crate::theme::begin_app_modal_layer_frame(ctx);
+        let modal_open_at_start = self.any_modal_open();
+        if modal_open_at_start && ctx.memory(|m| m.top_modal_layer().is_none()) {
+            crate::theme::clear_egui_focus(ctx);
+        }
+
         let mut dispatched = Vec::new();
         self.collect_frame_shortcuts(ctx, &mut dispatched);
         self.render_top_bars(ctx, &pal, &mut dispatched);
         self.render_status_and_stripes(ctx, &pal, &mut dispatched);
-        self.render_docked_and_floating_panels(ctx, &pal, in_dpi_transition, &mut dispatched);
-        self.render_central_canvas(ctx, &pal, &mut dispatched);
+        self.render_docked_and_floating_panels(
+            ctx,
+            &pal,
+            in_dpi_transition,
+            modal_open_at_start,
+            &mut dispatched,
+        );
+        self.render_central_canvas(ctx, &pal, modal_open_at_start, &mut dispatched);
         self.render_all_popups(ctx, &pal, &mut dispatched);
 
         if !dispatched.is_empty() {
@@ -81,6 +93,7 @@ impl TextCragApp {
             }
             ctx.request_repaint();
         }
+        crate::theme::finish_app_modal_layer_frame(ctx, modal_open_at_start, self.any_modal_open());
         self.commit_unfocused_diff_inline_edits(ctx);
         self.request_diff_tab_staged_hunks_refresh();
 
@@ -1000,6 +1013,7 @@ impl TextCragApp {
         ctx: &egui::Context,
         pal: &ThemePalette,
         in_dpi_transition: bool,
+        modal_open_at_start: bool,
         dispatched: &mut Vec<ActionId>,
     ) {
         let screen_rect = ctx.screen_rect();
@@ -1017,7 +1031,7 @@ impl TextCragApp {
                     .show_separator_line(false)
                     .frame(egui::Frame::NONE.fill(pal.panel_bg))
                     .show(ctx, |ui| {
-                        self.render_tool_window_body(ui, tw, pal, dispatched);
+                        self.render_tool_window_body(ui, tw, pal, modal_open_at_start, dispatched);
                         if pal.inset_gap <= 0.0 {
                             let pr = ui.max_rect();
                             ui.painter().line_segment(
@@ -1068,7 +1082,13 @@ impl TextCragApp {
                             .layout(egui::Layout::top_down(egui::Align::Min)),
                     );
                     card_ui.set_clip_rect(inner_rect.intersect(ui.clip_rect()));
-                    self.render_tool_window_body(&mut card_ui, tw, pal, dispatched);
+                    self.render_tool_window_body(
+                        &mut card_ui,
+                        tw,
+                        pal,
+                        modal_open_at_start,
+                        dispatched,
+                    );
                     ui.painter().rect_stroke(
                         card_rect,
                         rad,
@@ -1076,7 +1096,7 @@ impl TextCragApp {
                         egui::StrokeKind::Inside,
                     );
                 } else {
-                    self.render_tool_window_body(ui, tw, pal, dispatched);
+                    self.render_tool_window_body(ui, tw, pal, modal_open_at_start, dispatched);
                     ui.painter().line_segment(
                         [
                             Pos2::new(outer.min.x, outer.min.y + 0.5),
@@ -1096,6 +1116,7 @@ impl TextCragApp {
         &mut self,
         ctx: &egui::Context,
         pal: &ThemePalette,
+        modal_open_at_start: bool,
         dispatched: &mut Vec<ActionId>,
     ) {
         let gap = pal.inset_gap;
@@ -1341,7 +1362,7 @@ impl TextCragApp {
                     let avail = ui.available_rect_before_wrap();
                     self.commit_unfocused_diff_inline_edits(ctx);
                     self.request_diff_tab_staged_hunks_refresh();
-                    let any_modal_open = self.any_modal_open();
+                    let any_modal_open = modal_open_at_start || self.any_modal_open();
                     let mut sctx = SplitRenderCtx {
                         branch_path: Vec::new(),
                         pal,

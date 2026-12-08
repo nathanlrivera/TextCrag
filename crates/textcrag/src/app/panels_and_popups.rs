@@ -29,6 +29,7 @@ impl TextCragApp {
         ui: &mut Ui,
         tw: ToolWindowId,
         pal: &ThemePalette,
+        modal_open_at_start: bool,
         dispatched: &mut Vec<ActionId>,
     ) {
         // Lock `ui.min_rect()` to the panel's exact allocated size and clip children inside it
@@ -72,57 +73,60 @@ impl TextCragApp {
             new_dir_shortcut: &new_dir_sc,
             compare_shortcut: &compare_sc,
         });
+        let modal_open_before_hdr = modal_open_at_start || self.any_modal_open();
         let hdr = paint_tool_window_header(ui, tw, focused, sub.as_deref(), project_opts, pal);
-        if hdr.clicked_focus {
-            self.panels.focus = FocusTarget::ToolWindow(tw);
-        }
-        if hdr.clicked_hide {
-            if self.panels.open_left_tw == Some(tw) {
-                self.panels.open_left_tw = None;
+        if !modal_open_before_hdr {
+            if hdr.clicked_focus {
+                self.panels.focus = FocusTarget::ToolWindow(tw);
             }
-            if self.panels.open_bottom_tw == Some(tw) {
-                self.panels.open_bottom_tw = None;
+            if hdr.clicked_hide {
+                if self.panels.open_left_tw == Some(tw) {
+                    self.panels.open_left_tw = None;
+                }
+                if self.panels.open_bottom_tw == Some(tw) {
+                    self.panels.open_bottom_tw = None;
+                }
+                if tw == ToolWindowId::Find {
+                    self.panels.find_results.clear_preview();
+                    self.gc_unused_buffers();
+                }
+                self.panels.focus = FocusTarget::Editor;
+                ui.ctx().request_repaint();
+                return;
             }
-            if tw == ToolWindowId::Find {
-                self.panels.find_results.clear_preview();
-                self.gc_unused_buffers();
+            if hdr.clicked_new_file {
+                self.panels
+                    .project_tree
+                    .trigger_new_file(self.workspace.project_root.as_deref());
+                ui.ctx().request_repaint();
             }
-            self.panels.focus = FocusTarget::Editor;
-            ui.ctx().request_repaint();
-            return;
-        }
-        if hdr.clicked_new_file {
-            self.panels
-                .project_tree
-                .trigger_new_file(self.workspace.project_root.as_deref());
-            ui.ctx().request_repaint();
-        }
-        if hdr.clicked_new_dir {
-            self.panels
-                .project_tree
-                .trigger_new_dir(self.workspace.project_root.as_deref());
-            ui.ctx().request_repaint();
-        }
-        if hdr.clicked_compare_selected {
-            if let Some((a, b)) = self.panels.project_tree.selected_compare_pair() {
-                self.open_compare_files(&a, &b);
-                dispatched.retain(|act_id| *act_id != ActionId::CompareFiles);
+            if hdr.clicked_new_dir {
+                self.panels
+                    .project_tree
+                    .trigger_new_dir(self.workspace.project_root.as_deref());
+                ui.ctx().request_repaint();
+            }
+            if hdr.clicked_compare_selected {
+                if let Some((a, b)) = self.panels.project_tree.selected_compare_pair() {
+                    self.open_compare_files(&a, &b);
+                    dispatched.retain(|act_id| *act_id != ActionId::CompareFiles);
+                    ui.ctx().request_repaint();
+                }
+            }
+            if hdr.toggle_compact_folders {
+                self.cfg.compact_folders = !self.cfg.compact_folders;
+                self.save_config();
+                ui.ctx().request_repaint();
+            }
+            if hdr.toggle_always_select_open {
+                self.cfg.always_select_open_file = !self.cfg.always_select_open_file;
+                self.save_config();
                 ui.ctx().request_repaint();
             }
         }
-        if hdr.toggle_compact_folders {
-            self.cfg.compact_folders = !self.cfg.compact_folders;
-            self.save_config();
-            ui.ctx().request_repaint();
-        }
-        if hdr.toggle_always_select_open {
-            self.cfg.always_select_open_file = !self.cfg.always_select_open_file;
-            self.save_config();
-            ui.ctx().request_repaint();
-        }
 
         let blocking_confirm = self.modals.blocking_confirm_modal_open();
-        let modal_open = self.any_modal_open();
+        let modal_open = modal_open_at_start || self.any_modal_open();
         let body_focused = focused && !modal_open;
         let body_rect = ui.available_rect_before_wrap();
         let body_press_pos = (!modal_open)
