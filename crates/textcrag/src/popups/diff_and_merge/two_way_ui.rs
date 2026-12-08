@@ -48,6 +48,7 @@ fn diff_toolbar_dropdown(
             return;
         }
         menu_open = true;
+        crate::theme::mark_dropdown_menu_open_this_pass(ui.ctx());
         ui.spacing_mut().item_spacing.y = 0.0;
         add_contents(ui);
     });
@@ -110,6 +111,7 @@ fn diff_toolbar_icon_dropdown(
             return;
         }
         menu_open = true;
+        crate::theme::mark_dropdown_menu_open_this_pass(ui.ctx());
         ui.spacing_mut().item_spacing.y = 0.0;
         add_contents(ui);
     });
@@ -895,6 +897,7 @@ impl DiffTabState {
 
         if is_focused
             && !modal_open
+            && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
             && self.editing_unified_line.is_none()
             && !ui.ctx().wants_keyboard_input()
         {

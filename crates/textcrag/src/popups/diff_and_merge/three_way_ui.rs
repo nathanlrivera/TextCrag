@@ -249,7 +249,7 @@ impl MergeTabState {
         let modal_open = crate::theme::background_blocked_by_modal(ui);
         let line_height = crate::theme::editor_line_height(cfg);
 
-        if is_focused && !modal_open {
+        if is_focused && !modal_open && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx()) {
             let (f7_next, f7_prev) = ui.input(|i| {
                 (
                     i.key_pressed(Key::F7)

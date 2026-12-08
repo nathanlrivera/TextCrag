@@ -349,6 +349,7 @@ pub(crate) fn compact_pill_menu_button(
             return;
         }
         menu_open = true;
+        crate::theme::mark_dropdown_menu_open_this_pass(ui.ctx());
         ui.spacing_mut().item_spacing.y = 0.0;
         add_contents(ui);
     });

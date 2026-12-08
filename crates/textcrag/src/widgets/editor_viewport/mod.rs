@@ -466,11 +466,12 @@ pub(crate) fn show_editor_viewport(
     // (`egui` Focus::begin_pass clears focus on Escape before widgets render, so checking
     // `view.find_bar.input_had_focus` here prevents handle_editor_keyboard from collapsing
     // multi-carets or dismissing VCS popups instead, and also works in unfocused splits).
+    let overlay_open = crate::theme::any_overlay_menu_or_popup_open(ui.ctx());
     let find_bar_consumed_escape = !modal_open
+        && !overlay_open
         && !ctx_data.compact_embed
         && view.find_bar.open
         && view.find_bar.input_had_focus
-        && !ui.ctx().memory(egui::Memory::any_popup_open)
         && ui.ctx().input(|i| {
             i.key_pressed(Key::Escape)
                 && !i.modifiers.shift
@@ -483,10 +484,11 @@ pub(crate) fn show_editor_viewport(
         view.find_bar.input_had_focus = false;
     }
 
-    // Handle keyboard editing input when focused
+    // Handle keyboard editing input when focused (never underneath an open popup or menu)
     let pre_input_version = buf.version;
     let mut editor_consumed_tab = false;
     if !modal_open
+        && !overlay_open
         && ctx_data.is_focused
         && ctx_data.allow_input
         && !ui.ctx().wants_keyboard_input()
@@ -710,7 +712,9 @@ pub(crate) fn show_editor_viewport(
     }
 
     // Publish IME candidate-window anchor rectangle when editor is focused and editable
-    if ctx_data.is_focused
+    if !modal_open
+        && !overlay_open
+        && ctx_data.is_focused
         && ctx_data.allow_input
         && !buf.read_only
         && !ui.ctx().wants_keyboard_input()

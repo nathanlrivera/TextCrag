@@ -192,7 +192,11 @@ impl ProjectTreeState {
         canon_root: Option<&Path>,
         outcome: &mut ProjectTreeOutcome,
     ) {
-        if !ctx.focused || self.file_op_modal.is_some() || ui.ctx().wants_keyboard_input() {
+        if !ctx.focused
+            || self.file_op_modal.is_some()
+            || ui.ctx().wants_keyboard_input()
+            || crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
+        {
             return;
         }
         if self.quick_filter.handle_input(ui.ctx()) {

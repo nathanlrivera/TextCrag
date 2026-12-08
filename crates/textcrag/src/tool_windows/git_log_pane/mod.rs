@@ -127,7 +127,11 @@ impl GitLogPaneState {
         }
 
         clamp_selected_idx(self.rows.len(), &mut self.selected_idx);
-        if focused && !ui.ctx().wants_keyboard_input() && !self.has_open_modal() {
+        if focused
+            && !ui.ctx().wants_keyboard_input()
+            && !self.has_open_modal()
+            && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
+        {
             ui.input(|i| {
                 if i.key_pressed(egui::Key::ArrowDown) {
                     if let Some(oid) = step_selection(

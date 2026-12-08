@@ -627,6 +627,8 @@ pub(crate) fn paint_list_row_bg(
 const DEFERRED_MODAL_SCRIM_PASS_KEY: &str = "textcrag_deferred_modal_scrim_pass";
 const FRAME_MODAL_SCRIM_LAYER_KEY: &str = "textcrag_frame_modal_scrim_layer";
 const APP_MODAL_OPEN_PASS_KEY: &str = "textcrag_app_modal_open_pass";
+const DROPDOWN_MENU_OPEN_PASS_KEY: &str = "textcrag_dropdown_menu_open_pass";
+const OVERLAY_OPEN_AT_FRAME_START_KEY: &str = "textcrag_overlay_open_at_frame_start";
 
 /// Surrenders any active `egui` widget focus and stops IME text input.
 pub(crate) fn clear_egui_focus(ctx: &egui::Context) {
@@ -644,11 +646,21 @@ pub(crate) fn clear_egui_focus(ctx: &egui::Context) {
 /// on this pass for Frame-1 background click/popup isolation.
 pub(crate) fn begin_app_modal_layer_frame(ctx: &egui::Context, modal_open_at_start: bool) {
     let pass = ctx.cumulative_pass_nr();
+    let prev_dropdown_open = pass > 0
+        && ctx.data(|d| d.get_temp::<u64>(egui::Id::new(DROPDOWN_MENU_OPEN_PASS_KEY)))
+            == Some(pass - 1);
+    let overlay_open_at_start = ctx.memory(egui::Memory::any_popup_open)
+        || ctx.is_context_menu_open()
+        || prev_dropdown_open;
     ctx.data_mut(|d| {
         d.insert_temp(egui::Id::new(DEFERRED_MODAL_SCRIM_PASS_KEY), pass);
         d.insert_temp(
             egui::Id::new(APP_MODAL_OPEN_PASS_KEY),
             (pass, modal_open_at_start),
+        );
+        d.insert_temp(
+            egui::Id::new(OVERLAY_OPEN_AT_FRAME_START_KEY),
+            (pass, overlay_open_at_start),
         );
         d.insert_temp(
             egui::Id::new(FRAME_MODAL_SCRIM_LAYER_KEY),
@@ -681,6 +693,36 @@ pub(crate) fn background_blocked_by_modal(ui: &egui::Ui) -> bool {
     app_modal_open_this_pass(ui.ctx()) && ui.layer_id().order < egui::Order::Foreground
 }
 
+/// Records that a non-modal dropdown menu (`menu_button` / `menu_custom_button`) is open on the
+/// current pass so background editor/panel keyboard handlers ignore typing and `Escape` while it
+/// is visible (and on the pass where `Escape` dismisses it).
+pub(crate) fn mark_dropdown_menu_open_this_pass(ctx: &egui::Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::new(DROPDOWN_MENU_OPEN_PASS_KEY), pass);
+    });
+}
+
+/// Returns `true` when any `egui` popup (`ComboBox` / `popup_below_widget`), context menu, or
+/// non-modal dropdown menu is currently open — or was open at the start of this pass and is being
+/// dismissed by `Escape` on this pass — so background keyboard handlers never mutate buffers or
+/// cascade `Escape` underneath an open overlay.
+pub(crate) fn any_overlay_menu_or_popup_open(ctx: &egui::Context) -> bool {
+    if ctx.memory(egui::Memory::any_popup_open) || ctx.is_context_menu_open() {
+        return true;
+    }
+    let pass = ctx.cumulative_pass_nr();
+    let dropdown_open_now =
+        ctx.data(|d| d.get_temp::<u64>(egui::Id::new(DROPDOWN_MENU_OPEN_PASS_KEY))) == Some(pass);
+    if dropdown_open_now {
+        return true;
+    }
+    let overlay_at_start = ctx
+        .data(|d| d.get_temp::<(u64, bool)>(egui::Id::new(OVERLAY_OPEN_AT_FRAME_START_KEY)))
+        .is_some_and(|(recorded_pass, open)| recorded_pass == pass && open);
+    overlay_at_start && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+}
+
 /// Finalizes the app-managed modal layer at the end of `TextCragApp::render_frame`.
 /// Registers the painted scrim as `egui`'s modal layer iff a modal remains open; otherwise
 /// leaves `top_modal_layer` unset for the next frame and clears stale focus if a modal closed.
@@ -703,6 +745,23 @@ pub(crate) fn finish_app_modal_layer_frame(
     } else if modal_open_at_start || scrim_this_pass.is_some() {
         clear_egui_focus(ctx);
         ctx.request_repaint();
+    }
+    // Reap orphaned `Memory::popup` entries (e.g., if a tab switch, panel hide, or FindBar close
+    // unmounted the owning `popup_below_widget` / `ComboBox` before it could call `close_popup`).
+    let open_popup_layer = ctx.memory(|m| {
+        m.any_popup_open().then(|| {
+            m.areas()
+                .visible_layer_ids()
+                .into_iter()
+                .find(|lid| lid.order == egui::Order::Foreground && m.is_popup_open(lid.id))
+        })
+    });
+    if let Some(layer_opt) = open_popup_layer {
+        let rendered_this_pass = layer_opt
+            .is_some_and(|lid| ctx.graphics(|g| g.get(lid).is_some_and(|pl| !pl.is_empty())));
+        if !rendered_this_pass {
+            ctx.memory_mut(egui::Memory::close_popup);
+        }
     }
 }
 

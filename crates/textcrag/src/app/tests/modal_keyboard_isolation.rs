@@ -952,3 +952,163 @@ fn search_all_focus_and_same_frame_tab_plus_findbar_escape_and_refocus_regressio
         "typing after resuming orphaned ProjectTree modal must edit the prompt field"
     );
 }
+
+#[test]
+fn open_findbar_filter_context_menu_and_status_dropdown_block_editor_keyboard_and_reap_orphans() {
+    let (dir, main_rs, lib_rs, _ws) = make_git_project();
+    let initial_text = "foo one\nfoo two\n";
+    std::fs::write(&main_rs, initial_text).unwrap();
+
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.open_file_at(&lib_rs, Some(0), Some(0));
+    app.open_file_at(&main_rs, Some(0), Some(0));
+    app.panels.focus = FocusTarget::Editor;
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // Open FindBar, select both matches so multi-carets are active, and open its Filter popup.
+    app.execute_action(&ctx, ActionId::FindInFile);
+    app.with_active_editor(|_, tab, _, _| {
+        tab.view.find_bar.opts.query = "foo".into();
+    });
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_fb = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let sel_all_btn = find_text_rect_where(&f_fb, "Select All", |r| r.min.x > 200.0)
+        .expect("FindBar Select All button");
+    let _ = click_primary(&ctx, &mut app, sel_all_btn.center());
+    let f_fb2 = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let filter_btn = find_text_rect_where(&f_fb2, "Filter", |r| r.min.x > 200.0 && r.min.y < 200.0)
+        .expect("FindBar LexicalContextFilter button");
+    let _ = click_primary(&ctx, &mut app, filter_btn.center());
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        ctx.memory(egui::Memory::any_popup_open),
+        "precondition: FindBar Filter popup must be open"
+    );
+
+    // 1. Typing / Backspace while FindBar Filter popup is open must NOT mutate the editor buffer.
+    let _ = send_text(&ctx, &mut app, "Z");
+    let _ = send_key(&ctx, &mut app, Key::Backspace, Modifiers::NONE);
+    let cur_text = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .map_or_default(TextBuffer::text);
+    assert_eq!(
+        cur_text, initial_text,
+        "typing/Backspace while FindBar Filter popup is open must NOT edit the buffer"
+    );
+
+    // 2. Escape while FindBar Filter popup is open must close ONLY the popup (preserving FindBar
+    //    and multi-carets, and clearing Memory::popup with zero leak).
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    assert!(
+        !ctx.memory(egui::Memory::any_popup_open),
+        "Escape must cleanly close FindBar Filter popup without leaking Memory::popup"
+    );
+    let mut find_open = false;
+    let mut caret_count = 0;
+    app.with_active_editor(|_, tab, _, _| {
+        find_open = tab.view.find_bar.open;
+        caret_count = tab.view.carets.len();
+    });
+    assert!(
+        find_open,
+        "Escape dismissing FindBar Filter popup must NOT also close FindBar"
+    );
+    assert_eq!(
+        caret_count, 2,
+        "Escape dismissing FindBar Filter popup must NOT collapse multi-carets"
+    );
+
+    // 3. Switching tabs while FindBar Filter popup is open must reap the orphaned Memory::popup
+    //    so it never poisons the newly active tab.
+    let _ = click_primary(&ctx, &mut app, filter_btn.center());
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(ctx.memory(egui::Memory::any_popup_open));
+    app.execute_action(&ctx, ActionId::NextTab);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        !ctx.memory(egui::Memory::any_popup_open),
+        "switching away from tab with open FindBar Filter popup must reap orphaned Memory::popup"
+    );
+    app.execute_action(&ctx, ActionId::PrevTab);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 4. Right-click editor context menu must block buffer edits and absorb Escape cleanly.
+    let ed_pos = Pos2::new(400.0, 350.0);
+    let _ = click_secondary(&ctx, &mut app, ed_pos);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        ctx.is_context_menu_open(),
+        "precondition: editor right-click context menu must be open"
+    );
+    let _ = send_text(&ctx, &mut app, "Q");
+    let _ = send_key(&ctx, &mut app, Key::Backspace, Modifiers::NONE);
+    let text_after_ctx = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .map_or_default(TextBuffer::text);
+    assert_eq!(
+        text_after_ctx, initial_text,
+        "typing/Backspace while editor context menu is open must NOT edit the buffer"
+    );
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    assert!(
+        !ctx.is_context_menu_open(),
+        "Escape must close editor context menu"
+    );
+    app.with_active_editor(|_, tab, _, _| {
+        find_open = tab.view.find_bar.open;
+        caret_count = tab.view.carets.len();
+    });
+    assert!(
+        find_open && caret_count == 2,
+        "Escape closing editor context menu must NOT close FindBar or collapse multi-carets"
+    );
+
+    // 5. Status bar dropdown menu ("UTF-8") must block buffer edits and absorb Escape cleanly.
+    let f_sb = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let utf8_btn = find_text_rect_where(&f_sb, "UTF-8", |r| r.min.y > 840.0)
+        .expect("status bar UTF-8 encoding pill");
+    let _ = click_primary(&ctx, &mut app, utf8_btn.center());
+    let f_enc = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        find_text_rect_where(&f_enc, "UTF-16 LE", |_| true).is_some(),
+        "precondition: status bar encoding dropdown menu must be open"
+    );
+    let _ = send_text(&ctx, &mut app, "W");
+    let _ = send_key(&ctx, &mut app, Key::Backspace, Modifiers::NONE);
+    let text_after_enc = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .map_or_default(TextBuffer::text);
+    assert_eq!(
+        text_after_enc, initial_text,
+        "typing/Backspace while status bar dropdown menu is open must NOT edit the buffer"
+    );
+    let f_esc_enc = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    assert!(
+        find_text_rect_where(&f_esc_enc, "UTF-16 LE", |_| true).is_none(),
+        "Escape must close status bar dropdown menu"
+    );
+    app.with_active_editor(|_, tab, _, _| {
+        find_open = tab.view.find_bar.open;
+        caret_count = tab.view.carets.len();
+    });
+    assert!(
+        find_open && caret_count == 2,
+        "Escape closing status bar dropdown menu must NOT close FindBar or collapse multi-carets"
+    );
+
+    // Non-vacuous check: with all overlays closed, typing DOES edit the buffer again.
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = send_text(&ctx, &mut app, "X");
+    let text_after_close = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .map_or_default(TextBuffer::text);
+    assert_ne!(
+        text_after_close, initial_text,
+        "precondition: typing with no overlay open must edit the buffer"
+    );
+}

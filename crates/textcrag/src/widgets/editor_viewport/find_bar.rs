@@ -208,6 +208,7 @@ pub(super) fn render_find_replace_overlay(
 ) {
     let pal = ctx_data.pal;
     let modal_open = crate::theme::background_blocked_by_modal(ui);
+    let overlay_open_at_start = crate::theme::any_overlay_menu_or_popup_open(ui.ctx());
     let allow_controls = !modal_open && (ctx_data.allow_input || ctx_data.is_focused);
     let lh = editor_line_height(ctx_data.cfg);
     let mut input_has_focus_now = false;
@@ -303,7 +304,8 @@ pub(super) fn render_find_replace_overlay(
                         }
                         if allow_controls
                             && (q_resp.has_focus() || q_resp.lost_focus())
-                            && !ui.ctx().memory(egui::Memory::any_popup_open)
+                            && !overlay_open_at_start
+                            && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
                             && ui.input(|i| i.key_pressed(Key::Escape))
                         {
                             view.find_bar.open = false;
@@ -521,7 +523,8 @@ pub(super) fn render_find_replace_overlay(
                             }
                             if allow_controls
                                 && (r_resp.has_focus() || r_resp.lost_focus())
-                                && !ui.ctx().memory(egui::Memory::any_popup_open)
+                                && !overlay_open_at_start
+                                && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
                                 && ui.input(|i| i.key_pressed(Key::Escape))
                             {
                                 view.find_bar.open = false;

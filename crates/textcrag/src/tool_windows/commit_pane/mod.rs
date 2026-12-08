@@ -87,7 +87,11 @@ impl CommitPaneState {
         let mut outcome = CommitPaneOutcome::default();
         self.model.normalize_amend_state();
 
-        if ctx.focused && !ui.ctx().wants_keyboard_input() && !self.model.files.is_empty() {
+        if ctx.focused
+            && !ui.ctx().wants_keyboard_input()
+            && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
+            && !self.model.files.is_empty()
+        {
             ui.input(|i| {
                 if i.key_pressed(Key::ArrowDown) {
                     if self.model.select_next() {
@@ -412,6 +416,7 @@ impl CommitPaneState {
                                     ui.close_menu();
                                     return;
                                 }
+                                crate::theme::mark_dropdown_menu_open_this_pass(ui.ctx());
                                 if let Some((oid, head_msg)) = &self.model.head_commit {
                                     let first = head_msg.lines().next().unwrap_or(head_msg);
                                     let lbl = format!("HEAD ({oid}): {first}");
@@ -468,8 +473,10 @@ impl CommitPaneState {
                             && !modifiers.alt
                     )
                 };
+                let overlay_open = crate::theme::any_overlay_menu_or_popup_open(ui.ctx());
                 let mut ctrl_enter_commit = false;
                 if !modal_open
+                    && !overlay_open
                     && self.model.can_commit()
                     && (msg_has_focus || (focused && !ui.ctx().wants_keyboard_input()))
                 {
@@ -497,6 +504,7 @@ impl CommitPaneState {
                         .hint_text(hint),
                 );
                 if !modal_open
+                    && !overlay_open
                     && !ctrl_enter_commit
                     && self.model.can_commit()
                     && (msg_has_focus

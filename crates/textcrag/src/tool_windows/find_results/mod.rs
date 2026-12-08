@@ -143,7 +143,10 @@ impl FindResultsState {
             &mut self.excluded,
         );
 
-        if focused && !ui.ctx().wants_keyboard_input() {
+        if focused
+            && !ui.ctx().wants_keyboard_input()
+            && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
+        {
             self.handle_keyboard(ui, &mut act);
         }
 
