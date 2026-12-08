@@ -715,3 +715,176 @@ fn reopen_dirty_diff_state_refresh_races_close_project_cache_and_save_repaint() 
         );
     }
 }
+
+#[test]
+fn diff_staged_hunks_delivery_survives_frame2_recompute_epoch_guards_and_swapped_refresh() {
+    let ctx = make_ctx();
+    let (dir, main_rs, lib_rs, ws) = make_git_project();
+    let head_txt = "a\nx\nb\nc\nd\ne\nf\n";
+    let work_txt = "a\nx\nB\nc\nD\ne\nF\n";
+    std::fs::write(&main_rs, head_txt).unwrap();
+    ws.stage_file(&main_rs).unwrap();
+    ws.commit_selected(
+        &[crag_vcs::PartialCommitFile {
+            rel_path: "src/main.rs".into(),
+            selected_hunks: None,
+        }],
+        &HashSet::new(),
+        "seed round10 multi-hunk",
+        false,
+    )
+    .unwrap();
+    std::fs::write(&main_rs, work_txt).unwrap();
+
+    // Stage ONLY d->D (line 4).
+    let init_diff = crag_vcs::compute_diff(head_txt, work_txt);
+    let d_hunk = init_diff
+        .hunks
+        .iter()
+        .find(|h| h.left_start == 4 && h.left_end == 5)
+        .expect("d->D");
+    let d_sel = crag_vcs::HunkSelection::from_diff_hunk(head_txt, work_txt, d_hunk);
+    ws.stage_hunk_selection(&main_rs, None, &d_sel).unwrap();
+
+    let mut app = TextCragApp::new(None, None, None, true);
+    app.open_project_folder(dir.path().to_path_buf(), true);
+    app.open_file_at(&main_rs, Some(0), Some(0));
+    app.execute_action(&ctx, ActionId::CompareFiles);
+    let did = app.active_diff_tab_id().expect("opened git_head diff tab");
+
+    // 1. HIGH #1 (Unified Enter commit + sync delivery on Frame 1 + recompute on Frame 2):
+    //    Editing line 0 (a->A) and pressing Enter delivers post-edit staged_hunk_ids at the end
+    //    of Frame 1 before Frame 2's recompute_diff_and_folds(); Frame 2 must NOT double-remap
+    //    d->D's new id onto unrelated unstaged f->F!
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.unified_mode = true;
+        d.pending_scroll_to_first_hunk = false;
+        d.editing_unified_line = Some((0, "A".into()));
+    }
+    let _ = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+    // Frame 1: Enter commits line 0 -> end of frame delivers DiffTabStagedHunks for A/x/B/c/D/e/F.
+    let _ = send_key(
+        &ctx,
+        &mut app,
+        egui::Key::Enter,
+        egui::Modifiers::NONE,
+        1280.0,
+        800.0,
+    );
+    // Frame 2: show_in_tab sees last_versions != (0, 1) and runs recompute_diff_and_folds().
+    let _ = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+    {
+        let d = &app.diff_merge.diff_tabs[&did];
+        assert_eq!(d.right_buf.text(), "A\nx\nB\nc\nD\ne\nF\n");
+        let new_d_id = d
+            .cached_diff
+            .hunks
+            .iter()
+            .find(|h| h.left_start == 4 && h.left_end == 5)
+            .expect("d->D after a->A")
+            .id;
+        let new_f_id = d
+            .cached_diff
+            .hunks
+            .iter()
+            .find(|h| h.left_start == 6 && h.left_end == 7)
+            .expect("f->F after a->A")
+            .id;
+        assert!(
+            d.staged_hunk_ids.contains(&new_d_id),
+            "Frame 2 recompute must preserve delivered staged_hunk_ids for d->D (id={new_d_id}), got {:?}",
+            d.staged_hunk_ids
+        );
+        assert!(
+            !d.staged_hunk_ids.contains(&new_f_id),
+            "Frame 2 recompute must NOT double-remap d->D onto unstaged f->F (id={new_f_id})"
+        );
+    }
+
+    // 2. HIGH #1 (Side-by-Side / multi-line edit delivered before recompute_diff_and_folds):
+    //    Mutating right_buf without last_inline_edit, delivering DiffTabStagedHunks, and then
+    //    running recompute_diff_and_folds() must NOT wipe the delivered staged_hunk_ids.
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.unified_mode = false;
+        d.right_buf
+            .replace_all_text("AA\nx\nB\nc\nD\ne\nF\n", &mut d.right_view.carets);
+    }
+    // Frame 1 delivers DiffTabStagedHunks in pre-pass/post-pass; Frame 2 settles recompute.
+    let _ = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+    let _ = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+    {
+        let d = &app.diff_merge.diff_tabs[&did];
+        let sbs_d_id = d
+            .cached_diff
+            .hunks
+            .iter()
+            .find(|h| h.left_start == 4 && h.left_end == 5)
+            .expect("d->D in Side-by-Side")
+            .id;
+        assert!(
+            d.staged_hunk_ids.contains(&sbs_d_id),
+            "Side-by-Side delivered staged_hunk_ids must not be wiped by recompute_diff_and_folds"
+        );
+    }
+
+    // 3. HIGH #2 (Stale DiffTabStagedHunks across refresh_if_clean / step_diff_series):
+    //    Capture key at file A (versions 0, 0), switch tab via refresh_if_clean to lib_rs
+    //    (versions also 0, 0, refresh_epoch bumped!), then deliver stale result for old epoch.
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.mark_saved();
+    }
+    let old_key = app.diff_merge.diff_tabs[&did].current_staged_hunk_key();
+    let refresh_gen = app.workers.git_refresh_gen();
+    let repo_gen = app.workers.git_repo_gen();
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.refresh_if_clean(DiffTabSpec {
+            dedup_key: Some(format!("git_head:{}", lib_rs.display())),
+            tab_title: "Diff: lib.rs".into(),
+            tooltip: "Diff".into(),
+            left: DiffPaneSpec {
+                label: "HEAD".into(),
+                text: "old_lib\n",
+                editable: false,
+            },
+            right: DiffPaneSpec {
+                label: "lib.rs".into(),
+                text: "new_lib\n",
+                editable: true,
+            },
+            target_right_path: Some(lib_rs.clone()),
+        });
+        d.is_working_tree_git_diff = true;
+    }
+    assert_ne!(
+        app.diff_merge.diff_tabs[&did].refresh_epoch,
+        old_key.refresh_epoch
+    );
+    app.apply_git_result(GitResult::DiffTabStagedHunks {
+        refresh_gen,
+        repo_gen,
+        did,
+        key: old_key,
+        staged_hunk_ids: [0, 1, 2].into_iter().collect(),
+    });
+    assert!(
+        app.diff_merge.diff_tabs[&did].staged_hunk_ids.is_empty(),
+        "stale DiffTabStagedHunks from prior refresh_epoch must not poison switched file"
+    );
+    assert!(app.diff_merge.diff_tabs[&did].staged_hunk_ids_key.is_none());
+
+    // 4. MEDIUM #4 (refresh_git_state with vcs.git.is_some() clears stashed staged_hunk_ids):
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.set_staged_hunk_ids([0].into_iter().collect());
+        d.swap_sides(); // stashes staged_hunk_ids = {0}
+        assert!(!d.is_working_tree_git_diff);
+    }
+    assert!(app.vcs.git.is_some());
+    app.refresh_git_state();
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.swap_sides(); // swaps back: stashed IDs must have been cleared by refresh_git_state()!
+        assert!(
+            d.staged_hunk_ids.is_empty(),
+            "refresh_git_state with active GitWorkspace must clear stashed staged_hunk_ids on swapped tabs"
+        );
+    }
+}

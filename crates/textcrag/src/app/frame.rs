@@ -1402,7 +1402,8 @@ impl TextCragApp {
     }
 
     /// Triggers a one-shot background `staged_hunk_ids_for_diff` refresh for any working-tree
-    /// Git diff tab whose buffer versions or `diff_opts` changed since its last sync.
+    /// Git diff tab whose buffer versions, refresh epoch, or `diff_opts` changed since its last
+    /// delivered sync.
     fn request_diff_tab_staged_hunks_refresh(&mut self) {
         if self.diff_merge.diff_tabs.is_empty() {
             return;
@@ -1413,27 +1414,22 @@ impl TextCragApp {
         let refresh_gen = self.workers.git_refresh_gen();
         let repo_gen = self.workers.git_repo_gen();
         let mut jobs = Vec::new();
-        for (&did, diff) in &mut self.diff_merge.diff_tabs {
+        for (&did, diff) in &self.diff_merge.diff_tabs {
             if !diff.is_working_tree_git_diff {
                 continue;
             }
             let Some(path) = diff.target_right_path.as_deref() else {
                 continue;
             };
-            let key = (
-                diff.left_buf.version,
-                diff.right_buf.version,
-                diff.diff_opts,
-            );
-            if diff.staged_hunk_ids_key != Some(key) {
-                diff.staged_hunk_ids_key = Some(key);
+            let key = diff.current_staged_hunk_key();
+            if diff.staged_hunk_ids_key != Some(key)
+                && !self.workers.is_diff_staged_pending(did, key)
+            {
                 jobs.push(super::workers::GitJob::DiffTabStagedHunks {
                     refresh_gen,
                     repo_gen,
                     did,
-                    left_version: key.0,
-                    right_version: key.1,
-                    diff_opts: key.2,
+                    key,
                     git: git.clone(),
                     path: path.to_path_buf(),
                     working_text: diff.right_buf.text(),

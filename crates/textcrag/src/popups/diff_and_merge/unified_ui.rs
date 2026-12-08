@@ -713,8 +713,10 @@ impl DiffTabState {
         );
 
         if let Some(h_idx) = expand_hunk {
+            self.clear_same_frame_inline_commit();
             self.expanded_unified_hunks.insert(h_idx);
             out.clicked_focus = true;
+            ui.ctx().request_repaint();
         }
         let cur_frame_nr = ui.ctx().cumulative_pass_nr();
         if cancel_edit {

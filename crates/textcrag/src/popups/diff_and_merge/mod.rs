@@ -16,7 +16,9 @@ mod tests;
 pub(crate) use three_way_model::{
     MergeDestinationWarning, MergeDestinationWarningKind, MergeTabState,
 };
-pub(crate) use two_way_model::{DiffFileSeries, DiffPaneSpec, DiffTabSpec, DiffTabState};
+pub(crate) use two_way_model::{
+    DiffFileSeries, DiffPaneSpec, DiffTabSpec, DiffTabState, StagedHunkKey,
+};
 
 use crag_core::TextBuffer;
 use crag_syntax::{analyze_document, LanguageId, SyntaxSnapshot};

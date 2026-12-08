@@ -588,3 +588,247 @@ fn unified_cancelled_release_repaints_prev_clears_snapshot_and_swap_checks_diff_
         "swap_sides must not restore stashed staged_hunk_ids when diff_opts changed while swapped"
     );
 }
+
+#[test]
+fn refresh_if_clean_resets_expanded_and_staged_keyboard_clears_snapshot_and_anchor_survives_multiline_apply(
+) {
+    use std::fmt::Write as _;
+
+    let ctx = make_ctx();
+    let cfg = AppConfig::default();
+    let pal = ThemePalette::for_theme(cfg.theme, cfg.ui_font_size);
+
+    // 1. MEDIUM #3: refresh_if_clean() clears expanded_unified_hunks and staged_hunk_ids even
+    //    when clean buffer versions stay (0, 0), and bumps refresh_epoch.
+    let mut left_a = String::from("top_old\n");
+    let mut right_a = String::from("top_new\n");
+    for i in 1..=20 {
+        let _ = writeln!(left_a, "blk_{i}");
+        let _ = writeln!(right_a, "blk_{i}");
+    }
+    let mut st = DiffTabState::new(DiffTabSpec {
+        dedup_key: Some("git_head:a.rs".into()),
+        tab_title: "a.rs".into(),
+        tooltip: "Diff".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: &left_a,
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "a.rs".into(),
+            text: &right_a,
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("a.rs")),
+    });
+    st.is_working_tree_git_diff = true;
+    st.unified_mode = true;
+    st.collapse_unchanged = true;
+    st.recompute_diff_and_folds();
+    let unch_idx = st
+        .cached_diff
+        .hunks
+        .iter()
+        .position(|h| h.kind == crag_vcs::HunkKind::Unchanged)
+        .expect("unchanged hunk");
+    st.expanded_unified_hunks.insert(unch_idx);
+    st.set_staged_hunk_ids([0].into_iter().collect());
+    let prev_epoch = st.refresh_epoch;
+
+    st.refresh_if_clean(DiffTabSpec {
+        dedup_key: Some("git_head:b.rs".into()),
+        tab_title: "b.rs".into(),
+        tooltip: "Diff".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: &left_a,
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "b.rs".into(),
+            text: &right_a,
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("b.rs")),
+    });
+    assert_eq!(st.refresh_epoch, prev_epoch + 1);
+    assert!(
+        st.expanded_unified_hunks.is_empty(),
+        "refresh_if_clean must not leak expanded_unified_hunks into the newly loaded file"
+    );
+    assert!(
+        st.staged_hunk_ids.is_empty(),
+        "refresh_if_clean must clear stale staged_hunk_ids even when buffer versions reset to (0, 0)"
+    );
+
+    // 2. LOW #6 (Unified CollapsedBanner click): clicking banner clears same_frame_inline_commit
+    //    and schedules an immediate repaint.
+    let out_banner = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+    let banner_pos =
+        crate::test_support::find_text_pos(&out_banner, "unchanged").expect("collapsed banner");
+    let out_exp = ctx.run(
+        raw(crate::test_support::click_at(banner_pos), 1280.0, 800.0),
+        |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            });
+        },
+    );
+    assert!(!st.expanded_unified_hunks.is_empty());
+    assert_eq!(
+        out_exp.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "clicking Unified CollapsedBanner must request immediate repaint"
+    );
+
+    // 3. LOW #5: F7 / F4 / Alt+Shift+Right clear same_frame_inline_commit and request repaint.
+    let mut kst = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "kbd_snap.rs".into(),
+        tooltip: "Diff".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: "a\nx\nb\nc\nd\n",
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "kbd_snap.rs".into(),
+            text: "a\nx\nB\nc\nD\n",
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("kbd_snap.rs")),
+    });
+    kst.is_working_tree_git_diff = true;
+    kst.unified_mode = true;
+    kst.pending_scroll_to_first_hunk = false;
+    kst.nav_series = Some(DiffFileSeries::WorkingTree {
+        paths: vec![PathBuf::from("a.rs"), PathBuf::from("b.rs")],
+        index: 0,
+    });
+    for (key, mods) in [
+        (egui::Key::F7, egui::Modifiers::NONE),
+        (egui::Key::F4, egui::Modifiers::NONE),
+        (
+            egui::Key::ArrowRight,
+            egui::Modifiers {
+                alt: true,
+                shift: true,
+                ..egui::Modifiers::NONE
+            },
+        ),
+    ] {
+        // Seed same_frame_inline_commit via an active inline edit committed on blur/enter first.
+        kst.editing_unified_line = Some((0, format!("A_{key:?}")));
+        let _ = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = kst.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            });
+        });
+        let _ = ctx.run(
+            raw(
+                vec![
+                    egui::Event::PointerMoved(egui::Pos2::new(1000.0, 28.0)),
+                    egui::Event::PointerButton {
+                        pos: egui::Pos2::new(1000.0, 28.0),
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                1280.0,
+                800.0,
+            ),
+            |c| {
+                egui::CentralPanel::default().show(c, |ui| {
+                    let _ = kst.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                });
+            },
+        );
+        assert!(kst.same_frame_inline_commit.is_some());
+        let out_k = ctx.run(raw(vec![super::key_ev(key, mods)], 1280.0, 800.0), |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = kst.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            });
+        });
+        assert!(
+            kst.same_frame_inline_commit.is_none(),
+            "shortcut {key:?} must clear same_frame_inline_commit"
+        );
+        assert_eq!(
+            out_k.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+            std::time::Duration::ZERO,
+            "shortcut {key:?} clearing same_frame_inline_commit must request immediate repaint"
+        );
+    }
+
+    // 4. LOW #7: Multi-line Added hunk removed via apply_hunk (left_to_right) shifts right line
+    //    numbers up while left stays fixed; anchoring expanded blocks on left_start..left_end
+    //    keeps block B expanded and block A collapsed!
+    let mut left_m = String::new();
+    let mut right_m = String::from("added_1\nadded_2\nadded_3\nadded_4\nadded_5\nadded_6\nadded_7\nadded_8\nadded_9\nadded_10\nadded_11\nadded_12\nadded_13\nadded_14\nadded_15\nadded_16\nadded_17\nadded_18\n");
+    for i in 0..16 {
+        let _ = writeln!(left_m, "block_a_{i}");
+        let _ = writeln!(right_m, "block_a_{i}");
+    }
+    left_m.push_str("mid_old\n");
+    right_m.push_str("mid_new\n");
+    for i in 0..16 {
+        let _ = writeln!(left_m, "block_b_{i}");
+        let _ = writeln!(right_m, "block_b_{i}");
+    }
+    let mut mst = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "anchor.rs".into(),
+        tooltip: "Diff".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: &left_m,
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "anchor.rs".into(),
+            text: &right_m,
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("anchor.rs")),
+    });
+    mst.unified_mode = true;
+    mst.collapse_unchanged = true;
+    mst.recompute_diff_and_folds();
+    let unchanged_indices: Vec<usize> = mst
+        .cached_diff
+        .hunks
+        .iter()
+        .enumerate()
+        .filter_map(|(i, h)| (h.kind == crag_vcs::HunkKind::Unchanged).then_some(i))
+        .collect();
+    assert_eq!(unchanged_indices.len(), 2);
+    let block_b_old = unchanged_indices[1];
+    mst.expanded_unified_hunks.insert(block_b_old); // expand ONLY block B, keep block A collapsed
+
+    // Remove the 18-line Added hunk above block A -> shifts right lines up by 18!
+    let added_hunk_idx = mst.cached_diff.changed_indices[0];
+    assert!(mst.apply_hunk(added_hunk_idx, true, false));
+    mst.recompute_diff_and_folds();
+    let new_unchanged: Vec<usize> = mst
+        .cached_diff
+        .hunks
+        .iter()
+        .enumerate()
+        .filter_map(|(i, h)| (h.kind == crag_vcs::HunkKind::Unchanged).then_some(i))
+        .collect();
+    assert_eq!(new_unchanged.len(), 2);
+    assert!(
+        !mst.expanded_unified_hunks.contains(&new_unchanged[0]),
+        "block A must stay collapsed after multi-line Added hunk above it is removed"
+    );
+    assert!(
+        mst.expanded_unified_hunks.contains(&new_unchanged[1]),
+        "block B must stay expanded (anchored on left line range) after right lines shift up by 18"
+    );
+}

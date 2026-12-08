@@ -252,14 +252,23 @@ impl DiffTabState {
             }
         });
         if let Some(delta) = jump_delta {
+            if self.clear_same_frame_inline_commit() {
+                ui.ctx().request_repaint();
+            }
             self.step_diff_hunk(delta, line_height);
         }
         if jump_src {
+            if self.clear_same_frame_inline_commit() {
+                ui.ctx().request_repaint();
+            }
             if let Some(target) = self.source_jump_target() {
                 out.jump_to_source = Some(target);
             }
         }
         if let Some(step) = step_file {
+            if self.clear_same_frame_inline_commit() {
+                ui.ctx().request_repaint();
+            }
             if self
                 .nav_series
                 .as_ref()
@@ -1345,7 +1354,9 @@ impl DiffTabState {
             self.right_view.scroll_y = cur_ry;
 
             if let Some((h_idx, left_to_right)) = apply_action {
-                self.apply_hunk(h_idx, left_to_right, append_mod);
+                if self.apply_hunk(h_idx, left_to_right, append_mod) {
+                    ui.ctx().request_repaint();
+                }
             }
         }
 

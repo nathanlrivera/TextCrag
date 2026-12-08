@@ -839,9 +839,7 @@ impl TextCragApp {
                 refresh_gen,
                 repo_gen,
                 did,
-                left_version,
-                right_version,
-                diff_opts,
+                key,
                 staged_hunk_ids,
             } => {
                 if refresh_gen != self.workers.git_refresh_gen()
@@ -850,13 +848,7 @@ impl TextCragApp {
                     return;
                 }
                 if let Some(diff) = self.diff_merge.diff_tabs.get_mut(&did) {
-                    if diff.is_working_tree_git_diff
-                        && (
-                            diff.left_buf.version,
-                            diff.right_buf.version,
-                            diff.diff_opts,
-                        ) == (left_version, right_version, diff_opts)
-                    {
+                    if diff.is_working_tree_git_diff && diff.current_staged_hunk_key() == key {
                         diff.set_staged_hunk_ids(staged_hunk_ids);
                     }
                 }
@@ -1023,6 +1015,7 @@ impl TextCragApp {
             return;
         };
         for diff in self.diff_merge.diff_tabs.values_mut() {
+            diff.clear_stashed_staged_hunk_ids();
             if diff.is_working_tree_git_diff
                 && (diff.is_dirty()
                     || !diff

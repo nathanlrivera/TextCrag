@@ -103,6 +103,9 @@ impl TextCragApp {
         self.diff_merge
             .diff_tabs
             .retain(|&did, _| splits.contains_diff_tab(did));
+        let tabs = &self.diff_merge.diff_tabs;
+        self.workers
+            .retain_diff_staged_pending(|did| tabs.contains_key(&did));
     }
 
     pub(in crate::app) fn apply_diff_changes(

@@ -775,6 +775,21 @@ pub(super) struct PreCommitHunkSnapshot {
     pub(super) edited_line: usize,
 }
 
+/// Cache key uniquely identifying the exact diff snapshot a `staged_hunk_ids` set applies to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StagedHunkKey {
+    pub(crate) refresh_epoch: u64,
+    pub(crate) left_version: u64,
+    pub(crate) right_version: u64,
+    pub(crate) diff_opts: DiffOptions,
+}
+
+enum ExpandedRangeAnchor {
+    Left(Vec<(usize, usize)>),
+    Right(Vec<(usize, usize)>),
+    None,
+}
+
 /// First-class two-way Diff viewer tab state (Side-by-Side & Unified modes).
 pub(crate) struct DiffTabState {
     pub(crate) dedup_key: Option<String>,
@@ -795,7 +810,8 @@ pub(crate) struct DiffTabState {
     pub(crate) target_right_disk_snapshot: Option<crag_core::DiskSnapshot>,
     pub(crate) is_working_tree_git_diff: bool,
     pub(crate) staged_hunk_ids: HashSet<usize>,
-    pub(crate) staged_hunk_ids_key: Option<(u64, u64, DiffOptions)>,
+    pub(crate) staged_hunk_ids_key: Option<StagedHunkKey>,
+    pub(crate) refresh_epoch: u64,
     pub(crate) saved_left_version: u64,
     pub(crate) saved_right_version: u64,
     pub(crate) base_left_text: String,
@@ -878,6 +894,7 @@ impl DiffTabState {
             is_working_tree_git_diff: false,
             staged_hunk_ids: HashSet::new(),
             staged_hunk_ids_key: None,
+            refresh_epoch: 0,
             saved_left_version,
             saved_right_version,
             base_left_text,
@@ -1012,21 +1029,31 @@ impl DiffTabState {
         modified
     }
 
-    /// Updates `staged_hunk_ids` and records the `(left_version, right_version, diff_opts)` key
-    /// they correspond to.
+    /// Returns the [`StagedHunkKey`] identifying the current diff snapshot.
+    pub(crate) fn current_staged_hunk_key(&self) -> StagedHunkKey {
+        StagedHunkKey {
+            refresh_epoch: self.refresh_epoch,
+            left_version: self.left_buf.version,
+            right_version: self.right_buf.version,
+            diff_opts: self.diff_opts,
+        }
+    }
+
+    /// Updates `staged_hunk_ids` and records the [`StagedHunkKey`] they correspond to.
     pub(crate) fn set_staged_hunk_ids(&mut self, ids: HashSet<usize>) {
         self.staged_hunk_ids = ids;
-        self.staged_hunk_ids_key = Some((
-            self.left_buf.version,
-            self.right_buf.version,
-            self.diff_opts,
-        ));
+        self.staged_hunk_ids_key = Some(self.current_staged_hunk_key());
     }
 
     /// Clears repository-scoped staged hunk state (active and stashed) and its cache key.
     pub(crate) fn clear_staged_hunk_cache(&mut self) {
         self.staged_hunk_ids.clear();
         self.staged_hunk_ids_key = None;
+        self.clear_stashed_staged_hunk_ids();
+    }
+
+    /// Clears any stashed staged hunk IDs held while sides are swapped (`Working` | `HEAD`).
+    pub(crate) fn clear_stashed_staged_hunk_ids(&mut self) {
         if let Some(ref mut stashed) = self.stashed_working_tree_git_diff {
             stashed.staged_hunk_ids.clear();
         }
@@ -1171,6 +1198,7 @@ impl DiffTabState {
         self.active_pane_right = !self.active_pane_right;
         self.editing_unified_line = None;
         self.expanded_unified_hunks.clear();
+        self.refresh_epoch = self.refresh_epoch.wrapping_add(1);
 
         if self.is_working_tree_git_diff {
             self.is_working_tree_git_diff = false;
@@ -1261,26 +1289,47 @@ impl DiffTabState {
         );
 
         // Remap or clear sequential `staged_hunk_ids` whenever buffers or diff options changed
-        // (skipping the `u64::MAX` sentinel used by `swap_sides()` to force a clean recompute).
+        // (skipping the `u64::MAX` sentinel used by `swap_sides()` to force a clean recompute,
+        // and skipping when `staged_hunk_ids` was already delivered for the new snapshot).
         let is_swap_sentinel = self.last_versions == (u64::MAX, u64::MAX);
+        let already_fresh_for_new_state =
+            self.staged_hunk_ids_key == Some(self.current_staged_hunk_key());
         // Preserve previously expanded unchanged blocks across in-place diff recomputes so
         // committing an edit on PointerDown or Enter does not snap the block shut mid-click.
-        let prev_expanded_right_ranges: Vec<(usize, usize)> = if self.collapse_unchanged
+        // Anchor on the unchanged side so multi-line edits on the other side do not shift
+        // expansion onto an unrelated block.
+        let expanded_anchor = if self.collapse_unchanged
             && self.last_collapse_unchanged
             && !is_swap_sentinel
             && !self.expanded_unified_hunks.is_empty()
         {
-            self.expanded_unified_hunks
-                .iter()
-                .filter_map(|&h_idx| self.cached_diff.hunks.get(h_idx))
-                .filter(|h| h.kind == HunkKind::Unchanged && h.right_end > h.right_start)
-                .map(|h| (h.right_start, h.right_end))
-                .collect()
+            if !left_changed {
+                ExpandedRangeAnchor::Left(
+                    self.expanded_unified_hunks
+                        .iter()
+                        .filter_map(|&h_idx| self.cached_diff.hunks.get(h_idx))
+                        .filter(|h| h.kind == HunkKind::Unchanged && h.left_end > h.left_start)
+                        .map(|h| (h.left_start, h.left_end))
+                        .collect(),
+                )
+            } else if !right_changed {
+                ExpandedRangeAnchor::Right(
+                    self.expanded_unified_hunks
+                        .iter()
+                        .filter_map(|&h_idx| self.cached_diff.hunks.get(h_idx))
+                        .filter(|h| h.kind == HunkKind::Unchanged && h.right_end > h.right_start)
+                        .map(|h| (h.right_start, h.right_end))
+                        .collect(),
+                )
+            } else {
+                ExpandedRangeAnchor::None
+            }
         } else {
-            Vec::new()
+            ExpandedRangeAnchor::None
         };
         if self.is_working_tree_git_diff
             && !is_swap_sentinel
+            && !already_fresh_for_new_state
             && !self.staged_hunk_ids.is_empty()
             && (left_changed || right_changed || opts_changed)
         {
@@ -1347,10 +1396,10 @@ impl DiffTabState {
         } else {
             self.current_diff_idx = 0;
         }
-        self.rebuild_unchanged_folds(&prev_expanded_right_ranges);
+        self.rebuild_unchanged_folds(&expanded_anchor);
     }
 
-    fn rebuild_unchanged_folds(&mut self, preserve_expanded_right_ranges: &[(usize, usize)]) {
+    fn rebuild_unchanged_folds(&mut self, expanded_anchor: &ExpandedRangeAnchor) {
         self.left_view.custom_folds.clear();
         self.right_view.custom_folds.clear();
         self.left_view.collapsed_folds.clear();
@@ -1411,14 +1460,24 @@ impl DiffTabState {
         // expanded so committing an edit never snaps an expanded block shut mid-click or strands
         // a newly focused inline `TextEdit` behind a `CollapsedBanner`.
         let edit_line_opt = self.editing_unified_line.as_ref().map(|(l, _)| *l);
-        if !preserve_expanded_right_ranges.is_empty() || edit_line_opt.is_some() {
+        let has_anchor = match expanded_anchor {
+            ExpandedRangeAnchor::Left(v) | ExpandedRangeAnchor::Right(v) => !v.is_empty(),
+            ExpandedRangeAnchor::None => false,
+        };
+        if has_anchor || edit_line_opt.is_some() {
             for (h_idx, h) in self.cached_diff.hunks.iter().enumerate() {
                 if h.kind != HunkKind::Unchanged {
                     continue;
                 }
-                let overlaps_prev = preserve_expanded_right_ranges
-                    .iter()
-                    .any(|&(r0, r1)| h.right_start < r1 && h.right_end > r0);
+                let overlaps_prev = match expanded_anchor {
+                    ExpandedRangeAnchor::Left(ranges) => ranges
+                        .iter()
+                        .any(|&(l0, l1)| h.left_start < l1 && h.left_end > l0),
+                    ExpandedRangeAnchor::Right(ranges) => ranges
+                        .iter()
+                        .any(|&(r0, r1)| h.right_start < r1 && h.right_end > r0),
+                    ExpandedRangeAnchor::None => false,
+                };
                 let contains_edit =
                     edit_line_opt.is_some_and(|line| line >= h.right_start && line < h.right_end);
                 if overlaps_prev || contains_edit {
@@ -1576,9 +1635,12 @@ impl DiffTabState {
         self.base_left_text = self.left_buf.text();
         self.base_right_text = self.right_buf.text();
         self.current_diff_idx = 0;
+        self.refresh_epoch = self.refresh_epoch.wrapping_add(1);
+        self.expanded_unified_hunks.clear();
         self.editing_unified_line = None;
         self.last_inline_edit = None;
         self.same_frame_inline_commit = None;
+        self.staged_hunk_ids.clear();
         self.staged_hunk_ids_key = None;
         self.stashed_working_tree_git_diff = None;
         self.left_syntax_cache = None;

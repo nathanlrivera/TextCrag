@@ -7,6 +7,7 @@
 //! synchronously through the exact same execution and result-application pipeline, or tests
 //! can opt into real async threads via `BackgroundWorkers::set_sync_mode`.
 
+use crate::popups::diff_and_merge::StagedHunkKey;
 use crate::widgets::tabs_and_splits::DiffTabId;
 use crag_core::ropey::Rope;
 use crag_core::{
@@ -152,9 +153,7 @@ pub(super) enum GitJob {
         refresh_gen: u64,
         repo_gen: u64,
         did: DiffTabId,
-        left_version: u64,
-        right_version: u64,
-        diff_opts: DiffOptions,
+        key: StagedHunkKey,
         git: GitWorkspace,
         path: PathBuf,
         working_text: String,
@@ -235,9 +234,7 @@ pub(super) enum GitResult {
         refresh_gen: u64,
         repo_gen: u64,
         did: DiffTabId,
-        left_version: u64,
-        right_version: u64,
-        diff_opts: DiffOptions,
+        key: StagedHunkKey,
         staged_hunk_ids: HashSet<usize>,
     },
     BlameLoaded {
@@ -499,21 +496,17 @@ pub(super) fn execute_git_job(job: GitJob) -> GitResult {
             refresh_gen,
             repo_gen,
             did,
-            left_version,
-            right_version,
-            diff_opts,
+            key,
             git,
             path,
             working_text,
         } => {
-            let staged_hunk_ids = git.staged_hunk_ids_for_diff(&path, &working_text, diff_opts);
+            let staged_hunk_ids = git.staged_hunk_ids_for_diff(&path, &working_text, key.diff_opts);
             GitResult::DiffTabStagedHunks {
                 refresh_gen,
                 repo_gen,
                 did,
-                left_version,
-                right_version,
-                diff_opts,
+                key,
                 staged_hunk_ids,
             }
         }
@@ -1031,6 +1024,7 @@ pub(crate) struct BackgroundWorkers {
     #[cfg(test)]
     tail_exec_hook: Arc<Mutex<Option<TailExecHook>>>,
     pending_gutter: HashMap<BufferId, u64>,
+    pending_diff_staged: HashMap<DiffTabId, (u64, StagedHunkKey)>,
     pending_blame: HashMap<PathBuf, (u64, u64)>,
     branch_poll_in_flight: bool,
     #[cfg(test)]
@@ -1073,6 +1067,7 @@ impl BackgroundWorkers {
             #[cfg(test)]
             tail_exec_hook: Arc::new(Mutex::new(None)),
             pending_gutter: HashMap::new(),
+            pending_diff_staged: HashMap::new(),
             pending_blame: HashMap::new(),
             branch_poll_in_flight: false,
             #[cfg(test)]
@@ -1101,6 +1096,7 @@ impl BackgroundWorkers {
             self.pending_tail.clear();
             self.held_tail_outstanding.clear();
             self.pending_gutter.clear();
+            self.pending_diff_staged.clear();
             self.pending_blame.clear();
             self.branch_poll_in_flight = false;
             self.git_refresh_in_flight = false;
@@ -1139,6 +1135,7 @@ impl BackgroundWorkers {
     pub(super) fn bump_git_refresh_gen(&mut self) -> u64 {
         self.git_refresh_gen = self.git_refresh_gen.wrapping_add(1);
         self.pending_gutter.clear();
+        self.pending_diff_staged.clear();
         self.pending_blame.clear();
         self.git_refresh_gen
     }
@@ -1147,6 +1144,7 @@ impl BackgroundWorkers {
         self.git_repo_gen = self.git_repo_gen.wrapping_add(1);
         self.git_refresh_gen = self.git_refresh_gen.wrapping_add(1);
         self.pending_gutter.clear();
+        self.pending_diff_staged.clear();
         self.pending_blame.clear();
         self.branch_poll_in_flight = false;
         self.git_refresh_in_flight = false;
@@ -1309,6 +1307,14 @@ impl BackgroundWorkers {
         self.pending_gutter.remove(&bid);
     }
 
+    pub(super) fn is_diff_staged_pending(&self, did: DiffTabId, key: StagedHunkKey) -> bool {
+        self.pending_diff_staged.get(&did) == Some(&(self.git_refresh_gen, key))
+    }
+
+    pub(super) fn retain_diff_staged_pending(&mut self, mut keep: impl FnMut(DiffTabId) -> bool) {
+        self.pending_diff_staged.retain(|&did, _| keep(did));
+    }
+
     pub(super) fn is_blame_pending(&self, path: &Path, refresh_gen: u64, buf_version: u64) -> bool {
         self.pending_blame.get(path) == Some(&(refresh_gen, buf_version))
     }
@@ -1382,6 +1388,14 @@ impl BackgroundWorkers {
             GitJob::GutterHunks { bid, version, .. } => {
                 self.pending_gutter.insert(*bid, *version);
             }
+            GitJob::DiffTabStagedHunks {
+                refresh_gen,
+                did,
+                key,
+                ..
+            } => {
+                self.pending_diff_staged.insert(*did, (*refresh_gen, *key));
+            }
             GitJob::BlameFile {
                 refresh_gen,
                 buf_version,
@@ -1391,8 +1405,7 @@ impl BackgroundWorkers {
                 self.pending_blame
                     .insert(path.clone(), (*refresh_gen, *buf_version));
             }
-            GitJob::DiffTabStagedHunks { .. }
-            | GitJob::CommitFiles { .. }
+            GitJob::CommitFiles { .. }
             | GitJob::PushPreview { .. }
             | GitJob::StashList { .. }
             | GitJob::Commit { .. }
@@ -1522,6 +1535,16 @@ impl BackgroundWorkers {
                             self.pending_gutter.remove(bid);
                         }
                     }
+                    GitResult::DiffTabStagedHunks {
+                        refresh_gen,
+                        did,
+                        key,
+                        ..
+                    } => {
+                        if self.pending_diff_staged.get(did) == Some(&(*refresh_gen, *key)) {
+                            self.pending_diff_staged.remove(did);
+                        }
+                    }
                     GitResult::BlameLoaded {
                         refresh_gen,
                         buf_version,
@@ -1532,8 +1555,7 @@ impl BackgroundWorkers {
                             self.pending_blame.remove(path);
                         }
                     }
-                    GitResult::DiffTabStagedHunks { .. }
-                    | GitResult::CommitFilesLoaded { .. }
+                    GitResult::CommitFilesLoaded { .. }
                     | GitResult::PushPreviewLoaded { .. }
                     | GitResult::StashListLoaded { .. }
                     | GitResult::CommitFinished { .. }
