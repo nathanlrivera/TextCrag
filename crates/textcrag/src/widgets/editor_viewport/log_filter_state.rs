@@ -281,7 +281,7 @@ pub(super) fn render_large_or_log_banner(
                         Stroke::new(1.25_f32, pal.text_muted),
                     );
                 }
-                if compact_button(ui, tail_lbl, buf.follow_tail, pal).clicked() {
+                if compact_button(ui, tail_lbl, buf.follow_tail, pal).clicked() && allow_input {
                     outcome.toggle_follow_tail = true;
                 }
 
@@ -329,6 +329,7 @@ pub(super) fn render_large_or_log_banner(
                 if compact_button(ui, ".*", view.log_filter.opts.regex, pal)
                     .on_hover_text("Regex filter")
                     .clicked()
+                    && allow_input
                 {
                     view.log_filter.opts.regex = !view.log_filter.opts.regex;
                     filter_changed = true;
@@ -336,6 +337,7 @@ pub(super) fn render_large_or_log_banner(
                 if compact_button(ui, "Aa", view.log_filter.opts.case_sensitive, pal)
                     .on_hover_text("Match case")
                     .clicked()
+                    && allow_input
                 {
                     view.log_filter.opts.case_sensitive = !view.log_filter.opts.case_sensitive;
                     filter_changed = true;
@@ -343,6 +345,7 @@ pub(super) fn render_large_or_log_banner(
                 if compact_button(ui, "!", view.log_filter.opts.invert, pal)
                     .on_hover_text("Invert match (exclude matching lines)")
                     .clicked()
+                    && allow_input
                 {
                     view.log_filter.opts.invert = !view.log_filter.opts.invert;
                     filter_changed = true;
@@ -352,6 +355,7 @@ pub(super) fn render_large_or_log_banner(
                 if compact_button(ui, "−", false, pal)
                     .on_hover_text("Decrease context lines")
                     .clicked()
+                    && allow_input
                     && view.log_filter.opts.context_lines > 0
                 {
                     view.log_filter.opts.context_lines -= 1;
@@ -370,6 +374,7 @@ pub(super) fn render_large_or_log_banner(
                 if compact_button(ui, "+", false, pal)
                     .on_hover_text("Increase context lines")
                     .clicked()
+                    && allow_input
                     && view.log_filter.opts.context_lines < 10
                 {
                     view.log_filter.opts.context_lines += 1;
@@ -380,6 +385,7 @@ pub(super) fn render_large_or_log_banner(
                     && compact_button(ui, "×", false, pal)
                         .on_hover_text("Clear filter")
                         .clicked()
+                    && allow_input
                 {
                     view.log_filter.clear();
                     filter_changed = false;
@@ -423,6 +429,7 @@ pub(super) fn render_large_or_log_banner(
                         && compact_button(ui, "Open in New Tab", false, pal)
                             .on_hover_text("Export filtered lines into a new untitled tab")
                             .clicked()
+                        && allow_input
                     {
                         outcome.export_filtered_to_tab = true;
                     }

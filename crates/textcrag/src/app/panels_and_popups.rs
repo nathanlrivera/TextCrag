@@ -170,83 +170,7 @@ impl TextCragApp {
                 if suspended_file_op.is_some() && self.panels.project_tree.file_op_modal.is_none() {
                     self.panels.project_tree.file_op_modal = suspended_file_op;
                 }
-                if let Some(created_p) = act.created_file {
-                    self.workspace.workspace_index.update_file(&created_p);
-                }
-                if let Some((deleted_p, _)) = act.deleted_file {
-                    let before_epoch = self.workspace.workspace_index.epoch();
-                    self.workspace.workspace_index.update_file(&deleted_p);
-                    if self.workspace.workspace_index.epoch() == before_epoch {
-                        if let Some(ref root) = self.workspace.project_root {
-                            if self.runtime.in_memory_mode {
-                                self.workspace.workspace_index.rebuild_sync(root);
-                            } else {
-                                self.workspace.workspace_index.rebuild_async(root.clone());
-                            }
-                        }
-                    }
-                }
-                if let Some(p) = act.open_file {
-                    self.open_file_at(&p, None, None);
-                }
-                if let Some((a, b)) = act.compare_files {
-                    self.open_compare_files(&a, &b);
-                    dispatched.retain(|a| *a != ActionId::CompareFiles);
-                }
-                if let Some(p) = act.compare_with_editor {
-                    self.open_compare_file_with_editor(&p);
-                    dispatched.retain(|a| *a != ActionId::CompareFiles);
-                }
-                if let Some(p) = act.compare_with_picker {
-                    let dir = p.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
-                    if let Some(other) = self.pick_file_dialog(Some(&dir)) {
-                        self.open_compare_files(&p, &other);
-                    }
-                }
-                if let Some((old_p, new_p)) = act.renamed_file {
-                    self.workspace.vfs.rename_path(&old_p, &new_p);
-                    let stale_syntax_ids: Vec<BufferId> = self
-                        .workspace
-                        .vfs
-                        .iter()
-                        .filter(|(&bid, buf)| {
-                            self.syntax
-                                .syntax_lang_cache
-                                .get(&bid)
-                                .is_some_and(|c| !c.matches(buf))
-                        })
-                        .map(|(&bid, _)| bid)
-                        .collect();
-                    for bid in stale_syntax_ids {
-                        self.syntax.invalidate_buffer(bid);
-                        self.workers.clear_syntax_pending(bid);
-                        self.invalidate_find_bars_for_buffer(bid);
-                    }
-                    self.rename_diff_and_merge_paths(&old_p, &new_p);
-                    self.workspace.nav_history.rename_path(&old_p, &new_p);
-                    self.rename_closed_tab_carets(&old_p, &new_p);
-                    self.vcs.invalidate_for_repo_change();
-                    if new_p.is_dir() {
-                        if let Some(ref root) = self.workspace.project_root {
-                            if self.runtime.in_memory_mode {
-                                self.workspace.workspace_index.rebuild_sync(root);
-                            } else {
-                                self.workspace.workspace_index.rebuild_async(root.clone());
-                            }
-                        }
-                    } else {
-                        self.workspace.workspace_index.update_file(&old_p);
-                        self.workspace.workspace_index.update_file(&new_p);
-                    }
-                }
-                if act.refresh_git {
-                    self.refresh_git_state();
-                }
-                if act.focus_editor {
-                    self.panels.focus = FocusTarget::Editor;
-                } else if act.focus_tree {
-                    self.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Project);
-                }
+                self.apply_project_tree_outcome(act, dispatched);
             }
             ToolWindowId::Find => {
                 let act = self.panels.find_results.show_with_ctx(
@@ -515,126 +439,217 @@ impl TextCragApp {
                 {
                     self.panels.git_log_pane.modal_new_tag_oid = suspended_tag_oid;
                 }
-                if act.refresh_graph {
-                    self.refresh_git_state();
-                } else if act.filter_changed {
-                    self.request_git_log_filter();
-                }
-                if let Some(oid) = act.select_commit_oid {
-                    self.request_commit_files(oid);
-                }
-                if let Some((oid, rel)) = act.open_commit_file_diff {
-                    dispatched.retain(|a| *a != ActionId::CompareFiles);
-                    let rel_paths: Vec<String> = self
-                        .panels
-                        .git_log_pane
-                        .selected_commit_files
-                        .iter()
-                        .map(|(r, _)| r.clone())
-                        .collect();
-                    let series_idx = rel_paths.iter().position(|r| r == &rel).unwrap_or(0);
-                    let diff_data = self
-                        .vcs
-                        .git
-                        .as_ref()
-                        .and_then(|git| git.commit_file_diff_details(&oid, &rel).ok());
-                    if let Some(d_info) = diff_data {
-                        let short_oid = &oid[..7.min(oid.len())];
-                        let fname = Path::new(&rel)
-                            .file_name()
-                            .map_or_else(|| rel.clone(), |s| s.to_string_lossy().into_owned());
-                        let (left_label, tooltip) =
-                            super::diff_ops::helpers::commit_diff_pane_labels(
-                                short_oid,
-                                &rel,
-                                d_info.old_path.as_deref(),
-                                d_info.is_merge_first_parent,
-                            );
-                        let did = self.open_diff_tab(DiffTabSpec {
-                            dedup_key: Some(format!("commit:{oid}:{rel}")),
-                            tab_title: format!("Diff: {fname} ({short_oid})"),
-                            tooltip,
-                            left: DiffPaneSpec {
-                                label: left_label,
-                                text: &d_info.old_text,
-                                editable: false,
-                            },
-                            right: DiffPaneSpec {
-                                label: short_oid.to_string(),
-                                text: &d_info.new_text,
-                                editable: false,
-                            },
-                            target_right_path: None,
-                        });
-                        if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
-                            d.syntax_path_hint = Some(PathBuf::from(&rel));
-                            d.nav_series = Some(DiffFileSeries::Commit {
-                                oid: oid.clone(),
-                                rel_paths,
-                                index: series_idx,
-                            });
-                        }
-                    }
-                }
-                if let Some(oid) = act.checkout_revision {
-                    if let Some(ref git) = self.vcs.git {
-                        let short = &oid[..7.min(oid.len())];
-                        self.runtime.status_msg = git
-                            .checkout_revision(&oid)
-                            .map_or_else(|e| e.to_string(), |()| format!("Checked out {short}"));
-                        self.refresh_git_state();
-                    }
-                }
-                if let Some((name, oid)) = act.create_branch_at {
-                    if let Some(ref git) = self.vcs.git {
-                        self.runtime.status_msg = git
-                            .create_branch(&name, Some(&oid), true)
-                            .map_or_else(|e| e.to_string(), |()| format!("Created branch {name}"));
-                        self.refresh_git_state();
-                    }
-                }
-                if let Some((tag, oid)) = act.create_tag_at {
-                    if let Some(ref git) = self.vcs.git {
-                        self.runtime.status_msg = git
-                            .create_tag(&tag, &oid)
-                            .map_or_else(|e| e.to_string(), |()| format!("Created tag {tag}"));
-                        self.refresh_git_state();
-                    }
-                }
-                if let Some(oid) = act.cherry_pick {
-                    if let Some(ref git) = self.vcs.git {
-                        self.runtime.status_msg = git
-                            .cherry_pick_commit(&oid)
-                            .map_or_else(|e| e.to_string(), |()| "Cherry-picked commit".into());
-                        self.refresh_git_state();
-                    }
-                }
-                if let Some(oid) = act.revert_commit {
-                    if let Some(ref git) = self.vcs.git {
-                        self.runtime.status_msg = git
-                            .revert_commit(&oid)
-                            .map_or_else(|e| e.to_string(), |()| "Reverted commit".into());
-                        self.refresh_git_state();
-                    }
-                }
-                if let Some((oid, mode)) = act.reset_to {
-                    if mode == crag_vcs::GitResetMode::Hard {
-                        let short_oid = oid[..7.min(oid.len())].to_string();
-                        self.modals.pending_git_confirm =
-                            Some(PendingGitConfirm::ResetHard { oid, short_oid });
-                    } else if let Some(ref git) = self.vcs.git {
-                        let short = &oid[..7.min(oid.len())];
-                        self.runtime.status_msg = git.reset_to_commit(&oid, mode).map_or_else(
-                            |e| e.to_string(),
-                            |()| format!("Reset ({mode:?}) to {short}"),
-                        );
-                        self.refresh_git_state();
-                    }
-                }
+                self.apply_git_log_action(act, dispatched);
             }
         }
         if self.panels.focus != prev_focus {
             ui.ctx().request_repaint();
+        }
+    }
+
+    fn apply_project_tree_outcome(
+        &mut self,
+        act: crate::tool_windows::project_tree::ProjectTreeOutcome,
+        dispatched: &mut Vec<ActionId>,
+    ) {
+        if let Some(created_p) = act.created_file {
+            self.workspace.workspace_index.update_file(&created_p);
+        }
+        if let Some((deleted_p, _)) = act.deleted_file {
+            let before_epoch = self.workspace.workspace_index.epoch();
+            self.workspace.workspace_index.update_file(&deleted_p);
+            if self.workspace.workspace_index.epoch() == before_epoch {
+                if let Some(ref root) = self.workspace.project_root {
+                    if self.runtime.in_memory_mode {
+                        self.workspace.workspace_index.rebuild_sync(root);
+                    } else {
+                        self.workspace.workspace_index.rebuild_async(root.clone());
+                    }
+                }
+            }
+        }
+        if let Some(p) = act.open_file {
+            self.open_file_at(&p, None, None);
+        }
+        if let Some((a, b)) = act.compare_files {
+            self.open_compare_files(&a, &b);
+            dispatched.retain(|a| *a != ActionId::CompareFiles);
+        }
+        if let Some(p) = act.compare_with_editor {
+            self.open_compare_file_with_editor(&p);
+            dispatched.retain(|a| *a != ActionId::CompareFiles);
+        }
+        if let Some(p) = act.compare_with_picker {
+            let dir = p.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+            if let Some(other) = self.pick_file_dialog(Some(&dir)) {
+                self.open_compare_files(&p, &other);
+            }
+        }
+        if let Some((old_p, new_p)) = act.renamed_file {
+            self.workspace.vfs.rename_path(&old_p, &new_p);
+            let stale_syntax_ids: Vec<BufferId> = self
+                .workspace
+                .vfs
+                .iter()
+                .filter(|(&bid, buf)| {
+                    self.syntax
+                        .syntax_lang_cache
+                        .get(&bid)
+                        .is_some_and(|c| !c.matches(buf))
+                })
+                .map(|(&bid, _)| bid)
+                .collect();
+            for bid in stale_syntax_ids {
+                self.syntax.invalidate_buffer(bid);
+                self.workers.clear_syntax_pending(bid);
+                self.invalidate_find_bars_for_buffer(bid);
+            }
+            self.rename_diff_and_merge_paths(&old_p, &new_p);
+            self.workspace.nav_history.rename_path(&old_p, &new_p);
+            self.rename_closed_tab_carets(&old_p, &new_p);
+            self.vcs.invalidate_for_repo_change();
+            if new_p.is_dir() {
+                if let Some(ref root) = self.workspace.project_root {
+                    if self.runtime.in_memory_mode {
+                        self.workspace.workspace_index.rebuild_sync(root);
+                    } else {
+                        self.workspace.workspace_index.rebuild_async(root.clone());
+                    }
+                }
+            } else {
+                self.workspace.workspace_index.update_file(&old_p);
+                self.workspace.workspace_index.update_file(&new_p);
+            }
+        }
+        if act.refresh_git {
+            self.refresh_git_state();
+        }
+        if act.focus_editor {
+            self.panels.focus = FocusTarget::Editor;
+        } else if act.focus_tree {
+            self.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Project);
+        }
+    }
+
+    fn apply_git_log_action(
+        &mut self,
+        act: crate::tool_windows::git_log_pane::GitLogAction,
+        dispatched: &mut Vec<ActionId>,
+    ) {
+        if act.refresh_graph {
+            self.refresh_git_state();
+        } else if act.filter_changed {
+            self.request_git_log_filter();
+        }
+        if let Some(oid) = act.select_commit_oid {
+            self.request_commit_files(oid);
+        }
+        if let Some((oid, rel)) = act.open_commit_file_diff {
+            dispatched.retain(|a| *a != ActionId::CompareFiles);
+            let rel_paths: Vec<String> = self
+                .panels
+                .git_log_pane
+                .selected_commit_files
+                .iter()
+                .map(|(r, _)| r.clone())
+                .collect();
+            let series_idx = rel_paths.iter().position(|r| r == &rel).unwrap_or(0);
+            let diff_data = self
+                .vcs
+                .git
+                .as_ref()
+                .and_then(|git| git.commit_file_diff_details(&oid, &rel).ok());
+            if let Some(d_info) = diff_data {
+                let short_oid = &oid[..7.min(oid.len())];
+                let fname = Path::new(&rel)
+                    .file_name()
+                    .map_or_else(|| rel.clone(), |s| s.to_string_lossy().into_owned());
+                let (left_label, tooltip) = super::diff_ops::helpers::commit_diff_pane_labels(
+                    short_oid,
+                    &rel,
+                    d_info.old_path.as_deref(),
+                    d_info.is_merge_first_parent,
+                );
+                let did = self.open_diff_tab(DiffTabSpec {
+                    dedup_key: Some(format!("commit:{oid}:{rel}")),
+                    tab_title: format!("Diff: {fname} ({short_oid})"),
+                    tooltip,
+                    left: DiffPaneSpec {
+                        label: left_label,
+                        text: &d_info.old_text,
+                        editable: false,
+                    },
+                    right: DiffPaneSpec {
+                        label: short_oid.to_string(),
+                        text: &d_info.new_text,
+                        editable: false,
+                    },
+                    target_right_path: None,
+                });
+                if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
+                    d.syntax_path_hint = Some(PathBuf::from(&rel));
+                    d.nav_series = Some(DiffFileSeries::Commit {
+                        oid: oid.clone(),
+                        rel_paths,
+                        index: series_idx,
+                    });
+                }
+            }
+        }
+        if let Some(oid) = act.checkout_revision {
+            if let Some(ref git) = self.vcs.git {
+                let short = &oid[..7.min(oid.len())];
+                self.runtime.status_msg = git
+                    .checkout_revision(&oid)
+                    .map_or_else(|e| e.to_string(), |()| format!("Checked out {short}"));
+                self.refresh_git_state();
+            }
+        }
+        if let Some((name, oid)) = act.create_branch_at {
+            if let Some(ref git) = self.vcs.git {
+                self.runtime.status_msg = git
+                    .create_branch(&name, Some(&oid), true)
+                    .map_or_else(|e| e.to_string(), |()| format!("Created branch {name}"));
+                self.refresh_git_state();
+            }
+        }
+        if let Some((tag, oid)) = act.create_tag_at {
+            if let Some(ref git) = self.vcs.git {
+                self.runtime.status_msg = git
+                    .create_tag(&tag, &oid)
+                    .map_or_else(|e| e.to_string(), |()| format!("Created tag {tag}"));
+                self.refresh_git_state();
+            }
+        }
+        if let Some(oid) = act.cherry_pick {
+            if let Some(ref git) = self.vcs.git {
+                self.runtime.status_msg = git
+                    .cherry_pick_commit(&oid)
+                    .map_or_else(|e| e.to_string(), |()| "Cherry-picked commit".into());
+                self.refresh_git_state();
+            }
+        }
+        if let Some(oid) = act.revert_commit {
+            if let Some(ref git) = self.vcs.git {
+                self.runtime.status_msg = git
+                    .revert_commit(&oid)
+                    .map_or_else(|e| e.to_string(), |()| "Reverted commit".into());
+                self.refresh_git_state();
+            }
+        }
+        if let Some((oid, mode)) = act.reset_to {
+            if mode == crag_vcs::GitResetMode::Hard {
+                let short_oid = oid[..7.min(oid.len())].to_string();
+                self.modals.pending_git_confirm =
+                    Some(PendingGitConfirm::ResetHard { oid, short_oid });
+            } else if let Some(ref git) = self.vcs.git {
+                let short = &oid[..7.min(oid.len())];
+                self.runtime.status_msg = git.reset_to_commit(&oid, mode).map_or_else(
+                    |e| e.to_string(),
+                    |()| format!("Reset ({mode:?}) to {short}"),
+                );
+                self.refresh_git_state();
+            }
         }
     }
 
@@ -678,6 +693,28 @@ impl TextCragApp {
                 ctx.request_repaint();
             }
             return;
+        }
+
+        // Render any orphaned tool-window modal whose owning panel is hidden so it remains
+        // visible/dismissable and can never deadlock `any_modal_open()`.
+        if self.panels.project_tree.file_op_modal.is_some()
+            && self.panels.open_left_tw != Some(ToolWindowId::Project)
+        {
+            let act = self.panels.project_tree.render_file_op_modal_standalone(
+                ctx,
+                self.workspace.project_root.as_deref(),
+                pal,
+            );
+            self.apply_project_tree_outcome(act, dispatched);
+        }
+        if self.panels.git_log_pane.has_open_modal()
+            && self.panels.open_bottom_tw != Some(ToolWindowId::GitLog)
+        {
+            let act = self
+                .panels
+                .git_log_pane
+                .render_ref_modals_standalone(ctx, pal);
+            self.apply_git_log_action(act, dispatched);
         }
 
         // Search All (recent files, workspace files, actions, and `:line[:col]` navigation)

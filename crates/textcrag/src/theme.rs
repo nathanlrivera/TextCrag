@@ -686,6 +686,7 @@ pub(crate) fn paint_modal_scrim(ctx: &egui::Context, id_salt: &str, pal: &ThemeP
         .fade_in(false)
         .fixed_pos(screen.min)
         .movable(false)
+        .sense(egui::Sense::hover())
         .interactable(true)
         .show(ctx, |ui| {
             let (rect, _) =

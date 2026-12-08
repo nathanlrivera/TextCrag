@@ -1,0 +1,453 @@
+use super::harness::*;
+use crate::app::*;
+use crate::popups::search_all::SearchAllTab;
+use crate::theme::ThemePalette;
+use crate::tool_windows::project_tree::FileOpModal;
+use crate::widgets::stripe::ToolWindowId;
+use crag_core::{ActionId, TextBuffer};
+use egui::{Key, Modifiers, Pos2};
+
+fn send_key(
+    ctx: &egui::Context,
+    app: &mut TextCragApp,
+    key: Key,
+    modifiers: Modifiers,
+) -> egui::FullOutput {
+    let mut r = make_raw(1400.0, 900.0);
+    r.modifiers = modifiers;
+    r.events.push(egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    });
+    run_frame(ctx, app, r)
+}
+
+fn click_primary(ctx: &egui::Context, app: &mut TextCragApp, pos: Pos2) -> egui::FullOutput {
+    let mut r = make_raw(1400.0, 900.0);
+    r.events = vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        },
+    ];
+    run_frame(ctx, app, r)
+}
+
+#[test]
+fn project_tree_file_op_modal_header_close_enter_does_not_mutate_disk_and_error_refocuses() {
+    let (dir, main_rs, _lib_rs, _ws) = make_git_project();
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.open_file_at(&main_rs, Some(0), Some(0));
+    app.panels.open_left_tw = Some(ToolWindowId::Project);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Project);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 1. ConfirmDelete: Tab must never land on the scrim, pressing Enter on Window frame focus
+    //    must not delete, and pressing Enter on the focused header `×` close button must dismiss
+    //    without deleting the file from disk.
+    app.panels.project_tree.file_op_modal = Some(FileOpModal::ConfirmDelete {
+        target: main_rs.clone(),
+    });
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let scrim_move_id = egui::Id::new(("textcrag_scrim", "Delete File")).with("move");
+    let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::NONE);
+    let focused_first = ctx.memory(egui::Memory::focused);
+    assert!(focused_first.is_some());
+    assert_ne!(
+        focused_first,
+        Some(scrim_move_id),
+        "Tab inside ConfirmDelete must never land on the non-focusable scrim"
+    );
+    let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::NONE);
+    let focused_x = ctx.memory(egui::Memory::focused);
+    assert!(focused_x.is_some());
+    assert_ne!(focused_x, Some(scrim_move_id));
+    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    assert!(
+        app.panels.project_tree.file_op_modal.is_none(),
+        "Enter on focused header close button must dismiss ConfirmDelete"
+    );
+    assert!(
+        main_rs.exists(),
+        "Enter on focused header close button in ConfirmDelete must NEVER delete file from disk"
+    );
+
+    // 2. NewFile: Shift+Tab from TextEdit focuses header `×`; Enter must dismiss without creating.
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    app.panels.project_tree.file_op_modal = Some(FileOpModal::NewFile {
+        parent_dir: dir.path().to_path_buf(),
+        name: "must_not_create.rs".into(),
+    });
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let edit_id = ctx
+        .memory(egui::Memory::focused)
+        .expect("NewFile modal must focus TextEdit on open");
+    // Shift+Tab queues `FocusDirection::Previous` into `id_next_frame`; settle one frame so
+    // `Memory::focused()` reflects the newly promoted header `×` button before asserting.
+    let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::SHIFT);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let focused_after_shift_tab = ctx.memory(egui::Memory::focused);
+    assert!(focused_after_shift_tab.is_some());
+    assert_ne!(
+        focused_after_shift_tab,
+        Some(edit_id),
+        "Shift+Tab from NewFile TextEdit must move focus to header close button"
+    );
+    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    assert!(app.panels.project_tree.file_op_modal.is_none());
+    assert!(
+        !dir.path().join("must_not_create.rs").exists(),
+        "Enter on focused header close button in NewFile must NEVER create file on disk"
+    );
+
+    // 3. Validation error on Enter restores focus to TextEdit on next frame while keeping Tab working.
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    app.panels.project_tree.file_op_modal = Some(FileOpModal::NewFile {
+        parent_dir: dir.path().to_path_buf(),
+        name: "src/main.rs".into(),
+    });
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let err_edit_id = ctx
+        .memory(egui::Memory::focused)
+        .expect("NewFile TextEdit should hold focus");
+    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    assert!(
+        app.panels.project_tree.file_op_modal.is_some()
+            && app.panels.project_tree.file_op_error.is_some(),
+        "precondition: creating existing path must stay open with validation error"
+    );
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert_eq!(
+        ctx.memory(egui::Memory::focused),
+        Some(err_edit_id),
+        "validation error on Enter must restore focus to TextEdit so user can edit immediately"
+    );
+    let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::NONE);
+    assert_ne!(
+        ctx.memory(egui::Memory::focused),
+        Some(err_edit_id),
+        "Tab must still move focus off TextEdit after validation-error refocus"
+    );
+}
+
+#[test]
+fn modal_frame1_blocks_left_stripe_and_findbar_and_orphaned_modals_never_deadlock() {
+    let (dir, main_rs, _lib_rs, _ws) = make_git_project();
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.open_file_at(&main_rs, Some(0), Some(0));
+    app.panels.open_left_tw = Some(ToolWindowId::Project);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Project);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_base = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let pal = ThemePalette::for_theme(app.cfg.theme, app.cfg.ui_font_size);
+
+    // Locate the top left_stripe "Project" button (first stripe icon below the top bar).
+    let proj_hdr = find_text_rect_where(&f_base, "Project", |r| r.min.y < 120.0 && r.max.x < 350.0)
+        .expect("Project header title");
+    let project_stripe_pos = Pos2::new(pal.m.stripe_w * 0.5, proj_hdr.min.y + 18.0);
+
+    // 1. Frame-1 click on left_stripe while ProjectTree modal opens must NOT hide Project panel.
+    app.execute_action(&ctx, ActionId::NewDirectory);
+    assert!(app.panels.project_tree.file_op_modal.is_some());
+    let _ = click_primary(&ctx, &mut app, project_stripe_pos);
+    assert_eq!(
+        app.panels.open_left_tw,
+        Some(ToolWindowId::Project),
+        "Frame-1 click on left_stripe while modal opens must NOT hide the modal's owning panel"
+    );
+    // Dismiss modal, settle repaint, and prove clicking the exact same stripe button hides Project.
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    assert!(!app.any_modal_open());
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = click_primary(&ctx, &mut app, project_stripe_pos);
+    assert_eq!(
+        app.panels.open_left_tw, None,
+        "precondition: clicking the exact same Project stripe button with no modal open must hide Project"
+    );
+
+    // 2. Structural anti-deadlock: even if open_left_tw / open_bottom_tw is None while a
+    //    ProjectTree or GitLog modal is set, render_all_popups renders it and Escape closes it.
+    app.panels.open_left_tw = None;
+    app.panels.project_tree.file_op_modal = Some(FileOpModal::NewDir {
+        parent_dir: dir.path().to_path_buf(),
+        name: "orphan_dir".into(),
+    });
+    assert!(app.any_modal_open());
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_orph_proj = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        find_text_rect_where(&f_orph_proj, "New Directory", |_| true).is_some(),
+        "orphaned ProjectTree modal must still render visibly when Project panel is hidden"
+    );
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    assert!(!app.any_modal_open());
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    app.panels.open_bottom_tw = None;
+    app.panels.git_log_pane.modal_new_branch_oid = Some("abcdef1234567".into());
+    assert!(app.any_modal_open());
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_orph_git = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        find_text_rect_where(&f_orph_git, "Create New Branch", |_| true).is_some(),
+        "orphaned GitLog ref modal must still render visibly when GitLog panel is hidden"
+    );
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    assert!(!app.any_modal_open());
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 3. Frame-1 click on FindBar "Replace All" behind newly opened Settings must NOT mutate buffer.
+    app.panels.focus = FocusTarget::Editor;
+    app.execute_action(&ctx, ActionId::ReplaceInFile);
+    app.with_active_editor(|_, tab, _, _| {
+        tab.view.find_bar.opts.query = "main".into();
+        tab.view.find_bar.replacement = "REPLACED_TOK".into();
+        tab.view.find_bar.request_focus_query = false;
+    });
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_rep = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let rep_all_pos = find_text_rect_where(&f_rep, "Replace All", |r| r.min.x > 200.0)
+        .expect("FindBar Replace All button")
+        .center();
+    app.execute_action(&ctx, ActionId::Settings);
+    let _ = click_primary(&ctx, &mut app, rep_all_pos);
+    let text_behind_modal = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .map_or_default(TextBuffer::text);
+    assert!(
+        !text_behind_modal.contains("REPLACED_TOK"),
+        "Frame-1 click on FindBar Replace All while Settings opens must NOT mutate buffer"
+    );
+    // Close Settings, settle repaint, and prove clicking the exact same Replace All mutates buffer.
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = click_primary(&ctx, &mut app, rep_all_pos);
+    let text_after_close = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .map_or_default(TextBuffer::text);
+    assert!(
+        text_after_close.contains("REPLACED_TOK"),
+        "precondition: clicking exact same Replace All with no modal open must replace buffer text"
+    );
+}
+
+#[test]
+fn branches_stash_search_all_find_in_files_and_git_log_keyboard_safety() {
+    let (dir, main_rs, lib_rs, ws) = make_git_project();
+    let initial_branch = ws.current_branch();
+    ws.create_branch("feature/other", None, false).unwrap();
+    // Make working tree dirty so Stash would actually create a stash if triggered!
+    std::fs::write(&main_rs, "fn main() {\n    let dirty_for_stash = 1;\n}\n").unwrap();
+
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.open_file_at(&lib_rs, Some(0), Some(0));
+    app.refresh_git_state();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 1. BranchesPopup (creating_new): Shift+Tab to header `×` + Enter must close without creating.
+    app.modals.branches_popup.open = true;
+    app.modals.branches_popup.branches = ws.list_branches().unwrap();
+    app.modals.branches_popup.creating_new = true;
+    app.modals.branches_popup.new_branch_name = "feat/unintended".into();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_br = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    // Shift+Tab twice from new-branch TextEdit: first lands on Filter branches, second lands on `×`.
+    let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::SHIFT);
+    let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::SHIFT);
+    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    assert!(!app.modals.branches_popup.open);
+    assert!(
+        !ws.list_branches()
+            .unwrap()
+            .iter()
+            .any(|b| b.name == "feat/unintended"),
+        "Enter on focused header close button in BranchesPopup creating_new must NOT create branch"
+    );
+
+    // 1b. BranchesPopup (creating_new): pressing Enter TWICE after clicking Filter branches must NOT create.
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    app.modals.branches_popup.open = true;
+    app.modals.branches_popup.creating_new = true;
+    app.modals.branches_popup.new_branch_name = "feat/double-enter".into();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let filter_pos = find_text_rect_where(&f_br, "Filter branches...", |_| true)
+        .expect("Filter branches box")
+        .center();
+    let _ = click_primary(&ctx, &mut app, filter_pos);
+    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    assert!(
+        app.modals.branches_popup.open,
+        "pressing Enter twice in Filter branches while creating_new must NOT create a branch"
+    );
+    assert!(!ws
+        .list_branches()
+        .unwrap()
+        .iter()
+        .any(|b| b.name == "feat/double-enter"));
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    assert!(!app.modals.branches_popup.open);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 1c. BranchesPopup (!creating_new): Shift+Tab from Filter box to `×` + Enter must NOT checkout.
+    app.modals.branches_popup.open = true;
+    app.modals.branches_popup.creating_new = false;
+    app.modals.branches_popup.selected_idx = 1; // "feature/other"
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let br_filter_id = ctx
+        .memory(egui::Memory::focused)
+        .expect("BranchesPopup must focus filter box on open");
+    let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::SHIFT);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert_ne!(ctx.memory(egui::Memory::focused), Some(br_filter_id));
+    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    assert!(!app.modals.branches_popup.open);
+    assert_eq!(
+        ws.current_branch(),
+        initial_branch,
+        "Enter on focused header close button in BranchesPopup must NOT checkout selected branch"
+    );
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 2. StashDialog: Tab from message TextEdit to Cancel + Enter must NOT run git stash push.
+    app.modals.stash_dialog.open = true;
+    app.modals.stash_dialog.unstash_mode = false;
+    app.modals.stash_dialog.message = "must not stash".into();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let stash_edit_id = ctx
+        .memory(egui::Memory::focused)
+        .expect("StashDialog must focus message TextEdit on open");
+    // Right-to-left footer: Create Stash is first focus stop after TextEdit, Cancel is second.
+    let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::NONE);
+    let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::NONE);
+    assert_ne!(ctx.memory(egui::Memory::focused), Some(stash_edit_id));
+    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    assert!(
+        !app.modals.stash_dialog.open,
+        "Enter on focused Cancel button in StashDialog must close dialog"
+    );
+    assert!(
+        ws.stash_list().unwrap().is_empty(),
+        "Enter on focused Cancel button in StashDialog must NEVER execute git stash push"
+    );
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 3. SearchAll: pressing Tab cycles tabs while keeping focus locked on the search TextEdit.
+    app.execute_action(&ctx, ActionId::SearchAll);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let sa_edit_id = ctx
+        .memory(egui::Memory::focused)
+        .expect("SearchAll must focus search TextEdit on open");
+    assert_eq!(app.modals.search_all.tab, SearchAllTab::All);
+    let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::NONE);
+    assert_eq!(app.modals.search_all.tab, SearchAllTab::Files);
+    assert_eq!(
+        ctx.memory(egui::Memory::focused),
+        Some(sa_edit_id),
+        "Tab in SearchAll must switch tabs without dropping focus to the Close button"
+    );
+    let mut r_txt = make_raw(1400.0, 900.0);
+    r_txt.events.push(egui::Event::Text("main".into()));
+    let _ = run_frame(&ctx, &mut app, r_txt);
+    assert_eq!(app.modals.search_all.query, "main");
+    assert!(app.modals.search_all.open);
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    assert!(!app.modals.search_all.open);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 4. FindInFilesDialog: Tab to "Cc" toggle + Enter toggles case_sensitive without opening match
+    //    or closing dialog; Tab to "Close" + Enter closes without opening selected match.
+    let active_before = app.active_buffer_id();
+    app.execute_action(&ctx, ActionId::FindInFiles);
+    app.modals.find_in_files.opts.query = "dirty_for_stash".into();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        !app.modals.find_in_files.matches.is_empty(),
+        "precondition: Find in Files must have matches in main.rs"
+    );
+    // Tab once from Find query input -> lands on "Cc" toggle button.
+    let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::NONE);
+    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    assert!(
+        app.modals.find_in_files.opts.case_sensitive,
+        "precondition: Enter on focused Cc button must toggle Match Case"
+    );
+    assert!(
+        app.modals.find_in_files.open,
+        "Enter on focused Cc button in FindInFiles must NOT open match or close dialog"
+    );
+    assert_eq!(
+        app.active_buffer_id(),
+        active_before,
+        "Enter on focused Cc button in FindInFiles must NOT switch active editor tab"
+    );
+    // Focus Close button via Tab (past W, .*, AB, Context ComboBox -> 5 Tabs from Cc) and press Enter.
+    for _ in 0..5 {
+        let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::NONE);
+    }
+    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    assert!(
+        !app.modals.find_in_files.open,
+        "Enter on focused Close button in FindInFiles must close dialog"
+    );
+    assert_eq!(
+        app.active_buffer_id(),
+        active_before,
+        "Enter on focused Close button in FindInFiles must NOT open selected match"
+    );
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 5. GitLog ref modal: Shift+Tab to header `×` + Enter must close without creating branch.
+    let head_oid = ws
+        .commit_graph(&crag_vcs::LogFilter::default(), 1)
+        .unwrap()
+        .pop()
+        .expect("HEAD commit")
+        .oid;
+    app.panels.open_bottom_tw = Some(ToolWindowId::GitLog);
+    app.panels.git_log_pane.modal_new_branch_oid = Some(head_oid);
+    app.panels.git_log_pane.modal_input = "gitlog_unintended".into();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let gl_edit_id = ctx
+        .memory(egui::Memory::focused)
+        .expect("GitLog ref modal must focus input on open");
+    let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::SHIFT);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert_ne!(ctx.memory(egui::Memory::focused), Some(gl_edit_id));
+    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+    assert!(app.panels.git_log_pane.modal_new_branch_oid.is_none());
+    assert!(
+        !ws.list_branches()
+            .unwrap()
+            .iter()
+            .any(|b| b.name == "gitlog_unintended"),
+        "Enter on focused header close button in GitLog ref modal must NOT create branch"
+    );
+}

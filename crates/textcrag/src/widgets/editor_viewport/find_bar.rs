@@ -206,6 +206,7 @@ pub(super) fn render_find_replace_overlay(
     outcome: &mut EditorViewportOutcome,
 ) {
     let pal = ctx_data.pal;
+    let allow_controls = ctx_data.allow_input || ctx_data.is_focused;
     let lh = editor_line_height(ctx_data.cfg);
     let layout = compute_find_bar_layout(text_rect.width(), pal.m.scale);
     let card_w = layout.card_w;
@@ -251,11 +252,13 @@ pub(super) fn render_find_replace_overlay(
                             ctx_data.keymap,
                             ActionId::ReplaceInFile,
                         );
-                        if icon_button(ui, chev, pal.text_muted, None, &replace_tip, pal) {
+                        if icon_button(ui, chev, pal.text_muted, None, &replace_tip, pal)
+                            && allow_controls
+                        {
                             view.find_bar.replace_mode = !view.find_bar.replace_mode;
                         }
                         let q_id = ui.id().with((id_salt, "find_bar_query"));
-                        if !ctx_data.allow_input {
+                        if !allow_controls {
                             ui.ctx().memory_mut(|m| {
                                 if m.has_focus(q_id) {
                                     m.surrender_focus(q_id);
@@ -265,16 +268,16 @@ pub(super) fn render_find_replace_overlay(
                         let q_resp = ui.add(
                             egui::TextEdit::singleline(&mut view.find_bar.opts.query)
                                 .id(q_id)
-                                .interactive(ctx_data.allow_input)
+                                .interactive(allow_controls)
                                 .desired_width(input_w)
                                 .margin(egui::Margin::symmetric(if compact { 6 } else { 8 }, 5))
                                 .hint_text("Find..."),
                         );
-                        if ctx_data.allow_input && view.find_bar.request_focus_query {
+                        if allow_controls && view.find_bar.request_focus_query {
                             q_resp.request_focus();
                             view.find_bar.request_focus_query = false;
                         }
-                        if ctx_data.allow_input
+                        if allow_controls
                             && (q_resp.clicked() || q_resp.gained_focus() || q_resp.changed())
                         {
                             outcome.clicked_focus = true;
@@ -282,7 +285,7 @@ pub(super) fn render_find_replace_overlay(
                         if q_resp.changed() {
                             changed = true;
                         }
-                        if ctx_data.allow_input
+                        if allow_controls
                             && q_resp.lost_focus()
                             && ui.input(|i| i.key_pressed(Key::Enter))
                         {
@@ -290,7 +293,7 @@ pub(super) fn render_find_replace_overlay(
                             outcome.caret_moved = true;
                             q_resp.request_focus();
                         }
-                        if ctx_data.allow_input
+                        if allow_controls
                             && q_resp.has_focus()
                             && ui.input(|i| i.key_pressed(Key::Escape))
                         {
@@ -300,6 +303,7 @@ pub(super) fn render_find_replace_overlay(
                         if compact_button(ui, "Cc", view.find_bar.opts.case_sensitive, pal)
                             .on_hover_text("Match Case")
                             .clicked()
+                            && allow_controls
                         {
                             view.find_bar.opts.case_sensitive = !view.find_bar.opts.case_sensitive;
                             changed = true;
@@ -307,6 +311,7 @@ pub(super) fn render_find_replace_overlay(
                         if compact_button(ui, "W", view.find_bar.opts.whole_word, pal)
                             .on_hover_text("Whole Words")
                             .clicked()
+                            && allow_controls
                         {
                             view.find_bar.opts.whole_word = !view.find_bar.opts.whole_word;
                             changed = true;
@@ -314,6 +319,7 @@ pub(super) fn render_find_replace_overlay(
                         if compact_button(ui, ".*", view.find_bar.opts.use_regex, pal)
                             .on_hover_text("Regex")
                             .clicked()
+                            && allow_controls
                         {
                             view.find_bar.opts.use_regex = !view.find_bar.opts.use_regex;
                             changed = true;
@@ -323,6 +329,7 @@ pub(super) fn render_find_replace_overlay(
                         if compact_button(ui, "Sel", in_sel, pal)
                             .on_hover_text("In Selection")
                             .clicked()
+                            && allow_controls
                         {
                             if in_sel {
                                 view.find_bar.opts.in_selection = None;
@@ -347,7 +354,7 @@ pub(super) fn render_find_replace_overlay(
                             "Lexical Context: {}",
                             view.find_bar.opts.context_filter.label()
                         ));
-                        if filter_btn.clicked() {
+                        if filter_btn.clicked() && allow_controls {
                             ui.memory_mut(|m| m.toggle_popup(filter_popup_id));
                         }
                         egui::popup_below_widget(
@@ -364,7 +371,8 @@ pub(super) fn render_find_replace_overlay(
                                         cf.label(),
                                         "",
                                         pal,
-                                    ) {
+                                    ) && allow_controls
+                                    {
                                         view.find_bar.opts.context_filter = *cf;
                                         changed = true;
                                         ui.memory_mut(egui::Memory::close_popup);
@@ -428,7 +436,9 @@ pub(super) fn render_find_replace_overlay(
                             ctx_data.keymap,
                             ActionId::FindPrev,
                         );
-                        if icon_button(ui, UiIcon::PushUp, pal.text_primary, None, &prev_tip, pal) {
+                        if icon_button(ui, UiIcon::PushUp, pal.text_primary, None, &prev_tip, pal)
+                            && allow_controls
+                        {
                             jump_find_match(buf, view, false, lh);
                             outcome.caret_moved = true;
                         }
@@ -438,6 +448,7 @@ pub(super) fn render_find_replace_overlay(
                             ActionId::FindNext,
                         );
                         if icon_button(ui, UiIcon::PullDown, pal.text_primary, None, &next_tip, pal)
+                            && allow_controls
                         {
                             jump_find_match(buf, view, true, lh);
                             outcome.caret_moved = true;
@@ -449,6 +460,7 @@ pub(super) fn render_find_replace_overlay(
                                     if compact_button(ui, "Select All", false, pal)
                                         .on_hover_text("Select All Matches")
                                         .clicked()
+                                        && allow_controls
                                     {
                                         outcome.select_all_find_matches = true;
                                     }
@@ -456,6 +468,7 @@ pub(super) fn render_find_replace_overlay(
                             );
                         }
                         if icon_button(ui, UiIcon::Close, pal.text_muted, None, "Close (Esc)", pal)
+                            && allow_controls
                         {
                             view.find_bar.open = false;
                         }
@@ -470,7 +483,7 @@ pub(super) fn render_find_replace_overlay(
                                 Sense::hover(),
                             );
                             let r_id = ui.id().with((id_salt, "find_bar_replace"));
-                            if !ctx_data.allow_input {
+                            if !allow_controls {
                                 ui.ctx().memory_mut(|m| {
                                     if m.has_focus(r_id) {
                                         m.surrender_focus(r_id);
@@ -480,17 +493,17 @@ pub(super) fn render_find_replace_overlay(
                             let r_resp = ui.add(
                                 egui::TextEdit::singleline(&mut view.find_bar.replacement)
                                     .id(r_id)
-                                    .interactive(ctx_data.allow_input)
+                                    .interactive(allow_controls)
                                     .desired_width(input_w)
                                     .margin(egui::Margin::symmetric(if compact { 6 } else { 8 }, 5))
                                     .hint_text("Replace with ($1, ${name}, \\u...)"),
                             );
-                            if ctx_data.allow_input
+                            if allow_controls
                                 && (r_resp.clicked() || r_resp.gained_focus() || r_resp.changed())
                             {
                                 outcome.clicked_focus = true;
                             }
-                            if ctx_data.allow_input
+                            if allow_controls
                                 && r_resp.has_focus()
                                 && ui.input(|i| i.key_pressed(Key::Escape))
                             {
@@ -499,6 +512,7 @@ pub(super) fn render_find_replace_overlay(
                             if compact_button(ui, "AB", view.find_bar.opts.preserve_case, pal)
                                 .on_hover_text("Preserve Case")
                                 .clicked()
+                                && allow_controls
                             {
                                 view.find_bar.opts.preserve_case =
                                     !view.find_bar.opts.preserve_case;
@@ -506,7 +520,9 @@ pub(super) fn render_find_replace_overlay(
                             ui.add_enabled_ui(
                                 view.find_bar.lexical_unavailable_reason.is_none(),
                                 |ui| {
-                                    if compact_button(ui, "Replace", false, pal).clicked() {
+                                    if compact_button(ui, "Replace", false, pal).clicked()
+                                        && allow_controls
+                                    {
                                         view.find_bar.sync_if_stale(buf, Some(ctx_data.snap));
                                         if let Some(m) = view
                                             .find_bar
@@ -560,7 +576,9 @@ pub(super) fn render_find_replace_overlay(
                                             }
                                         }
                                     }
-                                    if compact_button(ui, "Replace All", false, pal).clicked() {
+                                    if compact_button(ui, "Replace All", false, pal).clicked()
+                                        && allow_controls
+                                    {
                                         let rep = view.find_bar.replacement.clone();
                                         let opts = view.find_bar.opts.clone();
                                         let len_before = buf.len_chars();
@@ -590,6 +608,7 @@ pub(super) fn render_find_replace_overlay(
                                     if compact_button(ui, "Select All", false, pal)
                                         .on_hover_text("Select All Matches")
                                         .clicked()
+                                        && allow_controls
                                     {
                                         outcome.select_all_find_matches = true;
                                     }
@@ -606,7 +625,7 @@ pub(super) fn render_find_replace_overlay(
                     }
                 });
         });
-    if ctx_data.allow_input {
+    if allow_controls {
         let area_rect = area_resp.response.rect;
         let area_layer = area_resp.response.layer_id;
         let press_pos = ui.input(|i| {

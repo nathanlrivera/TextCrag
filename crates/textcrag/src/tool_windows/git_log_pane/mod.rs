@@ -892,6 +892,18 @@ impl GitLogPaneState {
         });
     }
 
+    /// Renders any active ref creation modal even when the Git panel itself is hidden, preventing
+    /// an orphaned modal from deadlocking `any_modal_open()`.
+    pub(crate) fn render_ref_modals_standalone(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+    ) -> GitLogAction {
+        let mut act = GitLogAction::default();
+        self.render_ref_modals(ctx, pal, &mut act);
+        act
+    }
+
     fn render_ref_modals(
         &mut self,
         ctx: &egui::Context,
@@ -951,6 +963,7 @@ impl GitLogPaneState {
     ) -> Option<Option<String>> {
         let focus_input = self.ref_modal_focused_id != Some(spec.id_salt);
         self.ref_modal_focused_id = Some(spec.id_salt);
+        let mut refocus_on_empty_enter = false;
         let outcome =
             ModalDialog::new(spec.id_salt, spec.window_title, 320.0).show(ctx, pal, |ui| {
                 let short = short_oid(oid);
@@ -972,14 +985,23 @@ impl GitLogPaneState {
                 let enter = ui.input(|i| {
                     i.key_pressed(egui::Key::Enter) && !i.key_pressed(egui::Key::Escape)
                 });
+                let submit_via_enter = enter && (focus_input || r.has_focus() || r.lost_focus());
                 paint_modal_footer(ui, |ui| {
                     let cancel_clicked = dialog_button(ui, "Cancel", false, pal).clicked();
                     let confirm_clicked =
                         dialog_button(ui, spec.confirm_label, true, pal).clicked();
                     if cancel_clicked {
                         Some(None)
-                    } else if (confirm_clicked || enter) && !self.modal_input.trim().is_empty() {
-                        Some(Some(self.modal_input.trim().to_string()))
+                    } else if confirm_clicked || submit_via_enter {
+                        let trimmed = self.modal_input.trim();
+                        if trimmed.is_empty() {
+                            if submit_via_enter {
+                                refocus_on_empty_enter = true;
+                            }
+                            None
+                        } else {
+                            Some(Some(trimmed.to_string()))
+                        }
                     } else {
                         None
                     }
@@ -988,7 +1010,11 @@ impl GitLogPaneState {
         if outcome.dismissed {
             Some(None)
         } else {
-            outcome.inner.flatten()
+            let res = outcome.inner.flatten();
+            if res.is_none() && refocus_on_empty_enter {
+                self.ref_modal_focused_id = None;
+            }
+            res
         }
     }
 }

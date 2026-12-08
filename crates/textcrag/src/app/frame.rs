@@ -75,8 +75,8 @@ impl TextCragApp {
 
         let mut dispatched = Vec::new();
         self.collect_frame_shortcuts(ctx, &mut dispatched);
-        self.render_top_bars(ctx, &pal, &mut dispatched);
-        self.render_status_and_stripes(ctx, &pal, &mut dispatched);
+        self.render_top_bars(ctx, &pal, modal_open_at_start, &mut dispatched);
+        self.render_status_and_stripes(ctx, &pal, modal_open_at_start, &mut dispatched);
         self.render_docked_and_floating_panels(
             ctx,
             &pal,
@@ -642,8 +642,10 @@ impl TextCragApp {
         &mut self,
         ctx: &egui::Context,
         pal: &ThemePalette,
+        modal_open_at_start: bool,
         dispatched: &mut Vec<ActionId>,
     ) {
+        let any_modal_open = modal_open_at_start || self.any_modal_open();
         let active_bid = self.active_buffer_id();
         let column_mode = self
             .workspace
@@ -654,7 +656,6 @@ impl TextCragApp {
         let mut menu_out = MenuBarOutput::default();
         if self.runtime.native_menu_bar_active {
             let is_fullscreen = ctx.input(|i| i.viewport().fullscreen == Some(true));
-            let any_modal_open = self.any_modal_open();
 
             #[cfg(any(target_os = "macos", test))]
             {
@@ -766,7 +767,7 @@ impl TextCragApp {
                 .frame(egui::Frame::NONE.fill(pal.chrome_bg))
                 .show(ctx, |ui| {
                     let active_buf = active_bid.and_then(|id| self.workspace.vfs.get(id));
-                    menu_out = show_menu_bar(
+                    let bar_out = show_menu_bar(
                         ui,
                         &MenuBarContext {
                             keymap: &self.keymap,
@@ -777,6 +778,9 @@ impl TextCragApp {
                             pal,
                         },
                     );
+                    if !any_modal_open {
+                        menu_out = bar_out;
+                    }
                 });
         }
         dispatched.extend(menu_out.dispatched);
@@ -819,8 +823,10 @@ impl TextCragApp {
                         pal,
                     );
                 });
-            if let Some(p) = open_nav_file {
-                self.open_file_at(&p, None, None);
+            if !any_modal_open {
+                if let Some(p) = open_nav_file {
+                    self.open_file_at(&p, None, None);
+                }
             }
         }
     }
@@ -829,8 +835,10 @@ impl TextCragApp {
         &mut self,
         ctx: &egui::Context,
         pal: &ThemePalette,
+        modal_open_at_start: bool,
         dispatched: &mut Vec<ActionId>,
     ) {
+        let any_modal_open = modal_open_at_start || self.any_modal_open();
         // Bottom Status Bar
         if self.cfg.show_status_bar {
             let active_bid = self.active_buffer_id();
@@ -867,52 +875,55 @@ impl TextCragApp {
                     );
                 });
 
-            if sb_act.goto_line {
-                dispatched.push(ActionId::GotoLine);
-            }
-            if sb_act.toggle_auto_save {
-                dispatched.push(ActionId::ToggleAutoSave);
-            }
-            if sb_act.open_branches {
-                dispatched.push(ActionId::GitBranchesPopup);
-            }
-            if sb_act.git_pull {
-                dispatched.push(ActionId::GitPull);
-            }
-            if sb_act.git_push {
-                dispatched.push(ActionId::GitPush);
-            }
-            if let Some(bid) = active_bid {
-                if let Some(lang_override) = sb_act.set_language {
-                    if let Some(b) = self.workspace.vfs.get_mut(bid) {
-                        b.language_override = lang_override.map(|l| l.display_name().to_string());
+            if !any_modal_open {
+                if sb_act.goto_line {
+                    dispatched.push(ActionId::GotoLine);
+                }
+                if sb_act.toggle_auto_save {
+                    dispatched.push(ActionId::ToggleAutoSave);
+                }
+                if sb_act.open_branches {
+                    dispatched.push(ActionId::GitBranchesPopup);
+                }
+                if sb_act.git_pull {
+                    dispatched.push(ActionId::GitPull);
+                }
+                if sb_act.git_push {
+                    dispatched.push(ActionId::GitPush);
+                }
+                if let Some(bid) = active_bid {
+                    if let Some(lang_override) = sb_act.set_language {
+                        if let Some(b) = self.workspace.vfs.get_mut(bid) {
+                            b.language_override =
+                                lang_override.map(|l| l.display_name().to_string());
+                        }
+                        self.syntax.invalidate_buffer(bid);
+                        self.workers.clear_syntax_pending(bid);
+                        self.invalidate_find_bars_for_buffer(bid);
+                        self.request_syntax_refresh(bid);
+                        self.runtime.status_msg = match lang_override {
+                            Some(l) => format!("Syntax language set to {}", l.display_name()),
+                            None => "Syntax language set to Auto-Detect".into(),
+                        };
                     }
-                    self.syntax.invalidate_buffer(bid);
-                    self.workers.clear_syntax_pending(bid);
-                    self.invalidate_find_bars_for_buffer(bid);
-                    self.request_syntax_refresh(bid);
-                    self.runtime.status_msg = match lang_override {
-                        Some(l) => format!("Syntax language set to {}", l.display_name()),
-                        None => "Syntax language set to Auto-Detect".into(),
-                    };
-                }
-                if let Some(le) = sb_act.set_line_ending {
-                    self.request_set_line_ending(bid, le);
-                }
-                if let Some(enc) = sb_act.convert_encoding {
-                    self.request_convert_encoding(bid, enc);
-                }
-                if let Some(enc) = sb_act.reload_encoding {
-                    self.request_reload_with_encoding(bid, enc);
-                }
-                if let Some(ind) = sb_act.set_indent {
-                    if let Some(b) = self.workspace.vfs.get_mut(bid) {
-                        b.indent_style = ind;
+                    if let Some(le) = sb_act.set_line_ending {
+                        self.request_set_line_ending(bid, le);
                     }
-                }
-                if sb_act.toggle_read_only {
-                    if let Some(b) = self.workspace.vfs.get_mut(bid) {
-                        b.read_only = !b.read_only;
+                    if let Some(enc) = sb_act.convert_encoding {
+                        self.request_convert_encoding(bid, enc);
+                    }
+                    if let Some(enc) = sb_act.reload_encoding {
+                        self.request_reload_with_encoding(bid, enc);
+                    }
+                    if let Some(ind) = sb_act.set_indent {
+                        if let Some(b) = self.workspace.vfs.get_mut(bid) {
+                            b.indent_style = ind;
+                        }
+                    }
+                    if sb_act.toggle_read_only {
+                        if let Some(b) = self.workspace.vfs.get_mut(bid) {
+                            b.read_only = !b.read_only;
+                        }
                     }
                 }
             }
@@ -956,7 +967,8 @@ impl TextCragApp {
                     None,
                     &project_sc,
                     pal,
-                ) {
+                ) && !any_modal_open
+                {
                     self.toggle_tool_window(ToolWindowId::Project);
                 }
                 let commit_sc = self
@@ -970,7 +982,8 @@ impl TextCragApp {
                     commit_str.as_deref(),
                     &commit_sc,
                     pal,
-                ) {
+                ) && !any_modal_open
+                {
                     self.toggle_tool_window(ToolWindowId::Commit);
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -987,7 +1000,8 @@ impl TextCragApp {
                         find_str.as_deref(),
                         &find_sc,
                         pal,
-                    ) {
+                    ) && !any_modal_open
+                    {
                         self.toggle_tool_window(ToolWindowId::Find);
                     }
                     let git_sc = self
@@ -1001,7 +1015,8 @@ impl TextCragApp {
                         None,
                         &git_sc,
                         pal,
-                    ) {
+                    ) && !any_modal_open
+                    {
                         self.toggle_tool_window(ToolWindowId::GitLog);
                     }
                 });
@@ -1151,6 +1166,7 @@ impl TextCragApp {
                 canvas_ui.spacing_mut().item_spacing.y = 0.0;
                 {
                     let ui = &mut canvas_ui;
+                    let any_modal_open = modal_open_at_start || self.any_modal_open();
                     // External disk conflict banner (theme-safe contrast + right-aligned action buttons)
                     let mut has_conflict_banner = false;
                     if let Some(conflict) = self.workspace.vfs.conflicts().first().cloned() {
@@ -1186,7 +1202,7 @@ impl TextCragApp {
                                 btn_ui.spacing_mut().item_spacing.x = 8.0;
                                 let diff_btn = compact_button(&mut btn_ui, "View Diff", false, pal);
                                 btns_left_x = btns_left_x.min(diff_btn.rect.min.x);
-                                if diff_btn.clicked() {
+                                if !any_modal_open && diff_btn.clicked() {
                                     let mem = self
                                         .workspace
                                         .vfs
@@ -1236,7 +1252,7 @@ impl TextCragApp {
                                 let overwrite_btn =
                                     compact_button(&mut btn_ui, "Overwrite Disk", false, pal);
                                 btns_left_x = btns_left_x.min(overwrite_btn.rect.min.x);
-                                if overwrite_btn.clicked() {
+                                if !any_modal_open && overwrite_btn.clicked() {
                                     self.resolve_conflict_overwrite(
                                         conflict.buffer_id,
                                         &conflict.disk_snapshot,
@@ -1245,13 +1261,13 @@ impl TextCragApp {
                                 let keep_btn =
                                     compact_button(&mut btn_ui, "Keep Memory", false, pal);
                                 btns_left_x = btns_left_x.min(keep_btn.rect.min.x);
-                                if keep_btn.clicked() {
+                                if !any_modal_open && keep_btn.clicked() {
                                     self.workspace.vfs.dismiss_conflict(conflict.buffer_id);
                                 }
                                 let load_btn =
                                     compact_button(&mut btn_ui, "Load Disk Changes", true, pal);
                                 btns_left_x = btns_left_x.min(load_btn.rect.min.x);
-                                if load_btn.clicked() {
+                                if !any_modal_open && load_btn.clicked() {
                                     let mut map = self.collect_carets_map();
                                     let mut dummy = CaretSet::single(0);
                                     let carets =
@@ -1362,7 +1378,7 @@ impl TextCragApp {
                     let avail = ui.available_rect_before_wrap();
                     self.commit_unfocused_diff_inline_edits(ctx);
                     self.request_diff_tab_staged_hunks_refresh();
-                    let any_modal_open = modal_open_at_start || self.any_modal_open();
+                    let any_modal_open = any_modal_open || self.any_modal_open();
                     let mut sctx = SplitRenderCtx {
                         branch_path: Vec::new(),
                         pal,

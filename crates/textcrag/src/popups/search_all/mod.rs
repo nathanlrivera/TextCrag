@@ -179,6 +179,8 @@ impl SearchAllState {
 
         let mut close_now = false;
         let mut activate_selected = false;
+        let mut enter_pressed = false;
+        let mut tab_pill_clicked = false;
         let mut nav_scroll = false;
 
         ctx.input(|i| {
@@ -195,8 +197,9 @@ impl SearchAllState {
                 let pos = all.iter().position(|t| *t == self.tab).unwrap_or(0);
                 self.tab = all[(pos + 1) % all.len()];
                 self.selected = 0;
+                self.focus_input = true;
             } else if i.key_pressed(Key::Enter) && !items.is_empty() {
-                activate_selected = true;
+                enter_pressed = true;
             }
         });
 
@@ -268,6 +271,7 @@ impl SearchAllState {
                             let resp = ui.add(
                                 egui::TextEdit::singleline(&mut self.query)
                                     .frame(false)
+                                    .lock_focus(true)
                                     .font(FontId::proportional(pal.m.font_md))
                                     .desired_width(input_w)
                                     .hint_text("Type file:line, :line:col, or > action..."),
@@ -336,6 +340,7 @@ impl SearchAllState {
                                             self.tab = t;
                                             self.selected = 0;
                                             self.focus_input = true;
+                                            tab_pill_clicked = true;
                                         }
                                     }
                                 },
@@ -397,7 +402,7 @@ impl SearchAllState {
             }
         }
 
-        if activate_selected {
+        if !close_now && !tab_pill_clicked && (activate_selected || enter_pressed) {
             if let Some(item) = items.get(self.selected) {
                 match item {
                     SearchResultItem::File {
@@ -438,6 +443,8 @@ impl SearchAllState {
         if close_now {
             self.open = false;
             self.was_open = false;
+            crate::theme::clear_egui_focus(ctx);
+            ctx.request_repaint();
         }
         outcome
     }

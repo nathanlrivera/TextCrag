@@ -14,15 +14,15 @@ use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Ui};
 use std::collections::{BTreeSet, HashSet};
 
 pub(super) struct WordOccurrenceCtx<'a> {
-    pub painter: &'a egui::Painter,
-    pub line: &'a str,
-    pub seg_start_byte: usize,
-    pub seg_end_byte: usize,
-    pub tab_width: usize,
-    pub x_origin: f32,
-    pub y: f32,
-    pub char_w: f32,
-    pub line_h: f32,
+    pub(super) painter: &'a egui::Painter,
+    pub(super) line: &'a str,
+    pub(super) seg_start_byte: usize,
+    pub(super) seg_end_byte: usize,
+    pub(super) tab_width: usize,
+    pub(super) x_origin: f32,
+    pub(super) y: f32,
+    pub(super) char_w: f32,
+    pub(super) line_h: f32,
 }
 
 pub(super) fn paint_word_occurrences(ctx: &WordOccurrenceCtx<'_>, word: &str, fill: Color32) {
@@ -70,36 +70,36 @@ pub(super) fn paint_word_occurrences(ctx: &WordOccurrenceCtx<'_>, word: &str, fi
 }
 
 pub(super) struct LeftGutterLayout {
-    pub full_rect: Rect,
-    pub gutter_rect: Rect,
-    pub text_rect: Rect,
-    pub blame_width: f32,
-    pub line_num_w: f32,
-    pub line_num_right_pad: f32,
-    pub line_height: f32,
-    pub font_size: f32,
-    pub total_lines: usize,
-    pub primary_line: usize,
+    pub(super) full_rect: Rect,
+    pub(super) gutter_rect: Rect,
+    pub(super) text_rect: Rect,
+    pub(super) blame_width: f32,
+    pub(super) line_num_w: f32,
+    pub(super) line_num_right_pad: f32,
+    pub(super) line_height: f32,
+    pub(super) font_size: f32,
+    pub(super) total_lines: usize,
+    pub(super) primary_line: usize,
 }
 
 pub(super) struct LeftGutterRowCtx<'a> {
-    pub layout: &'a LeftGutterLayout,
-    pub painter: &'a egui::Painter,
-    pub custom_folds: &'a [FoldRegion],
-    pub bookmarks: &'a BTreeSet<usize>,
-    pub ctx_data: &'a EditorViewportContext<'a>,
+    pub(super) layout: &'a LeftGutterLayout,
+    pub(super) painter: &'a egui::Painter,
+    pub(super) custom_folds: &'a [FoldRegion],
+    pub(super) bookmarks: &'a BTreeSet<usize>,
+    pub(super) ctx_data: &'a EditorViewportContext<'a>,
 }
 
 pub(super) struct LeftGutterMut<'a> {
-    pub collapsed_folds: &'a mut HashSet<usize>,
-    pub active_vcs_popup_hunk: &'a mut Option<usize>,
+    pub(super) collapsed_folds: &'a mut HashSet<usize>,
+    pub(super) active_vcs_popup_hunk: &'a mut Option<usize>,
 }
 
 pub(super) struct LeftGutterRowPos {
-    pub line_idx: usize,
-    pub seg_index: usize,
-    pub is_continuation: bool,
-    pub y: f32,
+    pub(super) line_idx: usize,
+    pub(super) seg_index: usize,
+    pub(super) is_continuation: bool,
+    pub(super) y: f32,
 }
 
 pub(super) fn format_bookmark_tooltip(is_bookmarked: bool, keymap: &KeymapRegistry) -> String {
@@ -558,10 +558,10 @@ pub(super) fn paint_right_gutter(
 }
 
 pub(super) struct OverlayPopupCtx<'a> {
-    pub text_rect: Rect,
-    pub visible_lines: &'a VisibleLines,
-    pub line_height: f32,
-    pub ctx_data: &'a EditorViewportContext<'a>,
+    pub(super) text_rect: Rect,
+    pub(super) visible_lines: &'a VisibleLines,
+    pub(super) line_height: f32,
+    pub(super) ctx_data: &'a EditorViewportContext<'a>,
 }
 
 pub(super) fn paint_vcs_popup(
@@ -575,6 +575,7 @@ pub(super) fn paint_vcs_popup(
         return;
     };
     let pal = pctx.ctx_data.pal;
+    let allow_input = pctx.ctx_data.allow_input || pctx.ctx_data.is_focused;
     let text_rect = pctx.text_rect;
     let line_height = pctx.line_height;
     if let Some(hunk) = pctx.ctx_data.gutter_hunks.iter().find(|h| h.id == hunk_id) {
@@ -626,24 +627,30 @@ pub(super) fn paint_vcs_popup(
                                 Some("Revert"),
                                 &revert_tip,
                                 pal,
-                            ) {
+                            ) && allow_input
+                            {
                                 outcome.rollback_hunk = Some(hunk.selection.clone());
                                 view.active_vcs_popup_hunk = None;
                             }
                             let is_staged = view.staged_hunk_ids.contains(&hunk.id);
                             if is_staged {
-                                if compact_button(ui, "Unstage Hunk", false, pal).clicked() {
+                                if compact_button(ui, "Unstage Hunk", false, pal).clicked()
+                                    && allow_input
+                                {
                                     outcome.unstage_hunk = Some(hunk.selection.clone());
                                     view.active_vcs_popup_hunk = None;
                                 }
-                            } else if compact_button(ui, "Stage Hunk", true, pal).clicked() {
+                            } else if compact_button(ui, "Stage Hunk", true, pal).clicked()
+                                && allow_input
+                            {
                                 outcome.stage_hunk = Some(hunk.selection.clone());
                                 view.active_vcs_popup_hunk = None;
                             }
-                            if compact_button(ui, "Copy Old", false, pal).clicked() {
+                            if compact_button(ui, "Copy Old", false, pal).clicked() && allow_input {
                                 outcome.copy_old_text = Some(hunk.original_lines.join("\n"));
                             }
-                            if compact_button(ui, "Stage File", false, pal).clicked() {
+                            if compact_button(ui, "Stage File", false, pal).clicked() && allow_input
+                            {
                                 outcome.stage_file_requested = true;
                                 view.active_vcs_popup_hunk = None;
                             }
@@ -657,7 +664,8 @@ pub(super) fn paint_vcs_popup(
                                         None,
                                         "Close (Esc)",
                                         pal,
-                                    ) {
+                                    ) && allow_input
+                                    {
                                         view.active_vcs_popup_hunk = None;
                                     }
                                 },

@@ -159,6 +159,8 @@ impl PushDialog {
             });
         if close {
             self.open = false;
+            crate::theme::clear_egui_focus(ctx);
+            ctx.request_repaint();
         }
         do_push
     }
@@ -229,6 +231,8 @@ impl UpdateProjectDialog {
             });
         if close {
             self.open = false;
+            crate::theme::clear_egui_focus(ctx);
+            ctx.request_repaint();
         }
         run
     }
@@ -241,6 +245,7 @@ pub(crate) struct StashDialog {
     pub(crate) message: String,
     pub(crate) entries: Vec<StashEntry>,
     pub(crate) selected: usize,
+    was_open: bool,
 }
 
 #[derive(Debug, Default)]
@@ -254,8 +259,11 @@ impl StashDialog {
     pub(crate) fn show(&mut self, ctx: &egui::Context, pal: &ThemePalette) -> StashOutcome {
         let mut out = StashOutcome::default();
         if !self.open {
+            self.was_open = false;
             return out;
         }
+        let just_opened = !self.was_open;
+        self.was_open = true;
         let mut close = false;
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             close = true;
@@ -285,17 +293,30 @@ impl StashDialog {
                 if !self.unstash_mode {
                     ui.label("Stash message:");
                     ui.add_space(4.0);
-                    ui.add(
+                    let te = ui.add(
                         egui::TextEdit::singleline(&mut self.message)
                             .desired_width(ui.available_width())
                             .hint_text("WIP..."),
                     );
+                    if just_opened {
+                        te.request_focus();
+                    }
                     ui.add_space(10.0);
-                    let enter = ui.input(|i| i.key_pressed(Key::Enter));
+                    let enter =
+                        ui.input(|i| i.key_pressed(Key::Enter) && !i.key_pressed(Key::Escape));
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            if dialog_button(ui, "Create Stash", true, pal).clicked() || enter {
+                            let create_clicked =
+                                dialog_button(ui, "Create Stash", true, pal).clicked();
+                            let cancel_clicked = dialog_button(ui, "Cancel", false, pal).clicked();
+                            if cancel_clicked {
+                                close = true;
+                            } else if !close
+                                && (create_clicked
+                                    || (enter
+                                        && (just_opened || te.has_focus() || te.lost_focus())))
+                            {
                                 let msg = if self.message.trim().is_empty() {
                                     "TextCrag WIP".into()
                                 } else {
@@ -303,9 +324,6 @@ impl StashDialog {
                                 };
                                 out.save_stash = Some(msg);
                                 self.message.clear();
-                                close = true;
-                            }
-                            if dialog_button(ui, "Cancel", false, pal).clicked() {
                                 close = true;
                             }
                         });
@@ -404,6 +422,9 @@ impl StashDialog {
             });
         if close {
             self.open = false;
+            self.was_open = false;
+            crate::theme::clear_egui_focus(ctx);
+            ctx.request_repaint();
         }
         out
     }

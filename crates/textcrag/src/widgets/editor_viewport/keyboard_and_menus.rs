@@ -15,13 +15,13 @@ use crag_syntax::LanguageId;
 use egui::{Event, ImeEvent, Key, Ui};
 
 pub(super) struct EditorKeyboardCtx<'a> {
-    pub cfg: &'a AppConfig,
-    pub keymap: &'a KeymapRegistry,
-    pub viewport_h: f32,
-    pub line_height: f32,
-    pub visible_lines: &'a VisibleLines,
-    pub wrap_layout: Option<&'a SoftWrapLayout>,
-    pub tab_width: usize,
+    pub(super) cfg: &'a AppConfig,
+    pub(super) keymap: &'a KeymapRegistry,
+    pub(super) viewport_h: f32,
+    pub(super) line_height: f32,
+    pub(super) visible_lines: &'a VisibleLines,
+    pub(super) wrap_layout: Option<&'a SoftWrapLayout>,
+    pub(super) tab_width: usize,
 }
 
 fn is_filtered_or_folded(visible_lines: &VisibleLines) -> bool {

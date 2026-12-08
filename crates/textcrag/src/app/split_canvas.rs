@@ -186,24 +186,26 @@ fn render_horizontal_branch(
         ui.id().with(("split_h", sctx.branch_path.as_slice())),
         egui::Sense::click_and_drag(),
     );
-    if resp.hovered() || resp.dragged() {
+    let hot = !deps.any_modal_open && (resp.hovered() || resp.dragged());
+    if hot {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
     }
-    if resp.double_clicked() {
-        sctx.actions.push(SplitUiAction::UpdateSplitRatio(
-            sctx.branch_path.clone(),
-            0.5,
-        ));
-    } else if resp.dragged() && rect.width() > 40.0 {
-        if let Some(pos) = resp.interact_pointer_pos() {
-            let new_ratio = ((pos.x - rect.min.x) / rect.width()).clamp(0.12, 0.88);
+    if !deps.any_modal_open {
+        if resp.double_clicked() {
             sctx.actions.push(SplitUiAction::UpdateSplitRatio(
                 sctx.branch_path.clone(),
-                new_ratio,
+                0.5,
             ));
+        } else if resp.dragged() && rect.width() > 40.0 {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                let new_ratio = ((pos.x - rect.min.x) / rect.width()).clamp(0.12, 0.88);
+                sctx.actions.push(SplitUiAction::UpdateSplitRatio(
+                    sctx.branch_path.clone(),
+                    new_ratio,
+                ));
+            }
         }
     }
-    let hot = resp.hovered() || resp.dragged();
     ui.painter().line_segment(
         [
             Pos2::new(split_x + 0.5, rect.min.y),
@@ -263,24 +265,26 @@ fn render_vertical_branch(
         ui.id().with(("split_v", sctx.branch_path.as_slice())),
         egui::Sense::click_and_drag(),
     );
-    if resp.hovered() || resp.dragged() {
+    let hot = !deps.any_modal_open && (resp.hovered() || resp.dragged());
+    if hot {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
     }
-    if resp.double_clicked() {
-        sctx.actions.push(SplitUiAction::UpdateSplitRatio(
-            sctx.branch_path.clone(),
-            0.5,
-        ));
-    } else if resp.dragged() && rect.height() > 40.0 {
-        if let Some(pos) = resp.interact_pointer_pos() {
-            let new_ratio = ((pos.y - rect.min.y) / rect.height()).clamp(0.12, 0.88);
+    if !deps.any_modal_open {
+        if resp.double_clicked() {
             sctx.actions.push(SplitUiAction::UpdateSplitRatio(
                 sctx.branch_path.clone(),
-                new_ratio,
+                0.5,
             ));
+        } else if resp.dragged() && rect.height() > 40.0 {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                let new_ratio = ((pos.y - rect.min.y) / rect.height()).clamp(0.12, 0.88);
+                sctx.actions.push(SplitUiAction::UpdateSplitRatio(
+                    sctx.branch_path.clone(),
+                    new_ratio,
+                ));
+            }
         }
     }
-    let hot = resp.hovered() || resp.dragged();
     ui.painter().line_segment(
         [
             Pos2::new(rect.min.x, split_y + 0.5),
@@ -355,7 +359,9 @@ fn render_leaf_group(
                     pal,
                 },
             );
-            sctx.actions.push(SplitUiAction::TabBar(gid, ta));
+            if !deps.any_modal_open {
+                sctx.actions.push(SplitUiAction::TabBar(gid, ta));
+            }
         });
     }
 

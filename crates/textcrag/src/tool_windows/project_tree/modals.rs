@@ -43,16 +43,27 @@ struct NamePromptSpec<'a> {
     focus_input: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModalDecision {
+    Confirm,
+    Cancel,
+}
+
+struct NamePromptOutcome {
+    decision: Option<ModalDecision>,
+    refocus_input: bool,
+}
+
 /// Renders a single-line prompt field with optional inline error, Cancel, and primary action buttons.
-/// Returns `Some(true)` if confirmed with non-empty input, `Some(false)` if cancelled,
-/// or `None` if the dialog should stay open.
+/// Returns a [`NamePromptOutcome`] without performing any filesystem side effects inside the modal
+/// closure so header `×` dismissal or `Escape` can safely veto confirmation.
 fn render_name_prompt(
     ui: &mut egui::Ui,
     spec: &NamePromptSpec<'_>,
     value: &mut String,
     error_msg: &mut Option<String>,
     pal: &ThemePalette,
-) -> Option<bool> {
+) -> NamePromptOutcome {
     ui.label(
         egui::RichText::new(spec.subtitle)
             .size(pal.m.font_sm)
@@ -79,15 +90,33 @@ fn render_name_prompt(
         );
     }
 
+    let submit_via_enter =
+        spec.enter && (spec.focus_input || edit_resp.has_focus() || edit_resp.lost_focus());
     paint_modal_footer(ui, |ui| {
         let cancel_clicked = dialog_button(ui, "Cancel", false, pal).clicked();
         let confirm_clicked = dialog_button(ui, spec.confirm_label, true, pal).clicked();
         if cancel_clicked {
-            Some(false)
-        } else if (confirm_clicked || spec.enter) && !value.trim().is_empty() {
-            Some(true)
+            NamePromptOutcome {
+                decision: Some(ModalDecision::Cancel),
+                refocus_input: false,
+            }
+        } else if confirm_clicked || submit_via_enter {
+            if value.trim().is_empty() {
+                NamePromptOutcome {
+                    decision: None,
+                    refocus_input: submit_via_enter,
+                }
+            } else {
+                NamePromptOutcome {
+                    decision: Some(ModalDecision::Confirm),
+                    refocus_input: submit_via_enter,
+                }
+            }
         } else {
-            None
+            NamePromptOutcome {
+                decision: None,
+                refocus_input: false,
+            }
         }
     })
 }
@@ -152,6 +181,19 @@ impl ProjectTreeState {
             .retain(|p| !path_matches_or_inside(p, target, canon_target));
     }
 
+    /// Renders an active [`FileOpModal`] even when the Project panel itself is hidden, preventing
+    /// an orphaned modal from deadlocking `any_modal_open()`.
+    pub(crate) fn render_file_op_modal_standalone(
+        &mut self,
+        ctx: &egui::Context,
+        project_root: Option<&Path>,
+        pal: &ThemePalette,
+    ) -> ProjectTreeOutcome {
+        let mut outcome = ProjectTreeOutcome::default();
+        self.render_file_op_modal(ctx, project_root, pal, &mut outcome);
+        outcome
+    }
+
     /// Renders the active [`FileOpModal`], if any, and applies confirmed filesystem mutations
     /// without silently overwriting existing targets.
     pub(super) fn render_file_op_modal(
@@ -178,7 +220,7 @@ impl ProjectTreeState {
                 match &mut modal {
                     FileOpModal::NewFile { parent_dir, name } => {
                         let subtitle = format!("Directory: {}", parent_dir.display());
-                        match render_name_prompt(
+                        render_name_prompt(
                             ui,
                             &NamePromptSpec {
                                 subtitle: &subtitle,
@@ -189,35 +231,11 @@ impl ProjectTreeState {
                             name,
                             &mut error_msg,
                             pal,
-                        ) {
-                            Some(true) => {
-                                let target = parent_dir.join(name.trim());
-                                if let Err(err) = validate_non_existing_target(&target) {
-                                    error_msg = Some(err);
-                                } else {
-                                    let mkdir_res =
-                                        target.parent().map_or(Ok(()), fs::create_dir_all);
-                                    match mkdir_res.and_then(|()| fs::write(&target, "")) {
-                                        Ok(()) => {
-                                            outcome.created_file = Some(target.clone());
-                                            outcome.open_file = Some(target);
-                                            outcome.refresh_git = true;
-                                            self.invalidate_dir_cache();
-                                            keep = false;
-                                        }
-                                        Err(err) => {
-                                            error_msg = Some(format!("Create failed: {err}"));
-                                        }
-                                    }
-                                }
-                            }
-                            Some(false) => keep = false,
-                            None => {}
-                        }
+                        )
                     }
                     FileOpModal::NewDir { parent_dir, name } => {
                         let subtitle = format!("Parent: {}", parent_dir.display());
-                        match render_name_prompt(
+                        render_name_prompt(
                             ui,
                             &NamePromptSpec {
                                 subtitle: &subtitle,
@@ -228,31 +246,11 @@ impl ProjectTreeState {
                             name,
                             &mut error_msg,
                             pal,
-                        ) {
-                            Some(true) => {
-                                let target = parent_dir.join(name.trim());
-                                if let Err(err) = validate_non_existing_target(&target) {
-                                    error_msg = Some(err);
-                                } else {
-                                    match fs::create_dir_all(&target) {
-                                        Ok(()) => {
-                                            self.expanded.insert(canonicalize_loose(&target));
-                                            self.invalidate_dir_cache();
-                                            keep = false;
-                                        }
-                                        Err(err) => {
-                                            error_msg = Some(format!("Create dir failed: {err}"));
-                                        }
-                                    }
-                                }
-                            }
-                            Some(false) => keep = false,
-                            None => {}
-                        }
+                        )
                     }
                     FileOpModal::Rename { target, new_name } => {
                         let subtitle = format!("Rename: {}", target.display());
-                        match render_name_prompt(
+                        render_name_prompt(
                             ui,
                             &NamePromptSpec {
                                 subtitle: &subtitle,
@@ -263,43 +261,11 @@ impl ProjectTreeState {
                             new_name,
                             &mut error_msg,
                             pal,
-                        ) {
-                            Some(true) => {
-                                if let Some(parent) = target.parent() {
-                                    let dest = parent.join(new_name.trim());
-                                    if dest == *target {
-                                        keep = false;
-                                    } else if let Err(err) = validate_non_existing_target(&dest) {
-                                        error_msg = Some(err);
-                                    } else {
-                                        match fs::rename(target.as_path(), &dest) {
-                                            Ok(()) => {
-                                                self.remap_after_rename_or_move(
-                                                    target.as_path(),
-                                                    &dest,
-                                                    project_root,
-                                                );
-                                                outcome.renamed_file = Some((target.clone(), dest));
-                                                outcome.refresh_git = true;
-                                                self.invalidate_dir_cache();
-                                                keep = false;
-                                            }
-                                            Err(err) => {
-                                                error_msg = Some(format!("Rename failed: {err}"));
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    keep = false;
-                                }
-                            }
-                            Some(false) => keep = false,
-                            None => {}
-                        }
+                        )
                     }
                     FileOpModal::Copy { target, dest_name } => {
                         let subtitle = format!("Copy: {}", target.display());
-                        match render_name_prompt(
+                        render_name_prompt(
                             ui,
                             &NamePromptSpec {
                                 subtitle: &subtitle,
@@ -310,36 +276,11 @@ impl ProjectTreeState {
                             dest_name,
                             &mut error_msg,
                             pal,
-                        ) {
-                            Some(true) => {
-                                if let Some(parent) = target.parent() {
-                                    let dest = parent.join(dest_name.trim());
-                                    if let Err(err) = validate_non_existing_target(&dest) {
-                                        error_msg = Some(err);
-                                    } else {
-                                        match fs::copy(target.as_path(), &dest) {
-                                            Ok(_) => {
-                                                outcome.open_file = Some(dest);
-                                                outcome.refresh_git = true;
-                                                self.invalidate_dir_cache();
-                                                keep = false;
-                                            }
-                                            Err(err) => {
-                                                error_msg = Some(format!("Copy failed: {err}"));
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    keep = false;
-                                }
-                            }
-                            Some(false) => keep = false,
-                            None => {}
-                        }
+                        )
                     }
                     FileOpModal::Move { target, dest_path } => {
                         let subtitle = format!("Move from: {}", target.display());
-                        match render_name_prompt(
+                        render_name_prompt(
                             ui,
                             &NamePromptSpec {
                                 subtitle: &subtitle,
@@ -350,41 +291,7 @@ impl ProjectTreeState {
                             dest_path,
                             &mut error_msg,
                             pal,
-                        ) {
-                            Some(true) => {
-                                let dest = PathBuf::from(dest_path.trim());
-                                if dest == *target {
-                                    keep = false;
-                                } else if let Err(err) = validate_non_existing_target(&dest) {
-                                    error_msg = Some(err);
-                                } else {
-                                    let mkdir_res = dest
-                                        .parent()
-                                        .filter(|p| !p.as_os_str().is_empty())
-                                        .map_or(Ok(()), fs::create_dir_all);
-                                    match mkdir_res
-                                        .and_then(|()| fs::rename(target.as_path(), &dest))
-                                    {
-                                        Ok(()) => {
-                                            self.remap_after_rename_or_move(
-                                                target.as_path(),
-                                                &dest,
-                                                project_root,
-                                            );
-                                            outcome.renamed_file = Some((target.clone(), dest));
-                                            outcome.refresh_git = true;
-                                            self.invalidate_dir_cache();
-                                            keep = false;
-                                        }
-                                        Err(err) => {
-                                            error_msg = Some(format!("Move failed: {err}"));
-                                        }
-                                    }
-                                }
-                            }
-                            Some(false) => keep = false,
-                            None => {}
-                        }
+                        )
                     }
                     FileOpModal::ConfirmDelete { target } => {
                         ui.label(
@@ -407,44 +314,190 @@ impl ProjectTreeState {
                                     .color(pal.error_color),
                             );
                         }
-                        paint_modal_footer(ui, |ui| {
+                        let decision = paint_modal_footer(ui, |ui| {
                             let cancel_clicked = dialog_button(ui, "Cancel", false, pal).clicked();
                             let delete_clicked = dialog_button(ui, "Delete", true, pal).clicked();
                             if cancel_clicked {
-                                keep = false;
-                            } else if delete_clicked || enter {
-                                let canon_target = canonicalize_loose(target.as_path());
-                                let del_res = if target.is_dir() {
-                                    fs::remove_dir_all(target.as_path())
-                                } else {
-                                    fs::remove_file(target.as_path())
-                                };
-                                match del_res {
+                                Some(ModalDecision::Cancel)
+                            } else if delete_clicked || (enter && !ui.ctx().wants_keyboard_input())
+                            {
+                                Some(ModalDecision::Confirm)
+                            } else {
+                                None
+                            }
+                        });
+                        NamePromptOutcome {
+                            decision,
+                            refocus_input: false,
+                        }
+                    }
+                }
+            });
+
+        let mut refocus_after_error = false;
+        if modal_out.dismissed {
+            keep = false;
+        } else if let Some(prompt_out) = modal_out.inner {
+            match prompt_out.decision {
+                Some(ModalDecision::Cancel) => keep = false,
+                Some(ModalDecision::Confirm) => {
+                    match &modal {
+                        FileOpModal::NewFile { parent_dir, name } => {
+                            let target = parent_dir.join(name.trim());
+                            if let Err(err) = validate_non_existing_target(&target) {
+                                error_msg = Some(err);
+                            } else {
+                                let mkdir_res = target.parent().map_or(Ok(()), fs::create_dir_all);
+                                match mkdir_res.and_then(|()| fs::write(&target, "")) {
                                     Ok(()) => {
-                                        self.prune_deleted_target(target.as_path(), &canon_target);
-                                        // Do not read file contents into memory prior to deletion
-                                        // (avoids stalls/OOM on large or binary files).
-                                        outcome.deleted_file =
-                                            Some((target.clone(), String::new()));
+                                        outcome.created_file = Some(target.clone());
+                                        outcome.open_file = Some(target);
                                         outcome.refresh_git = true;
                                         self.invalidate_dir_cache();
                                         keep = false;
                                     }
                                     Err(err) => {
-                                        error_msg = Some(format!("Delete failed: {err}"));
+                                        error_msg = Some(format!("Create failed: {err}"));
                                     }
                                 }
                             }
-                        });
+                        }
+                        FileOpModal::NewDir { parent_dir, name } => {
+                            let target = parent_dir.join(name.trim());
+                            if let Err(err) = validate_non_existing_target(&target) {
+                                error_msg = Some(err);
+                            } else {
+                                match fs::create_dir_all(&target) {
+                                    Ok(()) => {
+                                        self.expanded.insert(canonicalize_loose(&target));
+                                        self.invalidate_dir_cache();
+                                        keep = false;
+                                    }
+                                    Err(err) => {
+                                        error_msg = Some(format!("Create dir failed: {err}"));
+                                    }
+                                }
+                            }
+                        }
+                        FileOpModal::Rename { target, new_name } => {
+                            if let Some(parent) = target.parent() {
+                                let dest = parent.join(new_name.trim());
+                                if dest == *target {
+                                    keep = false;
+                                } else if let Err(err) = validate_non_existing_target(&dest) {
+                                    error_msg = Some(err);
+                                } else {
+                                    match fs::rename(target.as_path(), &dest) {
+                                        Ok(()) => {
+                                            self.remap_after_rename_or_move(
+                                                target.as_path(),
+                                                &dest,
+                                                project_root,
+                                            );
+                                            outcome.renamed_file = Some((target.clone(), dest));
+                                            outcome.refresh_git = true;
+                                            self.invalidate_dir_cache();
+                                            keep = false;
+                                        }
+                                        Err(err) => {
+                                            error_msg = Some(format!("Rename failed: {err}"));
+                                        }
+                                    }
+                                }
+                            } else {
+                                keep = false;
+                            }
+                        }
+                        FileOpModal::Copy { target, dest_name } => {
+                            if let Some(parent) = target.parent() {
+                                let dest = parent.join(dest_name.trim());
+                                if let Err(err) = validate_non_existing_target(&dest) {
+                                    error_msg = Some(err);
+                                } else {
+                                    match fs::copy(target.as_path(), &dest) {
+                                        Ok(_) => {
+                                            outcome.open_file = Some(dest);
+                                            outcome.refresh_git = true;
+                                            self.invalidate_dir_cache();
+                                            keep = false;
+                                        }
+                                        Err(err) => {
+                                            error_msg = Some(format!("Copy failed: {err}"));
+                                        }
+                                    }
+                                }
+                            } else {
+                                keep = false;
+                            }
+                        }
+                        FileOpModal::Move { target, dest_path } => {
+                            let dest = PathBuf::from(dest_path.trim());
+                            if dest == *target {
+                                keep = false;
+                            } else if let Err(err) = validate_non_existing_target(&dest) {
+                                error_msg = Some(err);
+                            } else {
+                                let mkdir_res = dest
+                                    .parent()
+                                    .filter(|p| !p.as_os_str().is_empty())
+                                    .map_or(Ok(()), fs::create_dir_all);
+                                match mkdir_res.and_then(|()| fs::rename(target.as_path(), &dest)) {
+                                    Ok(()) => {
+                                        self.remap_after_rename_or_move(
+                                            target.as_path(),
+                                            &dest,
+                                            project_root,
+                                        );
+                                        outcome.renamed_file = Some((target.clone(), dest));
+                                        outcome.refresh_git = true;
+                                        self.invalidate_dir_cache();
+                                        keep = false;
+                                    }
+                                    Err(err) => {
+                                        error_msg = Some(format!("Move failed: {err}"));
+                                    }
+                                }
+                            }
+                        }
+                        FileOpModal::ConfirmDelete { target } => {
+                            let canon_target = canonicalize_loose(target.as_path());
+                            let del_res = if target.is_dir() {
+                                fs::remove_dir_all(target.as_path())
+                            } else {
+                                fs::remove_file(target.as_path())
+                            };
+                            match del_res {
+                                Ok(()) => {
+                                    self.prune_deleted_target(target.as_path(), &canon_target);
+                                    // Do not read file contents into memory prior to deletion
+                                    // (avoids stalls/OOM on large or binary files).
+                                    outcome.deleted_file = Some((target.clone(), String::new()));
+                                    outcome.refresh_git = true;
+                                    self.invalidate_dir_cache();
+                                    keep = false;
+                                }
+                                Err(err) => {
+                                    error_msg = Some(format!("Delete failed: {err}"));
+                                }
+                            }
+                        }
+                    }
+                    if keep && prompt_out.refocus_input {
+                        refocus_after_error = true;
                     }
                 }
-            });
-
-        if modal_out.dismissed {
-            keep = false;
+                None => {
+                    if prompt_out.refocus_input {
+                        refocus_after_error = true;
+                    }
+                }
+            }
         }
 
         if keep {
+            if refocus_after_error {
+                self.file_op_modal_focused_title = None;
+            }
             self.file_op_modal = Some(modal);
             self.file_op_error = error_msg;
         } else {

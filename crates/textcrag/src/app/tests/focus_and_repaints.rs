@@ -716,7 +716,8 @@ fn round17_modal_layer_tab_isolation_header_guards_and_unified_click() {
     assert_eq!(modal_layer.order, egui::Order::Middle);
 
     // Press Tab repeatedly while Settings is open; focus must never escape to the background
-    // Commit button or land on the non-focusable scrim, and Enter/Space must not commit.
+    // Commit button or land on the non-focusable scrim Area move widget, and Enter/Space must not commit.
+    let scrim_move_id = egui::Id::new(("textcrag_scrim", "settings_dialog")).with("move");
     for _ in 0..8 {
         let mut r_tab = make_raw(1400.0, 900.0);
         r_tab.events.push(egui::Event::Key {
@@ -727,8 +728,18 @@ fn round17_modal_layer_tab_isolation_header_guards_and_unified_click() {
             modifiers: egui::Modifiers::NONE,
         });
         let _ = run_frame(&ctx, &mut app, r_tab);
+        let focused = ctx.memory(egui::Memory::focused);
+        assert!(
+            focused.is_some(),
+            "Tab inside open Settings modal must focus an interactive modal control"
+        );
         assert_ne!(
-            ctx.memory(egui::Memory::focused),
+            focused,
+            Some(scrim_move_id),
+            "Tab inside open modal must never land on the non-focusable scrim Area move widget"
+        );
+        assert_ne!(
+            focused,
             Some(commit_btn_id),
             "Tab inside open modal must never escape to background Commit button"
         );

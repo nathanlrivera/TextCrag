@@ -74,6 +74,9 @@ impl BranchesPopup {
         self.selected_idx = model.clamp_selection(self.selected_idx);
 
         let mut nav_scroll = false;
+        let plain_enter_pressed = !popup_open
+            && !esc_pressed
+            && ctx.input(|i| i.key_pressed(Key::Enter) && !i.key_pressed(Key::Escape));
         if !self.creating_new && !popup_open && visible_len > 0 {
             if ctx.input(|i| i.key_pressed(Key::ArrowDown)) {
                 self.selected_idx = model.move_down(self.selected_idx);
@@ -83,14 +86,6 @@ impl BranchesPopup {
                 self.selected_idx = BranchTreeModel::move_up(self.selected_idx);
                 nav_scroll = true;
             }
-            if ctx.input(|i| i.key_pressed(Key::Enter)) {
-                if let Some(target) =
-                    model.resolve_enter_checkout(&self.branches, self.selected_idx)
-                {
-                    out.checkout = Some(target);
-                    close = true;
-                }
-            }
         }
 
         paint_modal_scrim(ctx, "git_branches", pal);
@@ -98,6 +93,9 @@ impl BranchesPopup {
         let max_w = (safe_screen.width() - 20.0).max(260.0);
         let mut open_submenu_layer: Option<egui::LayerId> = None;
         let mut submenu_closed_this_frame = false;
+        let mut focused_search_this_frame = false;
+        let mut search_had_or_lost_focus = false;
+        let mut new_branch_clicked = false;
         let win_resp = egui::Window::new("Git Branches")
             .order(egui::Order::Foreground)
             .title_bar(false)
@@ -117,6 +115,7 @@ impl BranchesPopup {
                     .inner_margin(Margin::same(16))
                     .show(ui, |ui| {
                         let mut req_focus = self.focus_input && !self.creating_new;
+                        focused_search_this_frame = req_focus;
                         let search_resp = popup_search_box(
                             ui,
                             &mut self.query,
@@ -125,6 +124,8 @@ impl BranchesPopup {
                             "branches_quick_filter",
                             pal,
                         );
+                        search_had_or_lost_focus =
+                            search_resp.has_focus() || search_resp.lost_focus();
                         if search_resp.changed() {
                             self.selected_idx = 0;
                         }
@@ -158,11 +159,12 @@ impl BranchesPopup {
                                     self.creating_new = false;
                                     self.creating_new_was_open = false;
                                     self.focus_input = true;
-                                } else if (create_clicked
-                                    || (enter
-                                        && (focus_new_branch
-                                            || (!search_resp.has_focus()
-                                                && !search_resp.lost_focus()))))
+                                } else if !close
+                                    && (create_clicked
+                                        || (enter
+                                            && (focus_new_branch
+                                                || te.has_focus()
+                                                || te.lost_focus())))
                                     && !self.new_branch_name.trim().is_empty()
                                 {
                                     out.create_and_checkout =
@@ -177,6 +179,7 @@ impl BranchesPopup {
                             self.creating_new_was_open = false;
                             if compact_button(ui, "+ New Branch...", false, pal).clicked() {
                                 self.creating_new = true;
+                                new_branch_clicked = true;
                             }
                         }
                         ui.add_space(10.0);
@@ -413,6 +416,25 @@ impl BranchesPopup {
             });
 
         let any_submenu_open = open_submenu_layer.is_some();
+        if !self.creating_new
+            && !popup_open
+            && !any_submenu_open
+            && !close
+            && !new_branch_clicked
+            && out.checkout.is_none()
+            && out.merge_into_current.is_none()
+            && out.delete_branch.is_none()
+            && visible_len > 0
+            && plain_enter_pressed
+            && (focused_search_this_frame
+                || search_had_or_lost_focus
+                || !ctx.wants_keyboard_input())
+        {
+            if let Some(target) = model.resolve_enter_checkout(&self.branches, self.selected_idx) {
+                out.checkout = Some(target);
+                close = true;
+            }
+        }
         if let Some(wr) = win_resp {
             keep_popups_above_modal(ctx, wr.response.layer_id, open_submenu_layer);
             if clicked_outside_window(

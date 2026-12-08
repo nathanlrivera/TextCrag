@@ -341,6 +341,9 @@ impl FindInFilesDialog {
         let mut close = false;
         let mut dirty_query = false;
         let mut nav_scroll = false;
+        let mut plain_enter_pressed = false;
+        let mut input_had_enter = false;
+        let mut action_button_clicked = false;
 
         self.selected = FindInFilesModel::clamp_selection(self.selected, self.matches.len());
 
@@ -355,10 +358,7 @@ impl FindInFilesDialog {
                     out.pin_to_find_window = true;
                     close = true;
                 } else if i.key_pressed(Key::Enter) && !self.matches.is_empty() {
-                    if let Some(m) = self.matches.get(self.selected) {
-                        out.open_in_editor = Some((m.path.clone(), m.line, m.col_start));
-                        close = true;
-                    }
+                    plain_enter_pressed = true;
                 } else if !self.matches.is_empty() && i.key_pressed(Key::ArrowDown) {
                     self.selected =
                         FindInFilesModel::step_selection_down(self.selected, self.matches.len());
@@ -436,11 +436,12 @@ impl FindInFilesDialog {
                     (FindInFilesScopeTab::VcsChanged, "Git Changed"),
                 ];
                 for (tab, lbl) in scopes {
-                    if compact_button(ui, lbl, self.scope_tab == tab, pal).clicked()
-                        && self.scope_tab != tab
-                    {
-                        self.scope_tab = tab;
-                        dirty_query = true;
+                    if compact_button(ui, lbl, self.scope_tab == tab, pal).clicked() {
+                        action_button_clicked = true;
+                        if self.scope_tab != tab {
+                            self.scope_tab = tab;
+                            dirty_query = true;
+                        }
                     }
                 }
                 ui.add_space(6.0);
@@ -448,15 +449,16 @@ impl FindInFilesDialog {
                 ui.add_space(6.0);
                 ui.label("File mask:");
                 let mask_w = (ui.available_width() - 38.0).clamp(90.0, 200.0 * pal.m.scale);
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut self.file_mask)
-                            .margin(Margin::symmetric(8, 5))
-                            .desired_width(mask_w)
-                            .hint_text("*.rs, !*test*"),
-                    )
-                    .changed()
-                {
+                let mask_resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.file_mask)
+                        .margin(Margin::symmetric(8, 5))
+                        .desired_width(mask_w)
+                        .hint_text("*.rs, !*test*"),
+                );
+                if mask_resp.has_focus() || mask_resp.lost_focus() {
+                    input_had_enter = true;
+                }
+                if mask_resp.changed() {
                     dirty_query = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -468,6 +470,7 @@ impl FindInFilesDialog {
                         "Close (Esc)",
                         pal,
                     ) {
+                        action_button_clicked = true;
                         close = true;
                     }
                 });
@@ -488,19 +491,24 @@ impl FindInFilesDialog {
                             ui.label("Directory:");
                         },
                     );
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.dir_input)
-                                .margin(Margin::symmetric(6, 4))
-                                .desired_width(
-                                    (body_w - label_col_w - 150.0 * pal.m.scale).max(160.0),
-                                ),
-                        )
-                        .changed()
-                    {
+                    let dir_resp = ui.add(
+                        egui::TextEdit::singleline(&mut self.dir_input)
+                            .margin(Margin::symmetric(6, 4))
+                            .desired_width(
+                                (body_w - label_col_w - 150.0 * pal.m.scale).max(160.0),
+                            ),
+                    );
+                    if dir_resp.has_focus() || dir_resp.lost_focus() {
+                        input_had_enter = true;
+                    }
+                    if dir_resp.changed() {
                         dirty_query = true;
                     }
-                    if ui.checkbox(&mut self.recursive, "Recursively").changed() {
+                    let rec_resp = ui.checkbox(&mut self.recursive, "Recursively");
+                    if rec_resp.clicked() || rec_resp.changed() {
+                        action_button_clicked = true;
+                    }
+                    if rec_resp.changed() {
                         dirty_query = true;
                     }
                 });
@@ -526,6 +534,10 @@ impl FindInFilesDialog {
                     qr.request_focus();
                     self.focus_query = false;
                     dirty_query = true;
+                    input_had_enter = true;
+                }
+                if qr.has_focus() || qr.lost_focus() {
+                    input_had_enter = true;
                 }
                 if qr.changed() {
                     dirty_query = true;
@@ -536,6 +548,7 @@ impl FindInFilesDialog {
                         .on_hover_text("Match Case")
                         .clicked()
                     {
+                        action_button_clicked = true;
                         self.opts.case_sensitive = !self.opts.case_sensitive;
                         dirty_query = true;
                     }
@@ -543,6 +556,7 @@ impl FindInFilesDialog {
                         .on_hover_text("Whole Words")
                         .clicked()
                     {
+                        action_button_clicked = true;
                         self.opts.whole_word = !self.opts.whole_word;
                         dirty_query = true;
                     }
@@ -550,6 +564,7 @@ impl FindInFilesDialog {
                         .on_hover_text("Regular Expression")
                         .clicked()
                     {
+                        action_button_clicked = true;
                         self.opts.use_regex = !self.opts.use_regex;
                         dirty_query = true;
                     }
@@ -557,6 +572,7 @@ impl FindInFilesDialog {
                         .on_hover_text("Preserve Case")
                         .clicked()
                     {
+                        action_button_clicked = true;
                         self.opts.preserve_case = !self.opts.preserve_case;
                     }
                 });
@@ -589,12 +605,15 @@ impl FindInFilesDialog {
                             ui.label("Replace:");
                         },
                     );
-                    ui.add(
+                    let rep_resp = ui.add(
                         egui::TextEdit::singleline(&mut self.replacement)
                             .margin(Margin::symmetric(6, 4))
                             .desired_width(input_w)
                             .hint_text("Replacement text..."),
                     );
+                    if rep_resp.has_focus() || rep_resp.lost_focus() {
+                        input_had_enter = true;
+                    }
                     ui.add_enabled_ui(
                         FindInFilesModel::can_replace_all(
                             self.is_searching,
@@ -604,6 +623,7 @@ impl FindInFilesDialog {
                         ),
                         |ui| {
                             if dialog_button(ui, "Replace All", true, pal).clicked() {
+                                action_button_clicked = true;
                                 out.replace_all_requested = true;
                                 close = true;
                             }
@@ -674,6 +694,7 @@ impl FindInFilesDialog {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if dialog_button(ui, "Close", false, pal).clicked() {
+                        action_button_clicked = true;
                         close = true;
                     }
                     let pin_shortcut = if cfg!(target_os = "macos") {
@@ -686,6 +707,7 @@ impl FindInFilesDialog {
                             .on_hover_text(format!("Pin results to Find panel ({pin_shortcut})"))
                             .clicked()
                         {
+                            action_button_clicked = true;
                             out.pin_to_find_window = true;
                             close = true;
                         }
@@ -897,6 +919,19 @@ impl FindInFilesDialog {
             }
         });
 
+        if plain_enter_pressed
+            && !close
+            && !action_button_clicked
+            && out.open_in_editor.is_none()
+            && !self.matches.is_empty()
+            && (input_had_enter || !ctx.wants_keyboard_input())
+        {
+            if let Some(m) = self.matches.get(self.selected) {
+                out.open_in_editor = Some((m.path.clone(), m.line, m.col_start));
+                close = true;
+            }
+        }
+
         if let Some(ref wr) = win_resp {
             keep_popups_above_modal(ctx, wr.response.layer_id, None);
         }
@@ -906,6 +941,8 @@ impl FindInFilesDialog {
             self.open = false;
             self.was_open = false;
             self.cancel_in_flight();
+            crate::theme::clear_egui_focus(ctx);
+            ctx.request_repaint();
         }
         out
     }

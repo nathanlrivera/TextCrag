@@ -265,17 +265,17 @@ pub(super) fn hash_fold_regions(folds: &[FoldRegion]) -> u64 {
 /// toggling diff/JSON folds never leaves stale wrapped rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SoftWrapCacheKey {
-    pub buf_version: u64,
-    pub wrap_cols: usize,
-    pub tab_width: usize,
-    pub total_lines: usize,
-    pub collapsed_count: usize,
-    pub collapsed_hash: u64,
-    pub custom_folds_count: usize,
-    pub custom_folds_hash: u64,
-    pub snap_folds_count: usize,
-    pub snap_folds_hash: u64,
-    pub filter_gen: u64,
+    pub(super) buf_version: u64,
+    pub(super) wrap_cols: usize,
+    pub(super) tab_width: usize,
+    pub(super) total_lines: usize,
+    pub(super) collapsed_count: usize,
+    pub(super) collapsed_hash: u64,
+    pub(super) custom_folds_count: usize,
+    pub(super) custom_folds_hash: u64,
+    pub(super) snap_folds_count: usize,
+    pub(super) snap_folds_hash: u64,
+    pub(super) filter_gen: u64,
 }
 
 #[derive(Debug)]
@@ -358,27 +358,27 @@ impl SoftWrapLayout {
 /// Geometry inputs required to compute viewport gutter and text rectangles.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct GutterMetricsInput {
-    pub full_rect: Rect,
-    pub total_lines: usize,
-    pub char_width: f32,
-    pub scale: f32,
-    pub show_line_numbers: bool,
-    pub show_blame: bool,
-    pub has_blame_lines: bool,
-    pub compact_embed: bool,
-    pub has_custom_folds: bool,
+    pub(super) full_rect: Rect,
+    pub(super) total_lines: usize,
+    pub(super) char_width: f32,
+    pub(super) scale: f32,
+    pub(super) show_line_numbers: bool,
+    pub(super) show_blame: bool,
+    pub(super) has_blame_lines: bool,
+    pub(super) compact_embed: bool,
+    pub(super) has_custom_folds: bool,
 }
 
 /// Computed horizontal zones and screen rectangles for left gutter, text area, and right gutter.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct GutterMetrics {
-    pub blame_width: f32,
-    pub line_num_w: f32,
-    pub line_num_right_pad: f32,
-    pub code_pad_x: f32,
-    pub gutter_rect: Rect,
-    pub text_rect: Rect,
-    pub right_gutter_rect: Rect,
+    pub(super) blame_width: f32,
+    pub(super) line_num_w: f32,
+    pub(super) line_num_right_pad: f32,
+    pub(super) code_pad_x: f32,
+    pub(super) gutter_rect: Rect,
+    pub(super) text_rect: Rect,
+    pub(super) right_gutter_rect: Rect,
 }
 
 impl GutterMetrics {
@@ -444,13 +444,13 @@ impl GutterMetrics {
 /// Metrics for translating screen pointer coordinates to `(line_idx, char_col, visual_col)`.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PointerHitMetrics {
-    pub text_min: Pos2,
-    pub code_pad_x: f32,
-    pub scroll_x: f32,
-    pub scroll_y: f32,
-    pub line_height: f32,
-    pub char_width: f32,
-    pub tab_width: usize,
+    pub(super) text_min: Pos2,
+    pub(super) code_pad_x: f32,
+    pub(super) scroll_x: f32,
+    pub(super) scroll_y: f32,
+    pub(super) line_height: f32,
+    pub(super) char_width: f32,
+    pub(super) tab_width: usize,
 }
 
 /// Maps a screen pointer position to `(buffer_line, char_col, line_visual_col)`,

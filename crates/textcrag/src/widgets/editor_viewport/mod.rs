@@ -375,7 +375,7 @@ pub(crate) fn show_editor_viewport(
             &id_salt,
             buf,
             view,
-            ctx_data.allow_input,
+            ctx_data.allow_input || ctx_data.is_focused,
             pal,
             &mut outcome,
         );
