@@ -42,6 +42,7 @@ impl TextCragApp {
         body_ui.spacing_mut().item_spacing.y = 0.0;
         let ui = &mut body_ui;
 
+        let prev_focus = self.panels.focus;
         let focused = self.panels.focus == FocusTarget::ToolWindow(tw);
         let sub = match tw {
             ToolWindowId::Project => self
@@ -86,31 +87,37 @@ impl TextCragApp {
                 self.gc_unused_buffers();
             }
             self.panels.focus = FocusTarget::Editor;
+            ui.ctx().request_repaint();
             return;
         }
         if hdr.clicked_new_file {
             self.panels
                 .project_tree
                 .trigger_new_file(self.workspace.project_root.as_deref());
+            ui.ctx().request_repaint();
         }
         if hdr.clicked_new_dir {
             self.panels
                 .project_tree
                 .trigger_new_dir(self.workspace.project_root.as_deref());
+            ui.ctx().request_repaint();
         }
         if hdr.clicked_compare_selected {
             if let Some((a, b)) = self.panels.project_tree.selected_compare_pair() {
                 self.open_compare_files(&a, &b);
                 dispatched.retain(|act_id| *act_id != ActionId::CompareFiles);
+                ui.ctx().request_repaint();
             }
         }
         if hdr.toggle_compact_folders {
             self.cfg.compact_folders = !self.cfg.compact_folders;
             self.save_config();
+            ui.ctx().request_repaint();
         }
         if hdr.toggle_always_select_open {
             self.cfg.always_select_open_file = !self.cfg.always_select_open_file;
             self.save_config();
+            ui.ctx().request_repaint();
         }
 
         let blocking_confirm = self.modals.blocking_confirm_modal_open();
@@ -591,6 +598,9 @@ impl TextCragApp {
                     }
                 }
             }
+        }
+        if self.panels.focus != prev_focus {
+            ui.ctx().request_repaint();
         }
     }
 

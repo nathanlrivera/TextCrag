@@ -310,6 +310,9 @@ impl ProjectTreeState {
             }
         }
 
+        if !pending_actions.is_empty() {
+            ui.ctx().request_repaint();
+        }
         for action in pending_actions {
             match action {
                 RowAction::None => {}

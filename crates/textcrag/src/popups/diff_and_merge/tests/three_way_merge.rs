@@ -637,4 +637,73 @@ fn three_way_merge_resolution_non_conflicting_cancel_and_unequal_scroll_sync() {
         std::time::Duration::ZERO,
         "3-way Cancel button must request an immediate repaint"
     );
+
+    // 3. Unequal-height 3-way scroll sync: scrolling long Left past short Center's max_scroll_y
+    //    must clamp Center cleanly without snapping Left back or entering a 0ms repaint loop.
+    let base_short = (0..15).map(|i| format!("b_{i}\n")).collect::<String>();
+    let long_side = (0..100).map(|i| format!("l_{i}\n")).collect::<String>();
+    let mut tab_uneq = MergeTabState::new(
+        "src/unequal.rs".into(),
+        ThreeWayDocument::from_three_blobs(&base_short, &long_side, &long_side),
+        None,
+    );
+    tab_uneq
+        .center_buf
+        .replace_all_text(&base_short, &mut tab_uneq.center_view.carets);
+    let ctx_uneq = make_ctx();
+    let _ = ctx_uneq.run(raw(vec![], 1200.0, 560.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = tab_uneq.show_in_tab(ui, 503, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+    let left_pt = Pos2::new(180.0, 260.0);
+    let wheel_down = vec![
+        Event::PointerMoved(left_pt),
+        Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -700.0),
+            modifiers: Modifiers::NONE,
+        },
+    ];
+    let _ = ctx_uneq.run(raw(wheel_down, 1200.0, 560.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = tab_uneq.show_in_tab(ui, 503, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+    for _ in 0..25 {
+        let _ = ctx_uneq.run(raw(vec![], 1200.0, 560.0), |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = tab_uneq.show_in_tab(ui, 503, 1, true, &cfg, test_keymap(), &pal);
+            });
+        });
+        if ctx_uneq.input(|i| i.smooth_scroll_delta.length() < 0.01) {
+            break;
+        }
+    }
+    let mut settled_delay = std::time::Duration::ZERO;
+    for _ in 0..3 {
+        let out = ctx_uneq.run(raw(vec![], 1200.0, 560.0), |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = tab_uneq.show_in_tab(ui, 503, 1, true, &cfg, test_keymap(), &pal);
+            });
+        });
+        settled_delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    }
+    assert!(
+        tab_uneq.left_view.scroll_y >= 600.0 && tab_uneq.right_view.scroll_y >= 600.0,
+        "long Left and Right panes must stay scrolled past short Center without snap-back: left={} center={} right={}",
+        tab_uneq.left_view.scroll_y,
+        tab_uneq.center_view.scroll_y,
+        tab_uneq.right_view.scroll_y
+    );
+    assert!(
+        tab_uneq.center_view.scroll_y < tab_uneq.left_view.scroll_y,
+        "short Center pane must stay clamped below long Left's scroll_y: center={} left={}",
+        tab_uneq.center_view.scroll_y,
+        tab_uneq.left_view.scroll_y
+    );
+    assert!(
+        settled_delay > std::time::Duration::ZERO,
+        "unequal-height 3-way scroll sync must settle without a 0ms repaint loop (got {settled_delay:?})"
+    );
 }

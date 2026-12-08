@@ -61,12 +61,12 @@ pub(super) struct SplitCanvasDeps<'a> {
     pub(super) cfg: &'a AppConfig,
     pub(super) keymap: &'a KeymapRegistry,
     pub(super) vfs: &'a mut WorkspaceVfs,
-    pub(super) active_group_id: &'a mut u64,
+    pub(super) active_group_id: u64,
     pub(super) nav_history: &'a mut NavHistory,
     pub(super) syntax: &'a SyntaxCacheState,
     pub(super) vcs: &'a VcsState,
     pub(super) diff_merge: &'a mut DiffMergeRegistry,
-    pub(super) focus: &'a mut FocusTarget,
+    pub(super) focus: FocusTarget,
     pub(super) any_modal_open: bool,
     pub(super) in_memory_mode: bool,
 }
@@ -321,7 +321,7 @@ fn render_leaf_group(
 ) {
     let pal = sctx.pal;
     let gid = group.id;
-    let is_active_group = *deps.active_group_id == gid;
+    let is_active_group = deps.active_group_id == gid;
     let tab_h = pal.m.tab_h;
 
     let (tab_rect_opt, editor_rect) = if group.tabs.is_empty() {
@@ -366,7 +366,7 @@ fn render_leaf_group(
             match tab.kind {
                 TabKind::Diff(did) => {
                     let is_focused = is_active_group
-                        && *deps.focus == FocusTarget::Editor
+                        && deps.focus == FocusTarget::Editor
                         && !deps.any_modal_open;
                     if let Some(diff) = deps.diff_merge.diff_tabs.get_mut(&did) {
                         let d_out = diff.show_in_tab(
@@ -409,7 +409,7 @@ fn render_leaf_group(
                 }
                 TabKind::Merge(mid) => {
                     let is_focused = is_active_group
-                        && *deps.focus == FocusTarget::Editor
+                        && deps.focus == FocusTarget::Editor
                         && !deps.any_modal_open;
                     if let Some(merge) = deps.diff_merge.merge_tabs.get_mut(&mid) {
                         let m_out = merge.show_in_tab(
@@ -487,7 +487,7 @@ fn render_buffer_tab(
         .cloned()
         .unwrap_or_else(|| Arc::from([]));
 
-    let is_focused = is_active_group && *deps.focus == FocusTarget::Editor && !deps.any_modal_open;
+    let is_focused = is_active_group && deps.focus == FocusTarget::Editor && !deps.any_modal_open;
     view.log_filter.async_mode = !deps.in_memory_mode;
     match deps.vcs.staged_hunks_cache.get(&bid) {
         Some(arc) => {
@@ -524,8 +524,7 @@ fn render_buffer_tab(
     }
 
     if ev_out.clicked_focus {
-        *deps.active_group_id = gid;
-        *deps.focus = FocusTarget::Editor;
+        actions.push(SplitUiAction::FocusGroup(gid));
     }
     if ev_out.edited {
         if let Some(buf) = deps.vfs.get(bid) {
