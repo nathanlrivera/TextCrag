@@ -492,11 +492,14 @@ impl DiffTabState {
             ui.painter()
                 .text(r.center(), egui::Align2::CENTER_CENTER, label, font, col);
             if resp.clicked() {
-                if self.clear_same_frame_inline_commit() {
-                    ui.ctx().request_repaint();
-                }
+                let mode_changed =
+                    self.unified_mode != unified_val || self.editing_unified_line.is_some();
+                let cleared = self.clear_same_frame_inline_commit();
                 self.commit_unified_inline_edit();
                 self.unified_mode = unified_val;
+                if mode_changed || cleared {
+                    ui.ctx().request_repaint();
+                }
                 out.clicked_focus = true;
             }
         }
@@ -520,11 +523,10 @@ impl DiffTabState {
                 for &mode in DiffIgnoreMode::all() {
                     let sel = self.diff_opts.ignore == mode;
                     if menu_row(ui, Some(sel), mode.label(), "", pal) {
-                        if self.clear_same_frame_inline_commit() {
-                            ui.ctx().request_repaint();
-                        }
+                        let _ = self.clear_same_frame_inline_commit();
                         self.commit_unified_inline_edit();
                         self.diff_opts.ignore = mode;
+                        ui.ctx().request_repaint();
                         out.clicked_focus = true;
                         ui.close_menu();
                     }
@@ -549,11 +551,10 @@ impl DiffTabState {
                 for &mode in DiffHighlightMode::all() {
                     let sel = self.diff_opts.highlight == mode;
                     if menu_row(ui, Some(sel), mode.label(), "", pal) {
-                        if self.clear_same_frame_inline_commit() {
-                            ui.ctx().request_repaint();
-                        }
+                        let _ = self.clear_same_frame_inline_commit();
                         self.commit_unified_inline_edit();
                         self.diff_opts.highlight = mode;
+                        ui.ctx().request_repaint();
                         out.clicked_focus = true;
                         ui.close_menu();
                     }
@@ -618,11 +619,10 @@ impl DiffTabState {
             pal,
             |ui| {
                 if menu_row(ui, Some(self.sync_scroll), "Synchronize Scrolling", "", pal) {
-                    if self.clear_same_frame_inline_commit() {
-                        ui.ctx().request_repaint();
-                    }
+                    let _ = self.clear_same_frame_inline_commit();
                     self.commit_unified_inline_edit();
                     self.sync_scroll = !self.sync_scroll;
+                    ui.ctx().request_repaint();
                     out.clicked_focus = true;
                     ui.close_menu();
                 }
@@ -633,63 +633,57 @@ impl DiffTabState {
                     "",
                     pal,
                 ) {
-                    if self.clear_same_frame_inline_commit() {
-                        ui.ctx().request_repaint();
-                    }
+                    let _ = self.clear_same_frame_inline_commit();
                     self.commit_unified_inline_edit();
                     self.collapse_unchanged = !self.collapse_unchanged;
+                    ui.ctx().request_repaint();
                     out.clicked_focus = true;
                     ui.close_menu();
                 }
                 if menu_row(ui, Some(self.disable_editing), "Disable Editing", "", pal) {
-                    if self.clear_same_frame_inline_commit() {
-                        ui.ctx().request_repaint();
-                    }
+                    let _ = self.clear_same_frame_inline_commit();
                     if !self.disable_editing {
                         self.commit_unified_inline_edit();
                     }
                     self.disable_editing = !self.disable_editing;
+                    ui.ctx().request_repaint();
                     out.clicked_focus = true;
                     ui.close_menu();
                 }
                 menu_separator(ui, pal);
                 let ws = self.view_overrides.effective_show_whitespaces(cfg);
                 if menu_row(ui, Some(ws), "Show Whitespaces", "", pal) {
-                    if self.clear_same_frame_inline_commit() {
-                        ui.ctx().request_repaint();
-                    }
+                    let _ = self.clear_same_frame_inline_commit();
                     self.commit_unified_inline_edit();
                     self.view_overrides.show_whitespaces = Some(!ws);
+                    ui.ctx().request_repaint();
                     out.clicked_focus = true;
                     ui.close_menu();
                 }
                 let ln = self.view_overrides.effective_show_line_numbers(cfg);
                 if menu_row(ui, Some(ln), "Show Line Numbers", "", pal) {
-                    if self.clear_same_frame_inline_commit() {
-                        ui.ctx().request_repaint();
-                    }
+                    let _ = self.clear_same_frame_inline_commit();
                     self.commit_unified_inline_edit();
                     self.view_overrides.show_line_numbers = Some(!ln);
+                    ui.ctx().request_repaint();
                     out.clicked_focus = true;
                     ui.close_menu();
                 }
                 let ig = self.view_overrides.effective_show_indent_guides(cfg);
                 if menu_row(ui, Some(ig), "Show Indent Guides", "", pal) {
-                    if self.clear_same_frame_inline_commit() {
-                        ui.ctx().request_repaint();
-                    }
+                    let _ = self.clear_same_frame_inline_commit();
                     self.commit_unified_inline_edit();
                     self.view_overrides.show_indent_guides = Some(!ig);
+                    ui.ctx().request_repaint();
                     out.clicked_focus = true;
                     ui.close_menu();
                 }
                 let sw = self.view_overrides.effective_soft_wrap(cfg);
                 if menu_row(ui, Some(sw), "Soft Wrap", "", pal) {
-                    if self.clear_same_frame_inline_commit() {
-                        ui.ctx().request_repaint();
-                    }
+                    let _ = self.clear_same_frame_inline_commit();
                     self.commit_unified_inline_edit();
                     self.view_overrides.soft_wrap = Some(!sw);
+                    ui.ctx().request_repaint();
                     out.clicked_focus = true;
                     ui.close_menu();
                 }
@@ -1039,8 +1033,6 @@ impl DiffTabState {
                 Stroke::new(1.0_f32, pal.border_dark),
             );
 
-            let prev_ly = self.left_view.scroll_y;
-            let prev_ry = self.right_view.scroll_y;
             self.snapshot_paired_fold_states();
 
             let left_focused =
@@ -1111,6 +1103,12 @@ impl DiffTabState {
                 self.active_pane_right = true;
                 out.clicked_focus = true;
             }
+            if l_ev.edited {
+                self.active_pane_right = false;
+            }
+            if r_ev.edited {
+                self.active_pane_right = true;
+            }
             if l_ev.edited || r_ev.edited {
                 ui.ctx().request_repaint();
             }
@@ -1150,7 +1148,7 @@ impl DiffTabState {
 
                 // Hunk-aligned proportional synchronized scroll (when enabled)
                 if self.sync_scroll {
-                    if (cur_ly - prev_ly).abs() > 0.1 {
+                    if (cur_ly - l_ev.pre_input_scroll_y).abs() > 0.1 {
                         let mapped = map_scroll_across_diff_map(
                             &self.cached_diff,
                             cur_ly,
@@ -1158,12 +1156,13 @@ impl DiffTabState {
                             left_visible,
                             right_visible,
                             true,
-                        );
+                        )
+                        .clamp(0.0, r_ev.max_scroll_y);
                         if (mapped - cur_ry).abs() > 0.1 {
                             cur_ry = mapped;
                             ui.ctx().request_repaint();
                         }
-                    } else if (cur_ry - prev_ry).abs() > 0.1 {
+                    } else if (cur_ry - r_ev.pre_input_scroll_y).abs() > 0.1 {
                         let mapped = map_scroll_across_diff_map(
                             &self.cached_diff,
                             cur_ry,
@@ -1171,7 +1170,8 @@ impl DiffTabState {
                             right_visible,
                             left_visible,
                             false,
-                        );
+                        )
+                        .clamp(0.0, l_ev.max_scroll_y);
                         if (mapped - cur_ly).abs() > 0.1 {
                             cur_ly = mapped;
                             ui.ctx().request_repaint();

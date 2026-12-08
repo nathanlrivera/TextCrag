@@ -723,6 +723,7 @@ impl DiffTabState {
             self.editing_unified_line = None;
             ui.ctx().request_repaint();
         } else if let Some((r_idx, new_txt)) = commit_edit_line {
+            self.active_pane_right = true;
             self.editing_unified_line = Some((r_idx, new_txt));
             self.commit_unified_inline_edit_with_frame(Some(cur_frame_nr));
             ui.ctx().request_repaint();
@@ -731,6 +732,7 @@ impl DiffTabState {
                 out.clicked_focus = true;
             }
         } else if let Some((r_idx, txt)) = start_edit_line {
+            self.active_pane_right = true;
             self.commit_unified_inline_edit_with_frame(Some(cur_frame_nr));
             self.editing_unified_line = Some((r_idx, txt));
             out.clicked_focus = true;

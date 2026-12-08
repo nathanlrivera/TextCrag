@@ -1014,6 +1014,7 @@ impl DiffTabState {
         }
         let modified = self.right_buf.version != before_ver;
         if modified {
+            self.active_pane_right = true;
             if !draft.contains('\n') {
                 self.last_inline_edit = Some((self.right_buf.version, line));
             }
@@ -1257,11 +1258,13 @@ impl DiffTabState {
                 apply_hunk_left_to_right(&self.left_buf.text(), &self.right_buf.text(), &h, append);
             self.right_buf
                 .replace_all_text(&updated, &mut self.right_view.carets);
+            self.active_pane_right = true;
         } else {
             let updated =
                 apply_hunk_right_to_left(&self.left_buf.text(), &self.right_buf.text(), &h, append);
             self.left_buf
                 .replace_all_text(&updated, &mut self.left_view.carets);
+            self.active_pane_right = false;
         }
         true
     }
@@ -1660,10 +1663,7 @@ impl DiffTabState {
 }
 
 pub(super) fn line_to_vis_row(visible: &[usize], line: usize) -> usize {
-    match visible.binary_search(&line) {
-        Ok(i) => i,
-        Err(i) => i.min(visible.len()),
-    }
+    visible.partition_point(|&l| l < line)
 }
 
 pub(super) fn vis_row_to_line_f(visible: &[usize], vis_row_f: f32) -> f32 {
@@ -1671,10 +1671,13 @@ pub(super) fn vis_row_to_line_f(visible: &[usize], vis_row_f: f32) -> f32 {
         return 0.0;
     }
     let idx = (vis_row_f.floor().max(0.0) as usize).min(visible.len() - 1);
-    let frac = (vis_row_f - idx as f32).clamp(0.0, 1.0);
-    let l0 = visible[idx] as f32;
-    let l1 = visible.get(idx + 1).copied().map_or(l0 + 1.0, |l| l as f32);
-    l0 + frac * (l1 - l0)
+    let line = visible[idx];
+    let first = visible.partition_point(|&l| l < line);
+    let end = visible.partition_point(|&l| l <= line);
+    let run_len = (end - first).max(1) as f32;
+    let next_line = visible.get(end).copied().unwrap_or(line + 1) as f32;
+    let t = ((vis_row_f - first as f32) / run_len).clamp(0.0, 1.0);
+    line as f32 + t * (next_line - line as f32)
 }
 
 pub(super) fn line_f_to_vis_row_f(visible: &[usize], line_f: f32) -> f32 {
@@ -1682,25 +1685,26 @@ pub(super) fn line_f_to_vis_row_f(visible: &[usize], line_f: f32) -> f32 {
         return 0.0;
     }
     let base = line_f.floor().max(0.0) as usize;
-    let frac = (line_f - base as f32).clamp(0.0, 1.0);
-    match visible.binary_search(&base) {
-        Ok(idx) => {
-            let next_line = visible.get(idx + 1).copied().unwrap_or(base + 1);
-            let span = next_line.saturating_sub(base).max(1) as f32;
-            idx as f32 + (frac / span).min(1.0)
-        }
-        Err(idx) => {
-            if idx == 0 {
-                0.0
-            } else if idx >= visible.len() {
-                visible.len() as f32
-            } else {
-                let prev = visible[idx - 1] as f32;
-                let next = visible[idx] as f32;
-                let span = (next - prev).max(1.0);
-                (idx - 1) as f32 + ((line_f - prev) / span).clamp(0.0, 1.0)
-            }
-        }
+    let first = visible.partition_point(|&l| l < base);
+    let end = visible.partition_point(|&l| l <= base);
+    if first < end {
+        let run_len = (end - first) as f32;
+        let next_line = visible.get(end).copied().unwrap_or(base + 1) as f32;
+        let span = (next_line - base as f32).max(1.0);
+        let t = ((line_f - base as f32) / span).clamp(0.0, 1.0);
+        first as f32 + t * run_len
+    } else if first == 0 {
+        0.0
+    } else if first >= visible.len() {
+        visible.len() as f32
+    } else {
+        let prev_line = visible[first - 1];
+        let prev_first = visible.partition_point(|&l| l < prev_line);
+        let run_len = (first - prev_first).max(1) as f32;
+        let prev = prev_line as f32;
+        let next = visible[first] as f32;
+        let span = (next - prev).max(1.0);
+        prev_first as f32 + ((line_f - prev) / span).clamp(0.0, 1.0) * run_len
     }
 }
 

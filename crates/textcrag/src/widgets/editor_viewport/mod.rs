@@ -258,6 +258,8 @@ pub(crate) struct EditorViewportOutcome {
     pub(crate) clicked_focus: bool,
     pub(crate) edited: bool,
     pub(crate) caret_moved: bool,
+    pub(crate) pre_input_scroll_y: f32,
+    pub(crate) max_scroll_y: f32,
     pub(crate) rollback_hunk: Option<crag_vcs::HunkSelection>,
     pub(crate) stage_hunk: Option<crag_vcs::HunkSelection>,
     pub(crate) unstage_hunk: Option<crag_vcs::HunkSelection>,
@@ -424,10 +426,11 @@ pub(crate) fn show_editor_viewport(
         .as_ref()
         .map_or(visible_lines.len(), |w| w.rows.len());
 
-    let scroll_limit = max_scroll_y(total_display_rows, line_height, text_rect.height());
+    let mut scroll_limit = max_scroll_y(total_display_rows, line_height, text_rect.height());
     if filter_updated && buf.follow_tail {
         view.scroll_y = scroll_limit;
     }
+    outcome.pre_input_scroll_y = view.scroll_y.clamp(0.0, scroll_limit);
 
     // Handle mouse wheel scrolling
     if resp.hovered() || ui.rect_contains_pointer(full_rect) {
@@ -448,11 +451,7 @@ pub(crate) fn show_editor_viewport(
 
     // Clamp scroll_y
     view.scroll_y = view.scroll_y.clamp(0.0, scroll_limit);
-
-    // Compute visible display row range
-    let mut first_row = (view.scroll_y / line_height).floor().max(0.0) as usize;
     let rows_in_view = (text_rect.height() / line_height).ceil() as usize + 2;
-    let mut last_row = (first_row + rows_in_view).min(total_display_rows);
 
     // Handle keyboard editing input when focused
     let pre_input_version = buf.version;
@@ -498,11 +497,12 @@ pub(crate) fn show_editor_viewport(
         total_display_rows = wrap_layout
             .as_ref()
             .map_or(visible_lines.len(), |w| w.rows.len());
-        let new_scroll_limit = max_scroll_y(total_display_rows, line_height, text_rect.height());
-        view.scroll_y = view.scroll_y.clamp(0.0, new_scroll_limit);
-        first_row = (view.scroll_y / line_height).floor().max(0.0) as usize;
-        last_row = (first_row + rows_in_view).min(total_display_rows);
+        scroll_limit = max_scroll_y(total_display_rows, line_height, text_rect.height());
+        outcome.pre_input_scroll_y = outcome.pre_input_scroll_y.min(scroll_limit);
     }
+    view.scroll_y = view.scroll_y.clamp(0.0, scroll_limit);
+    let first_row = (view.scroll_y / line_height).floor().max(0.0) as usize;
+    let last_row = (first_row + rows_in_view).min(total_display_rows);
 
     // Handle pointer clicks & drags inside text area (visual-column & Soft-Wrap aware)
     let hit_metrics = PointerHitMetrics {
@@ -683,6 +683,7 @@ pub(crate) fn show_editor_viewport(
     }
 
     // === RIGHT GUTTER: OVERVIEW STRIPES + SCROLLBAR ===
+    let pre_sb_scroll = view.scroll_y;
     paint_right_gutter(
         ui,
         &id_salt,
@@ -698,6 +699,11 @@ pub(crate) fn show_editor_viewport(
         },
         view,
     );
+    view.scroll_y = view.scroll_y.clamp(0.0, scroll_limit);
+    if (view.scroll_y - pre_sb_scroll).abs() > 0.1 {
+        ui.ctx().request_repaint();
+    }
+    outcome.max_scroll_y = scroll_limit;
 
     let popup_ctx = OverlayPopupCtx {
         text_rect,

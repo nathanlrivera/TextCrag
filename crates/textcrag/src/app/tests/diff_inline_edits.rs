@@ -945,3 +945,141 @@ fn diff_staged_hunks_delivery_survives_frame2_recompute_epoch_guards_and_swapped
         "toggling diff_opts O1 -> O2 -> O1 while K2 is in-flight must re-dispatch K1 and restore staged d->D"
     );
 }
+
+#[test]
+fn diff_readonly_left_click_then_right_edit_allows_undo_and_state_refreshed_clears_stashed_staged_hunks(
+) {
+    let ctx = make_ctx();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("undo_target.rs");
+    std::fs::write(&file, "alpha\nbeta_new\ngamma\n").unwrap();
+
+    let mut app = TextCragApp::new(None, None, None, true);
+    let did = app.open_diff_tab(DiffTabSpec {
+        dedup_key: Some(format!("git_head:{}", file.display())),
+        tab_title: "Diff: undo_target.rs".into(),
+        tooltip: "Diff".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: "alpha\nbeta_old\ngamma\n",
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "undo_target.rs".into(),
+            text: "alpha\nbeta_new\ngamma\n",
+            editable: true,
+        },
+        target_right_path: Some(file.clone()),
+    });
+
+    // 1. MEDIUM #2 (Side-by-Side): click read-only Left pane (active_pane_right = false),
+    //    then type directly into Right pane -> active_pane_right flips to true and Undo works!
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.is_working_tree_git_diff = true;
+        d.unified_mode = false;
+        d.active_pane_right = false;
+        d.pending_scroll_to_first_hunk = false;
+    }
+    let _ = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+    let mut ev_type = make_raw(1280.0, 800.0);
+    ev_type.events.push(egui::Event::Text("Z".into()));
+    let _ = run_frame(&ctx, &mut app, ev_type);
+    {
+        let d = &app.diff_merge.diff_tabs[&did];
+        assert!(
+            d.right_buf.text().starts_with("Zalpha\n"),
+            "expected Side-by-Side edit on right_buf, got {:?}",
+            d.right_buf.text()
+        );
+        assert!(
+            d.active_pane_right,
+            "editing right_buf in Side-by-Side must switch active_pane_right = true for Undo/Redo"
+        );
+    }
+    app.execute_action(&ctx, ActionId::Undo);
+    assert_eq!(
+        app.diff_merge.diff_tabs[&did].right_buf.text(),
+        "alpha\nbeta_new\ngamma\n",
+        "ActionId::Undo must undo Side-by-Side right_buf edit even after prior Left pane click"
+    );
+
+    // 2. MEDIUM #2 (Unified): start with active_pane_right = false, switch to Unified,
+    //    edit a working line inline and commit -> active_pane_right flips to true and Undo works!
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.active_pane_right = false;
+        d.unified_mode = true;
+    }
+    let f_uni = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+    let beta_pos = crate::test_support::find_text_pos(&f_uni, "beta_new")
+        .expect("beta_new row in Unified diff");
+    let _ = send_click(&ctx, &mut app, beta_pos, 1280.0, 800.0);
+    assert!(
+        app.diff_merge.diff_tabs[&did].active_pane_right,
+        "starting Unified inline edit must set active_pane_right = true"
+    );
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.active_pane_right = false; // also verify commit path sets active_pane_right = true
+        d.editing_unified_line = Some((1, "beta_inline_edited".into()));
+    }
+    let _ = send_key(
+        &ctx,
+        &mut app,
+        egui::Key::Enter,
+        egui::Modifiers::NONE,
+        1280.0,
+        800.0,
+    );
+    {
+        let d = &app.diff_merge.diff_tabs[&did];
+        assert_eq!(d.right_buf.text(), "alpha\nbeta_inline_edited\ngamma\n");
+        assert!(
+            d.active_pane_right,
+            "committing Unified inline edit must set active_pane_right = true"
+        );
+    }
+    app.execute_action(&ctx, ActionId::Undo);
+    assert_eq!(
+        app.diff_merge.diff_tabs[&did].right_buf.text(),
+        "alpha\nbeta_new\ngamma\n",
+        "ActionId::Undo must undo Unified inline edit after prior Left pane click"
+    );
+
+    // 3. LOW #3: Async GitResult::StateRefreshed arriving while a working-tree diff tab is swapped
+    //    must clear its stashed staged_hunk_ids so swapping back never resurrects stale badges.
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.is_working_tree_git_diff = true;
+        d.set_staged_hunk_ids([0].into_iter().collect());
+        d.swap_sides(); // simulates user swapping sides while GitJob::RefreshState is in-flight
+        assert!(!d.is_working_tree_git_diff);
+    }
+    let refresh_gen = app.workers.git_refresh_gen();
+    let repo_gen = app.workers.git_repo_gen();
+    app.apply_git_result(GitResult::StateRefreshed(Box::new(
+        workers::GitStateSnapshot {
+            refresh_gen,
+            repo_gen,
+            current_branch: "main".into(),
+            vcs_statuses: HashMap::new(),
+            head_commit: None,
+            is_merging: false,
+            is_cherry_picking: false,
+            is_reverting: false,
+            has_unresolved_conflicts: false,
+            changed_files: Vec::new(),
+            head_diff_updates: Vec::new(),
+            head_diff_staged: Vec::new(),
+            branches: None,
+            commit_graph_rows: None,
+            selected_commit_oid: None,
+            selected_commit_files: None,
+        },
+    )));
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.swap_sides(); // swap back to HEAD | Working
+        assert!(
+            d.staged_hunk_ids.is_empty(),
+            "async StateRefreshed must clear stashed staged_hunk_ids on swapped tabs, got {:?}",
+            d.staged_hunk_ids
+        );
+    }
+}

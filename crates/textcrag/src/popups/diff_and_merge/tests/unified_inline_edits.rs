@@ -903,3 +903,250 @@ fn refresh_if_clean_resets_expanded_and_staged_keyboard_clears_snapshot_and_anch
         "Side-by-Side paired unchanged fold toggle must request an immediate repaint"
     );
 }
+
+#[test]
+fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_repaints() {
+    // 1. HIGH #1a: Soft-wrap + sync_scroll at EOF must NOT enter a 0ms repaint ping-pong loop.
+    let mut wrapped_text = (0..99).map(|i| format!("line_{i}\n")).collect::<String>();
+    wrapped_text.push_str(&"long_wrapped_token_".repeat(40));
+    wrapped_text.push('\n');
+
+    let wrap_cfg = AppConfig {
+        soft_wrap: true,
+        ..AppConfig::default()
+    };
+    let pal = ThemePalette::for_theme(wrap_cfg.theme, wrap_cfg.ui_font_size);
+
+    let mut st_wrap = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "wrap_sync.txt".into(),
+        tooltip: "Diff".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: &wrapped_text,
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "wrap_sync.txt".into(),
+            text: &wrapped_text,
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("wrap_sync.txt")),
+    });
+    st_wrap.unified_mode = false;
+    st_wrap.collapse_unchanged = false;
+    st_wrap.sync_scroll = true;
+    st_wrap.pending_scroll_to_first_hunk = false;
+
+    let ctx_wrap = make_ctx();
+    let _ = ctx_wrap.run(raw(vec![], 1000.0, 560.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = st_wrap.show_in_tab(ui, 10, 1, true, &wrap_cfg, test_keymap(), &pal);
+        });
+    });
+
+    // Wheel left pane all the way to the bottom (into the multi-row soft-wrapped last line).
+    let left_pt = egui::Pos2::new(220.0, 260.0);
+    let wheel_to_bottom = vec![
+        egui::Event::PointerMoved(left_pt),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -4000.0),
+            modifiers: egui::Modifiers::NONE,
+        },
+    ];
+    let _ = ctx_wrap.run(raw(wheel_to_bottom, 1000.0, 560.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = st_wrap.show_in_tab(ui, 10, 1, true, &wrap_cfg, test_keymap(), &pal);
+        });
+    });
+    // Drain egui's internal mouse-wheel smooth-scroll animation, then verify idle frames settle
+    // cleanly without any 0ms sync_scroll ping-pong loop.
+    for _ in 0..25 {
+        let _ = ctx_wrap.run(raw(vec![], 1000.0, 560.0), |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = st_wrap.show_in_tab(ui, 10, 1, true, &wrap_cfg, test_keymap(), &pal);
+            });
+        });
+        if ctx_wrap.input(|i| i.smooth_scroll_delta.length() < 0.01) {
+            break;
+        }
+    }
+    let mut settled_delay = std::time::Duration::ZERO;
+    for _ in 0..4 {
+        let out = ctx_wrap.run(raw(vec![], 1000.0, 560.0), |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = st_wrap.show_in_tab(ui, 10, 1, true, &wrap_cfg, test_keymap(), &pal);
+            });
+        });
+        settled_delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    }
+    assert!(
+        st_wrap.left_view.scroll_y > 1000.0 && st_wrap.right_view.scroll_y > 1000.0,
+        "both panes should scroll near bottom: left={} right={}",
+        st_wrap.left_view.scroll_y,
+        st_wrap.right_view.scroll_y
+    );
+    assert!(
+        (st_wrap.left_view.scroll_y - st_wrap.right_view.scroll_y).abs() < 1.0,
+        "identical wrapped panes should settle at the same scroll_y: left={} right={}",
+        st_wrap.left_view.scroll_y,
+        st_wrap.right_view.scroll_y
+    );
+    assert!(
+        settled_delay > std::time::Duration::ZERO,
+        "soft-wrap sync_scroll at EOF must settle without a 0ms repaint ping-pong loop (got {settled_delay:?}, smooth={:?}, causes={:?})",
+        ctx_wrap.input(|i| i.smooth_scroll_delta),
+        ctx_wrap.repaint_causes()
+    );
+
+    // 2. HIGH #1b: Unequal-length diff (100 lines left vs 20 lines right, default soft_wrap=false):
+    //    Scrolling the longer left pane past the shorter right pane's max_scroll_y must NOT snap left back.
+    let left_long = (0..100).map(|i| format!("row_{i}\n")).collect::<String>();
+    let right_short = (0..20).map(|i| format!("row_{i}\n")).collect::<String>();
+    let cfg = AppConfig::default();
+    let pal_std = ThemePalette::for_theme(cfg.theme, cfg.ui_font_size);
+
+    let mut st_uneq = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "unequal.txt".into(),
+        tooltip: "Diff".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: &left_long,
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "unequal.txt".into(),
+            text: &right_short,
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("unequal.txt")),
+    });
+    st_uneq.unified_mode = false;
+    st_uneq.collapse_unchanged = false;
+    st_uneq.sync_scroll = true;
+    st_uneq.pending_scroll_to_first_hunk = false;
+
+    let ctx_uneq = make_ctx();
+    let _ = ctx_uneq.run(raw(vec![], 1000.0, 560.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = st_uneq.show_in_tab(ui, 11, 1, true, &cfg, test_keymap(), &pal_std);
+        });
+    });
+    let wheel_down_600 = vec![
+        egui::Event::PointerMoved(left_pt),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -600.0),
+            modifiers: egui::Modifiers::NONE,
+        },
+    ];
+    let _ = ctx_uneq.run(raw(wheel_down_600, 1000.0, 560.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = st_uneq.show_in_tab(ui, 11, 1, true, &cfg, test_keymap(), &pal_std);
+        });
+    });
+    for _ in 0..25 {
+        let _ = ctx_uneq.run(raw(vec![], 1000.0, 560.0), |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = st_uneq.show_in_tab(ui, 11, 1, true, &cfg, test_keymap(), &pal_std);
+            });
+        });
+        if ctx_uneq.input(|i| i.smooth_scroll_delta.length() < 0.01) {
+            break;
+        }
+    }
+    let mut uneq_delay = std::time::Duration::ZERO;
+    for _ in 0..3 {
+        let out = ctx_uneq.run(raw(vec![], 1000.0, 560.0), |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = st_uneq.show_in_tab(ui, 11, 1, true, &cfg, test_keymap(), &pal_std);
+            });
+        });
+        uneq_delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    }
+    assert!(
+        st_uneq.left_view.scroll_y >= 550.0,
+        "longer left pane must stay at scrolled position (~600) without snapping back to shorter right pane (got left={}, right={})",
+        st_uneq.left_view.scroll_y,
+        st_uneq.right_view.scroll_y
+    );
+    assert!(
+        uneq_delay > std::time::Duration::ZERO,
+        "unequal-length sync_scroll must settle cleanly without repaint loop (got {uneq_delay:?})"
+    );
+
+    // 3. LOW #4: Clicking Side-by-Side / Unified mode pill requests an immediate repaint
+    //    so the active pill highlight does not stay stale until another event arrives.
+    let mut st_mode = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "mode_pill.rs".into(),
+        tooltip: "Diff".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: "a\nb\n",
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "mode_pill.rs".into(),
+            text: "a\nB\n",
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("mode_pill.rs")),
+    });
+    st_mode.unified_mode = true;
+    st_mode.pending_scroll_to_first_hunk = false;
+
+    let ctx_mode = make_ctx();
+    let _ = ctx_mode.run(raw(vec![], 1280.0, 800.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = st_mode.show_in_tab(ui, 12, 1, true, &cfg, test_keymap(), &pal_std);
+        });
+    });
+    let out_m0 = ctx_mode.run(raw(vec![], 1280.0, 800.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = st_mode.show_in_tab(ui, 12, 1, true, &cfg, test_keymap(), &pal_std);
+        });
+    });
+    let sbs_pill = crate::test_support::find_text_pos(&out_m0, "Side-by-Side")
+        .expect("Side-by-Side mode pill");
+    let unified_pill =
+        crate::test_support::find_text_pos(&out_m0, "Unified").expect("Unified mode pill");
+
+    let out_to_sbs = ctx_mode.run(
+        raw(crate::test_support::click_at(sbs_pill), 1280.0, 800.0),
+        |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = st_mode.show_in_tab(ui, 12, 1, true, &cfg, test_keymap(), &pal_std);
+            });
+        },
+    );
+    assert!(!st_mode.unified_mode);
+    assert_eq!(
+        out_to_sbs.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "switching Unified -> Side-by-Side via toolbar pill must request immediate repaint"
+    );
+
+    // Clicking Unified switches back AND requests immediate repaint.
+    let _ = ctx_mode.run(raw(vec![], 1280.0, 800.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = st_mode.show_in_tab(ui, 12, 1, true, &cfg, test_keymap(), &pal_std);
+        });
+    });
+    let out_to_uni = ctx_mode.run(
+        raw(crate::test_support::click_at(unified_pill), 1280.0, 800.0),
+        |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = st_mode.show_in_tab(ui, 12, 1, true, &cfg, test_keymap(), &pal_std);
+            });
+        },
+    );
+    assert!(st_mode.unified_mode);
+    assert_eq!(
+        out_to_uni.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "switching Side-by-Side -> Unified via toolbar pill must request immediate repaint"
+    );
+}

@@ -338,14 +338,10 @@ impl MergeTabState {
         let c_snap = cached_syntax_snapshot(&mut self.center_syntax_cache, lang, &self.center_buf);
         let r_snap = cached_syntax_snapshot(&mut self.right_syntax_cache, lang, &self.right_buf);
 
-        let prev_ly = self.left_view.scroll_y;
-        let prev_cy = self.center_view.scroll_y;
-        let prev_ry = self.right_view.scroll_y;
-
         let li = r_left.shrink(1.0);
         let mut lu = ui.new_child(egui::UiBuilder::new().max_rect(li));
         lu.set_clip_rect(li.intersect(ui.clip_rect()));
-        {
+        let lo = {
             let vp = EditorViewportContext {
                 cfg,
                 keymap,
@@ -368,7 +364,8 @@ impl MergeTabState {
             if lo.clicked_focus {
                 out.clicked_focus = true;
             }
-        }
+            lo
+        };
         ui.painter().rect_stroke(
             r_left,
             0.0,
@@ -379,7 +376,7 @@ impl MergeTabState {
         let ci = r_center.shrink(1.0);
         let mut cu = ui.new_child(egui::UiBuilder::new().max_rect(ci));
         cu.set_clip_rect(ci.intersect(ui.clip_rect()));
-        {
+        let co = {
             let vp = EditorViewportContext {
                 cfg,
                 keymap,
@@ -402,7 +399,8 @@ impl MergeTabState {
             if co.clicked_focus {
                 out.clicked_focus = true;
             }
-        }
+            co
+        };
         ui.painter().rect_stroke(
             r_center,
             0.0,
@@ -413,7 +411,7 @@ impl MergeTabState {
         let ri = r_right.shrink(1.0);
         let mut ru = ui.new_child(egui::UiBuilder::new().max_rect(ri));
         ru.set_clip_rect(ri.intersect(ui.clip_rect()));
-        {
+        let ro = {
             let vp = EditorViewportContext {
                 cfg,
                 keymap,
@@ -436,7 +434,8 @@ impl MergeTabState {
             if ro.clicked_focus {
                 out.clicked_focus = true;
             }
-        }
+            ro
+        };
         ui.painter().rect_stroke(
             r_right,
             0.0,
@@ -445,15 +444,36 @@ impl MergeTabState {
         );
 
         // Synchronized vertical scroll across all 3 merge panes
-        if (self.left_view.scroll_y - prev_ly).abs() > 0.1 {
-            self.center_view.scroll_y = self.left_view.scroll_y;
-            self.right_view.scroll_y = self.left_view.scroll_y;
-        } else if (self.center_view.scroll_y - prev_cy).abs() > 0.1 {
-            self.left_view.scroll_y = self.center_view.scroll_y;
-            self.right_view.scroll_y = self.center_view.scroll_y;
-        } else if (self.right_view.scroll_y - prev_ry).abs() > 0.1 {
-            self.left_view.scroll_y = self.right_view.scroll_y;
-            self.center_view.scroll_y = self.right_view.scroll_y;
+        if (self.left_view.scroll_y - lo.pre_input_scroll_y).abs() > 0.1 {
+            let cy = self.left_view.scroll_y.clamp(0.0, co.max_scroll_y);
+            let ry = self.left_view.scroll_y.clamp(0.0, ro.max_scroll_y);
+            if (cy - self.center_view.scroll_y).abs() > 0.1
+                || (ry - self.right_view.scroll_y).abs() > 0.1
+            {
+                self.center_view.scroll_y = cy;
+                self.right_view.scroll_y = ry;
+                ui.ctx().request_repaint();
+            }
+        } else if (self.center_view.scroll_y - co.pre_input_scroll_y).abs() > 0.1 {
+            let ly = self.center_view.scroll_y.clamp(0.0, lo.max_scroll_y);
+            let ry = self.center_view.scroll_y.clamp(0.0, ro.max_scroll_y);
+            if (ly - self.left_view.scroll_y).abs() > 0.1
+                || (ry - self.right_view.scroll_y).abs() > 0.1
+            {
+                self.left_view.scroll_y = ly;
+                self.right_view.scroll_y = ry;
+                ui.ctx().request_repaint();
+            }
+        } else if (self.right_view.scroll_y - ro.pre_input_scroll_y).abs() > 0.1 {
+            let ly = self.right_view.scroll_y.clamp(0.0, lo.max_scroll_y);
+            let cy = self.right_view.scroll_y.clamp(0.0, co.max_scroll_y);
+            if (ly - self.left_view.scroll_y).abs() > 0.1
+                || (cy - self.center_view.scroll_y).abs() > 0.1
+            {
+                self.left_view.scroll_y = ly;
+                self.center_view.scroll_y = cy;
+                ui.ctx().request_repaint();
+            }
         }
 
         // Paint Dual Straight-Edged Hunk Connector Channels + Accept Left (`⇥`), Accept Right (`⇤`), Ignore (`×`), Both (`+`) buttons

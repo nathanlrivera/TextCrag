@@ -763,6 +763,7 @@ impl TextCragApp {
                 }
 
                 for diff in self.diff_merge.diff_tabs.values_mut() {
+                    diff.clear_stashed_staged_hunk_ids();
                     if !diff.is_working_tree_git_diff {
                         continue;
                     }

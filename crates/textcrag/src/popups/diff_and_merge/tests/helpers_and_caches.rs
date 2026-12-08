@@ -906,3 +906,44 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
         "swap_sides must commit Unified inline edit before swapping buffers"
     );
 }
+
+#[test]
+fn soft_wrap_visible_line_mapping_is_monotonic_bijective_and_deterministic() {
+    // Line 1 wraps into 3 rows (indices 1..4), line 5 wraps into 2 rows (5..7),
+    // and line 99 wraps into 12 rows (7..19).
+    let mut wrapped = vec![0, 1, 1, 1, 2, 5, 5];
+    wrapped.extend(std::iter::repeat_n(99, 12));
+
+    // line_to_vis_row must always return the FIRST wrapped display row of each line.
+    assert_eq!(line_to_vis_row(&wrapped, 0), 0);
+    assert_eq!(line_to_vis_row(&wrapped, 1), 1);
+    assert_eq!(line_to_vis_row(&wrapped, 2), 4);
+    assert_eq!(line_to_vis_row(&wrapped, 5), 5);
+    assert_eq!(line_to_vis_row(&wrapped, 99), 7);
+    assert_eq!(line_to_vis_row(&wrapped, 100), wrapped.len());
+
+    // Exact round-trip bijection across wrapped line runs and folded gaps.
+    for row_x4 in 0..=(wrapped.len() * 4) {
+        let row = row_x4 as f32 * 0.25;
+        let line_f = vis_row_to_line_f(&wrapped, row);
+        let back = line_f_to_vis_row_f(&wrapped, line_f);
+        assert!(
+            (back - row).abs() < 1e-4,
+            "row={row} -> line_f={line_f} -> back={back} (expected exact round-trip)"
+        );
+    }
+
+    // Wrapped line immediately followed by a folded gap ([0, 1, 1, 5, 6]):
+    let wrapped_then_folded = [0, 1, 1, 5, 6];
+    for row_x4 in 0..=(wrapped_then_folded.len() * 4) {
+        let row = row_x4 as f32 * 0.25;
+        let line_f = vis_row_to_line_f(&wrapped_then_folded, row);
+        let back = line_f_to_vis_row_f(&wrapped_then_folded, line_f);
+        assert!(
+            (back - row).abs() < 1e-4,
+            "wrapped+folded row={row} -> line_f={line_f} -> back={back}"
+        );
+    }
+    assert!((vis_row_to_line_f(&wrapped_then_folded, 2.0) - 3.0).abs() < 1e-4);
+    assert!((line_f_to_vis_row_f(&wrapped_then_folded, 3.0) - 2.0).abs() < 1e-4);
+}
