@@ -1117,3 +1117,125 @@ fn commit_pane_narrow_160px_toolbar_uses_compact_icons_without_clipping_and_live
         "Commit pane 'Show Diff' context menu must display live shortcut from KeymapRegistry"
     );
 }
+
+#[test]
+fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests_repaint() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 14.0);
+    let km = KeymapRegistry::from_preset(KeymapPreset::Standard, &HashMap::new());
+
+    let mut st = pane_with(|m| {
+        m.sync_files(sample_entries());
+        m.selected_rel = None;
+        m.is_merging = false;
+        m.is_cherry_picking = true;
+    });
+
+    let run = |events: Vec<egui::Event>,
+               s: &mut CommitPaneState|
+     -> (egui::FullOutput, CommitPaneOutcome) {
+        let mut outcome = CommitPaneOutcome::default();
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 600.0))),
+                focused: true,
+                events,
+                ..Default::default()
+            },
+            |c| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(c, |ui| {
+                        outcome = s.show(
+                            ui,
+                            &CommitPaneContext {
+                                focused: true,
+                                keymap: &km,
+                                pal: &pal,
+                            },
+                        );
+                    });
+            },
+        );
+        (out, outcome)
+    };
+
+    // 1. Clicking disabled checkbox hitbox during cherry-pick / revert must fall through to Select.
+    let (out0, _) = run(vec![], &mut st);
+    let app_pos = find_text_pos(&out0.shapes, "app.rs").expect("app.rs row");
+    let cb_pos = Pos2::new(22.0, app_pos.y);
+    let _ = run(click_at(cb_pos, egui::PointerButton::Primary), &mut st);
+    assert_eq!(
+        st.model.selected_rel.as_deref(),
+        Some("src/app.rs"),
+        "clicking disabled checkbox during cherry-pick must select the row"
+    );
+
+    st.model.selected_rel = None;
+    st.model.is_cherry_picking = false;
+    st.model.is_reverting = true;
+    let _ = run(click_at(cb_pos, egui::PointerButton::Primary), &mut st);
+    assert_eq!(
+        st.model.selected_rel.as_deref(),
+        Some("src/app.rs"),
+        "clicking disabled checkbox during revert must select the row"
+    );
+
+    // 2. Cmd/Ctrl+Enter drains Event::Key from i.events and MUST still request an immediate repaint.
+    st.model.is_reverting = false;
+    st.model.message = "ship commit".into();
+    let _ = run(vec![], &mut st);
+    let (out_commit, commit_act) = run(
+        vec![egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        }],
+        &mut st,
+    );
+    assert!(commit_act.commit.is_some());
+    assert_eq!(
+        out_commit.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "Cmd/Ctrl+Enter draining Event::Key must still schedule an immediate repaint"
+    );
+    let mut causes = Vec::new();
+    let _ = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 600.0))),
+            focused: true,
+            events: vec![],
+            ..Default::default()
+        },
+        |c| {
+            causes = c
+                .repaint_causes()
+                .into_iter()
+                .map(|cause| format!("{cause:?}"))
+                .collect();
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(c, |ui| {
+                    let _ = st.show(
+                        ui,
+                        &CommitPaneContext {
+                            focused: true,
+                            keymap: &km,
+                            pal: &pal,
+                        },
+                    );
+                });
+        },
+    );
+    assert!(
+        causes.iter().any(|c| c.contains("commit_pane/mod.rs")),
+        "follow-up empty-event frame must cite commit_pane/mod.rs in repaint_causes, got {causes:?}"
+    );
+    let (out_idle, _) = run(vec![], &mut st);
+    assert!(
+        out_idle.viewport_output[&egui::ViewportId::ROOT].repaint_delay > std::time::Duration::ZERO,
+        "CommitPane must settle cleanly on idle frames"
+    );
+}

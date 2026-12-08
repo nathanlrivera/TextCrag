@@ -122,6 +122,26 @@ impl TextCragApp {
 
         let blocking_confirm = self.modals.blocking_confirm_modal_open();
         let body_focused = focused && !blocking_confirm;
+        let body_rect = ui.available_rect_before_wrap();
+        let body_press_pos = (!blocking_confirm && !self.any_modal_open())
+            .then(|| {
+                ui.input(|i| {
+                    (i.pointer.primary_pressed() || i.pointer.secondary_pressed())
+                        .then(|| i.pointer.interact_pos())
+                        .flatten()
+                })
+            })
+            .flatten();
+        let body_clicked = body_press_pos.is_some_and(|pos| {
+            body_rect.contains(pos)
+                && ui
+                    .ctx()
+                    .layer_id_at(pos)
+                    .is_none_or(|layer| layer == ui.layer_id())
+        });
+        if body_clicked {
+            self.panels.focus = FocusTarget::ToolWindow(tw);
+        }
 
         match tw {
             ToolWindowId::Project => {
@@ -406,6 +426,7 @@ impl TextCragApp {
                         Some(PendingGitConfirm::RollbackFile { entry });
                 }
                 if let Some((sels, msg, amend, also_push)) = act.commit {
+                    ui.ctx().request_repaint();
                     let preserve_partial = self.panels.commit_pane.partial_index_paths();
                     let mut pre_commit_save_failed = false;
                     // Flush only dirty buffers explicitly checked for commit (never unchecked drafts,

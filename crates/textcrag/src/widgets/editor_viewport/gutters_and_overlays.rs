@@ -410,13 +410,13 @@ pub(super) fn paint_left_gutter_row(
 }
 
 pub(super) struct RightGutterCtx<'a> {
-    pub rect: Rect,
-    pub total_lines: usize,
-    pub viewport_h: f32,
-    pub max_scroll_y: f32,
-    pub primary_line: usize,
-    pub bookmarks: &'a BTreeSet<usize>,
-    pub ctx_data: &'a EditorViewportContext<'a>,
+    pub(super) rect: Rect,
+    pub(super) total_lines: usize,
+    pub(super) viewport_h: f32,
+    pub(super) max_scroll_y: f32,
+    pub(super) primary_line: usize,
+    pub(super) bookmarks: &'a BTreeSet<usize>,
+    pub(super) ctx_data: &'a EditorViewportContext<'a>,
 }
 
 pub(super) fn paint_right_gutter(

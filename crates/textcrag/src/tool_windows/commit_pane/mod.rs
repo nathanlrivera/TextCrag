@@ -501,6 +501,7 @@ impl CommitPaneState {
                     let msg = self.model.message.clone();
                     self.model.push_history(&msg);
                     outcome.commit = Some((sels, msg, self.model.amend, false));
+                    ui.ctx().request_repaint();
                 }
 
                 ui.horizontal(|ui| {
@@ -886,7 +887,9 @@ impl CommitPaneState {
             let mut row_action = RowInteraction::None;
             if row_resp.clicked() {
                 let ppos = row_resp.interact_pointer_pos();
-                if ppos.is_some_and(|p| cb_hit.contains(p)) && !self.model.is_merging {
+                if ppos.is_some_and(|p| cb_hit.contains(p))
+                    && !self.model.is_whole_index_commit_mode()
+                {
                     row_action = RowInteraction::ToggleCheck(file_state != TriState::Checked);
                 } else {
                     row_action = RowInteraction::Select;
