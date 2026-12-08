@@ -86,10 +86,22 @@ impl GitLogPaneState {
     }
 
     /// Renders the `Git` panel and returns any triggered actions.
-    pub(crate) fn show(&mut self, ui: &mut Ui, focused: bool, pal: &ThemePalette) -> GitLogAction {
+    #[cfg(test)]
+    pub(super) fn show(&mut self, ui: &mut Ui, focused: bool, pal: &ThemePalette) -> GitLogAction {
+        self.show_with_modal(ui, focused, false, pal)
+    }
+
+    /// Renders the `Git` panel, disabling and surrendering filter `TextEdit` focus while `modal_open`.
+    pub(crate) fn show_with_modal(
+        &mut self,
+        ui: &mut Ui,
+        focused: bool,
+        modal_open: bool,
+        pal: &ThemePalette,
+    ) -> GitLogAction {
         let mut act = GitLogAction::default();
 
-        self.render_filter_toolbar(ui, pal, &mut act);
+        self.render_filter_toolbar(ui, modal_open, pal, &mut act);
 
         if self.rows.is_empty() {
             self.meta_cache.sync_len(0);
@@ -173,7 +185,13 @@ impl GitLogPaneState {
         act
     }
 
-    fn render_filter_toolbar(&mut self, ui: &mut Ui, pal: &ThemePalette, act: &mut GitLogAction) {
+    fn render_filter_toolbar(
+        &mut self,
+        ui: &mut Ui,
+        modal_open: bool,
+        pal: &ThemePalette,
+        act: &mut GitLogAction,
+    ) {
         let tb_resp = egui::Frame::NONE
             .fill(Color32::TRANSPARENT)
             .inner_margin(egui::Margin::symmetric(12, 8))
@@ -181,6 +199,18 @@ impl GitLogPaneState {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let mut changed = false;
+                    let text_id = ui.id().with("git_log_filter_text");
+                    let author_id = ui.id().with("git_log_filter_author");
+                    let path_id = ui.id().with("git_log_filter_path");
+                    if modal_open {
+                        ui.ctx().memory_mut(|m| {
+                            for id in [text_id, author_id, path_id] {
+                                if m.has_focus(id) {
+                                    m.surrender_focus(id);
+                                }
+                            }
+                        });
+                    }
                     ui.label(
                         egui::RichText::new("Search:")
                             .size(pal.m.font_sm)
@@ -189,6 +219,8 @@ impl GitLogPaneState {
                     if ui
                         .add(
                             egui::TextEdit::singleline(&mut self.filter.text)
+                                .id(text_id)
+                                .interactive(!modal_open)
                                 .font(FontId::proportional(pal.m.font_sm))
                                 .margin(egui::Margin::symmetric(8, 5))
                                 .desired_width((156.0 * pal.m.scale).round())
@@ -235,6 +267,8 @@ impl GitLogPaneState {
                     if ui
                         .add(
                             egui::TextEdit::singleline(&mut self.filter.author)
+                                .id(author_id)
+                                .interactive(!modal_open)
                                 .font(FontId::proportional(pal.m.font_sm))
                                 .margin(egui::Margin::symmetric(8, 5))
                                 .desired_width((108.0 * pal.m.scale).round())
@@ -253,6 +287,8 @@ impl GitLogPaneState {
                     if ui
                         .add(
                             egui::TextEdit::singleline(&mut self.filter.path)
+                                .id(path_id)
+                                .interactive(!modal_open)
                                 .font(FontId::proportional(pal.m.font_sm))
                                 .margin(egui::Margin::symmetric(8, 5))
                                 .desired_width((116.0 * pal.m.scale).round())

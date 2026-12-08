@@ -232,6 +232,7 @@ pub(super) fn render_large_or_log_banner(
     id_salt: &impl std::hash::Hash,
     buf: &TextBuffer,
     view: &mut EditorViewState,
+    allow_input: bool,
     pal: &ThemePalette,
     outcome: &mut EditorViewportOutcome,
 ) {
@@ -300,9 +301,18 @@ pub(super) fn render_large_or_log_banner(
                     .corner_radius(egui::CornerRadius::same(pal.control_radius))
                     .inner_margin(egui::Margin::symmetric(10, 5))
                     .show(ui, |ui| {
+                        let filter_id = ui.id().with((id_salt, "live_log_filter_query"));
+                        if !allow_input {
+                            ui.ctx().memory_mut(|m| {
+                                if m.has_focus(filter_id) {
+                                    m.surrender_focus(filter_id);
+                                }
+                            });
+                        }
                         let resp = ui.add(
                             egui::TextEdit::singleline(&mut view.log_filter.opts.query)
-                                .id_salt((id_salt, "live_log_filter_query"))
+                                .id(filter_id)
+                                .interactive(allow_input)
                                 .hint_text("Filter lines")
                                 .frame(false)
                                 .desired_width((150.0 * pal.m.scale).round()),

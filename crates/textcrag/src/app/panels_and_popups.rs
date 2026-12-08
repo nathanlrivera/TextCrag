@@ -9,6 +9,7 @@ use crate::popups::diff_and_merge::{DiffFileSeries, DiffPaneSpec, DiffTabSpec};
 use crate::popups::find_in_files_dialog::FindInFilesContext;
 use crate::theme::{dialog_button, ThemePalette};
 use crate::tool_windows::commit_pane::CommitPaneContext;
+use crate::tool_windows::find_results::FindResultsContext;
 use crate::tool_windows::project_tree::ProjectTreeContext;
 use crate::widgets::editor_viewport::editor_line_height;
 use crate::widgets::stripe::ToolWindowId;
@@ -121,9 +122,10 @@ impl TextCragApp {
         }
 
         let blocking_confirm = self.modals.blocking_confirm_modal_open();
-        let body_focused = focused && !blocking_confirm;
+        let modal_open = self.any_modal_open();
+        let body_focused = focused && !modal_open;
         let body_rect = ui.available_rect_before_wrap();
-        let body_press_pos = (!blocking_confirm && !self.any_modal_open())
+        let body_press_pos = (!modal_open)
             .then(|| {
                 ui.input(|i| {
                     (i.pointer.primary_pressed() || i.pointer.secondary_pressed())
@@ -243,13 +245,16 @@ impl TextCragApp {
                 }
             }
             ToolWindowId::Find => {
-                let act = self.panels.find_results.show(
+                let act = self.panels.find_results.show_with_ctx(
                     ui,
-                    body_focused,
                     &mut self.workspace.vfs,
-                    &self.cfg,
-                    &self.keymap,
-                    pal,
+                    &FindResultsContext {
+                        focused: body_focused,
+                        modal_open,
+                        cfg: &self.cfg,
+                        keymap: &self.keymap,
+                        pal,
+                    },
                 );
                 if let Some((p, l, c)) = act.open_match {
                     self.open_file_at(&p, Some(l), Some(c));
@@ -332,6 +337,7 @@ impl TextCragApp {
                     ui,
                     &CommitPaneContext {
                         focused: body_focused,
+                        modal_open,
                         keymap: &self.keymap,
                         pal,
                     },
@@ -491,7 +497,10 @@ impl TextCragApp {
                 } else {
                     (None, None)
                 };
-                let act = self.panels.git_log_pane.show(ui, body_focused, pal);
+                let act =
+                    self.panels
+                        .git_log_pane
+                        .show_with_modal(ui, body_focused, modal_open, pal);
                 if suspended_branch_oid.is_some()
                     && self.panels.git_log_pane.modal_new_branch_oid.is_none()
                 {

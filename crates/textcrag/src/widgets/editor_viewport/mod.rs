@@ -370,7 +370,15 @@ pub(crate) fn show_editor_viewport(
     if !ctx_data.compact_embed
         && (buf.is_large_file || is_log_file || !view.log_filter.opts.query.is_empty())
     {
-        render_large_or_log_banner(ui, &id_salt, buf, view, pal, &mut outcome);
+        render_large_or_log_banner(
+            ui,
+            &id_salt,
+            buf,
+            view,
+            ctx_data.allow_input,
+            pal,
+            &mut outcome,
+        );
     }
 
     let font_size = cfg.font_size.clamp(9.0, 32.0);

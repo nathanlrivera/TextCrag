@@ -513,7 +513,7 @@ fn render_buffer_tab(
             blame_lines: &blame,
             diff_overlay: None,
             is_focused,
-            allow_input: true,
+            allow_input: !deps.any_modal_open,
             compact_embed: false,
         };
         ev_out = show_editor_viewport(ui, ("ed_vp", gid, bid.0), buf, view, &vp_ctx);

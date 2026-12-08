@@ -72,6 +72,15 @@ pub(crate) struct FindResultsAction {
     pub(crate) focus_editor: bool,
 }
 
+/// Read-only inputs required to render one frame of the `Find` panel.
+pub(crate) struct FindResultsContext<'a> {
+    pub(crate) focused: bool,
+    pub(crate) modal_open: bool,
+    pub(crate) cfg: &'a AppConfig,
+    pub(crate) keymap: &'a KeymapRegistry,
+    pub(crate) pal: &'a ThemePalette,
+}
+
 /// Visual parameters for painting a single match row inside the virtualized list.
 struct MatchRowPaintSpec<'a> {
     rect: Rect,
@@ -90,7 +99,8 @@ impl FindResultsState {
     }
 
     /// Renders the `Find` panel and returns any triggered actions.
-    pub(crate) fn show(
+    #[cfg(test)]
+    pub(super) fn show(
         &mut self,
         ui: &mut Ui,
         focused: bool,
@@ -99,7 +109,34 @@ impl FindResultsState {
         keymap: &KeymapRegistry,
         pal: &ThemePalette,
     ) -> FindResultsAction {
+        self.show_with_ctx(
+            ui,
+            vfs,
+            &FindResultsContext {
+                focused,
+                modal_open: false,
+                cfg,
+                keymap,
+                pal,
+            },
+        )
+    }
+
+    /// Renders the `Find` panel, disabling and surrendering Replace `TextEdit` focus while `ctx.modal_open`.
+    pub(crate) fn show_with_ctx(
+        &mut self,
+        ui: &mut Ui,
+        vfs: &mut WorkspaceVfs,
+        ctx: &FindResultsContext<'_>,
+    ) -> FindResultsAction {
         let mut act = FindResultsAction::default();
+        let FindResultsContext {
+            focused,
+            modal_open,
+            cfg,
+            keymap,
+            pal,
+        } = *ctx;
         clamp_selection_and_exclusions(
             self.matches.len(),
             &mut self.selected_idx,
@@ -110,7 +147,7 @@ impl FindResultsState {
             self.handle_keyboard(ui, &mut act);
         }
 
-        self.render_toolbar(ui, pal, &mut act);
+        self.render_toolbar(ui, modal_open, pal, &mut act);
 
         if self.matches.is_empty() {
             self.row_index.sync_matches(&self.matches);
@@ -215,7 +252,13 @@ impl FindResultsState {
         });
     }
 
-    fn render_toolbar(&mut self, ui: &mut Ui, pal: &ThemePalette, act: &mut FindResultsAction) {
+    fn render_toolbar(
+        &mut self,
+        ui: &mut Ui,
+        modal_open: bool,
+        pal: &ThemePalette,
+        act: &mut FindResultsAction,
+    ) {
         let tb_resp = egui::Frame::NONE
             .fill(Color32::TRANSPARENT)
             .inner_margin(egui::Margin::symmetric(12, 8))
@@ -266,8 +309,18 @@ impl FindResultsState {
                                 .size(pal.m.font_sm)
                                 .color(pal.text_muted),
                         );
+                        let rep_id = ui.id().with("find_results_replace_edit");
+                        if modal_open {
+                            ui.ctx().memory_mut(|m| {
+                                if m.has_focus(rep_id) {
+                                    m.surrender_focus(rep_id);
+                                }
+                            });
+                        }
                         ui.add(
                             egui::TextEdit::singleline(&mut self.replacement)
+                                .id(rep_id)
+                                .interactive(!modal_open)
                                 .font(FontId::proportional(pal.m.font_sm))
                                 .margin(egui::Margin::symmetric(8, 5))
                                 .desired_width((168.0 * pal.m.scale).round()),

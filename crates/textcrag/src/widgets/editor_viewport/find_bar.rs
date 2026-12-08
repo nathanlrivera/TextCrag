@@ -254,25 +254,41 @@ pub(super) fn render_find_replace_overlay(
                         if icon_button(ui, chev, pal.text_muted, None, &replace_tip, pal) {
                             view.find_bar.replace_mode = !view.find_bar.replace_mode;
                         }
+                        let q_id = ui.id().with((id_salt, "find_bar_query"));
+                        if !ctx_data.allow_input {
+                            ui.ctx().memory_mut(|m| {
+                                if m.has_focus(q_id) {
+                                    m.surrender_focus(q_id);
+                                }
+                            });
+                        }
                         let q_resp = ui.add(
                             egui::TextEdit::singleline(&mut view.find_bar.opts.query)
+                                .id(q_id)
+                                .interactive(ctx_data.allow_input)
                                 .desired_width(input_w)
                                 .margin(egui::Margin::symmetric(if compact { 6 } else { 8 }, 5))
                                 .hint_text("Find..."),
                         );
-                        if view.find_bar.request_focus_query {
+                        if ctx_data.allow_input && view.find_bar.request_focus_query {
                             q_resp.request_focus();
                             view.find_bar.request_focus_query = false;
                         }
                         if q_resp.changed() {
                             changed = true;
                         }
-                        if q_resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        if ctx_data.allow_input
+                            && q_resp.lost_focus()
+                            && ui.input(|i| i.key_pressed(Key::Enter))
+                        {
                             jump_find_match(buf, view, !ui.input(|i| i.modifiers.shift), lh);
                             outcome.caret_moved = true;
                             q_resp.request_focus();
                         }
-                        if q_resp.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                        if ctx_data.allow_input
+                            && q_resp.has_focus()
+                            && ui.input(|i| i.key_pressed(Key::Escape))
+                        {
                             view.find_bar.open = false;
                         }
 
@@ -448,13 +464,26 @@ pub(super) fn render_find_replace_overlay(
                                 egui::vec2(toggle_slot_w, pal.m.row_h),
                                 Sense::hover(),
                             );
+                            let r_id = ui.id().with((id_salt, "find_bar_replace"));
+                            if !ctx_data.allow_input {
+                                ui.ctx().memory_mut(|m| {
+                                    if m.has_focus(r_id) {
+                                        m.surrender_focus(r_id);
+                                    }
+                                });
+                            }
                             let r_resp = ui.add(
                                 egui::TextEdit::singleline(&mut view.find_bar.replacement)
+                                    .id(r_id)
+                                    .interactive(ctx_data.allow_input)
                                     .desired_width(input_w)
                                     .margin(egui::Margin::symmetric(if compact { 6 } else { 8 }, 5))
                                     .hint_text("Replace with ($1, ${name}, \\u...)"),
                             );
-                            if r_resp.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                            if ctx_data.allow_input
+                                && r_resp.has_focus()
+                                && ui.input(|i| i.key_pressed(Key::Escape))
+                            {
                                 view.find_bar.open = false;
                             }
                             if compact_button(ui, "AB", view.find_bar.opts.preserve_case, pal)

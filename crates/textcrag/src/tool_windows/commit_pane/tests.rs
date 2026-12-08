@@ -147,6 +147,7 @@ fn run_commit_frame(
                 ui,
                 &CommitPaneContext {
                     focused,
+                    modal_open: false,
                     keymap: test_keymap(),
                     pal,
                 },
@@ -939,6 +940,7 @@ fn commit_pane_toolbar_fits_select_all_refresh_and_diff_within_280px() {
                         ui,
                         &CommitPaneContext {
                             focused: true,
+                            modal_open: false,
                             keymap: test_keymap(),
                             pal: &pal,
                         },
@@ -1015,6 +1017,7 @@ fn commit_pane_narrow_160px_toolbar_uses_compact_icons_without_clipping_and_live
                             ui,
                             &CommitPaneContext {
                                 focused: true,
+                                modal_open: false,
                                 keymap: &custom_km,
                                 pal: &pal,
                             },
@@ -1150,6 +1153,7 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
                             ui,
                             &CommitPaneContext {
                                 focused: true,
+                                modal_open: false,
                                 keymap: &km,
                                 pal: &pal,
                             },
@@ -1222,6 +1226,7 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
                         ui,
                         &CommitPaneContext {
                             focused: true,
+                            modal_open: false,
                             keymap: &km,
                             pal: &pal,
                         },

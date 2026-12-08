@@ -428,3 +428,188 @@ fn tool_window_body_clicks_transfer_focus_from_editor_and_ctrl_enter_commit_repa
         "pressing Delete after clicking Find body must toggle match exclusion"
     );
 }
+
+#[test]
+fn modals_isolate_tool_window_shortcuts_and_background_text_edits() {
+    let (dir, main_rs, _lib_rs, ws) = make_git_project();
+    std::fs::write(&main_rs, "fn main() {\n    let modal_guard = 2;\n}\n").unwrap();
+
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.open_file_at(&main_rs, Some(0), Some(0));
+    app.panels.open_left_tw = Some(ToolWindowId::Commit);
+    app.refresh_git_state();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let head_before = ws
+        .commit_graph(&crag_vcs::LogFilter::default(), 5)
+        .unwrap()
+        .len();
+
+    // 1. Issue #1a: Commit focused + can_commit() + Find in Files open -> Cmd/Ctrl+Enter MUST pin
+    //    Find in Files results and MUST NOT trigger an unintended git commit.
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Commit);
+    app.panels.commit_pane.set_rel_checked("src/main.rs", true);
+    app.panels.commit_pane.message = "must not commit behind modal".into();
+    app.execute_action(&ctx, ActionId::FindInFiles);
+    app.modals.find_in_files.opts.query = "modal_guard".into();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(app.modals.find_in_files.open);
+
+    let mut r_pin = make_raw(1400.0, 900.0);
+    r_pin.modifiers = egui::Modifiers::COMMAND;
+    r_pin.events = vec![egui::Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    }];
+    let _ = run_frame(&ctx, &mut app, r_pin);
+    assert!(
+        !app.modals.find_in_files.open,
+        "Cmd/Ctrl+Enter in Find in Files must pin & close Find in Files instead of being stolen by Commit"
+    );
+    assert_eq!(app.panels.open_bottom_tw, Some(ToolWindowId::Find));
+    assert!(!app.panels.find_results.matches.is_empty());
+    assert_eq!(
+        ws.commit_graph(&crag_vcs::LogFilter::default(), 5)
+            .unwrap()
+            .len(),
+        head_before,
+        "Commit panel must NOT execute git commit when Find in Files modal is open"
+    );
+
+    // 2. Issue #2a: Commit message TextEdit holds egui focus -> opening non-TextEdit modals
+    //    (Settings or blocking PendingClose) must surrender msg_id focus and block typing & Cmd/Ctrl+Enter.
+    app.panels.open_left_tw = Some(ToolWindowId::Commit);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Commit);
+    let f_commit = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let msg_pos = find_text_rect_where(&f_commit, "must not commit behind modal", |r| {
+        r.min.x < 340.0
+    })
+    .expect("commit message TextEdit")
+    .center();
+    let _ = click_once(
+        &ctx,
+        &mut app,
+        msg_pos,
+        egui::PointerButton::Primary,
+        egui::Modifiers::NONE,
+    );
+    let mut r_ok = make_raw(1400.0, 900.0);
+    r_ok.events.push(egui::Event::Text("!".into()));
+    let _ = run_frame(&ctx, &mut app, r_ok);
+    assert!(
+        app.panels.commit_pane.message.contains('!'),
+        "sanity check: commit message box should hold focus before opening modal, got {:?}",
+        app.panels.commit_pane.message
+    );
+    let saved_msg = app.panels.commit_pane.message.clone();
+
+    // Open non-TextEdit Settings modal while msg_id held focus: typing & Cmd/Ctrl+Enter must not leak.
+    app.execute_action(&ctx, ActionId::Settings);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let mut r_leak = make_raw(1400.0, 900.0);
+    r_leak.modifiers = egui::Modifiers::COMMAND;
+    r_leak.events = vec![
+        egui::Event::Text("LEAK".into()),
+        egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        },
+    ];
+    let _ = run_frame(&ctx, &mut app, r_leak);
+    assert_eq!(
+        app.panels.commit_pane.message, saved_msg,
+        "typing behind Settings modal must NOT mutate Commit message box"
+    );
+    assert_eq!(
+        ws.commit_graph(&crag_vcs::LogFilter::default(), 5)
+            .unwrap()
+            .len(),
+        head_before,
+        "Cmd/Ctrl+Enter behind Settings modal must NOT execute git commit"
+    );
+    app.modals.settings_dialog.open = false;
+
+    // 3. Issue #1b: ProjectTree focused + Settings modal open -> Delete/typing must NOT stack
+    //    ConfirmDelete modal or activate quick_filter behind Settings.
+    app.panels.open_left_tw = Some(ToolWindowId::Project);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Project);
+    app.panels.project_tree.selected = vec![crag_core::canonicalize_loose(&main_rs)];
+    app.execute_action(&ctx, ActionId::Settings);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let mut r_proj = make_raw(1400.0, 900.0);
+    r_proj.events = vec![
+        egui::Event::Key {
+            key: Key::Delete,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::Text("abc".into()),
+    ];
+    let _ = run_frame(&ctx, &mut app, r_proj);
+    assert!(
+        app.panels.project_tree.file_op_modal.is_none(),
+        "Delete behind Settings modal must NOT open stacked ProjectTree ConfirmDelete modal"
+    );
+    assert!(
+        !app.panels.project_tree.quick_filter.is_active(),
+        "typing behind Settings modal must NOT feed ProjectTree quick_filter"
+    );
+    app.modals.settings_dialog.open = false;
+
+    // 4. Issue #2b: GitLog filter TextEdit holds focus + Settings modal open -> typing must not leak.
+    app.panels.open_bottom_tw = Some(ToolWindowId::GitLog);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::GitLog);
+    let f_log = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let search_pos = find_text_rect_where(&f_log, "Message or hash", |r| r.min.y > 500.0)
+        .expect("GitLog Search filter TextEdit")
+        .center();
+    let _ = click_once(
+        &ctx,
+        &mut app,
+        search_pos,
+        egui::PointerButton::Primary,
+        egui::Modifiers::NONE,
+    );
+    app.execute_action(&ctx, ActionId::Settings);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let mut r_log_leak = make_raw(1400.0, 900.0);
+    r_log_leak.events.push(egui::Event::Text("LEAK".into()));
+    let _ = run_frame(&ctx, &mut app, r_log_leak);
+    assert!(
+        app.panels.git_log_pane.filter.text.is_empty(),
+        "typing behind Settings modal must NOT mutate GitLog filter TextEdit, got {:?}",
+        app.panels.git_log_pane.filter.text
+    );
+    app.modals.settings_dialog.open = false;
+
+    // 5. Issue #2c: EditorViewport in-file FindBar holds focus + Settings modal open -> typing must not leak.
+    app.panels.focus = FocusTarget::Editor;
+    app.execute_action(&ctx, ActionId::FindInFile);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let mut r_find_ok = make_raw(1400.0, 900.0);
+    r_find_ok.events.push(egui::Event::Text("ok".into()));
+    let _ = run_frame(&ctx, &mut app, r_find_ok);
+    app.execute_action(&ctx, ActionId::Settings);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let mut r_find_leak = make_raw(1400.0, 900.0);
+    r_find_leak.events.push(egui::Event::Text("LEAK".into()));
+    let _ = run_frame(&ctx, &mut app, r_find_leak);
+    let find_query = app
+        .workspace
+        .splits
+        .find_group(app.workspace.active_group_id)
+        .and_then(|g| g.active_tab())
+        .map_or_default(|t| t.view.find_bar.opts.query.clone());
+    assert!(
+        !find_query.contains("LEAK"),
+        "typing behind Settings modal must NOT mutate EditorViewport FindBar query, got {find_query:?}"
+    );
+}

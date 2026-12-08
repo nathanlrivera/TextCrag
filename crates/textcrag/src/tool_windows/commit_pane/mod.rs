@@ -59,6 +59,7 @@ pub(crate) struct CommitPaneOutcome {
 /// Read-only inputs required to render one frame of the `Commit` panel.
 pub(crate) struct CommitPaneContext<'a> {
     pub(crate) focused: bool,
+    pub(crate) modal_open: bool,
     pub(crate) keymap: &'a KeymapRegistry,
     pub(crate) pal: &'a ThemePalette,
 }
@@ -131,7 +132,7 @@ impl CommitPaneState {
         self.render_toolbar(ui, ctx, &mut outcome);
         self.render_file_groups(ui, ctx, &mut outcome);
         self.nav_scroll_needed = false;
-        self.render_commit_footer(ui, ctx.focused, pal, &mut outcome);
+        self.render_commit_footer(ui, ctx.focused, ctx.modal_open, pal, &mut outcome);
 
         outcome
     }
@@ -344,6 +345,7 @@ impl CommitPaneState {
         &mut self,
         ui: &mut Ui,
         focused: bool,
+        modal_open: bool,
         pal: &ThemePalette,
         outcome: &mut CommitPaneOutcome,
     ) {
@@ -434,7 +436,14 @@ impl CommitPaneState {
                     format!("Commit Message... ({commit_sc} to commit)")
                 };
                 let msg_id = ui.id().with("commit_msg_edit");
-                let msg_has_focus = ui.ctx().memory(|m| m.has_focus(msg_id));
+                if modal_open {
+                    ui.ctx().memory_mut(|m| {
+                        if m.has_focus(msg_id) {
+                            m.surrender_focus(msg_id);
+                        }
+                    });
+                }
+                let msg_has_focus = !modal_open && ui.ctx().memory(|m| m.has_focus(msg_id));
                 let is_ctrl_enter = |ev: &egui::Event| -> bool {
                     matches!(
                         ev,
@@ -450,7 +459,7 @@ impl CommitPaneState {
                     )
                 };
                 let mut ctrl_enter_commit = false;
-                if self.model.can_commit() && (focused || msg_has_focus) {
+                if !modal_open && self.model.can_commit() && (focused || msg_has_focus) {
                     ctrl_enter_commit = ui.ctx().input_mut(|i| {
                         let mut found = false;
                         i.events.retain(|ev| {
@@ -467,13 +476,15 @@ impl CommitPaneState {
                 let te_resp = ui.add(
                     egui::TextEdit::multiline(&mut self.model.message)
                         .id(msg_id)
+                        .interactive(!modal_open)
                         .font(FontId::proportional(pal.m.font_md))
                         .margin(egui::Margin::symmetric(10, 8))
                         .desired_width(ui.available_width())
                         .desired_rows(3)
                         .hint_text(hint),
                 );
-                if !ctrl_enter_commit
+                if !modal_open
+                    && !ctrl_enter_commit
                     && self.model.can_commit()
                     && (focused || msg_has_focus || te_resp.has_focus())
                 {
