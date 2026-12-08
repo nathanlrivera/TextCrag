@@ -1227,6 +1227,24 @@ impl DiffTabState {
         self.recompute_diff_and_folds();
     }
 
+    /// Resolves whether a text-view command targets the right pane (`true`) or left pane (`false`).
+    ///
+    /// Mirrors `two_way_ui`'s focus rule: read-only commands (`Copy`, `SelectAll`) always honor
+    /// `active_pane_right`, while mutating commands (`Undo`, `Redo`, `Paste`, `Cut`, line edits)
+    /// route to the sole editable pane whenever `active_pane_right` points at a read-only pane.
+    pub(crate) fn effective_target_is_right(&self, mutates_buffer: bool) -> bool {
+        if !mutates_buffer {
+            return self.active_pane_right;
+        }
+        let eff_left = self.left_editable && !self.disable_editing;
+        let eff_right = self.right_editable && !self.disable_editing;
+        if self.active_pane_right {
+            eff_right || !eff_left
+        } else {
+            !eff_left && eff_right
+        }
+    }
+
     /// Returns `(path, line, col)` for `F4` Open in Editor from the active pane (falling back to the other pane).
     pub(crate) fn source_jump_target(&self) -> Option<(PathBuf, usize, usize)> {
         let pane_target = |path: &Option<PathBuf>, buf: &TextBuffer, view: &EditorViewState| {

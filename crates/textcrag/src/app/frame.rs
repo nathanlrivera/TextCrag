@@ -75,8 +75,11 @@ impl TextCragApp {
         self.render_central_canvas(ctx, &pal, &mut dispatched);
         self.render_all_popups(ctx, &pal, &mut dispatched);
 
-        for act in dispatched {
-            self.execute_action(ctx, act);
+        if !dispatched.is_empty() {
+            for act in dispatched {
+                self.execute_action(ctx, act);
+            }
+            ctx.request_repaint();
         }
         self.commit_unfocused_diff_inline_edits(ctx);
         self.request_diff_tab_staged_hunks_refresh();
@@ -1367,8 +1370,12 @@ impl TextCragApp {
                             !has_conflict_banner,
                         );
                     }
+                    let mut any_split_action = false;
                     for act in sctx.actions {
-                        self.apply_split_ui_action(act, dispatched);
+                        any_split_action |= self.apply_split_ui_action(act, dispatched);
+                    }
+                    if any_split_action {
+                        ctx.request_repaint();
                     }
                 }
                 if gap > 0.0 {

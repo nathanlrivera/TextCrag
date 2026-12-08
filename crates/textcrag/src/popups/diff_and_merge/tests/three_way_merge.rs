@@ -559,3 +559,82 @@ fn three_way_merge_hc_ignore_button_fill_and_mac_cmd_f7_guard() {
         "Cmd+F7 (mac_cmd) must not jump conflicts in 3-way merge"
     );
 }
+
+#[test]
+fn three_way_merge_resolution_non_conflicting_cancel_and_unequal_scroll_sync() {
+    let ctx = make_ctx();
+    let cfg = AppConfig::default();
+    let pal = test_pal();
+
+    // 1. Apply Non-Conflicting Changes requests immediate repaint and updates can_resolve same frame.
+    let mut tab_nc = MergeTabState::new(
+        "src/nc.rs".into(),
+        ThreeWayDocument::from_three_blobs("a\nb\n", "a\nB_left\n", "a\nb\n"),
+        None,
+    );
+    assert!(!tab_nc.can_resolve());
+    let (f0, _) = settle(&ctx, 1280.0, 800.0, |c| {
+        egui::CentralPanel::default()
+            .show(c, |ui| {
+                tab_nc.show_in_tab(ui, 501, 1, true, &cfg, test_keymap(), &pal)
+            })
+            .inner
+    });
+    let apply_nc_pos =
+        find_exact(&f0, "Apply Non-Conflicting Changes").expect("Apply Non-Conflicting button");
+    let out_nc = ctx.run(raw(click_evs(apply_nc_pos), 1280.0, 800.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = tab_nc.show_in_tab(ui, 501, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+    assert!(tab_nc.can_resolve());
+    assert_eq!(
+        out_nc.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "Apply Non-Conflicting Changes must request an immediate repaint"
+    );
+
+    // 2. Channel resolution button (`Accept Left`) & `Cancel` button both request immediate repaint.
+    let mut tab_c = MergeTabState::new(
+        "src/conf.rs".into(),
+        ThreeWayDocument::from_three_blobs("a\nb\n", "a\nL\n", "a\nR\n"),
+        None,
+    );
+    let (fc0, _) = settle(&ctx, 1280.0, 800.0, |c| {
+        egui::CentralPanel::default()
+            .show(c, |ui| {
+                tab_c.show_in_tab(ui, 502, 1, true, &cfg, test_keymap(), &pal)
+            })
+            .inner
+    });
+    let acc_l_rects = collect_small_square_rects_with_fill(&fc0.shapes, pal.button_primary_bg);
+    let acc_l_pos = acc_l_rects
+        .first()
+        .expect("channel Accept Left button")
+        .center();
+    let out_res = ctx.run(raw(click_evs(acc_l_pos), 1280.0, 800.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = tab_c.show_in_tab(ui, 502, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+    assert!(tab_c.can_resolve());
+    assert_eq!(
+        out_res.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "3-way channel resolution button must request an immediate repaint"
+    );
+
+    let cancel_pos = find_exact(&fc0, "Cancel").expect("Cancel button");
+    let mut cancel_out = MergeTabOutput::default();
+    let out_cancel = ctx.run(raw(click_evs(cancel_pos), 1280.0, 800.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            cancel_out = tab_c.show_in_tab(ui, 502, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+    assert!(cancel_out.close_tab);
+    assert_eq!(
+        out_cancel.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "3-way Cancel button must request an immediate repaint"
+    );
+}

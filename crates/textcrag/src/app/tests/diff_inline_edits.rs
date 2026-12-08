@@ -1083,3 +1083,124 @@ fn diff_readonly_left_click_then_right_edit_allows_undo_and_state_refreshed_clea
         );
     }
 }
+
+#[test]
+fn diff_readonly_pane_click_preserves_copy_and_routes_mutating_actions_and_series_step_repaints() {
+    let ctx = make_ctx();
+    let dir = tempfile::tempdir().unwrap();
+    let f1 = dir.path().join("one.rs");
+    let f2 = dir.path().join("two.rs");
+    std::fs::write(&f1, "alpha\nbeta_work\ngamma\n").unwrap();
+    std::fs::write(&f2, "two_work\n").unwrap();
+
+    let mut app = TextCragApp::new(None, None, None, true);
+    let did = app.open_diff_tab(DiffTabSpec {
+        dedup_key: Some(format!("git_head:{}", f1.display())),
+        tab_title: "Diff: one.rs".into(),
+        tooltip: "Diff".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: "HEAD_LINE\nbeta_head\ngamma\n",
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "one.rs".into(),
+            text: "alpha\nbeta_work\ngamma\n",
+            editable: true,
+        },
+        target_right_path: Some(f1.clone()),
+    });
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.unified_mode = false;
+        d.active_pane_right = false; // simulates clicking read-only HEAD pane
+        d.pending_scroll_to_first_hunk = false;
+        d.nav_series = Some(crate::popups::diff_and_merge::DiffFileSeries::WorkingTree {
+            paths: vec![f1.clone(), f2.clone()],
+            index: 0,
+        });
+    }
+
+    // 1. Copy / SelectAll still honor read-only Left pane when active_pane_right == false.
+    app.execute_action(&ctx, ActionId::SelectAll);
+    app.execute_action(&ctx, ActionId::Copy);
+    let clip = app
+        .current_clipboard_payload()
+        .expect("copied HEAD text into clipboard");
+    assert!(
+        clip.text.starts_with("HEAD_LINE\n"),
+        "Copy with active_pane_right=false must copy from read-only Left pane, got {:?}",
+        clip.text
+    );
+
+    // 2. Paste / DeleteLine / Undo / Redo route to sole editable Right pane despite active_pane_right=false.
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.active_pane_right = false;
+        d.right_view.carets = CaretSet::single(0);
+    }
+    app.sync_clipboard_push(ClipboardPayload::plain("PASTED_".into()));
+    app.execute_action(&ctx, ActionId::Paste);
+    assert!(
+        app.diff_merge.diff_tabs[&did]
+            .right_buf
+            .text()
+            .starts_with("PASTED_alpha\n"),
+        "Paste after clicking read-only Left pane must paste into editable Right pane"
+    );
+    // Simulate clicking read-only Left pane again, then pressing Undo (and even switching to Unified!).
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.active_pane_right = false;
+        d.unified_mode = true;
+    }
+    app.execute_action(&ctx, ActionId::Undo);
+    assert_eq!(
+        app.diff_merge.diff_tabs[&did].right_buf.text(),
+        "alpha\nbeta_work\ngamma\n",
+        "Undo after clicking read-only Left pane and switching to Unified must undo Right edit"
+    );
+
+    // 3. Symmetry after Swap Sides (Left editable, Right read-only): clicking read-only Right
+    //    must still route Undo/Paste to editable Left.
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.unified_mode = false;
+        d.swap_sides();
+        d.active_pane_right = true; // clicked read-only Right (HEAD)
+        d.left_view.carets = CaretSet::single(0);
+    }
+    app.execute_action(&ctx, ActionId::Paste);
+    assert!(
+        app.diff_merge.diff_tabs[&did]
+            .left_buf
+            .text()
+            .starts_with("PASTED_alpha\n"),
+        "after Swap Sides, Paste with read-only Right focused must paste into editable Left"
+    );
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.active_pane_right = true;
+    }
+    app.execute_action(&ctx, ActionId::Undo);
+    assert_eq!(
+        app.diff_merge.diff_tabs[&did].left_buf.text(),
+        "alpha\nbeta_work\ngamma\n"
+    );
+
+    // 4. Deferred SplitUiAction toolbar button (`Compare Next File`) requests immediate repaint.
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.swap_sides(); // back to HEAD | one.rs
+    }
+    let _ = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+    let f0 = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+    let mut texts = Vec::new();
+    crate::test_support::collect_text_rects(&f0.shapes, &mut texts);
+    let ratio_rect = texts
+        .into_iter()
+        .find(|(t, _)| t == "1/2")
+        .map(|(_, r)| r)
+        .expect("1/2 series counter");
+    let next_btn_pos = egui::Pos2::new(ratio_rect.max.x + 14.0, ratio_rect.center().y);
+    let out_step = send_click(&ctx, &mut app, next_btn_pos, 1280.0, 800.0);
+    assert_eq!(
+        out_step.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "deferred SplitUiAction::StepDiffSeries button click must request an immediate repaint"
+    );
+}

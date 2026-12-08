@@ -843,3 +843,86 @@ fn macos_editor_navigation_and_deletion_shortcuts() {
     assert!(!o5.edited);
     assert_eq!(custom_buf.text(), "first line\nsecond");
 }
+
+#[test]
+fn regression_right_gutter_scrollbar_matches_max_scroll_y_without_snap_back() {
+    let ctx = crate::theme::test_egui_ctx();
+    let cfg = AppConfig::default();
+    let pal = test_pal(false);
+    let snap = SyntaxSnapshot::empty(LanguageId::Rust, 0, 100);
+
+    let run_vp = |events: Vec<Event>,
+                  t: f64,
+                  buf: &mut TextBuffer,
+                  view: &mut EditorViewState|
+     -> EditorViewportOutcome {
+        let mut out = EditorViewportOutcome::default();
+        let _ = ctx.run(raw(events, t), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let vp = EditorViewportContext {
+                    cfg: &cfg,
+                    keymap: test_keymap(),
+                    pal: &pal,
+                    snap: &snap,
+                    gutter_hunks: &[],
+                    blame_lines: &[],
+                    diff_overlay: None,
+                    is_focused: true,
+                    allow_input: true,
+                    compact_embed: false,
+                };
+                out = show_editor_viewport(ui, "sb_parity", buf, view, &vp);
+            });
+        });
+        out
+    };
+
+    // 1. Long file (100 lines) scrolled to EOF: clicking the bottom of the right-gutter scrollbar
+    //    must keep scroll_y at max_scroll_y instead of snapping upward by 0.6 * viewport_h.
+    let long_text = (0..100).map(|i| format!("line_{i}\n")).collect::<String>();
+    let mut long_buf = TextBuffer::from_str(BufferId(930), "long.txt", &long_text);
+    let mut long_view = EditorViewState::default();
+    let o0 = run_vp(vec![], 1.0, &mut long_buf, &mut long_view);
+    assert!(o0.max_scroll_y > 1000.0);
+    long_view.scroll_y = o0.max_scroll_y;
+    let _ = run_vp(vec![], 1.1, &mut long_buf, &mut long_view);
+    let sb_bottom = Pos2::new(1192.0, 785.0);
+    let _ = run_vp(
+        crate::test_support::click_at(sb_bottom),
+        1.2,
+        &mut long_buf,
+        &mut long_view,
+    );
+    assert!(
+        (long_view.scroll_y - o0.max_scroll_y).abs() < 1.0,
+        "clicking scrollbar bottom at EOF must not snap upward: scroll_y={} vs max_scroll_y={}",
+        long_view.scroll_y,
+        o0.max_scroll_y
+    );
+
+    // 2. Short file (25 lines in ~780px viewport: 0.4 * vh < content <= vh) scrolled to max_scroll_y:
+    //    clicking the scrollbar bottom must NOT snap back to 0..1px.
+    let short_text = (0..25).map(|i| format!("short_{i}\n")).collect::<String>();
+    let mut short_buf = TextBuffer::from_str(BufferId(931), "short.txt", &short_text);
+    let mut short_view = EditorViewState::default();
+    let os0 = run_vp(vec![], 1.3, &mut short_buf, &mut short_view);
+    assert!(
+        os0.max_scroll_y > 50.0,
+        "expected scrollable short file with scroll-past-end, got max_scroll_y={}",
+        os0.max_scroll_y
+    );
+    short_view.scroll_y = os0.max_scroll_y;
+    let _ = run_vp(vec![], 1.4, &mut short_buf, &mut short_view);
+    let _ = run_vp(
+        crate::test_support::click_at(sb_bottom),
+        1.5,
+        &mut short_buf,
+        &mut short_view,
+    );
+    assert!(
+        (short_view.scroll_y - os0.max_scroll_y).abs() < 1.0,
+        "clicking scrollbar bottom on short scrollable file must not snap back: scroll_y={} vs max_scroll_y={}",
+        short_view.scroll_y,
+        os0.max_scroll_y
+    );
+}

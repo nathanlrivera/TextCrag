@@ -863,9 +863,10 @@ impl TextCragApp {
         &mut self,
         act: SplitUiAction,
         dispatched: &mut Vec<ActionId>,
-    ) {
+    ) -> bool {
         match act {
             SplitUiAction::TabBar(gid, ta) => {
+                let mut mutated = false;
                 if let Some(idx) = ta.activate_tab {
                     self.workspace.active_group_id = gid;
                     if let Some(g) = self.workspace.splits.find_group_mut(gid) {
@@ -876,6 +877,7 @@ impl TextCragApp {
                         }
                     }
                     self.panels.focus = FocusTarget::Editor;
+                    mutated = true;
                 }
                 if let Some((from, to)) = ta.reorder_tab {
                     self.workspace.active_group_id = gid;
@@ -883,9 +885,11 @@ impl TextCragApp {
                         g.move_tab(from, to);
                     }
                     self.panels.focus = FocusTarget::Editor;
+                    mutated = true;
                 }
                 if let Some(idx) = ta.close_tab {
                     self.request_close_tab(gid, idx);
+                    mutated = true;
                 }
                 if let Some(idx) = ta.close_others {
                     let indices: Vec<usize> =
@@ -898,47 +902,62 @@ impl TextCragApp {
                                 .collect()
                         });
                     self.request_close_multiple(gid, indices);
+                    mutated = true;
                 }
                 if ta.close_all {
                     self.workspace.active_group_id = gid;
                     dispatched.push(ActionId::CloseAllTabs);
+                    mutated = true;
                 }
                 if ta.close_unmodified {
                     self.workspace.active_group_id = gid;
                     dispatched.push(ActionId::CloseUnmodifiedTabs);
+                    mutated = true;
                 }
                 if ta.split_right {
                     self.workspace.active_group_id = gid;
                     dispatched.push(ActionId::SplitRight);
+                    mutated = true;
                 }
                 if ta.split_down {
                     self.workspace.active_group_id = gid;
                     dispatched.push(ActionId::SplitDown);
+                    mutated = true;
                 }
                 if ta.compare_file_with_editor {
                     self.workspace.active_group_id = gid;
                     dispatched.push(ActionId::CompareFileWithEditor);
+                    mutated = true;
                 }
                 if ta.compare_with_clipboard {
                     self.workspace.active_group_id = gid;
                     dispatched.push(ActionId::CompareWithClipboard);
+                    mutated = true;
                 }
+                mutated
             }
             SplitUiAction::FocusGroup(gid) => {
+                let changed = self.workspace.active_group_id != gid
+                    || self.panels.focus != FocusTarget::Editor;
                 self.workspace.active_group_id = gid;
                 self.panels.focus = FocusTarget::Editor;
+                changed
             }
             SplitUiAction::ApplyDiffChanges(did, target_path, new_text) => {
                 self.apply_diff_changes(did, target_path, new_text);
+                true
             }
             SplitUiAction::ResolveMergeTab(mid, rel, target, resolved) => {
                 self.resolve_merge_tab(mid, rel, target, resolved);
+                true
             }
             SplitUiAction::ApproveResolveMergeTab(mid, rel, target, resolved) => {
                 self.approve_merge_destination_and_resolve(mid, rel, target, resolved);
+                true
             }
             SplitUiAction::ReviewMergeDestination(mid) => {
                 self.review_merge_destination(mid);
+                true
             }
             SplitUiAction::CloseMergeTab(gid, mid) => {
                 if let Some(idx) = self
@@ -953,27 +972,35 @@ impl TextCragApp {
                     self.runtime.allow_immediate_close = true;
                     self.diff_merge.pending_cli_close = true;
                 }
+                true
             }
             SplitUiAction::OpenFileAt(p, l, c) => {
                 self.open_file_at(&p, Some(l), Some(c));
+                true
             }
             SplitUiAction::StepDiffSeries(did, step) => {
                 self.step_diff_series(did, step);
+                true
             }
             SplitUiAction::RollbackHunk(bid, sel) => {
                 self.rollback_hunk_in_buffer(bid, &sel);
+                true
             }
             SplitUiAction::StageBufferHunk(bid, sel) => {
                 self.stage_or_unstage_buffer_hunk(bid, &sel, true);
+                true
             }
             SplitUiAction::UnstageBufferHunk(bid, sel) => {
                 self.stage_or_unstage_buffer_hunk(bid, &sel, false);
+                true
             }
             SplitUiAction::StageDiffHunk(did, p, sel) => {
                 self.stage_or_unstage_diff_hunk(did, &p, &sel, true);
+                true
             }
             SplitUiAction::UnstageDiffHunk(did, p, sel) => {
                 self.stage_or_unstage_diff_hunk(did, &p, &sel, false);
+                true
             }
             SplitUiAction::RollbackDiffHunk(did, p, sel) => {
                 if let Some(bid) = self.workspace.vfs.id_for_path(&p) {
@@ -982,7 +1009,7 @@ impl TextCragApp {
                             "Revert hunk failed for {}: resolve external file conflict first",
                             p.display()
                         );
-                        return;
+                        return true;
                     }
                     if let Some(buf) = self.workspace.vfs.get(bid) {
                         if buf.is_dirty() {
@@ -990,14 +1017,14 @@ impl TextCragApp {
                                 "Revert hunk failed for {}: open editor has unsaved changes",
                                 p.display()
                             );
-                            return;
+                            return true;
                         }
                         if buf.had_decode_errors {
                             self.runtime.status_msg = format!(
                                 "Revert hunk failed for {}: open editor decoded with errors; reload with the original encoding first",
                                 p.display()
                             );
-                            return;
+                            return true;
                         }
                     }
                 }
@@ -1010,14 +1037,14 @@ impl TextCragApp {
                     )
                 });
                 let Some((diff_dirty, head_text, expected_snap, diff_opts)) = diff_info else {
-                    return;
+                    return false;
                 };
                 if diff_dirty {
                     self.runtime.status_msg = format!(
                         "Revert hunk failed for {}: diff tab has unsaved changes; apply changes first",
                         p.display()
                     );
-                    return;
+                    return true;
                 }
                 if let Err(err) = crag_core::validate_disk_snapshot(&p, expected_snap.as_ref()) {
                     if matches!(err, crag_core::CheckedWriteError::ExternalChange { .. }) {
@@ -1027,14 +1054,14 @@ impl TextCragApp {
                     }
                     self.runtime.status_msg =
                         format!("Revert hunk failed for {}: {err}", p.display());
-                    return;
+                    return true;
                 }
                 let raw_work = match std::fs::read(&p) {
                     Ok(b) => b,
                     Err(err) => {
                         self.runtime.status_msg =
                             format!("Revert hunk failed for {}: {err}", p.display());
-                        return;
+                        return true;
                     }
                 };
                 let raw_head = self
@@ -1062,7 +1089,7 @@ impl TextCragApp {
                     Err(err) => {
                         self.runtime.status_msg =
                             format!("Revert hunk failed for {}: {err}", p.display());
-                        return;
+                        return true;
                     }
                 };
                 let new_snap =
@@ -1076,7 +1103,7 @@ impl TextCragApp {
                             }
                             self.runtime.status_msg =
                                 format!("Revert hunk failed for {}: {err}", p.display());
-                            return;
+                            return true;
                         }
                     };
                 if let Some(bid) = self.workspace.vfs.id_for_path(&p) {
@@ -1109,6 +1136,7 @@ impl TextCragApp {
                     d.set_staged_hunk_ids(staged);
                 }
                 self.runtime.status_msg = format!("Rolled back hunk in {}", p.display());
+                true
             }
             SplitUiAction::StageBufferFile(bid) => {
                 if let (Some(ref git), Some(p)) = (
@@ -1118,9 +1146,15 @@ impl TextCragApp {
                     let _ = git.stage_file(&p);
                     self.refresh_git_state();
                     self.runtime.status_msg = format!("Staged {}", p.display());
+                    true
+                } else {
+                    false
                 }
             }
-            SplitUiAction::CopyRaw(txt) => self.sync_clipboard_push(ClipboardPayload::plain(txt)),
+            SplitUiAction::CopyRaw(txt) => {
+                self.sync_clipboard_push(ClipboardPayload::plain(txt));
+                false
+            }
             SplitUiAction::JumpCommitOid(oid) => {
                 self.panels.open_bottom_tw = Some(ToolWindowId::GitLog);
                 self.panels.git_log_pane.selected_oid = Some(oid.clone());
@@ -1134,6 +1168,7 @@ impl TextCragApp {
                 {
                     self.panels.git_log_pane.selected_idx = pos;
                 }
+                true
             }
             SplitUiAction::SelectAllFindMatches(gid) => {
                 if let Some(tab) = self
@@ -1151,20 +1186,27 @@ impl TextCragApp {
                         .collect();
                     if !cs.is_empty() {
                         tab.view.carets = CaretSet::from_carets(cs, 0, false);
+                        return true;
                     }
                 }
+                false
             }
             SplitUiAction::UpdateSplitRatio(path, ratio) => {
                 self.workspace.splits.set_branch_ratio(&path, ratio);
+                true
             }
             SplitUiAction::ExportFilteredLogToTab(bid, visible_lines) => {
                 self.export_filtered_lines_to_new_tab(bid, &visible_lines);
+                true
             }
             SplitUiAction::ToggleFollowTail(bid) => {
                 self.toggle_follow_tail_for_buffer(bid);
+                true
             }
             SplitUiAction::DispatchActions(acts) => {
+                let any = !acts.is_empty();
                 dispatched.extend(acts);
+                any
             }
         }
     }

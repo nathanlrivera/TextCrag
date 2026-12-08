@@ -1150,3 +1150,76 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
         "switching Side-by-Side -> Unified via toolbar pill must request immediate repaint"
     );
 }
+
+#[test]
+fn two_editable_side_by_side_pane_focus_switch_requests_immediate_repaint() {
+    let ctx = make_ctx();
+    let cfg = AppConfig::default();
+    let pal = ThemePalette::for_theme(cfg.theme, cfg.ui_font_size);
+
+    let mut st = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "compare.rs".into(),
+        tooltip: "Compare".into(),
+        left: DiffPaneSpec {
+            label: "left.rs".into(),
+            text: "left_a\nleft_b\n",
+            editable: true,
+        },
+        right: DiffPaneSpec {
+            label: "right.rs".into(),
+            text: "right_a\nright_b\n",
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("right.rs")),
+    });
+    st.unified_mode = false;
+    st.active_pane_right = true;
+    st.pending_scroll_to_first_hunk = false;
+
+    let _ = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = st.show_in_tab(ui, 13, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+
+    // Click inside Left pane: switches active_pane_right true -> false and requests immediate repaint.
+    let out_l = ctx.run(
+        raw(
+            crate::test_support::click_at(egui::Pos2::new(240.0, 260.0)),
+            1280.0,
+            800.0,
+        ),
+        |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = st.show_in_tab(ui, 13, 1, true, &cfg, test_keymap(), &pal);
+            });
+        },
+    );
+    assert!(!st.active_pane_right);
+    assert_eq!(
+        out_l.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "switching focus from Right to Left editable pane must request immediate repaint"
+    );
+
+    // Click inside Right pane: switches active_pane_right false -> true and requests immediate repaint.
+    let out_r = ctx.run(
+        raw(
+            crate::test_support::click_at(egui::Pos2::new(960.0, 260.0)),
+            1280.0,
+            800.0,
+        ),
+        |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = st.show_in_tab(ui, 13, 1, true, &cfg, test_keymap(), &pal);
+            });
+        },
+    );
+    assert!(st.active_pane_right);
+    assert_eq!(
+        out_r.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "switching focus from Left to Right editable pane must request immediate repaint"
+    );
+}

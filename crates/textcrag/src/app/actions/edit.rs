@@ -1,7 +1,7 @@
 //! Editing, clipboard, selection, JSON/line transform, folding, bookmark,
 //! and find/replace command handlers plus multi-file replace execution.
 
-use super::{format_multi_file_replace_status, line_comment_prefix_for_buffer};
+use super::{format_multi_file_replace_status, line_comment_prefix_for_buffer, TextViewOp};
 use crate::app::TextCragApp;
 use crate::widgets::editor_viewport::{editor_line_height, jump_find_match};
 use crag_core::edit_ops::{
@@ -24,15 +24,19 @@ use std::sync::Arc;
 impl TextCragApp {
     pub(super) fn execute_edit_action(&mut self, action: ActionId) {
         match action {
-            ActionId::Undo => self.with_active_text_view(false, |buf, view, _, _| {
-                buf.undo(&mut view.carets);
-            }),
-            ActionId::Redo => self.with_active_text_view(false, |buf, view, _, _| {
-                buf.redo(&mut view.carets);
-            }),
+            ActionId::Undo => {
+                self.with_active_text_view(TextViewOp::HistoryMutation, |buf, view, _, _| {
+                    buf.undo(&mut view.carets);
+                });
+            }
+            ActionId::Redo => {
+                self.with_active_text_view(TextViewOp::HistoryMutation, |buf, view, _, _| {
+                    buf.redo(&mut view.carets);
+                });
+            }
             ActionId::Cut => {
                 let mut cut_p = None;
-                self.with_active_text_view(true, |buf, view, _, _| {
+                self.with_active_text_view(TextViewOp::BufferEdit, |buf, view, _, _| {
                     cut_p = cut_payload(buf, &mut view.carets);
                 });
                 if let Some(p) = cut_p {
@@ -41,7 +45,7 @@ impl TextCragApp {
             }
             ActionId::Copy => {
                 let mut copied = None;
-                self.with_active_text_view(false, |buf, view, _, _| {
+                self.with_active_text_view(TextViewOp::ReadOnly, |buf, view, _, _| {
                     copied = Some(copy_payload(buf, &view.carets));
                 });
                 if let Some(p) = copied {
@@ -50,7 +54,7 @@ impl TextCragApp {
             }
             ActionId::Paste => {
                 if let Some(p) = self.current_clipboard_payload() {
-                    self.with_active_text_view(true, |buf, view, _, _| {
+                    self.with_active_text_view(TextViewOp::BufferEdit, |buf, view, _, _| {
                         let head = view.carets.primary().head;
                         let inside_dq = enclosing_string_on_line(buf, head)
                             .is_some_and(|(s, e, q)| q == '"' && head > s && head <= e);
@@ -77,11 +81,16 @@ impl TextCragApp {
                     self.runtime.status_msg = format!("Copied path: {path_str}");
                 }
             }
-            ActionId::SelectAll => self.with_active_text_view(false, |buf, view, _, _| {
-                let col_mode = view.carets.column_mode;
-                view.carets =
-                    CaretSet::from_carets(vec![Caret::selection(0, buf.len_chars())], 0, col_mode);
-            }),
+            ActionId::SelectAll => {
+                self.with_active_text_view(TextViewOp::ReadOnly, |buf, view, _, _| {
+                    let col_mode = view.carets.column_mode;
+                    view.carets = CaretSet::from_carets(
+                        vec![Caret::selection(0, buf.len_chars())],
+                        0,
+                        col_mode,
+                    );
+                });
+            }
             ActionId::ExpandSelection => {
                 if let Some(bid) = self.active_buffer_id() {
                     self.ensure_syntax_fresh(bid);
@@ -103,30 +112,42 @@ impl TextCragApp {
                 shrink_selection(&mut tab.view.carets);
             }),
             ActionId::DuplicateLineOrSelection => {
-                self.with_active_text_view(true, |buf, view, _, _| {
+                self.with_active_text_view(TextViewOp::BufferEdit, |buf, view, _, _| {
                     duplicate_line_or_selection(buf, &mut view.carets);
                 });
             }
-            ActionId::DeleteLine => self.with_active_text_view(true, |buf, view, _, _| {
-                delete_line(buf, &mut view.carets);
-            }),
-            ActionId::MoveLineUp => self.with_active_text_view(true, |buf, view, _, _| {
-                move_lines(buf, &mut view.carets, true);
-            }),
-            ActionId::MoveLineDown => self.with_active_text_view(true, |buf, view, _, _| {
-                move_lines(buf, &mut view.carets, false);
-            }),
-            ActionId::SmartJoinLines => self.with_active_text_view(true, |buf, view, lang, _| {
-                smart_join_lines(buf, &mut view.carets, lang);
-            }),
-            ActionId::StartNewLineBelow => self.with_active_text_view(true, |buf, view, _, _| {
-                start_new_line(buf, &mut view.carets, false);
-            }),
-            ActionId::ToggleCase => self.with_active_text_view(true, |buf, view, _, _| {
-                toggle_case(buf, &mut view.carets);
-            }),
+            ActionId::DeleteLine => {
+                self.with_active_text_view(TextViewOp::BufferEdit, |buf, view, _, _| {
+                    delete_line(buf, &mut view.carets);
+                });
+            }
+            ActionId::MoveLineUp => {
+                self.with_active_text_view(TextViewOp::BufferEdit, |buf, view, _, _| {
+                    move_lines(buf, &mut view.carets, true);
+                });
+            }
+            ActionId::MoveLineDown => {
+                self.with_active_text_view(TextViewOp::BufferEdit, |buf, view, _, _| {
+                    move_lines(buf, &mut view.carets, false);
+                });
+            }
+            ActionId::SmartJoinLines => {
+                self.with_active_text_view(TextViewOp::BufferEdit, |buf, view, lang, _| {
+                    smart_join_lines(buf, &mut view.carets, lang);
+                });
+            }
+            ActionId::StartNewLineBelow => {
+                self.with_active_text_view(TextViewOp::BufferEdit, |buf, view, _, _| {
+                    start_new_line(buf, &mut view.carets, false);
+                });
+            }
+            ActionId::ToggleCase => {
+                self.with_active_text_view(TextViewOp::BufferEdit, |buf, view, _, _| {
+                    toggle_case(buf, &mut view.carets);
+                });
+            }
             ActionId::ToggleLineComment => {
-                self.with_active_text_view(true, |buf, view, lang, _| {
+                self.with_active_text_view(TextViewOp::BufferEdit, |buf, view, lang, _| {
                     let prefix =
                         line_comment_prefix_for_buffer(buf.path.as_deref(), &buf.title, lang);
                     toggle_line_comment(buf, &mut view.carets, prefix);

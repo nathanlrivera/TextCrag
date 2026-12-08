@@ -421,12 +421,11 @@ impl DiffTabState {
                 format_series_step_tooltip(false, cfg!(target_os = "macos")),
                 pal,
             ) {
-                if self.clear_same_frame_inline_commit() {
-                    ui.ctx().request_repaint();
-                }
+                let _ = self.clear_same_frame_inline_commit();
                 self.commit_unified_inline_edit();
                 out.step_series = Some(-1);
                 out.clicked_focus = true;
+                ui.ctx().request_repaint();
             }
             ui.label(
                 egui::RichText::new(format!("{}/{}", series_idx + 1, series_len))
@@ -441,12 +440,11 @@ impl DiffTabState {
                 format_series_step_tooltip(true, cfg!(target_os = "macos")),
                 pal,
             ) {
-                if self.clear_same_frame_inline_commit() {
-                    ui.ctx().request_repaint();
-                }
+                let _ = self.clear_same_frame_inline_commit();
                 self.commit_unified_inline_edit();
                 out.step_series = Some(1);
                 out.clicked_focus = true;
+                ui.ctx().request_repaint();
             }
         }
 
@@ -598,12 +596,11 @@ impl DiffTabState {
                 pill_h,
                 pal,
             ) {
-                if self.clear_same_frame_inline_commit() {
-                    ui.ctx().request_repaint();
-                }
+                let _ = self.clear_same_frame_inline_commit();
                 self.commit_unified_inline_edit();
                 out.jump_to_source = Some(target);
                 out.clicked_focus = true;
+                ui.ctx().request_repaint();
             }
         }
 
@@ -703,12 +700,11 @@ impl DiffTabState {
                     .on_hover_text(format_diff_save_tooltip(keymap))
                     .clicked()
                 {
-                    if self.clear_same_frame_inline_commit() {
-                        ui.ctx().request_repaint();
-                    }
+                    let _ = self.clear_same_frame_inline_commit();
                     self.commit_unified_inline_edit();
                     out.apply_changes = self.collect_all_editable_saves();
                     out.clicked_focus = true;
+                    ui.ctx().request_repaint();
                 }
             }
             let same_frame_snap = self.same_frame_inline_commit;
@@ -827,6 +823,7 @@ impl DiffTabState {
                                     }
                                 }
                             }
+                            ui.ctx().request_repaint();
                             out.clicked_focus = true;
                         }
                     }
@@ -1035,10 +1032,9 @@ impl DiffTabState {
 
             self.snapshot_paired_fold_states();
 
+            let prev_active_pane_right = self.active_pane_right;
             let left_focused =
                 is_focused && eff_left_edit && (!eff_right_edit || !self.active_pane_right);
-            let right_focused =
-                is_focused && eff_right_edit && (!eff_left_edit || self.active_pane_right);
 
             let mut l_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect));
             l_ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
@@ -1071,6 +1067,9 @@ impl DiffTabState {
                 self.active_pane_right = false;
                 out.clicked_focus = true;
             }
+
+            let right_focused =
+                is_focused && eff_right_edit && (!eff_left_edit || self.active_pane_right);
 
             let mut r_ui = ui.new_child(egui::UiBuilder::new().max_rect(right_rect));
             r_ui.set_clip_rect(right_rect.intersect(ui.clip_rect()));
@@ -1109,7 +1108,7 @@ impl DiffTabState {
             if r_ev.edited {
                 self.active_pane_right = true;
             }
-            if l_ev.edited || r_ev.edited {
+            if l_ev.edited || r_ev.edited || self.active_pane_right != prev_active_pane_right {
                 ui.ctx().request_repaint();
             }
 
@@ -1322,6 +1321,7 @@ impl DiffTabState {
                                 } else {
                                     out.stage_hunk = Some((target_path.clone(), sel));
                                 }
+                                ui.ctx().request_repaint();
                                 out.clicked_focus = true;
                             }
                         }

@@ -26,6 +26,17 @@ pub(in crate::app) fn resolve_start_dir(
         .or_else(|| project_root.map(Path::to_path_buf))
 }
 
+/// Categorizes commands routed through [`TextCragApp::with_active_text_view`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TextViewOp {
+    /// Read-only inspection or selection (`Copy`, `SelectAll`): honors the last-clicked diff pane.
+    ReadOnly,
+    /// History mutation (`Undo`, `Redo`): targets an editable diff pane without recording a nav edit.
+    HistoryMutation,
+    /// Buffer edit (`Cut`, `Paste`, line transforms): targets an editable diff pane and records a nav edit.
+    BufferEdit,
+}
+
 /// Outcome of applying a whole-buffer JSON transform (`FormatJson`, `MinifyJson`, `SortJsonKeys`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::app) enum JsonTransformOutcome {
@@ -364,7 +375,7 @@ impl TextCragApp {
         }
     }
 
-    pub(in crate::app) fn with_active_text_view<F>(&mut self, record_edit: bool, f: F)
+    pub(super) fn with_active_text_view<F>(&mut self, op: TextViewOp, f: F)
     where
         F: FnOnce(
             &mut TextBuffer,
@@ -381,9 +392,12 @@ impl TextCragApp {
             .map(|t| t.kind);
         match active_kind {
             Some(TabKind::Buffer(_)) => {
-                self.with_active_editor_inner(record_edit, |buf, tab, lang, cfg| {
-                    f(buf, &mut tab.view, lang, cfg);
-                });
+                self.with_active_editor_inner(
+                    op == TextViewOp::BufferEdit,
+                    |buf, tab, lang, cfg| {
+                        f(buf, &mut tab.view, lang, cfg);
+                    },
+                );
             }
             Some(TabKind::Merge(mid)) => {
                 if let Some(m) = self.diff_merge.merge_tabs.get_mut(&mid) {
@@ -403,7 +417,9 @@ impl TextCragApp {
                     if d.editing_unified_line.is_some() {
                         return;
                     }
-                    let (buf, view) = if d.active_pane_right {
+                    let mutates_buffer = op != TextViewOp::ReadOnly;
+                    let target_right = d.effective_target_is_right(mutates_buffer);
+                    let (buf, view) = if target_right {
                         (&mut d.right_buf, &mut d.right_view)
                     } else {
                         (&mut d.left_buf, &mut d.left_view)
@@ -418,6 +434,7 @@ impl TextCragApp {
                     f(buf, view, lang, &self.cfg);
                     view.carets.clamp(buf.len_chars());
                     if buf.version != before_ver {
+                        d.active_pane_right = target_right;
                         d.recompute_diff_and_folds();
                     }
                 }

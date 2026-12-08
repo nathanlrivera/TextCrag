@@ -690,9 +690,8 @@ pub(crate) fn show_editor_viewport(
         &RightGutterCtx {
             rect: gutter.right_gutter_rect,
             total_lines,
-            visible_line_count: total_display_rows,
-            line_height,
             viewport_h: text_rect.height(),
+            max_scroll_y: scroll_limit,
             primary_line,
             bookmarks: &buf.bookmarks,
             ctx_data,

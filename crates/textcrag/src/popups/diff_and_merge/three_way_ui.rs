@@ -48,8 +48,8 @@ impl MergeTabState {
         let ui = &mut tb_ui;
         ui.spacing_mut().item_spacing.x = 8.0;
         let unresolved = self.doc.unresolved_conflict_count();
-        let pending = self.doc.pending_change_count();
-        let can_resolve = self.can_resolve();
+        let mut pending = self.doc.pending_change_count();
+        let mut can_resolve = self.can_resolve();
         let col = if unresolved > 0 {
             pal.error_color
         } else if pending > 0 {
@@ -95,7 +95,11 @@ impl MergeTabState {
         ui.separator();
 
         if compact_button(ui, "Apply Non-Conflicting Changes", false, pal).clicked() {
-            let _ = self.apply_non_conflicting_changes();
+            if self.apply_non_conflicting_changes() > 0 {
+                pending = self.doc.pending_change_count();
+                can_resolve = self.can_resolve();
+                ui.ctx().request_repaint();
+            }
             out.clicked_focus = true;
         }
 
@@ -104,6 +108,7 @@ impl MergeTabState {
             if compact_button(ui, "Cancel", false, pal).clicked() {
                 out.close_tab = true;
                 out.clicked_focus = true;
+                ui.ctx().request_repaint();
             }
             let apply_lbl = if self.target_output_path.is_some() {
                 "Save Resolved"
@@ -125,6 +130,7 @@ impl MergeTabState {
                         self.formatted_resolved_text(),
                     ));
                     out.clicked_focus = true;
+                    ui.ctx().request_repaint();
                 }
             });
         });
@@ -174,6 +180,7 @@ impl MergeTabState {
                     if compact_button(ui, "Retry Baseline Check", false, pal).clicked() {
                         out.retry_destination_baseline = true;
                         out.clicked_focus = true;
+                        ui.ctx().request_repaint();
                     }
                 });
             }
@@ -203,11 +210,13 @@ impl MergeTabState {
                                 self.formatted_resolved_text(),
                             ));
                             out.clicked_focus = true;
+                            ui.ctx().request_repaint();
                         }
                     });
                     if compact_button(ui, "Recheck Destination", false, pal).clicked() {
                         out.retry_destination_baseline = true;
                         out.clicked_focus = true;
+                        ui.ctx().request_repaint();
                     }
                 });
             }
@@ -398,6 +407,9 @@ impl MergeTabState {
             );
             if co.clicked_focus {
                 out.clicked_focus = true;
+            }
+            if co.edited {
+                ui.ctx().request_repaint();
             }
             co
         };
@@ -657,7 +669,9 @@ impl MergeTabState {
         }
 
         if let Some((rid, res)) = resolve_req {
-            let _ = self.resolve_region(rid, res);
+            if self.resolve_region(rid, res) {
+                ui.ctx().request_repaint();
+            }
         }
 
         out

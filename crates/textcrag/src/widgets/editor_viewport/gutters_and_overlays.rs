@@ -412,9 +412,8 @@ pub(super) fn paint_left_gutter_row(
 pub(super) struct RightGutterCtx<'a> {
     pub rect: Rect,
     pub total_lines: usize,
-    pub visible_line_count: usize,
-    pub line_height: f32,
     pub viewport_h: f32,
+    pub max_scroll_y: f32,
     pub primary_line: usize,
     pub bookmarks: &'a BTreeSet<usize>,
     pub ctx_data: &'a EditorViewportContext<'a>,
@@ -518,11 +517,15 @@ pub(super) fn paint_right_gutter(
     );
 
     // Translucent scrollbar thumb + centered click/drag to jump
-    let content_h = (rctx.visible_line_count as f32 * rctx.line_height).max(rctx.viewport_h);
+    let max_scroll = rctx.max_scroll_y.max(0.0);
+    let scrollable_h = (rctx.viewport_h + max_scroll).max(1.0);
     let thumb_h =
-        ((rctx.viewport_h / content_h) * track_rect.height()).clamp(20.0, track_rect.height());
-    let max_scroll = (content_h - rctx.viewport_h).max(1.0);
-    let frac = (view.scroll_y / max_scroll).clamp(0.0, 1.0);
+        ((rctx.viewport_h / scrollable_h) * track_rect.height()).clamp(20.0, track_rect.height());
+    let frac = if max_scroll > 0.0 {
+        (view.scroll_y / max_scroll).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let thumb_y = track_rect.min.y + frac * (track_rect.height() - thumb_h);
     let thumb_rect = Rect::from_min_size(
         Pos2::new(track_rect.min.x + 1.0, thumb_y),
@@ -545,7 +548,7 @@ pub(super) fn paint_right_gutter(
         1.5,
         Color32::from_rgba_unmultiplied(thumb_gray, thumb_gray, thumb_gray, thumb_alpha),
     );
-    if sb_resp.clicked() || sb_resp.dragged() {
+    if max_scroll > 0.0 && (sb_resp.clicked() || sb_resp.dragged()) {
         if let Some(pos) = sb_resp.interact_pointer_pos() {
             let usable = (track_rect.height() - thumb_h).max(1.0);
             let f = ((pos.y - track_rect.min.y - thumb_h * 0.5) / usable).clamp(0.0, 1.0);
