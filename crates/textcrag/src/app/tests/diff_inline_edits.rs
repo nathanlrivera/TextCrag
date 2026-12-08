@@ -887,4 +887,61 @@ fn diff_staged_hunks_delivery_survives_frame2_recompute_epoch_guards_and_swapped
             "refresh_git_state with active GitWorkspace must clear stashed staged_hunk_ids on swapped tabs"
         );
     }
+
+    // 5. MEDIUM #1 (Async diff_opts round-trip O1 -> O2 -> O1 while K2 is in-flight):
+    //    Switching O1 -> O2 clears staged_hunk_ids AND invalidates staged_hunk_ids_key = None
+    //    so toggling back O2 -> O1 re-dispatches K1 instead of staying permanently empty.
+    let o1 = crag_vcs::DiffOptions::default();
+    let o2 = crag_vcs::DiffOptions {
+        ignore: crag_vcs::DiffIgnoreMode::IgnoreWhitespaces,
+        ..crag_vcs::DiffOptions::default()
+    };
+    if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+        d.refresh_if_clean(DiffTabSpec {
+            dedup_key: Some(format!("git_head:{}", main_rs.display())),
+            tab_title: "Diff: main.rs".into(),
+            tooltip: "Diff".into(),
+            left: DiffPaneSpec {
+                label: "HEAD".into(),
+                text: head_txt,
+                editable: false,
+            },
+            right: DiffPaneSpec {
+                label: "main.rs".into(),
+                text: work_txt,
+                editable: true,
+            },
+            target_right_path: Some(main_rs.clone()),
+        });
+        d.is_working_tree_git_diff = true;
+        d.diff_opts = o1;
+        d.recompute_diff_and_folds();
+        d.set_staged_hunk_ids(ws.staged_hunk_ids(&main_rs, work_txt));
+        assert!(d.staged_hunk_ids.contains(&d_hunk.id));
+        let k1 = d.current_staged_hunk_key();
+        assert_eq!(d.staged_hunk_ids_key, Some(k1));
+
+        // Frame 1: O1 -> O2 clears staged_hunk_ids AND MUST clear staged_hunk_ids_key = None!
+        d.diff_opts = o2;
+        d.recompute_diff_and_folds();
+        assert!(d.staged_hunk_ids.is_empty());
+        assert!(
+            d.staged_hunk_ids_key.is_none(),
+            "recompute_diff_and_folds clearing staged_hunk_ids on diff_opts change must clear staged_hunk_ids_key"
+        );
+
+        // Frame 2 (before K2 completes): toggle back O2 -> O1.
+        d.diff_opts = o1;
+        d.recompute_diff_and_folds();
+        assert!(d.staged_hunk_ids_key.is_none());
+    }
+    // Now run a frame: request_diff_tab_staged_hunks_refresh() sees staged_hunk_ids_key == None != Some(K1)
+    // and re-dispatches K1, restoring d->D's staged state!
+    let _ = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+    assert!(
+        app.diff_merge.diff_tabs[&did]
+            .staged_hunk_ids
+            .contains(&d_hunk.id),
+        "toggling diff_opts O1 -> O2 -> O1 while K2 is in-flight must re-dispatch K1 and restore staged d->D"
+    );
 }

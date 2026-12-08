@@ -1111,9 +1111,14 @@ impl DiffTabState {
                 self.active_pane_right = true;
                 out.clicked_focus = true;
             }
+            if l_ev.edited || r_ev.edited {
+                ui.ctx().request_repaint();
+            }
 
             // Sync paired unchanged fold expand/collapse toggles across both panes (zero per-frame HashSet clones)
-            self.sync_paired_unchanged_folds_from_snapshot();
+            if self.sync_paired_unchanged_folds_from_snapshot() {
+                ui.ctx().request_repaint();
+            }
 
             let append_mod =
                 ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.mac_cmd);
@@ -1146,7 +1151,7 @@ impl DiffTabState {
                 // Hunk-aligned proportional synchronized scroll (when enabled)
                 if self.sync_scroll {
                     if (cur_ly - prev_ly).abs() > 0.1 {
-                        cur_ry = map_scroll_across_diff_map(
+                        let mapped = map_scroll_across_diff_map(
                             &self.cached_diff,
                             cur_ly,
                             line_height,
@@ -1154,8 +1159,12 @@ impl DiffTabState {
                             right_visible,
                             true,
                         );
+                        if (mapped - cur_ry).abs() > 0.1 {
+                            cur_ry = mapped;
+                            ui.ctx().request_repaint();
+                        }
                     } else if (cur_ry - prev_ry).abs() > 0.1 {
-                        cur_ly = map_scroll_across_diff_map(
+                        let mapped = map_scroll_across_diff_map(
                             &self.cached_diff,
                             cur_ry,
                             line_height,
@@ -1163,6 +1172,10 @@ impl DiffTabState {
                             left_visible,
                             false,
                         );
+                        if (mapped - cur_ly).abs() > 0.1 {
+                            cur_ly = mapped;
+                            ui.ctx().request_repaint();
+                        }
                     }
                 }
 

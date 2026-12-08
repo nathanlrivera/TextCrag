@@ -1330,38 +1330,40 @@ impl DiffTabState {
         if self.is_working_tree_git_diff
             && !is_swap_sentinel
             && !already_fresh_for_new_state
-            && !self.staged_hunk_ids.is_empty()
             && (left_changed || right_changed || opts_changed)
         {
-            if opts_changed || left_changed {
-                self.staged_hunk_ids.clear();
-            } else if let Some(edited_line) = inline_edited_line {
-                let mut remapped = HashSet::new();
-                for old_h in &self.cached_diff.hunks {
-                    if !self.staged_hunk_ids.contains(&old_h.id) {
-                        continue;
+            self.staged_hunk_ids_key = None;
+            if !self.staged_hunk_ids.is_empty() {
+                if opts_changed || left_changed {
+                    self.staged_hunk_ids.clear();
+                } else if let Some(edited_line) = inline_edited_line {
+                    let mut remapped = HashSet::new();
+                    for old_h in &self.cached_diff.hunks {
+                        if !self.staged_hunk_ids.contains(&old_h.id) {
+                            continue;
+                        }
+                        if edited_line >= old_h.right_start && edited_line < old_h.right_end {
+                            continue;
+                        }
+                        if let Some(new_h) = new_diff.hunks.iter().find(|nh| {
+                            nh.kind == old_h.kind
+                                && (nh.left_start, nh.left_end, nh.right_start, nh.right_end)
+                                    == (
+                                        old_h.left_start,
+                                        old_h.left_end,
+                                        old_h.right_start,
+                                        old_h.right_end,
+                                    )
+                        }) {
+                            remapped.insert(new_h.id);
+                        }
                     }
-                    if edited_line >= old_h.right_start && edited_line < old_h.right_end {
-                        continue;
-                    }
-                    if let Some(new_h) = new_diff.hunks.iter().find(|nh| {
-                        nh.kind == old_h.kind
-                            && (nh.left_start, nh.left_end, nh.right_start, nh.right_end)
-                                == (
-                                    old_h.left_start,
-                                    old_h.left_end,
-                                    old_h.right_start,
-                                    old_h.right_end,
-                                )
-                    }) {
-                        remapped.insert(new_h.id);
-                    }
+                    self.staged_hunk_ids = remapped;
+                } else {
+                    // Multi-line or Side-by-Side edit: clear stale sequential IDs immediately;
+                    // the background GitWorker refresh restores exact staged hunk IDs.
+                    self.staged_hunk_ids.clear();
                 }
-                self.staged_hunk_ids = remapped;
-            } else {
-                // Multi-line or Side-by-Side edit: clear stale sequential IDs immediately;
-                // the background GitWorker refresh restores exact staged hunk IDs.
-                self.staged_hunk_ids.clear();
             }
         }
 
@@ -1503,10 +1505,12 @@ impl DiffTabState {
     }
 
     /// Mirrors any paired unchanged fold toggle detected since [`Self::snapshot_paired_fold_states`].
-    pub(super) fn sync_paired_unchanged_folds_from_snapshot(&mut self) {
+    /// Returns `true` when either pane's collapsed fold set was updated.
+    pub(super) fn sync_paired_unchanged_folds_from_snapshot(&mut self) -> bool {
         if self.unchanged_fold_pairs.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         for (&(ls, rs), &(l_was, r_was)) in self
             .unchanged_fold_pairs
             .iter()
@@ -1515,12 +1519,14 @@ impl DiffTabState {
             let l_now = self.left_view.collapsed_folds.contains(&ls);
             let r_now = self.right_view.collapsed_folds.contains(&rs);
             if l_now != l_was {
+                changed = true;
                 if l_now {
                     self.right_view.collapsed_folds.insert(rs);
                 } else {
                     self.right_view.collapsed_folds.remove(&rs);
                 }
             } else if r_now != r_was {
+                changed = true;
                 if r_now {
                     self.left_view.collapsed_folds.insert(ls);
                 } else {
@@ -1528,6 +1534,7 @@ impl DiffTabState {
                 }
             }
         }
+        changed
     }
 
     #[cfg(test)]
@@ -1541,7 +1548,7 @@ impl DiffTabState {
             self.fold_sync_scratch
                 .push((prev_left.contains(&ls), prev_right.contains(&rs)));
         }
-        self.sync_paired_unchanged_folds_from_snapshot();
+        let _ = self.sync_paired_unchanged_folds_from_snapshot();
     }
 
     /// Steps `current_diff_idx` by `delta` (`+1` next, `-1` prev) and scrolls to that hunk.

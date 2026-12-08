@@ -831,4 +831,75 @@ fn refresh_if_clean_resets_expanded_and_staged_keyboard_clears_snapshot_and_anch
         mst.expanded_unified_hunks.contains(&new_unchanged[1]),
         "block B must stay expanded (anchored on left line range) after right lines shift up by 18"
     );
+
+    // 5. MEDIUM #2 + LOW #3 (Side-by-Side direct pane edit & paired fold toggle request repaint):
+    let mut sbs = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "sbs_repaint.rs".into(),
+        tooltip: "Diff".into(),
+        left: DiffPaneSpec {
+            label: "HEAD".into(),
+            text: &left_a,
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "sbs_repaint.rs".into(),
+            text: &right_a,
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("sbs_repaint.rs")),
+    });
+    sbs.unified_mode = false;
+    sbs.active_pane_right = true;
+    sbs.collapse_unchanged = true;
+    sbs.pending_scroll_to_first_hunk = false;
+    sbs.recompute_diff_and_folds();
+    let out_sbs0 = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = sbs.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+
+    // Direct typing in right pane must request an immediate repaint so overlays/toolbar sync.
+    let out_edit = ctx.run(
+        raw(vec![egui::Event::Text("Z".into())], 1280.0, 800.0),
+        |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = sbs.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            });
+        },
+    );
+    assert!(sbs.right_buf.text().starts_with('Z'));
+    assert_eq!(
+        out_edit.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "Side-by-Side direct pane edit must request an immediate repaint"
+    );
+
+    // Clicking a paired unchanged fold pill in Side-by-Side mode mirrors into the sibling pane
+    // AND requests an immediate repaint.
+    let pill_pos = crate::test_support::find_text_pos(&out_sbs0, "unchanged lines")
+        .expect("Side-by-Side unchanged fold pill");
+    let _ = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = sbs.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+        });
+    });
+    let out_fold = ctx.run(
+        raw(crate::test_support::click_at(pill_pos), 1280.0, 800.0),
+        |c| {
+            egui::CentralPanel::default().show(c, |ui| {
+                let _ = sbs.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            });
+        },
+    );
+    assert!(
+        sbs.left_view.collapsed_folds.is_empty() && sbs.right_view.collapsed_folds.is_empty(),
+        "clicking Side-by-Side unchanged fold pill must mirror expand to both panes"
+    );
+    assert_eq!(
+        out_fold.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO,
+        "Side-by-Side paired unchanged fold toggle must request an immediate repaint"
+    );
 }
