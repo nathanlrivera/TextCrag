@@ -330,6 +330,8 @@ fn startup_helpers_window_params_build_app_and_self_test() {
     init_app_context(&ctx);
 
     win_dwm::set_dwm_transitions_disabled(0, true);
+    win_dwm::install_dpi_drag_subclass(0);
+    assert!(!win_dwm::is_window_in_size_move(0));
     let mock_cc = eframe::CreationContext::_new_kittest(ctx.clone());
     assert_eq!(win_dwm::extract_win32_hwnd(&mock_cc), None);
 

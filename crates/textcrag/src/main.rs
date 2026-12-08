@@ -793,8 +793,9 @@ fn main() {
         Box::new(move |cc| {
             init_app_context(&cc.egui_ctx);
             let hwnd = win_dwm::extract_win32_hwnd(cc);
-            if init_maximized {
-                if let Some(h) = hwnd {
+            if let Some(h) = hwnd {
+                win_dwm::install_dpi_drag_subclass(h);
+                if init_maximized {
                     win_dwm::set_dwm_transitions_disabled(h, true);
                 }
             }

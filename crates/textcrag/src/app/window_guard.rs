@@ -61,6 +61,15 @@ pub(super) fn step_dpi_transition(
     }
 }
 
+/// Returns `true` when window maximize/size persistence and unmaximize restore commands may run.
+pub(super) fn should_sync_window_geometry(
+    in_dpi_transition: bool,
+    in_size_move: bool,
+    fullscreen: bool,
+) -> bool {
+    !in_dpi_transition && !in_size_move && !fullscreen
+}
+
 /// Side effects requested after updating persisted window maximize/size state from viewport metrics.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct WindowGeometryUpdate {
@@ -324,5 +333,14 @@ mod tests {
         assert!(!cfg.window_maximized);
         assert!(!restore_flag);
         assert_eq!((cfg.window_width, cfg.window_height), (1360.0, 820.0));
+    }
+
+    #[test]
+    fn window_geometry_sync_pauses_during_drag_dpi_transition_and_fullscreen() {
+        assert!(should_sync_window_geometry(false, false, false));
+        assert!(!should_sync_window_geometry(true, false, false));
+        assert!(!should_sync_window_geometry(false, true, false));
+        assert!(!should_sync_window_geometry(false, false, true));
+        assert!(!should_sync_window_geometry(true, true, true));
     }
 }

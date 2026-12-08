@@ -242,6 +242,154 @@ fn native_window_theme_syncs_with_app_theme() {
 }
 
 #[test]
+fn dpi_scale_change_does_not_reemit_native_set_theme() {
+    let ctx = egui::Context::default();
+    init_app_context(&ctx);
+    let mut cfg = crag_core::AppConfig {
+        theme: crag_core::ThemeKind::BasaltMonolith,
+        ..Default::default()
+    };
+
+    let make_ppp_input = |ppp: f32| {
+        let mut inp = egui::RawInput::default();
+        inp.viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .native_pixels_per_point = Some(ppp);
+        inp
+    };
+
+    // Initial frame syncs native theme once.
+    let init_out = ctx.run(make_ppp_input(1.0), |ctx| {
+        let _ = theme::apply_app_theme(ctx, &cfg);
+    });
+    let init_cmds = &init_out
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .expect("root viewport output")
+        .commands;
+    assert!(init_cmds.contains(&egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark)));
+
+    // Cross-monitor DPI scale changes must not re-emit `ViewportCommand::SetTheme`.
+    for ppp in [1.5, 2.25, 1.0] {
+        let out = ctx.run(make_ppp_input(ppp), |ctx| {
+            let _ = theme::apply_app_theme(ctx, &cfg);
+        });
+        let cmds = &out
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .expect("root viewport output")
+            .commands;
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, egui::ViewportCommand::SetTheme(_))),
+            "DPI change to {ppp} should not re-emit SetTheme, got {cmds:?}"
+        );
+    }
+
+    // Actual theme change still emits `ViewportCommand::SetTheme`.
+    cfg.theme = crag_core::ThemeKind::LimestoneLight;
+    let changed_out = ctx.run(make_ppp_input(1.0), |ctx| {
+        let _ = theme::apply_app_theme(ctx, &cfg);
+    });
+    let changed_cmds = &changed_out
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .expect("root viewport output")
+        .commands;
+    assert!(changed_cmds.contains(&egui::ViewportCommand::SetTheme(egui::SystemTheme::Light)));
+}
+
+#[test]
+fn startup_theme_ignores_mismatched_os_system_theme_on_first_frame() {
+    let make_input = |ppp: f32, sys_theme: Option<egui::Theme>| {
+        let mut inp = egui::RawInput {
+            system_theme: sys_theme,
+            ..Default::default()
+        };
+        inp.viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .native_pixels_per_point = Some(ppp);
+        inp
+    };
+
+    // 1. Dark app theme (BasaltMonolith) pre-applied before Frame 1, OS reports Light on Frame 1
+    let ctx = egui::Context::default();
+    init_app_context(&ctx);
+    let cfg = crag_core::AppConfig {
+        theme: crag_core::ThemeKind::BasaltMonolith,
+        ..Default::default()
+    };
+    let pal = theme::apply_app_theme(&ctx, &cfg);
+
+    let _ = ctx.run(make_input(1.5, Some(egui::Theme::Light)), |ctx| {
+        let _ = theme::apply_app_theme(ctx, &cfg);
+    });
+    assert_eq!(
+        ctx.options(|o| o.theme_preference),
+        egui::ThemePreference::Dark
+    );
+    let style = ctx.style();
+    assert!(style.visuals.dark_mode);
+    assert_eq!(
+        style.visuals.widgets.noninteractive.bg_stroke.color,
+        pal.border_hairline
+    );
+    assert_eq!(style.visuals.window_fill, pal.popup_bg);
+
+    // Subsequent OS system_theme + DPI transitions must keep our palette and emit zero SetTheme cmds
+    for (ppp, sys) in [
+        (1.5, Some(egui::Theme::Light)),
+        (2.25, Some(egui::Theme::Dark)),
+        (1.0, Some(egui::Theme::Light)),
+    ] {
+        let out = ctx.run(make_input(ppp, sys), |ctx| {
+            let _ = theme::apply_app_theme(ctx, &cfg);
+        });
+        let cmds = &out
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .expect("root viewport output")
+            .commands;
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, egui::ViewportCommand::SetTheme(_))),
+            "System theme/DPI change ({ppp}, {sys:?}) should not emit SetTheme, got {cmds:?}"
+        );
+        assert_eq!(
+            ctx.style().visuals.widgets.noninteractive.bg_stroke.color,
+            pal.border_hairline
+        );
+    }
+
+    // 2. Inverse: Light app theme (LimestoneLight) pre-applied before Frame 1, OS reports Dark
+    let light_ctx = egui::Context::default();
+    init_app_context(&light_ctx);
+    let light_cfg = crag_core::AppConfig {
+        theme: crag_core::ThemeKind::LimestoneLight,
+        ..Default::default()
+    };
+    let light_pal = theme::apply_app_theme(&light_ctx, &light_cfg);
+
+    let _ = light_ctx.run(make_input(1.5, Some(egui::Theme::Dark)), |ctx| {
+        let _ = theme::apply_app_theme(ctx, &light_cfg);
+    });
+    assert_eq!(
+        light_ctx.options(|o| o.theme_preference),
+        egui::ThemePreference::Light
+    );
+    let light_style = light_ctx.style();
+    assert!(!light_style.visuals.dark_mode);
+    assert_eq!(
+        light_style.visuals.widgets.noninteractive.bg_stroke.color,
+        light_pal.border_hairline
+    );
+}
+
+#[test]
 fn about_dialog_fits_screen() {
     for &(vp_w, vp_h) in &[(1280.0_f32, 760.0_f32), (820.0_f32, 540.0_f32)] {
         let ctx = egui::Context::default();

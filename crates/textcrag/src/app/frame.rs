@@ -6,8 +6,8 @@ use super::split_canvas::{
     collect_active_buffer_tabs, render_split_node, SplitCanvasDeps, SplitRenderCtx,
 };
 use super::window_guard::{
-    evaluate_focus_loss_autosave, should_prompt_on_exit, step_dpi_transition,
-    update_window_geometry_state, FocusLossAutoSaveAction,
+    evaluate_focus_loss_autosave, should_prompt_on_exit, should_sync_window_geometry,
+    step_dpi_transition, update_window_geometry_state, FocusLossAutoSaveAction,
 };
 use super::{FocusTarget, PendingCloseAction, TextCragApp};
 use crate::input::{collect_triggered_actions_in_context, collect_triggered_actions_matching};
@@ -331,9 +331,13 @@ impl TextCragApp {
             self.modals.find_in_files.was_open = false;
         }
         let in_dpi_transition = dpi_step.in_transition;
+        let in_size_move = self
+            .runtime
+            .native_hwnd
+            .is_some_and(crate::win_dwm::is_window_in_size_move);
 
         // Track OS window maximized state & normal unmaximized size (ignoring startup settle,
-        // minimized taskbar state, and cross-monitor DPI transition frames).
+        // minimized taskbar state, cross-monitor DPI transition frames, and active OS drag/resize).
         if self.runtime.startup_window_settle_frames > 0 {
             self.runtime.startup_window_settle_frames -= 1;
             if self.cfg.window_maximized {
@@ -360,7 +364,7 @@ impl TextCragApp {
             } else {
                 ctx.request_repaint();
             }
-        } else if !in_dpi_transition {
+        } else if !in_dpi_transition && !in_size_move {
             let (vp_minimized, vp_maximized, fullscreen, inner_size) = ctx.input(|i| {
                 let vp = i.viewport();
                 (
@@ -379,7 +383,7 @@ impl TextCragApp {
             };
             #[cfg(not(target_os = "macos"))]
             let (minimized, maximized) = (vp_minimized, vp_maximized);
-            if !fullscreen {
+            if should_sync_window_geometry(in_dpi_transition, in_size_move, fullscreen) {
                 let geom = update_window_geometry_state(
                     &mut self.cfg,
                     &mut self.runtime.restore_saved_size_on_unmaximize,

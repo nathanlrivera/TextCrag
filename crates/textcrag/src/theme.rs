@@ -1731,15 +1731,20 @@ pub(crate) fn install_app_fonts(ctx: &egui::Context) {
 pub(crate) fn apply_app_theme(ctx: &egui::Context, cfg: &AppConfig) -> ThemePalette {
     sync_app_fonts(ctx, &cfg.editor_font_family);
     let pal = ThemePalette::for_theme(cfg.theme, cfg.ui_font_size);
-    let style_key: (u8, u32, u32) = (
-        cfg.theme as u8,
-        (cfg.ui_font_size * 10.0).round() as u32,
-        (ctx.pixels_per_point() * 100.0).round() as u32,
-    );
+    let egui_theme = if pal.is_light {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    };
+    let theme_pref = egui::ThemePreference::from(egui_theme);
+    let style_key: (u8, u32) = (cfg.theme as u8, (cfg.ui_font_size * 10.0).round() as u32);
     let key_id = egui::Id::new("textcrag_theme_style_key");
-    if ctx.data(|d| d.get_temp::<(u8, u32, u32)>(key_id) == Some(style_key)) {
+    if ctx.options(|opt| opt.theme_preference == theme_pref)
+        && ctx.data(|d| d.get_temp::<(u8, u32)>(key_id) == Some(style_key))
+    {
         return pal;
     }
+    ctx.set_theme(egui_theme);
     let mut style: Style = (*ctx.style()).clone();
 
     style.text_styles = [
@@ -1836,16 +1841,24 @@ pub(crate) fn apply_app_theme(ctx: &egui::Context, cfg: &AppConfig) -> ThemePale
     vis.widgets.open.expansion = 0.0;
 
     style.visuals = vis;
-    ctx.set_style(style);
+    let style = Arc::new(style);
+    ctx.set_style_of(egui::Theme::Dark, Arc::clone(&style));
+    ctx.set_style_of(egui::Theme::Light, style);
     ctx.data_mut(|d| d.insert_temp(key_id, style_key));
 
-    // Sync the native OS window frame / Windows titlebar to match the active dark or light theme
-    let sys_theme = if pal.is_light {
-        egui::SystemTheme::Light
-    } else {
-        egui::SystemTheme::Dark
-    };
-    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(sys_theme));
+    // Sync the native OS window frame / Windows titlebar only when the active theme changes,
+    // avoiding redundant `SetTheme` / `SetWindowTheme` calls on DPI or UI font size changes.
+    let theme_key = cfg.theme as u8;
+    let native_theme_id = egui::Id::new("textcrag_native_theme_key");
+    if ctx.data(|d| d.get_temp::<u8>(native_theme_id) != Some(theme_key)) {
+        let sys_theme = if pal.is_light {
+            egui::SystemTheme::Light
+        } else {
+            egui::SystemTheme::Dark
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(sys_theme));
+        ctx.data_mut(|d| d.insert_temp(native_theme_id, theme_key));
+    }
     pal
 }
 
