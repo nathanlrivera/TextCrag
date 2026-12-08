@@ -49,7 +49,7 @@
 ### Install
 
 - **Windows (x64 — pre-built binary):** Download the latest standalone ZIP from [GitHub Releases](https://github.com/nathanlrivera/TextCrag/releases), extract it, and run `textcrag.exe` (no installer or Visual C++ Redistributable required). Add the extracted folder to your `PATH` to launch `textcrag` from any terminal.
-- **macOS (Apple Silicon — pre-built `.dmg`, starting with `v1.2.0+`; or [build `TextCrag.app` locally](#build-run--install-locally) today):** Download `TextCrag-<version>-macos-arm64.dmg` from [GitHub Releases](https://github.com/nathanlrivera/TextCrag/releases), open it, and drag `TextCrag.app` into `/Applications` (or `~/Applications`). Because the release bundle is ad-hoc signed (not Apple-notarized), clear the browser quarantine attribute before first launch:
+- **macOS (Apple Silicon — pre-built `.dmg`):** Download `TextCrag-<version>-macos-arm64.dmg` from [GitHub Releases](https://github.com/nathanlrivera/TextCrag/releases), open it, and drag `TextCrag.app` into `/Applications` (or `~/Applications`). Because the release bundle is ad-hoc signed (not Apple-notarized), clear the browser quarantine attribute before first launch:
 
   ```sh
   xattr -dr com.apple.quarantine /Applications/TextCrag.app

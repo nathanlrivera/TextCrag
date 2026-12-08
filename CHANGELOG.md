@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-08
+
+Native macOS AppKit menu bar and unified titlebar integration, automated Apple Silicon `.app`/`.dmg` release packaging, inline diff/merge editing fixes, modal focus isolation, and broad performance and safety hardening across the workspace.
+
 ### Added
 
 - **Native macOS Menu Bar & Unified Titlebar:** Added a native AppKit global menu bar (`NSApp.mainMenu`) following Apple HIG with live synchronization for recent projects, encoding/line-ending/editor toggles, Git state, keymap shortcuts, and `Cmd+Q` exit guards; replaced the in-window menu bar on macOS with a unified transparent titlebar behind native traffic lights featuring centered document/project titles, drag-to-move, double-click zoom, and the **Search All** pill, plus native `NSAppearance`, window background, and `documentEdited` synchronization and HIG-padded Dock icon sizing.
@@ -16,12 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Always Single-Click File Open in Project View:** Project Tree now always opens files on single-click (removing the separate single-click toggle setting), with clean `Cmd/Ctrl+Click` multi-select toggling and panel focus updates.
 - **Default UI Font Size Calibration:** Adjusted the default `ui_font_size` from `15.0` to `14.0` to match the removed `-1.0` internal scale offset, keeping the rendered `14px` UI scale crisp and monotonic across `11..=24`.
+- **Leaner Runtime Dependencies & List Virtualization:** Removed the unused `eframe` `persistence` feature and added virtualization and frame-level caching across large lists, panels, and editor views.
 
 ### Fixed
 
 - **macOS AppKit Safety, Modal Gating & Non-macOS CI Parity:** Encapsulated native `NSWindow` handles safely, removed macOS 11+-only `NSToolbar` usage for macOS 10.15+-safe titlebar chrome, gated native menu commands and titlebar actions on active modals and focused text inputs, synchronized live Settings keymap edits to `NSApp.mainMenu`, guarded macOS fullscreen/zoomed window geometry persistence and dirty-state indicators, deduplicated menu trees, and resolved non-macOS `clippy -D warnings` parity warnings.
 - **UI Polish, Keycaps & Accessibility:** Fixed shortcut keycap parsing for literal `+` keys and multi-chord (`; `) bindings, unified modal backdrop scrims and Z-order above the inline Find bar, improved High Contrast tab close-button and contrast compliance, resolved Project Tree header, Git Log ref badge, Find bar, and editor card 1px border clipping, and replaced remaining hardcoded rail/toolbar shortcut tooltips with live `KeymapRegistry` labels.
 - **Release Workflow & Packager Hardening:** Fixed the release `publish` job (`GH_REPO`, `--verify-tag`, strict stray-file rejection, and explicit verified asset uploads), set `MACOSX_DEPLOYMENT_TARGET` in both `.github/workflows/release.yml` and `scripts/build_macos_app.py` with safely quoted `CFLAGS`/`CXXFLAGS`, added mounted DMG verification (with `hdiutil detach` retry/force fallback) and synchronous Python-driven Windows `--version`/`--self-test` smoke tests, enforced explicit UTF-8 subprocess decoding and atomic bundle/DMG replacement alongside Mach-O/FAT/PNG/`.icns`/legal-notice verification in `scripts/build_macos_app.py` and `scripts/package_release.py`, and tightened `dispatch 0.2.0` warning allowlisting.
+- **Inline Diff Editing, Staged Hunks & 3-Way Merge Sync:** Hardened split and unified inline diff editing (commit on save, view toggles, and toolbar controls while preserving expanded blocks), fixed exact staged-hunk matching across refreshes and staged renames, aligned bijective soft-wrap/fold synchronized scrolling, and added live 3-way merge center synchronization with fold and soft-wrap connector alignment.
+- **Modal, Popup & Menu Focus Isolation:** Blocked background editor, tool-window, and shortcut input behind open modals, dropdown menus, and popups; added Frame-1 click guards, orphaned popup reaping, and reliable tool-window focus and repaint transitions.
+- **Core, Git, Search & UI Hardening:** Fixed multi-caret reverse-edit adjustment, prevented "Don't Save" on Exit from resurrecting dirty drafts in `session.json`, fixed VFS rename conflict cleanup and canonical watcher ignores, improved in-selection search/replace to O(N) with CRLF-to-LF normalization, hardened Project Tree symlink safety and cached visible rows, virtualized the **Commit** panel and **Push** dialog with `ScrollArea::show_rows`, cached branch filtering and folded viewport lines, eliminated per-frame filesystem syscalls in **Settings** and the navigation bar, and fixed CLI diff/merge onboarding and goto-path parsing.
 
 ## [1.1.0] - 2026-12-07
 
@@ -96,6 +104,7 @@ Initial MIT-licensed open-source release of **TextCrag**, a fast, native Rust co
 - **Six-Crate Rust Workspace:** Modular `crag-core`, `crag-lang`, `crag-syntax`, `crag-search`, `crag-vcs`, and `textcrag` crates targeting Windows, Linux (X11 & Wayland), and macOS, verified in GitHub Actions CI (`cargo fmt`, `cargo clippy`, workspace tests, and headless `--self-test`).
 - **Automated Release Packaging & Attribution:** Windows x64 static-CRT (`+crt-static`) GitHub Release workflow and deterministic packager (`scripts/package_release.py`) producing the clean Git source archive, binary ZIP with provenance verification, and `SHA256SUMS.txt`, alongside `cargo-deny` policy checks and full target-scoped third-party license bundles (`cargo-about`, SIL OFL 1.1 font licenses, adapted Tree-sitter highlight query notices, `regex-syntax` Unicode Data Files notice, Tree-sitter Unicode/ICU notice, and Rust standard-library notices).
 
-[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/nathanlrivera/TextCrag/releases/tag/v1.0.0
