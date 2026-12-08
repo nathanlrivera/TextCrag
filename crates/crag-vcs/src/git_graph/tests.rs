@@ -556,3 +556,64 @@ fn filtered_graph_preserves_lane_topology_without_leaking_lanes() {
         );
     }
 }
+
+#[test]
+fn path_filter_includes_merge_commit_and_non_repo_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    let root = make_commit(
+        dir.path(),
+        None,
+        ("Alice", "alice@example.com"),
+        100,
+        "root",
+        &[("shared.txt", "base\n"), ("other.txt", "0\n")],
+        &[],
+    );
+    let side_a = make_commit(
+        dir.path(),
+        None,
+        ("Alice", "alice@example.com"),
+        200,
+        "side A edits other",
+        &[("shared.txt", "base\n"), ("other.txt", "a\n")],
+        &[&root],
+    );
+    let side_b = make_commit(
+        dir.path(),
+        None,
+        ("Bob", "bob@example.com"),
+        250,
+        "side B edits shared",
+        &[("shared.txt", "from_b\n"), ("other.txt", "0\n")],
+        &[&root],
+    );
+    let merge = make_commit(
+        dir.path(),
+        Some("HEAD"),
+        ("Alice", "alice@example.com"),
+        300,
+        "merge A and B resolving shared",
+        &[("shared.txt", "merged_shared\n"), ("other.txt", "a\n")],
+        &[&side_a, &side_b],
+    );
+    run_git_stdout(dir.path(), ["update-ref", "refs/heads/main", &merge]).unwrap();
+
+    let rows = build_commit_graph(
+        dir.path(),
+        &LogFilter {
+            path: "shared.txt".into(),
+            ..LogFilter::default()
+        },
+        20,
+    )
+    .unwrap();
+    assert!(
+        rows.iter().any(|r| r.oid == merge),
+        "path filter must include merge commit touching shared.txt, got: {:?}",
+        rows.iter().map(|r| &r.summary).collect::<Vec<_>>()
+    );
+
+    let non_repo = tempfile::tempdir().unwrap();
+    assert!(build_commit_graph(non_repo.path(), &LogFilter::default(), 10).is_err());
+}

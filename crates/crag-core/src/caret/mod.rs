@@ -1,5 +1,6 @@
 //! Multi-caret and rectangular selection state.
 
+use crate::undo::TextEdit;
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
@@ -73,10 +74,24 @@ impl Caret {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "RawCaretSet")]
 pub struct CaretSet {
     carets: Vec<Caret>,
     primary: usize,
     pub column_mode: bool,
+}
+
+#[derive(Deserialize)]
+struct RawCaretSet {
+    carets: Vec<Caret>,
+    primary: usize,
+    column_mode: bool,
+}
+
+impl From<RawCaretSet> for CaretSet {
+    fn from(raw: RawCaretSet) -> Self {
+        Self::from_carets(raw.carets, raw.primary, raw.column_mode)
+    }
 }
 
 impl Default for CaretSet {
@@ -255,4 +270,105 @@ impl CaretSet {
             .unwrap_or(merged.len().saturating_sub(1));
         self.carets = merged.into_iter().map(|(c, _)| c).collect();
     }
+}
+
+struct AscCaretEdit {
+    start: usize,
+    rm: usize,
+    ins: usize,
+    cum_delta_before: isize,
+}
+
+/// Adjusts every caret in `carets` for a list of non-overlapping edits ordered from largest
+/// `start` to smallest `start`.
+pub(crate) fn adjust_carets_for_reverse_edits(carets: &mut CaretSet, edits: &[TextEdit]) {
+    if edits.is_empty() || carets.is_empty() {
+        return;
+    }
+    let fallback = |carets: &mut CaretSet| {
+        for e in edits {
+            let ins = e.inserted.chars().count();
+            let rm = e.removed.chars().count();
+            for c in carets.as_mut_slice() {
+                if ins >= rm {
+                    let d = ins - rm;
+                    let empty = c.is_empty();
+                    if c.head > e.start || (empty && c.head == e.start) {
+                        c.head += d;
+                    }
+                    if c.anchor > e.start || (empty && c.anchor == e.start) {
+                        c.anchor += d;
+                    }
+                } else {
+                    let d = rm - ins;
+                    if c.head > e.start {
+                        c.head = c.head.saturating_sub(d.min(c.head - e.start));
+                    }
+                    if c.anchor > e.start {
+                        c.anchor = c.anchor.saturating_sub(d.min(c.anchor - e.start));
+                    }
+                }
+            }
+        }
+        carets.normalize();
+    };
+    if edits.len() <= 4 || carets.len() <= 4 {
+        fallback(carets);
+        return;
+    }
+
+    let mut asc = Vec::with_capacity(edits.len());
+    let mut cum_delta: isize = 0;
+    let mut prev_start: Option<usize> = None;
+    let mut prev_end: Option<usize> = None;
+    for e in edits.iter().rev() {
+        let rm = e.removed.chars().count();
+        let ins = e.inserted.chars().count();
+        if prev_start.is_some_and(|ps| e.start <= ps) || prev_end.is_some_and(|pe| e.start < pe) {
+            fallback(carets);
+            return;
+        }
+        asc.push(AscCaretEdit {
+            start: e.start,
+            rm,
+            ins,
+            cum_delta_before: cum_delta,
+        });
+        prev_start = Some(e.start);
+        prev_end = Some(e.start + rm);
+        cum_delta += ins as isize - rm as isize;
+    }
+
+    let total_delta = cum_delta;
+    let shift_pos = |pos: usize, empty_caret: bool| -> usize {
+        let idx = asc.partition_point(|e| e.start < pos);
+        if let Some(prev_idx) = idx.checked_sub(1) {
+            let prev = &asc[prev_idx];
+            if pos < prev.start + prev.rm {
+                let local = if prev.ins >= prev.rm {
+                    pos + (prev.ins - prev.rm)
+                } else {
+                    pos.saturating_sub((prev.rm - prev.ins).min(pos - prev.start))
+                };
+                return (local as isize + prev.cum_delta_before).max(0) as usize;
+            }
+        }
+        if let Some(at) = asc.get(idx) {
+            let extra = if at.start == pos && empty_caret && at.ins >= at.rm {
+                (at.ins - at.rm) as isize
+            } else {
+                0
+            };
+            ((pos as isize) + at.cum_delta_before + extra).max(0) as usize
+        } else {
+            ((pos as isize) + total_delta).max(0) as usize
+        }
+    };
+
+    for c in carets.as_mut_slice() {
+        let empty = c.is_empty();
+        c.head = shift_pos(c.head, empty);
+        c.anchor = shift_pos(c.anchor, empty);
+    }
+    carets.normalize();
 }

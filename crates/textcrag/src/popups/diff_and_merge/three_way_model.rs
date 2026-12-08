@@ -1,7 +1,7 @@
 //! Pure domain model, conflict navigation, overlay caching, and resolution transforms
 //! for the 3-Way Merge Conflict Resolver (`MergeTabState`).
 
-use super::SyntaxCacheEntry;
+use super::{two_way_model::PaneVisibleLinesCache, SyntaxCacheEntry};
 use crate::theme::ThemePalette;
 use crate::widgets::editor_viewport::{DiffLineOverlay, EditorViewState};
 use crag_core::{BufferId, TextBuffer};
@@ -169,6 +169,9 @@ pub(crate) struct MergeTabState {
     pub(super) left_syntax_cache: Option<SyntaxCacheEntry>,
     pub(super) center_syntax_cache: Option<SyntaxCacheEntry>,
     pub(super) right_syntax_cache: Option<SyntaxCacheEntry>,
+    pub(super) left_vis_cache: PaneVisibleLinesCache,
+    pub(super) center_vis_cache: PaneVisibleLinesCache,
+    pub(super) right_vis_cache: PaneVisibleLinesCache,
     pub(super) overlay_cache: MergeOverlayCache,
 }
 
@@ -234,6 +237,9 @@ impl MergeTabState {
             left_syntax_cache: None,
             center_syntax_cache: None,
             right_syntax_cache: None,
+            left_vis_cache: PaneVisibleLinesCache::default(),
+            center_vis_cache: PaneVisibleLinesCache::default(),
+            right_vis_cache: PaneVisibleLinesCache::default(),
             overlay_cache: MergeOverlayCache::default(),
         };
         if let Some(ref dest) = target_output_path {
@@ -341,6 +347,7 @@ impl MergeTabState {
     /// Jumps to the next (`forward = true`, `F7`) or previous (`forward = false`, `Shift+F7`)
     /// unresolved conflict region (falling back to all conflict regions when none remain unresolved).
     pub(crate) fn jump_conflict(&mut self, forward: bool, line_height: f32) -> bool {
+        self.sync_center_if_edited();
         let mut targets: Vec<usize> = self
             .doc
             .regions

@@ -6,6 +6,7 @@ use crag_core::{canonicalize_loose, is_likely_binary, DiskSnapshot, FileEncoding
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Read as _;
 use std::path::PathBuf;
 
 fn normalize_with_raw_map(raw: &str) -> (String, Vec<usize>) {
@@ -63,6 +64,7 @@ pub struct MultiFileReplaceOutcome {
     pub encoding: FileEncoding,
     pub stale_skipped: bool,
     pub decode_error_skipped: bool,
+    pub unrepresentable_skipped: bool,
     pub disk_snapshot: Option<DiskSnapshot>,
 }
 
@@ -119,10 +121,15 @@ pub fn compute_replace_in_files(
             };
             (normalized, raw_map, le, FileEncoding::Utf8, None)
         } else {
-            let snap = DiskSnapshot::capture_from_path(&path).ok().flatten();
-            let Ok(bytes) = fs::read(&path) else {
+            let Ok(mut file) = fs::File::open(&path) else {
                 continue;
             };
+            let meta = file.metadata().ok();
+            let mut bytes = Vec::new();
+            if file.read_to_end(&mut bytes).is_err() {
+                continue;
+            }
+            let snap = Some(DiskSnapshot::from_bytes_and_meta(&bytes, meta.as_ref()));
             if is_likely_binary(&bytes) {
                 continue;
             }
@@ -138,6 +145,7 @@ pub fn compute_replace_in_files(
                     encoding: enc,
                     stale_skipped: false,
                     decode_error_skipped: true,
+                    unrepresentable_skipped: false,
                     disk_snapshot: snap,
                 });
                 continue;
@@ -165,6 +173,7 @@ pub fn compute_replace_in_files(
                 encoding,
                 stale_skipped: true,
                 decode_error_skipped: false,
+                unrepresentable_skipped: false,
                 disk_snapshot,
             });
             continue;
@@ -208,13 +217,14 @@ pub fn compute_replace_in_files(
                 } else {
                     None
                 };
-                let expanded = expand_replacement(
+                let raw_expanded = expand_replacement(
                     slice,
                     caps.as_ref(),
                     replacement,
                     opts.use_regex,
                     opts.preserve_case,
                 );
+                let expanded = crag_core::normalize_to_lf(&raw_expanded);
                 after_text.replace_range(m.byte_start..m.byte_end, &expanded);
                 if let Some((ref mut raw_text, ref raw_map)) = raw_pair {
                     if let (Some(&rs), Some(&re_idx)) =
@@ -238,17 +248,37 @@ pub fn compute_replace_in_files(
             }
         }
         if count > 0 && after_text != before_text {
-            outcomes.push(MultiFileReplaceOutcome {
-                path,
-                after_text,
-                after_raw_text: raw_pair.map(|(raw, _)| raw),
-                replacements: count,
-                line_ending,
-                encoding,
-                stale_skipped: false,
-                decode_error_skipped: false,
-                disk_snapshot,
-            });
+            if !encoding.is_unicode()
+                && !encoding
+                    .find_unrepresentable_chars(&after_text, 1)
+                    .is_lossless()
+            {
+                outcomes.push(MultiFileReplaceOutcome {
+                    path,
+                    after_text: before_text,
+                    after_raw_text: None,
+                    replacements: 0,
+                    line_ending,
+                    encoding,
+                    stale_skipped: false,
+                    decode_error_skipped: false,
+                    unrepresentable_skipped: true,
+                    disk_snapshot,
+                });
+            } else {
+                outcomes.push(MultiFileReplaceOutcome {
+                    path,
+                    after_text,
+                    after_raw_text: raw_pair.map(|(raw, _)| raw),
+                    replacements: count,
+                    line_ending,
+                    encoding,
+                    stale_skipped: false,
+                    decode_error_skipped: false,
+                    unrepresentable_skipped: false,
+                    disk_snapshot,
+                });
+            }
         } else if stale_mismatch && count == 0 {
             outcomes.push(MultiFileReplaceOutcome {
                 path,
@@ -259,6 +289,7 @@ pub fn compute_replace_in_files(
                 encoding,
                 stale_skipped: true,
                 decode_error_skipped: false,
+                unrepresentable_skipped: false,
                 disk_snapshot,
             });
         }

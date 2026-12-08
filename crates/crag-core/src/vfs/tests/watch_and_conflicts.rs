@@ -482,3 +482,19 @@ fn reload_all_clears_conflicts_and_poll_detects_eol_only_disk_change() {
     vfs.poll_external_changes(&mut carets);
     assert!(vfs.has_conflict(id2));
 }
+
+#[test]
+fn watch_ignore_strips_canonical_alias_under_target_parent() {
+    use super::super::watch::is_ignored_watch_path_with_roots;
+
+    let raw_root = Path::new("/var/tmp/target/ws");
+    let canon_root = Path::new("/private/var/tmp/target/ws");
+    assert!(!is_ignored_watch_path_with_roots(
+        Some((raw_root, canon_root)),
+        Path::new("/private/var/tmp/target/ws/src/main.rs")
+    ));
+    assert!(is_ignored_watch_path_with_roots(
+        Some((raw_root, canon_root)),
+        Path::new("/private/var/tmp/target/ws/target/debug/app")
+    ));
+}

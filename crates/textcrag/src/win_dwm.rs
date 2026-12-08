@@ -138,6 +138,7 @@ pub(crate) fn attach_parent_console_if_needed() {
     #[link(name = "kernel32")]
     extern "system" {
         fn GetStdHandle(n_std_handle: u32) -> isize;
+        fn SetStdHandle(n_std_handle: u32, h_handle: isize) -> i32;
         fn AttachConsole(dw_process_id: u32) -> i32;
     }
 
@@ -145,12 +146,15 @@ pub(crate) fn attach_parent_console_if_needed() {
     unsafe {
         let out_handle = GetStdHandle(STD_OUTPUT_HANDLE);
         let err_handle = GetStdHandle(STD_ERROR_HANDLE);
-        if out_handle == 0
-            || out_handle == INVALID_HANDLE_VALUE
-            || err_handle == 0
-            || err_handle == INVALID_HANDLE_VALUE
-        {
-            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        let out_valid = out_handle != 0 && out_handle != INVALID_HANDLE_VALUE;
+        let err_valid = err_handle != 0 && err_handle != INVALID_HANDLE_VALUE;
+        if (!out_valid || !err_valid) && AttachConsole(ATTACH_PARENT_PROCESS) != 0 {
+            if out_valid {
+                let _ = SetStdHandle(STD_OUTPUT_HANDLE, out_handle);
+            }
+            if err_valid {
+                let _ = SetStdHandle(STD_ERROR_HANDLE, err_handle);
+            }
         }
     }
 }

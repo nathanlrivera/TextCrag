@@ -555,3 +555,45 @@ fn right_click_unselected_file_shows_single_file_context_menu_on_frame_one_and_u
         "New File... must never hardcode Alt+Insert"
     );
 }
+
+#[test]
+fn tree_model_build_visible_rows_caches_steady_state_and_invalidates_on_key_changes() {
+    let tmp = TestTempDir::new("rows_cache");
+    let root = tmp.path();
+    let sub = root.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(root.join("top.txt"), "t").unwrap();
+    fs::write(sub.join("inner.txt"), "i").unwrap();
+
+    let mut model = TreeModel::default();
+    let canon_root = model.sync_cache(Some(root), false).unwrap();
+    let mut expanded = HashSet::new();
+    expanded.insert(canon_root.clone());
+    let mut filter = QuickFilterState::default();
+
+    model.build_visible_rows(&canon_root, &expanded, false, false, &filter);
+    assert_eq!(model.visible_rows().len(), 3); // root, sub, top.txt
+
+    // Create a brand new file on disk within the same cache epoch: steady-state cache hit
+    // keeps the cached `visible_rows` until expanded/filter/invalidate changes.
+    fs::write(root.join("late.txt"), "l").unwrap();
+    model.build_visible_rows(&canon_root, &expanded, false, false, &filter);
+    assert_eq!(model.visible_rows().len(), 3);
+
+    // Expanding `sub` changes `expanded` key -> rebuilds visible rows cleanly.
+    expanded.insert(sub.clone());
+    model.build_visible_rows(&canon_root, &expanded, false, false, &filter);
+    assert_eq!(model.visible_rows().len(), 4);
+
+    // Query change invalidates -> only matching entries appear.
+    filter.query = "inner".into();
+    model.build_visible_rows(&canon_root, &expanded, false, false, &filter);
+    assert_eq!(model.visible_rows().len(), 3); // root, sub, inner.txt
+
+    // Explicit `invalidate()` clears dir + visible_rows caches so `late.txt` appears.
+    filter.clear();
+    model.invalidate();
+    let canon_root = model.sync_cache(Some(root), false).unwrap();
+    model.build_visible_rows(&canon_root, &expanded, false, false, &filter);
+    assert_eq!(model.visible_rows().len(), 5);
+}

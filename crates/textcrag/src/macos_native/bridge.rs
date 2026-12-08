@@ -347,13 +347,17 @@ impl Drop for MacMenuBridge {
             return;
         };
         let our_target_ptr: *const AnyObject = Retained::as_ptr(&self.target).cast();
+        let services_ptr = self
+            .installed
+            .borrow()
+            .as_ref()
+            .and_then(|inst| inst.services_menu.as_deref().map(std::ptr::from_ref));
         if let Some(installed) = self.installed.borrow_mut().take() {
-            let services_ptr = installed.services_menu.as_deref().map(std::ptr::from_ref);
             clear_owned_menu_tree(&installed.main_menu, our_target_ptr, services_ptr);
         }
         let app = NSApplication::sharedApplication(mtm);
         if let Some(current_main) = app.mainMenu() {
-            clear_owned_menu_tree(&current_main, our_target_ptr, None);
+            clear_owned_menu_tree(&current_main, our_target_ptr, services_ptr);
         }
     }
 }
@@ -455,6 +459,13 @@ impl MacMenuBridge {
                                     editor_tabs_menu: &mut ignored_tabs,
                                 };
                                 self.populate_menu_items(tabs_menu, tabs_spec, &mut build_ctx);
+                                // Safety invariant: `WindowsMenu` contains only `SystemAction`
+                                // items outside the `"Editor Tabs"` submenu, so `cmds` owns all
+                                // tag-dispatched command indices under `menu_idx`.
+                                debug_assert!(!spec
+                                    .items
+                                    .iter()
+                                    .any(|i| matches!(i, MacMenuItemSpec::Command { .. })));
                                 let mut guard = self.dispatch.lock();
                                 if let Some(slot) = guard.menu_commands.get_mut(menu_idx) {
                                     *slot = cmds;

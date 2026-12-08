@@ -10,8 +10,9 @@ pub use patch::{
 #[cfg(test)]
 pub(crate) use patch::{apply_hunk_selection_to_working_bytes, rollback_gutter_hunk};
 pub(crate) use patch::{
-    apply_selected_hunks, decode_normalized_blob_for_hunk, join_lines_like, normalize_lf,
-    splice_raw_lines, split_lines_preserve_empty, split_raw_lines,
+    apply_selected_hunks, decode_normalized_blob_for_hunk, dominant_raw_eol, join_lines_like,
+    line_has_raw_eol, normalize_lf, splice_raw_lines, split_lines_preserve_empty,
+    split_raw_line_eol, split_raw_lines,
 };
 
 use serde::{Deserialize, Serialize};
@@ -425,6 +426,11 @@ pub fn compute_diff_with_options(left: &str, right: &str, opts: DiffOptions) -> 
             for offset in 0..pairs {
                 let l_line = left_lines[ls + offset];
                 let r_line = right_lines[rs + offset];
+                if l_line.len() > MAX_INLINE_DIFF_LINE_BYTES
+                    || r_line.len() > MAX_INLINE_DIFF_LINE_BYTES
+                {
+                    continue;
+                }
                 let (li, ri) = compute_inline_diff(l_line, r_line, char_level, filter_ws_spans);
                 if !li.is_empty() {
                     left_inline.push((ls + offset, li));
@@ -506,16 +512,23 @@ fn diff_op_to_segment(op: DiffOp) -> (HunkKind, usize, usize, usize, usize) {
     }
 }
 
+const MAX_INLINE_DIFF_LINE_BYTES: usize = 16_384;
+const INLINE_DIFF_DEADLINE_MS: u64 = 50;
+
 fn compute_inline_diff(
     left: &str,
     right: &str,
     char_level: bool,
     filter_ws: bool,
 ) -> (Vec<InlineSpan>, Vec<InlineSpan>) {
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_millis(INLINE_DIFF_DEADLINE_MS);
+    let mut cfg = TextDiff::configure();
+    cfg.deadline(deadline);
     let diff = if char_level {
-        TextDiff::from_chars(left, right)
+        cfg.diff_chars(left, right)
     } else {
-        TextDiff::from_words(left, right)
+        cfg.diff_words(left, right)
     };
     let mut l_spans = Vec::new();
     let mut r_spans = Vec::new();

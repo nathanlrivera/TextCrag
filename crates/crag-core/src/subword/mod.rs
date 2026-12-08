@@ -194,13 +194,26 @@ pub fn word_range_at(rope: &Rope, char_idx: usize, subword: bool) -> Option<(usi
         return None;
     };
 
+    const MAX_WORD_SCAN_CHARS: usize = 4_096;
     if !subword {
         let mut start = probe;
-        while start > 0 && char_class(rope.char(start - 1)) == CharClass::Identifier {
+        let mut back = rope.chars_at(probe);
+        let mut back_steps = 0usize;
+        while back_steps < MAX_WORD_SCAN_CHARS {
+            let Some(ch) = back.prev() else {
+                break;
+            };
+            if char_class(ch) != CharClass::Identifier {
+                break;
+            }
             start -= 1;
+            back_steps += 1;
         }
         let mut end = probe + 1;
-        while end < len && char_class(rope.char(end)) == CharClass::Identifier {
+        for ch in rope.chars_at(probe + 1).take(MAX_WORD_SCAN_CHARS) {
+            if char_class(ch) != CharClass::Identifier {
+                break;
+            }
             end += 1;
         }
         return Some((start, end));
@@ -208,11 +221,21 @@ pub fn word_range_at(rope: &Rope, char_idx: usize, subword: bool) -> Option<(usi
 
     // In subword mode, scan forward from the start of the identifier to locate the exact subword
     let mut id_start = probe;
-    while id_start > 0 && char_class(rope.char(id_start - 1)) == CharClass::Identifier {
+    let mut back = rope.chars_at(probe);
+    let mut back_steps = 0usize;
+    while back_steps < MAX_WORD_SCAN_CHARS {
+        let Some(ch) = back.prev() else {
+            break;
+        };
+        if char_class(ch) != CharClass::Identifier {
+            break;
+        }
         id_start -= 1;
+        back_steps += 1;
     }
     let mut pos = id_start;
-    while pos < len && char_class(rope.char(pos)) == CharClass::Identifier {
+    let scan_limit = (probe + MAX_WORD_SCAN_CHARS).min(len);
+    while pos < scan_limit && char_class(rope.char(pos)) == CharClass::Identifier {
         let next = next_word_boundary(rope, pos, true);
         if next <= pos {
             break;

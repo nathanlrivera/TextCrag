@@ -11,7 +11,9 @@ use self::model::{
     FindDisplayRow, FindRowIndex,
 };
 use crate::theme::{compact_button, paint_list_row_bg, ThemePalette};
-use crate::widgets::find_preview::{render_find_preview, FindInFilesScopeTab, FindPreviewState};
+use crate::widgets::find_preview::{
+    render_find_preview, FindInFilesScopeTab, FindPreviewContext, FindPreviewState,
+};
 use crate::widgets::icons::{icon_button, paint_file_icon, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::menu_row;
 use crag_core::{ActionId, AppConfig, KeymapRegistry, WorkspaceVfs};
@@ -144,6 +146,8 @@ impl FindResultsState {
         );
 
         if focused
+            && !modal_open
+            && !crate::theme::background_blocked_by_modal(ui)
             && !ui.ctx().wants_keyboard_input()
             && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
         {
@@ -392,15 +396,14 @@ impl FindResultsState {
         let Some(sel_m) = self.matches.get(self.selected_idx) else {
             return;
         };
+        let pctx = FindPreviewContext { cfg, keymap, pal };
         if render_find_preview(
             ui,
             "find_results_preview",
             sel_m,
             &mut self.preview,
             vfs,
-            cfg,
-            keymap,
-            pal,
+            &pctx,
         ) {
             return;
         }
@@ -430,94 +433,99 @@ impl FindResultsState {
         let nav_scroll_needed = self.nav_scroll_needed;
         let target_display_row = self.row_index.display_row_for_match(self.selected_idx);
 
-        egui::ScrollArea::vertical()
-            .id_salt("find_results_scroll")
-            .auto_shrink([false, false])
-            .show_rows(ui, row_h, total_rows, |ui, row_range| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                let row_w = ui.available_width().max(180.0);
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            egui::ScrollArea::vertical()
+                .id_salt("find_results_scroll")
+                .auto_shrink([false, false])
+                .show_rows(ui, row_h, total_rows, |ui, row_range| {
+                    let row_w = ui.available_width().max(180.0);
 
-                if nav_scroll_needed {
-                    if let Some(target_row) = target_display_row {
-                        if !row_range.contains(&target_row) {
-                            let origin_y = ui.cursor().min.y - (row_range.start as f32) * row_h;
-                            let target_rect = Rect::from_min_size(
-                                Pos2::new(
-                                    ui.cursor().min.x,
-                                    origin_y + (target_row as f32) * row_h,
-                                ),
-                                egui::vec2(row_w, row_h),
-                            );
-                            ui.scroll_to_rect(target_rect, None);
+                    if nav_scroll_needed {
+                        if let Some(target_row) = target_display_row {
+                            if !row_range.contains(&target_row) {
+                                let origin_y = ui.cursor().min.y - (row_range.start as f32) * row_h;
+                                let target_rect = Rect::from_min_size(
+                                    Pos2::new(
+                                        ui.cursor().min.x,
+                                        origin_y + (target_row as f32) * row_h,
+                                    ),
+                                    egui::vec2(row_w, row_h),
+                                );
+                                ui.scroll_to_rect(target_rect, None);
+                            }
                         }
                     }
-                }
 
-                let visible = self.row_index.visible_slice(row_range.clone());
-                for (offset, &display_row) in visible.iter().enumerate() {
-                    let row_idx = row_range.start + offset;
-                    match display_row {
-                        FindDisplayRow::FileHeader { match_idx } => {
-                            let m = &self.matches[match_idx];
-                            Self::paint_file_header_row(ui, m, row_w, row_h, pal);
-                        }
-                        FindDisplayRow::MatchRow { match_idx } => {
-                            let is_excl = self.excluded.contains(&match_idx);
-                            let is_sel = self.selected_idx == match_idx;
-                            let m = &self.matches[match_idx];
-                            let (rect, resp) =
-                                ui.allocate_exact_size(egui::vec2(row_w, row_h), Sense::click());
-                            if is_sel && nav_scroll_needed && target_display_row == Some(row_idx) {
-                                resp.scroll_to_me(None);
+                    let visible = self.row_index.visible_slice(row_range.clone());
+                    for (offset, &display_row) in visible.iter().enumerate() {
+                        let row_idx = row_range.start + offset;
+                        match display_row {
+                            FindDisplayRow::FileHeader { match_idx } => {
+                                let m = &self.matches[match_idx];
+                                Self::paint_file_header_row(ui, m, row_w, row_h, pal);
                             }
-                            Self::paint_match_row(
-                                ui,
-                                &MatchRowPaintSpec {
-                                    rect,
-                                    hovered: resp.hovered(),
-                                    matched: m,
-                                    is_sel,
-                                    is_excl,
-                                    focused,
-                                    pal,
-                                },
-                            );
-
-                            let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
-                            if !modal_open && resp.clicked() {
-                                self.selected_idx = match_idx;
-                                self.preview.invalidate();
-                                act.open_match = Some((m.path.clone(), m.line, m.col_start));
-                            }
-                            if !modal_open && resp.double_clicked() {
-                                self.selected_idx = match_idx;
-                                self.preview.invalidate();
-                                act.open_match = Some((m.path.clone(), m.line, m.col_start));
-                                act.focus_editor = true;
-                            }
-                            resp.context_menu(|ui| {
-                                if modal_open {
-                                    ui.close_menu();
-                                    return;
+                            FindDisplayRow::MatchRow { match_idx } => {
+                                let is_excl = self.excluded.contains(&match_idx);
+                                let is_sel = self.selected_idx == match_idx;
+                                let m = &self.matches[match_idx];
+                                let (rect, resp) = ui
+                                    .allocate_exact_size(egui::vec2(row_w, row_h), Sense::click());
+                                if is_sel
+                                    && nav_scroll_needed
+                                    && target_display_row == Some(row_idx)
+                                {
+                                    resp.scroll_to_me(None);
                                 }
-                                let lbl = if is_excl {
-                                    "Include Match"
-                                } else {
-                                    "Exclude Match"
-                                };
-                                if menu_row(ui, None, lbl, "Delete", pal) {
-                                    if is_excl {
-                                        self.excluded.remove(&match_idx);
-                                    } else {
-                                        self.excluded.insert(match_idx);
+                                Self::paint_match_row(
+                                    ui,
+                                    &MatchRowPaintSpec {
+                                        rect,
+                                        hovered: resp.hovered(),
+                                        matched: m,
+                                        is_sel,
+                                        is_excl,
+                                        focused,
+                                        pal,
+                                    },
+                                );
+
+                                let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
+                                if !modal_open && resp.clicked() {
+                                    self.selected_idx = match_idx;
+                                    self.preview.invalidate();
+                                    act.open_match = Some((m.path.clone(), m.line, m.col_start));
+                                }
+                                if !modal_open && resp.double_clicked() {
+                                    self.selected_idx = match_idx;
+                                    self.preview.invalidate();
+                                    act.open_match = Some((m.path.clone(), m.line, m.col_start));
+                                    act.focus_editor = true;
+                                }
+                                resp.context_menu(|ui| {
+                                    if modal_open {
+                                        ui.close_menu();
+                                        return;
                                     }
-                                    ui.close_menu();
-                                }
-                            });
+                                    let lbl = if is_excl {
+                                        "Include Match"
+                                    } else {
+                                        "Exclude Match"
+                                    };
+                                    if menu_row(ui, None, lbl, "Delete", pal) {
+                                        if is_excl {
+                                            self.excluded.remove(&match_idx);
+                                        } else {
+                                            self.excluded.insert(match_idx);
+                                        }
+                                        ui.close_menu();
+                                    }
+                                });
+                            }
                         }
                     }
-                }
-            });
+                });
+        });
     }
 
     fn paint_file_header_row(
@@ -535,7 +543,8 @@ impl FindResultsState {
         let hdr_clip = Rect::from_min_max(
             Pos2::new(hdr_x, hdr_r.min.y),
             Pos2::new((hdr_r.max.x - 12.0).max(hdr_x + 16.0), hdr_r.max.y),
-        );
+        )
+        .intersect(ui.clip_rect());
         ui.painter().with_clip_rect(hdr_clip).text(
             Pos2::new(hdr_x, hdr_r.center().y),
             egui::Align2::LEFT_CENTER,
@@ -569,7 +578,8 @@ impl FindResultsState {
         let clip_r = Rect::from_min_max(
             Pos2::new(text_x, rect.min.y),
             Pos2::new((rect.max.x - 12.0).max(text_x + 16.0), rect.max.y),
-        );
+        )
+        .intersect(ui.clip_rect());
         let mono = FontId::monospace(pal.m.font_sm);
         let loc_col = pal.row_muted_fg(is_sel, focused);
         let body_col = if is_excl {

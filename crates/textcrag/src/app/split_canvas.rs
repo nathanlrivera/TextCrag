@@ -377,12 +377,14 @@ fn render_leaf_group(
                     if let Some(diff) = deps.diff_merge.diff_tabs.get_mut(&did) {
                         let d_out = diff.show_in_tab(
                             ui,
-                            did.0,
-                            gid,
-                            is_focused,
-                            deps.cfg,
-                            deps.keymap,
-                            pal,
+                            &crate::popups::diff_and_merge::DiffTabRenderCtx {
+                                tab_id: did.0,
+                                group_id: gid,
+                                is_focused,
+                                cfg: deps.cfg,
+                                keymap: deps.keymap,
+                                pal,
+                            },
                         );
                         if !deps.any_modal_open {
                             if d_out.clicked_focus {
@@ -422,12 +424,14 @@ fn render_leaf_group(
                     if let Some(merge) = deps.diff_merge.merge_tabs.get_mut(&mid) {
                         let m_out = merge.show_in_tab(
                             ui,
-                            mid.0,
-                            gid,
-                            is_focused,
-                            deps.cfg,
-                            deps.keymap,
-                            pal,
+                            &crate::popups::diff_and_merge::DiffTabRenderCtx {
+                                tab_id: mid.0,
+                                group_id: gid,
+                                is_focused,
+                                cfg: deps.cfg,
+                                keymap: deps.keymap,
+                                pal,
+                            },
                         );
                         if !deps.any_modal_open {
                             if m_out.clicked_focus {
@@ -1167,10 +1171,18 @@ impl TextCragApp {
                     &self.vcs.git,
                     self.workspace.vfs.get(bid).and_then(|b| b.path.clone()),
                 ) {
-                    let _ = git.stage_file(&p);
-                    self.refresh_git_state();
-                    self.runtime.status_msg = format!("Staged {}", p.display());
-                    true
+                    match git.stage_file(&p) {
+                        Ok(()) => {
+                            self.refresh_git_state();
+                            self.runtime.status_msg = format!("Staged {}", p.display());
+                            true
+                        }
+                        Err(err) => {
+                            self.runtime.status_msg =
+                                format!("Failed staging {}: {err}", p.display());
+                            false
+                        }
+                    }
                 } else {
                     false
                 }

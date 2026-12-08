@@ -73,13 +73,14 @@ impl PushDialog {
                     .fill(pal.editor_bg)
                     .stroke(Stroke::new(1.0_f32, pal.border_dark))
                     .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt("push_commits")
-                            .auto_shrink([false, false])
-                            .max_height((240.0 * pal.m.scale).min(safe_screen.height() * 0.45))
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 0.0;
-                                if self.outgoing.is_empty() {
+                        let max_h = (240.0 * pal.m.scale).min(safe_screen.height() * 0.45);
+                        if self.outgoing.is_empty() {
+                            egui::ScrollArea::vertical()
+                                .id_salt("push_commits")
+                                .auto_shrink([false, false])
+                                .max_height(max_h)
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing.y = 0.0;
                                     egui::Frame::NONE
                                         .inner_margin(Margin::same(10))
                                         .show(ui, |ui| {
@@ -91,57 +92,71 @@ impl PushDialog {
                                                 .color(pal.text_muted),
                                             );
                                         });
-                                } else {
-                                    let row_h = (pal.m.row_h + 2.0).round();
-                                    let oid_col_w = (72.0 * pal.m.scale).round();
-                                    for c in &self.outgoing {
-                                        let w = ui.available_width().max(260.0);
-                                        let (rect, resp) = ui.allocate_exact_size(
-                                            Vec2::new(w, row_h),
-                                            Sense::hover(),
-                                        );
-                                        if resp.hovered() {
-                                            ui.painter().rect_filled(rect, 0.0, pal.stripe_hover);
+                                });
+                        } else {
+                            let row_h = (pal.m.row_h + 2.0).round();
+                            let oid_col_w = (72.0 * pal.m.scale).round();
+                            ui.scope(|ui| {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                egui::ScrollArea::vertical()
+                                    .id_salt("push_commits")
+                                    .auto_shrink([false, false])
+                                    .max_height(max_h)
+                                    .show_rows(ui, row_h, self.outgoing.len(), |ui, row_range| {
+                                        let end = row_range.end.min(self.outgoing.len());
+                                        for c in &self.outgoing[row_range.start..end] {
+                                            let w = ui.available_width().max(260.0);
+                                            let (rect, resp) = ui.allocate_exact_size(
+                                                Vec2::new(w, row_h),
+                                                Sense::hover(),
+                                            );
+                                            if resp.hovered() {
+                                                ui.painter().rect_filled(
+                                                    rect,
+                                                    0.0,
+                                                    pal.stripe_hover,
+                                                );
+                                            }
+                                            ui.painter().text(
+                                                Pos2::new(rect.min.x + 12.0, rect.center().y),
+                                                egui::Align2::LEFT_CENTER,
+                                                &c.short_oid,
+                                                FontId::monospace(pal.m.font_sm),
+                                                pal.text_accent,
+                                            );
+                                            let auth_g = ui.painter().layout_no_wrap(
+                                                c.author.clone(),
+                                                FontId::proportional(pal.m.font_sm),
+                                                pal.text_muted,
+                                            );
+                                            let auth_w = auth_g.size().x;
+                                            let sum_x = rect.min.x + oid_col_w + 12.0;
+                                            let sum_max_x =
+                                                (rect.max.x - auth_w - 24.0).max(sum_x + 40.0);
+                                            let sum_clip = Rect::from_min_max(
+                                                Pos2::new(sum_x, rect.min.y),
+                                                Pos2::new(sum_max_x, rect.max.y),
+                                            )
+                                            .intersect(ui.clip_rect());
+                                            ui.painter().with_clip_rect(sum_clip).text(
+                                                Pos2::new(sum_x, rect.center().y),
+                                                egui::Align2::LEFT_CENTER,
+                                                &c.summary,
+                                                FontId::proportional(pal.m.font_md),
+                                                pal.text_primary,
+                                            );
+                                            ui.painter().galley(
+                                                Pos2::new(
+                                                    rect.max.x - 14.0 - auth_w,
+                                                    rect.center().y - auth_g.size().y * 0.5,
+                                                ),
+                                                auth_g,
+                                                Color32::TRANSPARENT,
+                                            );
                                         }
-                                        ui.painter().text(
-                                            Pos2::new(rect.min.x + 12.0, rect.center().y),
-                                            egui::Align2::LEFT_CENTER,
-                                            &c.short_oid,
-                                            FontId::monospace(pal.m.font_sm),
-                                            pal.text_accent,
-                                        );
-                                        let auth_g = ui.painter().layout_no_wrap(
-                                            c.author.clone(),
-                                            FontId::proportional(pal.m.font_sm),
-                                            pal.text_muted,
-                                        );
-                                        let auth_w = auth_g.size().x;
-                                        let sum_x = rect.min.x + oid_col_w + 12.0;
-                                        let sum_max_x =
-                                            (rect.max.x - auth_w - 24.0).max(sum_x + 40.0);
-                                        let sum_clip = Rect::from_min_max(
-                                            Pos2::new(sum_x, rect.min.y),
-                                            Pos2::new(sum_max_x, rect.max.y),
-                                        )
-                                        .intersect(ui.clip_rect());
-                                        ui.painter().with_clip_rect(sum_clip).text(
-                                            Pos2::new(sum_x, rect.center().y),
-                                            egui::Align2::LEFT_CENTER,
-                                            &c.summary,
-                                            FontId::proportional(pal.m.font_md),
-                                            pal.text_primary,
-                                        );
-                                        ui.painter().galley(
-                                            Pos2::new(
-                                                rect.max.x - 14.0 - auth_w,
-                                                rect.center().y - auth_g.size().y * 0.5,
-                                            ),
-                                            auth_g,
-                                            Color32::TRANSPARENT,
-                                        );
-                                    }
-                                }
+                                    });
                             });
+                        }
                     });
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {

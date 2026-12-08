@@ -22,7 +22,7 @@ use crossbeam_channel::{unbounded, Receiver, Sender};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 #[cfg(test)]
@@ -373,15 +373,17 @@ fn coalesce_tail_batch(
 }
 
 fn execute_syntax_job(tree_cache: &Mutex<IncrementalTreeCache>, job: &SyntaxJob) -> SyntaxResult {
-    let snap = tree_cache.lock().analyze_rope(
-        job.bid,
-        job.lang,
-        &job.rope,
-        job.version,
-        job.base_version,
-        &job.edits,
-        job.reset_tree,
-    );
+    let snap = tree_cache
+        .lock()
+        .analyze_rope(crag_syntax::RopeAnalyzeParams {
+            bid: job.bid,
+            lang: job.lang,
+            rope: &job.rope,
+            version: job.version,
+            base_version: job.base_version,
+            edits: &job.edits,
+            reset_tree: job.reset_tree,
+        });
     SyntaxResult {
         bid: job.bid,
         input_key: job.input_key.clone(),
@@ -850,8 +852,10 @@ impl SyntaxWorkerHandle {
 impl Drop for SyntaxWorkerHandle {
     fn drop(&mut self) {
         drop(self.tx.take());
-        if let Some(handle) = self.join.take() {
-            let _ = handle.join();
+        if cfg!(test) {
+            if let Some(handle) = self.join.take() {
+                let _ = handle.join();
+            }
         }
     }
 }
@@ -860,6 +864,7 @@ struct GitWorkerHandle {
     tx: Option<Sender<GitJob>>,
     rx: Receiver<GitResult>,
     in_flight: Arc<AtomicUsize>,
+    commit_in_flight: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -869,6 +874,8 @@ impl GitWorkerHandle {
         let (res_tx, res_rx) = unbounded::<GitResult>();
         let in_flight = Arc::new(AtomicUsize::new(0));
         let in_flight_bg = Arc::clone(&in_flight);
+        let commit_in_flight = Arc::new(AtomicBool::new(false));
+        let commit_in_flight_bg = Arc::clone(&commit_in_flight);
 
         let join = thread::Builder::new()
             .name("textcrag-git-worker".into())
@@ -879,8 +886,12 @@ impl GitWorkerHandle {
                         in_flight_bg.fetch_sub(dropped, Ordering::AcqRel);
                     }
                     for job in batch {
+                        let is_commit = matches!(job, GitJob::Commit { .. });
                         let res = execute_git_job(job);
                         let _ = res_tx.send(res);
+                        if is_commit {
+                            commit_in_flight_bg.store(false, Ordering::Release);
+                        }
                         in_flight_bg.fetch_sub(1, Ordering::AcqRel);
                         wake_ui(&repaint_ctx);
                     }
@@ -892,14 +903,22 @@ impl GitWorkerHandle {
             tx: Some(job_tx),
             rx: res_rx,
             in_flight,
+            commit_in_flight,
             join,
         }
     }
 
     fn send(&self, job: GitJob) {
         if let Some(ref tx) = self.tx {
+            let is_commit = matches!(job, GitJob::Commit { .. });
+            if is_commit {
+                self.commit_in_flight.store(true, Ordering::Release);
+            }
             self.in_flight.fetch_add(1, Ordering::AcqRel);
             if tx.send(job).is_err() {
+                if is_commit {
+                    self.commit_in_flight.store(false, Ordering::Release);
+                }
                 self.in_flight.fetch_sub(1, Ordering::AcqRel);
             }
         }
@@ -909,8 +928,10 @@ impl GitWorkerHandle {
 impl Drop for GitWorkerHandle {
     fn drop(&mut self) {
         drop(self.tx.take());
-        if let Some(handle) = self.join.take() {
-            let _ = handle.join();
+        if cfg!(test) || self.commit_in_flight.load(Ordering::Acquire) {
+            if let Some(handle) = self.join.take() {
+                let _ = handle.join();
+            }
         }
     }
 }
@@ -986,8 +1007,10 @@ impl TailWorkerHandle {
 impl Drop for TailWorkerHandle {
     fn drop(&mut self) {
         drop(self.tx.take());
-        if let Some(handle) = self.join.take() {
-            let _ = handle.join();
+        if cfg!(test) {
+            if let Some(handle) = self.join.take() {
+                let _ = handle.join();
+            }
         }
     }
 }
@@ -1033,6 +1056,7 @@ pub(crate) struct BackgroundWorkers {
     git_repo_gen: u64,
     git_filter_gen: u64,
     git_refresh_in_flight: bool,
+    commit_pending: bool,
 }
 
 impl BackgroundWorkers {
@@ -1076,6 +1100,7 @@ impl BackgroundWorkers {
             git_repo_gen: 1,
             git_filter_gen: 1,
             git_refresh_in_flight: false,
+            commit_pending: false,
         }
     }
 
@@ -1100,6 +1125,7 @@ impl BackgroundWorkers {
             self.pending_blame.clear();
             self.branch_poll_in_flight = false;
             self.git_refresh_in_flight = false;
+            self.commit_pending = false;
         }
     }
 
@@ -1332,6 +1358,10 @@ impl BackgroundWorkers {
         self.git_refresh_in_flight
     }
 
+    pub(super) fn is_commit_in_flight(&self) -> bool {
+        self.commit_pending
+    }
+
     #[cfg(test)]
     pub(super) fn is_busy(&self) -> bool {
         let syn_busy = self
@@ -1382,9 +1412,13 @@ impl BackgroundWorkers {
         if self.sync_mode {
             return Some(execute_git_job(job));
         }
+        if matches!(job, GitJob::Commit { .. }) && self.commit_pending {
+            return None;
+        }
         match &job {
             GitJob::RefreshState { .. } => self.git_refresh_in_flight = true,
             GitJob::PollBranch { .. } => self.branch_poll_in_flight = true,
+            GitJob::Commit { .. } => self.commit_pending = true,
             GitJob::GutterHunks { bid, version, .. } => {
                 self.pending_gutter.insert(*bid, *version);
             }
@@ -1408,7 +1442,6 @@ impl BackgroundWorkers {
             GitJob::CommitFiles { .. }
             | GitJob::PushPreview { .. }
             | GitJob::StashList { .. }
-            | GitJob::Commit { .. }
             | GitJob::Fetch { .. }
             | GitJob::Pull { .. }
             | GitJob::Push { .. }
@@ -1523,8 +1556,11 @@ impl BackgroundWorkers {
             while let Ok(res) = worker.rx.try_recv() {
                 match &res {
                     GitResult::StateRefreshed(snap) => {
-                        if snap.refresh_gen == self.git_refresh_gen {
-                            self.git_refresh_in_flight = false;
+                        if snap.repo_gen == self.git_repo_gen {
+                            if snap.refresh_gen == self.git_refresh_gen {
+                                self.git_refresh_in_flight = false;
+                            }
+                            self.branch_poll_in_flight = false;
                         }
                     }
                     GitResult::BranchPolled { .. } => {
@@ -1555,10 +1591,12 @@ impl BackgroundWorkers {
                             self.pending_blame.remove(path);
                         }
                     }
+                    GitResult::CommitFinished { .. } => {
+                        self.commit_pending = false;
+                    }
                     GitResult::CommitFilesLoaded { .. }
                     | GitResult::PushPreviewLoaded { .. }
                     | GitResult::StashListLoaded { .. }
-                    | GitResult::CommitFinished { .. }
                     | GitResult::NetworkFinished { .. }
                     | GitResult::GraphFiltered { .. } => {}
                 }
@@ -1759,5 +1797,119 @@ mod tests {
             }
         ));
         assert!(matches!(batch[2], GitJob::BlameFile { .. }));
+    }
+
+    #[test]
+    fn state_refreshed_clears_coalesced_branch_poll_in_flight() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = GitWorkspace::init_repo(tmp.path()).unwrap();
+
+        let mut workers = BackgroundWorkers::new(false);
+        assert!(workers
+            .submit_git(GitJob::PollBranch {
+                repo_gen: 1,
+                git: ws.clone(),
+            })
+            .is_none());
+        assert!(workers.is_branch_poll_in_flight());
+
+        // Immediately queue a RefreshState so coalesce_git_batch drops the PollBranch job.
+        assert!(workers
+            .submit_git(GitJob::RefreshState {
+                refresh_gen: 2,
+                repo_gen: 1,
+                git: ws,
+                filter: LogFilter::default(),
+                selected_idx: 0,
+                selected_oid: None,
+                head_diff_paths: vec![],
+            })
+            .is_none());
+
+        assert!(workers.wait_until_idle(Duration::from_secs(5)));
+        let results = workers.drain_git_results();
+        assert!(
+            results
+                .iter()
+                .any(|r| matches!(r, GitResult::StateRefreshed(_))),
+            "expected StateRefreshed result"
+        );
+        assert!(
+            !workers.is_branch_poll_in_flight(),
+            "draining StateRefreshed must clear branch_poll_in_flight even when PollBranch was coalesced away"
+        );
+    }
+
+    #[test]
+    fn commit_suppresses_duplicate_in_flight_and_stale_state_refreshed_preserves_branch_poll() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = GitWorkspace::init_repo(tmp.path()).unwrap();
+        std::fs::write(tmp.path().join("f.txt"), "v1\n").unwrap();
+
+        let mut workers = BackgroundWorkers::new(false);
+        workers.bump_git_repo_gen();
+        let cur_repo_gen = workers.git_repo_gen();
+
+        // Stale StateRefreshed from an old repo_gen must NOT clear current branch_poll_in_flight.
+        workers.branch_poll_in_flight = true;
+        assert!(workers
+            .submit_git(GitJob::RefreshState {
+                refresh_gen: 1,
+                repo_gen: cur_repo_gen.saturating_sub(1),
+                git: ws.clone(),
+                filter: LogFilter::default(),
+                selected_idx: 0,
+                selected_oid: None,
+                head_diff_paths: vec![],
+            })
+            .is_none());
+        assert!(workers.wait_until_idle(Duration::from_secs(5)));
+        let _ = workers.drain_git_results();
+        assert!(
+            workers.is_branch_poll_in_flight(),
+            "stale StateRefreshed from prior repo_gen must preserve branch_poll_in_flight"
+        );
+        workers.branch_poll_in_flight = false;
+
+        // Now submit Commit and verify duplicate async commit submission is suppressed while pending.
+        let r1 = workers.submit_git(GitJob::Commit {
+            repo_gen: cur_repo_gen,
+            git: ws.clone(),
+            selections: vec![PartialCommitFile {
+                rel_path: "f.txt".into(),
+                selected_hunks: None,
+            }],
+            preserve_partial_paths: HashSet::new(),
+            message: "commit 1".into(),
+            amend: false,
+            also_push: false,
+        });
+        assert!(r1.is_none());
+        assert!(workers.is_commit_in_flight());
+
+        let r2 = workers.submit_git(GitJob::Commit {
+            repo_gen: cur_repo_gen,
+            git: ws,
+            selections: vec![PartialCommitFile {
+                rel_path: "f.txt".into(),
+                selected_hunks: None,
+            }],
+            preserve_partial_paths: HashSet::new(),
+            message: "duplicate".into(),
+            amend: false,
+            also_push: false,
+        });
+        assert!(r2.is_none());
+        assert!(workers.wait_until_idle(Duration::from_secs(5)));
+        let res = workers.drain_git_results();
+        let commit_results = res
+            .iter()
+            .filter(|r| matches!(r, GitResult::CommitFinished { .. }))
+            .count();
+        assert_eq!(
+            commit_results, 1,
+            "duplicate in-flight commit must be suppressed"
+        );
+        assert!(!workers.is_commit_in_flight());
     }
 }

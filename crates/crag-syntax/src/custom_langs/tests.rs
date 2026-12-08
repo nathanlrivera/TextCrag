@@ -843,3 +843,13 @@ next_top: true
         snap.folds
     );
 }
+
+#[test]
+fn toml_non_ascii_section_headers_do_not_panic() {
+    let src = "[café]\nkey = \"val\"\n[[日本語]]\nx = 1\n[\"über\".\"naïve\"]\ny = true\n";
+    let snap = analyze_custom(LanguageId::Toml, src, 1);
+    assert_eq!(snap.lines.len(), 7);
+    assert!(line_has(&snap, 0, TokenKind::Heading));
+    assert!(line_has(&snap, 2, TokenKind::Heading));
+    assert!(line_has(&snap, 4, TokenKind::Heading));
+}

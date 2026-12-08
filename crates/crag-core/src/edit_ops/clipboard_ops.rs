@@ -49,8 +49,71 @@ pub fn cut_payload(buf: &mut TextBuffer, carets: &mut CaretSet) -> Option<Clipbo
     let payload = copy_payload(buf, carets);
     if carets.as_slice().iter().all(Caret::is_empty) {
         delete_line(buf, carets);
-    } else {
+    } else if carets.as_slice().iter().all(|c| !c.is_empty()) {
         delete_forward(buf, carets);
+    } else {
+        let before = carets.clone();
+        let total_lines = buf.len_lines().max(1);
+        let mut raw_ranges: Vec<(usize, usize)> = Vec::with_capacity(carets.len());
+        for c in carets.as_slice() {
+            if !c.is_empty() {
+                raw_ranges.push(c.range());
+            } else {
+                let (line, _) = buf.char_to_line_col(c.head);
+                let start_char = buf.rope.line_to_char(line);
+                let end_char = if line + 1 < total_lines {
+                    buf.rope.line_to_char(line + 1)
+                } else {
+                    buf.rope.len_chars()
+                };
+                let deleted_ends_with_nl =
+                    end_char > start_char && buf.rope.char(end_char - 1) == '\n';
+                let (rm_start, rm_end) = if end_char == buf.rope.len_chars()
+                    && start_char > 0
+                    && !deleted_ends_with_nl
+                {
+                    (start_char - 1, end_char)
+                } else {
+                    (start_char, end_char)
+                };
+                if rm_start < rm_end {
+                    raw_ranges.push((rm_start, rm_end));
+                }
+            }
+        }
+        raw_ranges.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(raw_ranges.len());
+        for (s, e) in raw_ranges {
+            if let Some(last) = merged.last_mut() {
+                if s <= last.1 {
+                    last.1 = last.1.max(e);
+                    continue;
+                }
+            }
+            merged.push((s, e));
+        }
+        let mut edits = Vec::with_capacity(merged.len());
+        for &(s, e) in merged.iter().rev() {
+            edits.push(TextEdit {
+                start: s,
+                removed: buf.rope.slice(s..e).to_string(),
+                inserted: String::new(),
+            });
+        }
+        if !edits.is_empty()
+            && buf.apply_transaction(edits, before.clone(), before, UndoGroupKind::Atomic)
+        {
+            let mut shift = 0usize;
+            let mut new_carets = Vec::with_capacity(merged.len());
+            let max_ch = buf.len_chars();
+            for (s, e) in merged {
+                let pos = s.saturating_sub(shift).min(max_ch);
+                new_carets.push(Caret::point(pos));
+                shift += e - s;
+            }
+            *carets = CaretSet::from_carets(new_carets, 0, false);
+            buf.undo_stack.set_last_after_carets(carets.clone());
+        }
     }
     Some(payload)
 }

@@ -9,7 +9,7 @@ mod spans;
 mod walk;
 
 pub(crate) use cache::parse_with_pooled_parser;
-pub use cache::IncrementalTreeCache;
+pub use cache::{IncrementalTreeCache, RopeAnalyzeParams};
 pub(crate) use spans::{compute_line_starts, normalize_line_spans};
 
 use crag_lang::{LanguageId, SyntaxSnapshot};

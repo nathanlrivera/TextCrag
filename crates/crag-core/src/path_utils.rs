@@ -5,7 +5,8 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-/// Strips Windows extended-length prefixes (`\\?\` and `\\?\UNC\`) while preserving UNC/WSL paths.
+/// Strips Windows extended-length prefixes (`\\?\` and `\\?\UNC\`) while preserving UNC/WSL paths
+/// and avoiding lossy UTF-8 conversion on paths without a Windows verbatim prefix.
 pub(crate) fn strip_windows_verbatim_prefix(raw: &str) -> PathBuf {
     if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
         PathBuf::from(format!(r"\\{unc}"))
@@ -16,8 +17,17 @@ pub(crate) fn strip_windows_verbatim_prefix(raw: &str) -> PathBuf {
     }
 }
 
+fn strip_windows_verbatim_path(path: &Path) -> PathBuf {
+    if let Some(s) = path.to_str() {
+        if s.starts_with(r"\\?\") {
+            return strip_windows_verbatim_prefix(s);
+        }
+    }
+    path.to_path_buf()
+}
+
 fn lexical_normalize_path(path: &Path) -> PathBuf {
-    let stripped = strip_windows_verbatim_prefix(&path.to_string_lossy());
+    let stripped = strip_windows_verbatim_path(path);
     let mut out = PathBuf::new();
     for comp in stripped.components() {
         match comp {
@@ -45,12 +55,12 @@ pub fn canonicalize_loose(path: &Path) -> PathBuf {
         return PathBuf::new();
     }
     if let Ok(canon) = fs::canonicalize(path) {
-        return strip_windows_verbatim_prefix(&canon.to_string_lossy());
+        return strip_windows_verbatim_path(&canon);
     }
     let normalized = lexical_normalize_path(path);
     if normalized != path {
         if let Ok(canon) = fs::canonicalize(&normalized) {
-            return strip_windows_verbatim_prefix(&canon.to_string_lossy());
+            return strip_windows_verbatim_path(&canon);
         }
     }
     let mut tail: Vec<OsString> = Vec::new();
@@ -64,7 +74,7 @@ pub fn canonicalize_loose(path: &Path) -> PathBuf {
             break;
         }
         if let Ok(canon_parent) = fs::canonicalize(parent) {
-            let mut base = strip_windows_verbatim_prefix(&canon_parent.to_string_lossy());
+            let mut base = strip_windows_verbatim_path(&canon_parent);
             for seg in tail.into_iter().rev() {
                 base.push(seg);
             }

@@ -82,8 +82,9 @@ impl ThemeKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum TrimWhitespaceMode {
+    #[default]
     ModifiedLines,
     All,
     None,
@@ -160,6 +161,7 @@ pub struct AppConfig {
     pub auto_save_on_focus_loss: bool,
     pub auto_save_idle_enabled: bool,
     pub auto_save_idle_secs: u64,
+    #[serde(deserialize_with = "deserialize_or_default")]
     pub trim_trailing_whitespace: TrimWhitespaceMode,
     pub ensure_final_newline: bool,
     pub confirm_exit: bool,
@@ -350,9 +352,40 @@ impl AppConfig {
         config_dir_path().map(|d| d.join("settings.toml"))
     }
 
+    fn sanitize(&mut self) {
+        let def = Self::default();
+        self.font_size = if self.font_size.is_finite() {
+            self.font_size.clamp(8.0, 72.0)
+        } else {
+            def.font_size
+        };
+        self.ui_font_size = if self.ui_font_size.is_finite() {
+            self.ui_font_size.clamp(11.0, 24.0)
+        } else {
+            def.ui_font_size
+        };
+        self.line_spacing = if self.line_spacing.is_finite() {
+            self.line_spacing.clamp(1.0, 3.0)
+        } else {
+            def.line_spacing
+        };
+        self.window_width = if self.window_width.is_finite() {
+            self.window_width.max(400.0)
+        } else {
+            def.window_width
+        };
+        self.window_height = if self.window_height.is_finite() {
+            self.window_height.max(300.0)
+        } else {
+            def.window_height
+        };
+        self.tab_limit = self.tab_limit.max(1);
+    }
+
     pub fn load_from_path(path: &Path) -> Self {
         if let Ok(text) = fs::read_to_string(path) {
-            if let Ok(cfg) = toml::from_str::<AppConfig>(&text) {
+            if let Ok(mut cfg) = toml::from_str::<AppConfig>(&text) {
+                cfg.sanitize();
                 return cfg;
             }
             let backup_path = path.with_extension("toml.bak");
@@ -367,7 +400,7 @@ impl AppConfig {
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), ConfigError> {
         let serialized = toml::to_string_pretty(self)?;
-        crate::buffer::atomic_write_file(path, serialized.as_bytes())?;
+        crate::buffer::atomic_write_private_file(path, serialized.as_bytes())?;
         Ok(())
     }
 

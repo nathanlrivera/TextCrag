@@ -610,3 +610,65 @@ fn project_tree_keyboard_navigation_arrows_enter_and_empty_selection_guards() {
     );
     assert_eq!(st.selected, vec![canon_dir_empty]);
 }
+
+#[test]
+fn large_tree_virtualizes_rows_and_scrolls_selected_into_view() {
+    let ctx = make_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
+    let tmp = TestTempDir::new("virtual_tree");
+    let root = tmp.path();
+    for i in 0..220 {
+        fs::write(root.join(format!("f_{i:03}.txt")), "x").unwrap();
+    }
+    let vcs = HashMap::new();
+    let mut st = ProjectTreeState::default();
+    let tctx = ProjectTreeContext {
+        focused: true,
+        project_root: Some(root),
+        vcs_statuses: &vcs,
+        compact_dirs: false,
+        keymap: test_keymap(),
+        pal: &pal,
+    };
+
+    let (out, _) = run_tree_frame(
+        &ctx,
+        test_support::raw_input_sized(320.0, 360.0, vec![]),
+        &mut st,
+        &tctx,
+    );
+    let mut texts = Vec::new();
+    test_support::collect_text_rects(&out.shapes, &mut texts);
+    let painted_files = texts
+        .into_iter()
+        .filter(|(t, _)| {
+            t.starts_with("f_") && Path::new(t).extension().is_some_and(|ext| ext == "txt")
+        })
+        .count();
+    assert!(
+        painted_files > 0 && painted_files < 60,
+        "expected virtualized tree viewport (<60 of 220 files painted), got {painted_files}"
+    );
+    assert!(find_text_pos(&out, "f_215.txt").is_none());
+
+    let target = crag_core::canonicalize_loose(&root.join("f_215.txt"));
+    st.selected = vec![target];
+    st.nav_scroll_needed = true;
+    let mut revealed = false;
+    for _ in 0..20 {
+        let (step_out, _) = run_tree_frame(
+            &ctx,
+            test_support::raw_input_sized(320.0, 360.0, vec![]),
+            &mut st,
+            &tctx,
+        );
+        if find_text_pos(&step_out, "f_215.txt").is_some() {
+            revealed = true;
+            break;
+        }
+    }
+    assert!(
+        revealed,
+        "selecting off-screen row via nav_scroll_needed must scroll f_215.txt into view"
+    );
+}

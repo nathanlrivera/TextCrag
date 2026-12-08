@@ -320,6 +320,51 @@ impl TextBuffer {
             }
             FileEncoding::Iso8859_1 => (raw.iter().map(|&b| b as char).collect(), raw.len(), false),
             other => {
+                if let Some(enc) = other.encoding_rs_table() {
+                    if raw.is_empty() {
+                        return (String::new(), 0, false);
+                    }
+                    let decode_streaming_complete = |slice: &[u8]| -> (String, bool, bool) {
+                        let mut dec = enc.new_decoder_without_bom_handling();
+                        let cap = dec
+                            .max_utf8_buffer_length(slice.len())
+                            .unwrap_or(slice.len() * 3 + 4);
+                        let mut out = String::with_capacity(cap);
+                        let mut off = 0usize;
+                        let mut had_err = false;
+                        loop {
+                            let (res, read, err) =
+                                dec.decode_to_string(&slice[off..], &mut out, false);
+                            off += read;
+                            had_err |= err;
+                            match res {
+                                encoding_rs::CoderResult::InputEmpty => break,
+                                encoding_rs::CoderResult::OutputFull => {
+                                    out.reserve(64);
+                                }
+                            }
+                        }
+                        let mut flush = String::with_capacity(8);
+                        let (_, _, flush_err) = dec.decode_to_string(&[], &mut flush, true);
+                        (out, had_err, flush_err)
+                    };
+                    let (out, had_err, has_pending_tail) = decode_streaming_complete(raw);
+                    if !has_pending_tail {
+                        return (out, raw.len(), had_err);
+                    }
+                    // Multi-byte CJK encodings (Shift_JIS, GB18030, EUC-KR, Big5) can leave 1..=3
+                    // valid lead/continuation bytes buffered at EOF; trim to the longest prefix
+                    // that flushes cleanly without generating a spurious replacement character.
+                    let max_trim = 3.min(raw.len());
+                    for trim in 1..=max_trim {
+                        let prefix_len = raw.len() - trim;
+                        let (p_out, p_err, p_pending) =
+                            decode_streaming_complete(&raw[..prefix_len]);
+                        if !p_pending {
+                            return (p_out, prefix_len, p_err);
+                        }
+                    }
+                }
                 let (decoded, had_errors) = other.decode_without_bom_with_errors(raw);
                 (decoded, raw.len(), had_errors)
             }
@@ -475,6 +520,7 @@ impl TextBuffer {
                 }
 
                 let is_dirty_now = self.is_dirty();
+                let text_was_clean = self.text_version == self.saved_text_version;
                 let end_char = self.rope.len_chars();
                 let edit = TextEdit {
                     start: end_char,
@@ -487,6 +533,9 @@ impl TextBuffer {
                 self.text_version = self.version;
                 if is_dirty_now {
                     self.undo_stack.break_coalesce();
+                    if text_was_clean {
+                        self.saved_text_version = self.text_version;
+                    }
                 } else {
                     self.saved_version = self.version;
                     self.saved_text_version = self.text_version;

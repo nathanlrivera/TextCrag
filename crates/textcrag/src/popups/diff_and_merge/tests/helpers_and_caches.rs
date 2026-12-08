@@ -1,4 +1,4 @@
-use super::{make_ctx, raw, test_keymap, test_pal};
+use super::{make_ctx, raw, render_ctx, test_keymap, test_pal};
 use crate::popups::diff_and_merge::three_way_model::{
     MergeOverlayCache, MergeOverlayColors, MergeTabState,
 };
@@ -116,7 +116,7 @@ fn syntax_and_diff_caches_reuse_and_invalidate_properly() {
 
     let _ = ctx.run(raw(vec![], 1200.0, 700.0), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = st.show_in_tab(ui, 10, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(10, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     let l_arc1 = Arc::clone(&st.left_syntax_cache.as_ref().unwrap().2);
@@ -125,7 +125,7 @@ fn syntax_and_diff_caches_reuse_and_invalidate_properly() {
     // Second frame with unchanged buffers reuses exact same Arc allocations
     let _ = ctx.run(raw(vec![], 1200.0, 700.0), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = st.show_in_tab(ui, 10, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(10, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     assert!(Arc::ptr_eq(
@@ -155,7 +155,7 @@ fn syntax_and_diff_caches_reuse_and_invalidate_properly() {
         .replace_all_text("fn updated() -> i32 { 3 }\n", &mut st.right_view.carets);
     let _ = ctx.run(raw(vec![], 1200.0, 700.0), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = st.show_in_tab(ui, 10, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(10, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     assert!(Arc::ptr_eq(
@@ -194,7 +194,7 @@ fn syntax_and_diff_caches_reuse_and_invalidate_properly() {
     assert!(m3.left_syntax_cache.is_none());
     let _ = ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = m3.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = m3.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     let m3_l = Arc::clone(&m3.left_syntax_cache.as_ref().unwrap().2);
@@ -202,7 +202,7 @@ fn syntax_and_diff_caches_reuse_and_invalidate_properly() {
     let m3_r = Arc::clone(&m3.right_syntax_cache.as_ref().unwrap().2);
     let _ = ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = m3.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = m3.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     assert!(Arc::ptr_eq(
@@ -602,7 +602,7 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
         ),
         |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                out = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -627,7 +627,7 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
         ),
         |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                out = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -651,7 +651,7 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
         ),
         |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                out = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -697,7 +697,8 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
             raw(vec![super::key_ev(Key::F7, mods)], 1280.0, 800.0),
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let _ = multi_st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                    let _ = multi_st
+                        .show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
                 });
             },
         );
@@ -738,7 +739,8 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
         let mut inline_out = crate::popups::diff_and_merge::two_way_model::DiffTabOutput::default();
         let _ = ctx.run(raw(vec![ev], 1280.0, 800.0), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                inline_out = multi_st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                inline_out =
+                    multi_st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         });
         assert!(
@@ -779,7 +781,8 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
         |ctx| {
             ctx.memory_mut(|m| m.request_focus(modal_id));
             egui::CentralPanel::default().show(ctx, |ui| {
-                let _ = multi_st.show_in_tab(ui, 1, 1, false, &cfg, test_keymap(), &pal);
+                let _ =
+                    multi_st.show_in_tab(ui, &render_ctx(1, 1, false, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -873,12 +876,12 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
     let click_ctx = make_ctx();
     let _ = click_ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = click_st.show_in_tab(ui, 1, 1, false, &cfg, test_keymap(), &pal);
+            let _ = click_st.show_in_tab(ui, &render_ctx(1, 1, false, &cfg, test_keymap(), &pal));
         });
     });
     let first_out = click_ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = click_st.show_in_tab(ui, 1, 1, false, &cfg, test_keymap(), &pal);
+            let _ = click_st.show_in_tab(ui, &render_ctx(1, 1, false, &cfg, test_keymap(), &pal));
         });
     });
     let line_one_pos =
@@ -887,7 +890,8 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
         raw(crate::test_support::click_at(line_one_pos), 1280.0, 800.0),
         |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let _ = click_st.show_in_tab(ui, 1, 1, false, &cfg, test_keymap(), &pal);
+                let _ =
+                    click_st.show_in_tab(ui, &render_ctx(1, 1, false, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -946,4 +950,91 @@ fn soft_wrap_visible_line_mapping_is_monotonic_bijective_and_deterministic() {
     }
     assert!((vis_row_to_line_f(&wrapped_then_folded, 2.0) - 3.0).abs() < 1e-4);
     assert!((line_f_to_vis_row_f(&wrapped_then_folded, 3.0) - 2.0).abs() < 1e-4);
+}
+
+#[test]
+fn pane_visible_lines_cache_invalidates_on_equal_length_mutated_folds_and_scroll_to_hunk_uses_folds(
+) {
+    let text = (0..14).map(|i| format!("line_{i}\n")).collect::<String>();
+    let buf = TextBuffer::from_str(BufferId(942), "folds.rs", &text);
+    let mut view = EditorViewState::default();
+    view.collapsed_folds.insert(4);
+
+    let mut folds = Vec::with_capacity(4);
+    folds.push(FoldRegion {
+        start_line: 1,
+        end_line: 3,
+        kind: FoldKind::Block,
+        placeholder: "{...}".into(),
+    });
+    folds.push(FoldRegion {
+        start_line: 4,
+        end_line: 7,
+        kind: FoldKind::Block,
+        placeholder: "{...}".into(),
+    });
+
+    let mut cache = PaneVisibleLinesCache::default();
+    assert_eq!(
+        cache
+            .resolve(false, buf.version, buf.len_lines(), &view, &folds)
+            .len(),
+        12
+    );
+
+    // Mutate fold bounds in place with identical slice pointer, length, buffer version, and collapsed set.
+    folds[1].end_line = 10;
+    assert_eq!(
+        cache
+            .resolve(false, buf.version, buf.len_lines(), &view, &folds)
+            .len(),
+        9
+    );
+
+    // DiffTabState::scroll_to_hunk must use snap_folds when folded without soft-wrap cache.
+    let mut body = String::from("fn blk() {\n");
+    for i in 0..20 {
+        let _ = writeln!(body, "    let v{i} = {i};");
+    }
+    body.push_str("}\n");
+    let left_src = format!("{body}tail_before\n");
+    let right_src = format!("{body}tail_after\n");
+    let mut tab = DiffTabState::new(DiffTabSpec {
+        dedup_key: None,
+        tab_title: "t.rs".into(),
+        tooltip: "t.rs".into(),
+        left: DiffPaneSpec {
+            label: "Left".into(),
+            text: &left_src,
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "Right".into(),
+            text: &right_src,
+            editable: true,
+        },
+        target_right_path: Some(PathBuf::from("t.rs")),
+    });
+    let cfg = AppConfig {
+        soft_wrap: false,
+        ..AppConfig::default()
+    };
+    let pal = test_pal();
+    let ctx = make_ctx();
+    let _ = ctx.run(raw(vec![], 1200.0, 600.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = tab.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+        });
+    });
+    assert!(
+        !tab.left_view.snap_folds_arc().is_empty(),
+        "precondition: Rust diff pane must populate syntax snap_folds"
+    );
+    tab.left_view.collapsed_folds.insert(0);
+    tab.scroll_to_hunk(0, 18.0);
+    assert!(
+        tab.left_view.scroll_y < 180.0,
+        "scroll_to_hunk must land on folded display row near top rather than unfolded line ~22 ({})",
+        tab.left_view.scroll_y
+    );
 }

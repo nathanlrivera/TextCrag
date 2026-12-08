@@ -1,7 +1,9 @@
 //! Hot-Exit workspace session persistence (`session.json`): preserves split tree geometry,
 //! open tabs, carets, scroll positions, folds, language overrides, and unsaved/untitled buffers.
 
-use crate::buffer::{atomic_write_file, DiskSnapshot, FileEncoding, IndentStyle, LineEnding};
+use crate::buffer::{
+    atomic_write_private_file, DiskSnapshot, FileEncoding, IndentStyle, LineEnding,
+};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
@@ -38,6 +40,10 @@ impl SessionDiskBaseline {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SessionBuffer {
     pub session_buf_id: u64,
@@ -47,6 +53,8 @@ pub struct SessionBuffer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_baseline: Option<SessionDiskBaseline>,
     pub encoding: FileEncoding,
+    #[serde(default = "default_true")]
+    pub utf16_bom: bool,
     pub line_ending: LineEnding,
     pub indent_style: IndentStyle,
     pub language_override: Option<String>,
@@ -97,12 +105,16 @@ impl SessionState {
 
     pub fn save_to_path(&self, path: &Path) -> io::Result<()> {
         let bytes = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
-        atomic_write_file(path, &bytes)
+        atomic_write_private_file(path, &bytes)
     }
 
     pub fn load_from_path(path: &Path) -> Option<Self> {
         let bytes = fs::read(path).ok()?;
-        let parsed: Self = serde_json::from_slice(&bytes).ok()?;
+        let Ok(parsed) = serde_json::from_slice::<Self>(&bytes) else {
+            let backup_path = path.with_extension("json.corrupt.bak");
+            let _ = fs::copy(path, &backup_path);
+            return None;
+        };
         if parsed.version != SESSION_SCHEMA_VERSION {
             return None;
         }

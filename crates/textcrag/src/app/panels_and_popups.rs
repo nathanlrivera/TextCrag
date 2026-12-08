@@ -608,9 +608,13 @@ impl TextCragApp {
         if let Some(oid) = act.checkout_revision {
             if let Some(ref git) = self.vcs.git {
                 let short = &oid[..7.min(oid.len())];
-                self.runtime.status_msg = git
-                    .checkout_revision(&oid)
-                    .map_or_else(|e| e.to_string(), |()| format!("Checked out {short}"));
+                let res = git.checkout_revision(&oid);
+                let ok = res.is_ok();
+                self.runtime.status_msg =
+                    res.map_or_else(|e| e.to_string(), |()| format!("Checked out {short}"));
+                if ok {
+                    self.reload_all_buffers_from_disk_and_invalidate();
+                }
                 self.refresh_git_state();
             }
         }
@@ -632,17 +636,25 @@ impl TextCragApp {
         }
         if let Some(oid) = act.cherry_pick {
             if let Some(ref git) = self.vcs.git {
-                self.runtime.status_msg = git
-                    .cherry_pick_commit(&oid)
-                    .map_or_else(|e| e.to_string(), |()| "Cherry-picked commit".into());
+                let res = git.cherry_pick_commit(&oid);
+                let ok = res.is_ok();
+                self.runtime.status_msg =
+                    res.map_or_else(|e| e.to_string(), |()| "Cherry-picked commit".into());
+                if ok {
+                    self.reload_all_buffers_from_disk_and_invalidate();
+                }
                 self.refresh_git_state();
             }
         }
         if let Some(oid) = act.revert_commit {
             if let Some(ref git) = self.vcs.git {
-                self.runtime.status_msg = git
-                    .revert_commit(&oid)
-                    .map_or_else(|e| e.to_string(), |()| "Reverted commit".into());
+                let res = git.revert_commit(&oid);
+                let ok = res.is_ok();
+                self.runtime.status_msg =
+                    res.map_or_else(|e| e.to_string(), |()| "Reverted commit".into());
+                if ok {
+                    self.reload_all_buffers_from_disk_and_invalidate();
+                }
                 self.refresh_git_state();
             }
         }
@@ -677,19 +689,7 @@ impl TextCragApp {
             self.modals.branches_popup.suspend_for_blocking_modal();
             self.panels.project_tree.reset_file_op_modal_focus();
             self.panels.git_log_pane.reset_ref_modal_focus();
-            if self.modals.search_all.open {
-                self.modals.search_all.open = false;
-                let _ = self.modals.search_all.show(
-                    ctx,
-                    &self.workspace.workspace_index,
-                    self.workspace.vfs.recent_files(),
-                    self.workspace.project_root.as_deref(),
-                    &self.keymap,
-                    &self.cfg,
-                    pal,
-                );
-                self.modals.search_all.open = true;
-            }
+            self.modals.search_all.suspend_for_blocking_modal();
 
             // Render at most one blocking confirmation modal per frame.
             if self.modals.pending_close.is_some() {
@@ -731,12 +731,14 @@ impl TextCragApp {
         // Search All (recent files, workspace files, actions, and `:line[:col]` navigation)
         let se_out = self.modals.search_all.show(
             ctx,
-            &self.workspace.workspace_index,
-            self.workspace.vfs.recent_files(),
-            self.workspace.project_root.as_deref(),
-            &self.keymap,
-            &self.cfg,
-            pal,
+            &crate::popups::search_all::SearchAllContext {
+                index: &self.workspace.workspace_index,
+                recent_files: self.workspace.vfs.recent_files(),
+                project_root: self.workspace.project_root.as_deref(),
+                keymap: &self.keymap,
+                cfg: &self.cfg,
+                pal,
+            },
         );
         if let Some((p, l, c)) = se_out.open_file {
             self.open_file_at(&p, l, c);
@@ -885,9 +887,13 @@ impl TextCragApp {
         let br_out = self.modals.branches_popup.show(ctx, pal);
         if let Some(name) = br_out.checkout {
             if let Some(ref git) = self.vcs.git {
-                self.runtime.status_msg = git
-                    .checkout_branch(&name)
-                    .map_or_else(|e| e.to_string(), |()| format!("Checked out {name}"));
+                let res = git.checkout_branch(&name);
+                let ok = res.is_ok();
+                self.runtime.status_msg =
+                    res.map_or_else(|e| e.to_string(), |()| format!("Checked out {name}"));
+                if ok {
+                    self.reload_all_buffers_from_disk_and_invalidate();
+                }
                 self.refresh_git_state();
             }
         }
@@ -903,11 +909,14 @@ impl TextCragApp {
         if let Some(name) = br_out.merge_into_current {
             let mut open_conflict: Option<(String, crag_vcs::ThreeWayDocument)> = None;
             if let Some(ref git) = self.vcs.git {
+                let mut mutated = false;
                 match git.merge_branch(&name) {
                     Ok(conflicts) if conflicts.is_empty() => {
+                        mutated = true;
                         self.runtime.status_msg = format!("Merged '{name}' cleanly");
                     }
                     Ok(conflicts) => {
+                        mutated = true;
                         self.runtime.status_msg = format!(
                             "Merge conflicts in {} file(s) — opening 3-Way Merge",
                             conflicts.len()
@@ -917,6 +926,9 @@ impl TextCragApp {
                         }
                     }
                     Err(e) => self.runtime.status_msg = format!("Merge error: {e}"),
+                }
+                if mutated {
+                    self.reload_all_buffers_from_disk_and_invalidate();
                 }
                 self.refresh_git_state();
             }
@@ -942,9 +954,13 @@ impl TextCragApp {
         let st_out = self.modals.stash_dialog.show(ctx, pal);
         if let Some(msg) = st_out.save_stash {
             if let Some(ref git) = self.vcs.git {
-                self.runtime.status_msg = git
-                    .stash_save(&msg)
-                    .map_or_else(|e| e.to_string(), |_| format!("Stashed: {msg}"));
+                let res = git.stash_save(&msg);
+                let ok = res.is_ok();
+                self.runtime.status_msg =
+                    res.map_or_else(|e| e.to_string(), |_| format!("Stashed: {msg}"));
+                if ok {
+                    self.reload_all_buffers_from_disk_and_invalidate();
+                }
                 self.refresh_git_state();
             }
         }
@@ -958,9 +974,13 @@ impl TextCragApp {
                 .map(|s| s.oid.clone());
             if let Some(ref git) = self.vcs.git {
                 if let Some(oid) = oid_opt {
-                    self.runtime.status_msg = git
-                        .stash_pop_by_oid(&oid)
-                        .map_or_else(|e| e.to_string(), |()| "Popped stash".into());
+                    let res = git.stash_pop_by_oid(&oid);
+                    let ok = res.is_ok();
+                    self.runtime.status_msg =
+                        res.map_or_else(|e| e.to_string(), |()| "Popped stash".into());
+                    if ok {
+                        self.reload_all_buffers_from_disk_and_invalidate();
+                    }
                 } else {
                     self.runtime.status_msg =
                         format!("Stash stash@{{{idx}}} is no longer available");
@@ -996,7 +1016,7 @@ impl TextCragApp {
         if settings_out.keymap_changed {
             self.runtime.keymap_revision = self.runtime.keymap_revision.wrapping_add(1);
         }
-        if settings_out.changed {
+        if settings_out.should_persist {
             self.save_config();
         }
 
@@ -1696,6 +1716,7 @@ impl TextCragApp {
                         self.force_close_multiple_discarding(group_id, &tab_indices);
                     }
                     PendingCloseAction::ExitApp { .. } => {
+                        self.runtime.discard_dirty_on_exit = true;
                         self.runtime.allow_immediate_close = true;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }

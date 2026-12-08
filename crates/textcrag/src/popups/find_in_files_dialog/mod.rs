@@ -12,7 +12,7 @@ use crate::theme::{
 };
 pub(crate) use crate::widgets::find_preview::FindInFilesScopeTab;
 use crate::widgets::find_preview::{
-    build_search_scope, collect_open_map, render_find_preview, FindPreviewState,
+    build_search_scope, collect_open_map, render_find_preview, FindPreviewContext, FindPreviewState,
 };
 use crate::widgets::icons::{icon_button, paint_file_icon, UiIcon};
 use crate::widgets::menu_and_bars::menu_row;
@@ -783,8 +783,8 @@ impl FindInFilesDialog {
                             );
                         });
                     } else {
+                        ui.spacing_mut().item_spacing.y = 0.0;
                         scroll_area.show_rows(ui, row_h, self.matches.len(), |ui, row_range| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
                             for idx in row_range {
                                 let m = &self.matches[idx];
                                 let is_sel = idx == self.selected;
@@ -890,15 +890,14 @@ impl FindInFilesDialog {
                     .fill(pal.editor_bg)
                     .stroke(Stroke::new(1.0_f32, pal.border_dark))
                     .show(ui, |ui| {
+                        let pctx = FindPreviewContext { cfg, keymap, pal };
                         let _ = render_find_preview(
                             ui,
                             "fif_live_preview",
                             &sel_m,
                             &mut self.preview,
                             vfs,
-                            cfg,
-                            keymap,
-                            pal,
+                            &pctx,
                         );
                     });
             } else {

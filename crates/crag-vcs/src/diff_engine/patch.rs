@@ -143,11 +143,11 @@ pub(crate) fn split_raw_lines(bytes: &[u8]) -> Vec<&[u8]> {
     lines
 }
 
-fn line_has_raw_eol(line: &[u8]) -> bool {
+pub(crate) fn line_has_raw_eol(line: &[u8]) -> bool {
     line.ends_with(b"\n") || line.ends_with(b"\r")
 }
 
-fn dominant_raw_eol(lines: &[&[u8]]) -> &'static [u8] {
+pub(crate) fn dominant_raw_eol(lines: &[&[u8]]) -> &'static [u8] {
     let mut crlf = 0usize;
     let mut lf = 0usize;
     let mut cr = 0usize;
@@ -208,7 +208,7 @@ pub(crate) fn splice_raw_lines(
     out
 }
 
-fn split_raw_line_eol(line: &[u8]) -> (&[u8], &[u8]) {
+pub(crate) fn split_raw_line_eol(line: &[u8]) -> (&[u8], &[u8]) {
     if let Some(s) = line.strip_suffix(b"\r\n") {
         (s, b"\r\n")
     } else if let Some(s) = line.strip_suffix(b"\n") {

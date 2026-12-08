@@ -553,3 +553,29 @@ fn cli_missing_and_spawn_error_paths() {
         String::from_utf8_lossy(&spawn_err_out.stdout)
     );
 }
+
+#[test]
+fn changed_files_detailed_finds_head_content_for_renamed_file() {
+    let (dir, ws) = init_configured_repo();
+    let old_f = dir.path().join("old_name.txt");
+    let new_f = dir.path().join("new_name.txt");
+    let orig = "line1\nline2\nline3\nline4\nline5\nline6\n";
+    let edited = "line1\nline2 edited\nline3\nline4\nline5\nline6\n";
+    fs::write(&old_f, orig).unwrap();
+    commit_whole(&ws, &["old_name.txt"], "add old_name");
+
+    fs::remove_file(&old_f).unwrap();
+    fs::write(&new_f, edited).unwrap();
+    ws.stage_file(&old_f).unwrap();
+    ws.stage_file(&new_f).unwrap();
+
+    let detailed = ws.changed_files();
+    let renamed = detailed
+        .iter()
+        .find(|e| e.rel_path == "new_name.txt")
+        .expect("renamed entry must appear");
+    assert_eq!(renamed.status, FileVcsStatus::Renamed);
+    assert_eq!(renamed.head_text, orig);
+    assert_eq!(renamed.working_text, edited);
+    assert!(!renamed.hunks.is_empty());
+}

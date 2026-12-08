@@ -375,20 +375,8 @@ impl Default for PanelDockState {
 }
 
 impl PanelDockState {
-    /// Resets project- and repository-scoped UI caches across all docked tool windows.
-    pub(super) fn clear_project_ui_state(&mut self) {
-        self.project_tree.expanded.clear();
-        self.project_tree.selected.clear();
-        self.project_tree.quick_filter.clear();
-        self.project_tree.file_op_modal = None;
-        self.project_tree.file_op_error = None;
-        self.project_tree.invalidate_dir_cache();
-
-        self.find_results.clear_preview();
-        self.find_results.matches.clear();
-        self.find_results.skipped_oversized_files.clear();
-        self.find_results.excluded.clear();
-
+    /// Clears Git tool-window UI caches (`Commit` and `Git Log`) on project close or switch.
+    pub(super) fn clear_git_ui_state(&mut self) {
         self.commit_pane.head_commit = None;
         self.commit_pane.is_merging = false;
         self.commit_pane.is_cherry_picking = false;
@@ -408,6 +396,23 @@ impl PanelDockState {
         self.git_log_pane.modal_new_branch_oid = None;
         self.git_log_pane.modal_new_tag_oid = None;
         self.git_log_pane.modal_input.clear();
+    }
+
+    /// Resets project- and repository-scoped UI caches across all docked tool windows.
+    pub(super) fn clear_project_ui_state(&mut self) {
+        self.project_tree.expanded.clear();
+        self.project_tree.selected.clear();
+        self.project_tree.quick_filter.clear();
+        self.project_tree.file_op_modal = None;
+        self.project_tree.file_op_error = None;
+        self.project_tree.invalidate_dir_cache();
+
+        self.find_results.clear_preview();
+        self.find_results.matches.clear();
+        self.find_results.skipped_oversized_files.clear();
+        self.find_results.excluded.clear();
+
+        self.clear_git_ui_state();
     }
 }
 
@@ -507,6 +512,7 @@ pub(crate) struct RuntimeHostState {
     pub(crate) dialog_path_queue: VecDeque<PathBuf>,
     pub(crate) status_msg: String,
     pub(crate) allow_immediate_close: bool,
+    pub(crate) discard_dirty_on_exit: bool,
     pub(crate) was_focused: bool,
     pub(crate) currently_focused: bool,
     pub(crate) focus_lost_since: Option<Instant>,
@@ -558,6 +564,7 @@ impl RuntimeHostState {
             dialog_path_queue: VecDeque::new(),
             status_msg: String::new(),
             allow_immediate_close: false,
+            discard_dirty_on_exit: false,
             was_focused: true,
             currently_focused: true,
             focus_lost_since: None,

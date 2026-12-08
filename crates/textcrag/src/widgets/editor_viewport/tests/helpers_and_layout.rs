@@ -136,7 +136,10 @@ fn visible_lines_compact_fold_lookup_unicode_paint_and_caches() {
     collapsed.insert(1);
     collapsed.insert(4);
     let folded = build_visible_lines_compact(10, &snap_folds, &custom_folds, &collapsed);
-    assert_eq!(folded, VisibleLines::Folded(vec![0, 1, 4, 6, 7, 8, 9]));
+    assert_eq!(
+        folded,
+        VisibleLines::Folded(Arc::new(vec![0, 1, 4, 6, 7, 8, 9]))
+    );
     assert_eq!(folded.len(), 7);
     assert_eq!(folded.row_to_line(2), Some(4));
     assert_eq!(folded.line_to_row(6), Some(3));
@@ -639,7 +642,10 @@ fn regression_build_visible_lines_guards_malformed_and_max_folds() {
     assert_eq!(vis, vec![0, 1, 2, 3, 4, 5]);
 
     let compact = build_visible_lines_compact(8, &malformed, &[], &collapsed);
-    assert_eq!(compact, VisibleLines::Folded(vec![0, 1, 2, 3, 4, 5]));
+    assert_eq!(
+        compact,
+        VisibleLines::Folded(Arc::new(vec![0, 1, 2, 3, 4, 5]))
+    );
 }
 
 #[test]
@@ -815,4 +821,81 @@ fn paint_line_run_places_non_ascii_width_1_glyphs_on_exact_grid() {
             "expected {glyphs:?} at x={expected_x}, got texts={texts:?}"
         );
     }
+}
+
+#[test]
+fn folded_visible_lines_cache_reuses_arc_and_narrow_blame_gutter_does_not_invert() {
+    let text = (0..12).map(|i| format!("line_{i}\n")).collect::<String>();
+    let buf = TextBuffer::from_str(BufferId(943), "fold_cache.rs", &text);
+    let cfg = AppConfig::default();
+    let pal = test_pal(false);
+    let snap = analyze_document(LanguageId::Rust, &text, buf.version);
+    let mut view = EditorViewState::default();
+    view.custom_folds.push(FoldRegion {
+        start_line: 2,
+        end_line: 6,
+        kind: FoldKind::Block,
+        placeholder: "{...}".into(),
+    });
+    view.collapsed_folds.insert(2);
+
+    let ctx_data = EditorViewportContext {
+        cfg: &cfg,
+        keymap: test_keymap(),
+        pal: &pal,
+        snap: &snap,
+        gutter_hunks: &[],
+        blame_lines: &[],
+        diff_overlay: None,
+        is_focused: true,
+        allow_input: true,
+        compact_embed: false,
+    };
+    let v1 = build_visible_lines_for_viewport(&buf, &mut view, &ctx_data);
+    let v2 = build_visible_lines_for_viewport(&buf, &mut view, &ctx_data);
+    match (&v1, &v2) {
+        (VisibleLines::Folded(a1), VisibleLines::Folded(a2)) => {
+            assert!(
+                Arc::ptr_eq(a1, a2),
+                "unchanged collapsed fold state must reuse cached Arc<Vec<usize>>"
+            );
+        }
+        other => panic!("expected VisibleLines::Folded pair, got {other:?}"),
+    }
+
+    // Adding a custom fold invalidates cache and produces a fresh Arc.
+    view.collapsed_folds.insert(8);
+    view.custom_folds.push(FoldRegion {
+        start_line: 8,
+        end_line: 10,
+        kind: FoldKind::Block,
+        placeholder: "{...}".into(),
+    });
+    let v3 = build_visible_lines_for_viewport(&buf, &mut view, &ctx_data);
+    match (&v1, &v3) {
+        (VisibleLines::Folded(a1), VisibleLines::Folded(a3)) => {
+            assert!(!Arc::ptr_eq(a1, a3));
+            assert!(a3.len() < a1.len());
+        }
+        other => panic!("expected VisibleLines::Folded after key change, got {other:?}"),
+    }
+
+    // Narrow 140px split with show_blame=true must not invert right_gutter_rect.
+    let geom = GutterMetrics::compute(GutterMetricsInput {
+        full_rect: Rect::from_min_size(Pos2::ZERO, egui::vec2(140.0, 400.0)),
+        total_lines: 100,
+        char_width: 8.0,
+        scale: 1.0,
+        show_line_numbers: true,
+        show_blame: true,
+        has_blame_lines: true,
+        compact_embed: false,
+        has_custom_folds: false,
+    });
+    assert!(
+        geom.right_gutter_rect.min.x <= geom.right_gutter_rect.max.x,
+        "right_gutter_rect must not invert on narrow split: {:?}",
+        geom.right_gutter_rect
+    );
+    assert!(geom.text_rect.max.x <= geom.right_gutter_rect.min.x);
 }

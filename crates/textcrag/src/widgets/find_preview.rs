@@ -31,11 +31,19 @@ pub(crate) enum FindInFilesScopeTab {
     VcsChanged,
 }
 
+/// Context passed to [`render_find_preview`] describing active editor config, keymap, and palette.
+pub(crate) struct FindPreviewContext<'a> {
+    pub(crate) cfg: &'a AppConfig,
+    pub(crate) keymap: &'a KeymapRegistry,
+    pub(crate) pal: &'a ThemePalette,
+}
+
 /// Persistent state for a read-only syntax-highlighted match preview pane.
 #[derive(Debug, Default)]
 pub(crate) struct FindPreviewState {
     pub(crate) view: EditorViewState,
     pub(crate) last_key: Option<PreviewKey>,
+    pub(crate) cached_canon_path: Option<PathBuf>,
     pub(crate) buf_id: Option<BufferId>,
     pub(crate) syntax_cache: Option<PreviewSyntaxCache>,
 }
@@ -44,6 +52,7 @@ impl FindPreviewState {
     /// Forces the next render to re-resolve and scroll to the active match.
     pub(crate) fn invalidate(&mut self) {
         self.last_key = None;
+        self.cached_canon_path = None;
     }
 
     /// Drops the preview buffer reference, match key, and cached syntax snapshot so
@@ -51,6 +60,7 @@ impl FindPreviewState {
     pub(crate) fn clear_preview_buffer(&mut self) {
         self.buf_id = None;
         self.last_key = None;
+        self.cached_canon_path = None;
         self.syntax_cache = None;
     }
 }
@@ -97,16 +107,13 @@ pub(crate) fn collect_open_map(
 
 /// Renders a read-only syntax-highlighted `EditorViewport` preview for `sel_match`.
 /// Returns `true` if the preview buffer rendered, or `false` when the target file could not be loaded.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_find_preview(
     ui: &mut Ui,
     id_salt: &str,
     sel_match: &FileSearchMatch,
     state: &mut FindPreviewState,
     vfs: &mut WorkspaceVfs,
-    cfg: &AppConfig,
-    keymap: &KeymapRegistry,
-    pal: &ThemePalette,
+    pctx: &FindPreviewContext<'_>,
 ) -> bool {
     let key: PreviewKey = (
         sel_match.path.clone(),
@@ -115,14 +122,24 @@ pub(crate) fn render_find_preview(
         sel_match.end_line,
         sel_match.col_end,
     );
-    let canon_path = canonicalize_loose(&sel_match.path);
     let key_changed = state.last_key.as_ref() != Some(&key);
+    let canon_path = if key_changed {
+        let c = canonicalize_loose(&sel_match.path);
+        state.cached_canon_path = Some(c.clone());
+        c
+    } else if let Some(ref cached) = state.cached_canon_path {
+        cached.clone()
+    } else {
+        let c = canonicalize_loose(&sel_match.path);
+        state.cached_canon_path = Some(c.clone());
+        c
+    };
     let had_evicted_buf = state.buf_id.is_some_and(|bid| {
         vfs.get(bid)
             .is_none_or(|b| b.path.as_deref() != Some(canon_path.as_path()))
     });
     let reopened_in_vfs = vfs
-        .id_for_path(&sel_match.path)
+        .id_for_canonical_path(&canon_path)
         .is_some_and(|live_id| Some(live_id) != state.buf_id);
 
     if key_changed || had_evicted_buf || reopened_in_vfs {
@@ -135,7 +152,7 @@ pub(crate) fn render_find_preview(
                 state.view.carets = CaretSet::from_carets(vec![Caret::selection(s, e)], 0, false);
                 state
                     .view
-                    .scroll_to_line(sel_match.line, editor_line_height(cfg));
+                    .scroll_to_line(sel_match.line, editor_line_height(pctx.cfg));
             }
         } else {
             state.buf_id = None;
@@ -173,9 +190,9 @@ pub(crate) fn render_find_preview(
         }
     };
     let vp_ctx = EditorViewportContext {
-        cfg,
-        keymap,
-        pal,
+        cfg: pctx.cfg,
+        keymap: pctx.keymap,
+        pal: pctx.pal,
         snap: &snap,
         gutter_hunks: &[],
         blame_lines: &[],

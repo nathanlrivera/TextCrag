@@ -141,15 +141,32 @@ impl ProjectTreeState {
 
         let tree_rect = ui.available_rect_before_wrap();
 
-        egui::ScrollArea::both()
-            .id_salt("project_tree_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add_space(6.0);
-                self.render_project_scope(ui, ctx, canon_root.as_deref(), &mut outcome);
-                ui.add_space(8.0);
-            });
+        if let Some(root) = canon_root.as_deref() {
+            self.expanded.insert(root.to_path_buf());
+            self.model.build_visible_rows(
+                root,
+                &self.expanded,
+                ctx.compact_dirs,
+                self.sort_by_type,
+                &self.quick_filter,
+            );
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(0, 6))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    self.render_virtualized_tree_rows(ui, ctx, &mut outcome);
+                });
+        } else {
+            self.model.clear_visible_rows();
+            egui::ScrollArea::both()
+                .id_salt("project_tree_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add_space(6.0);
+                    Self::paint_empty_state(ui, "No folder open.\nUse File → Open Folder...", pal);
+                    ui.add_space(8.0);
+                });
+        }
         self.nav_scroll_needed = false;
 
         self.quick_filter.paint_chip(
@@ -194,6 +211,7 @@ impl ProjectTreeState {
     ) {
         if !ctx.focused
             || self.file_op_modal.is_some()
+            || crate::theme::background_blocked_by_modal(ui)
             || ui.ctx().wants_keyboard_input()
             || crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
         {
@@ -277,52 +295,66 @@ impl ProjectTreeState {
         }
     }
 
-    fn render_project_scope(
+    fn render_virtualized_tree_rows(
         &mut self,
         ui: &mut Ui,
         ctx: &ProjectTreeContext<'_>,
-        canon_root: Option<&Path>,
         outcome: &mut ProjectTreeOutcome,
     ) {
-        let Some(root) = canon_root else {
-            self.model.clear_visible_rows();
-            Self::paint_empty_state(ui, "No folder open.\nUse File → Open Folder...", ctx.pal);
-            return;
-        };
-
-        self.expanded.insert(root.to_path_buf());
-        self.model.build_visible_rows(
-            root,
-            &self.expanded,
-            ctx.compact_dirs,
-            self.sort_by_type,
-            &self.quick_filter,
-        );
-
         let canon_selected = self.model.canonicalize_set(&self.selected);
+        let selected_row_idx = if self.nav_scroll_needed {
+            self.selected.first().and_then(|s| {
+                let cs = self.model.canonicalize_cached(s);
+                self.model.visible_rows().iter().position(|r| r.path == cs)
+            })
+        } else {
+            None
+        };
         let row_count = self.model.visible_rows().len();
+        let row_h = ctx.pal.m.row_h;
+        let nav_scroll_needed = self.nav_scroll_needed;
         let mut pending_actions: Vec<RowAction> = Vec::new();
 
-        for idx in 0..row_count {
-            let row = &self.model.visible_rows()[idx];
-            let is_sel = canon_selected.contains(&row.path);
-            let action = if row.is_dir {
-                Self::paint_dir_row(ui, row, is_sel, self.nav_scroll_needed, ctx)
-            } else {
-                Self::paint_file_row(
-                    ui,
-                    row,
-                    is_sel,
-                    self.nav_scroll_needed,
-                    &self.selected,
-                    ctx,
-                    outcome,
-                )
-            };
-            if !matches!(action, RowAction::None) {
-                pending_actions.push(action);
-            }
-        }
+        egui::ScrollArea::both()
+            .id_salt("project_tree_scroll")
+            .auto_shrink([false, false])
+            .show_rows(ui, row_h, row_count, |ui, row_range| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+
+                if let Some(sel_idx) = selected_row_idx {
+                    if !row_range.contains(&sel_idx) {
+                        let pitch = row_h + 2.0;
+                        let origin_y = ui.cursor().min.y - (row_range.start as f32) * pitch;
+                        let target_rect = Rect::from_min_size(
+                            Pos2::new(ui.cursor().min.x, origin_y + (sel_idx as f32) * pitch),
+                            egui::vec2(ui.available_width().max(140.0), row_h),
+                        );
+                        ui.scroll_to_rect(target_rect, None);
+                    }
+                }
+
+                let end = row_range.end.min(self.model.visible_rows().len());
+                for idx in row_range.start..end {
+                    let row = &self.model.visible_rows()[idx];
+                    let is_sel = canon_selected.contains(&row.path);
+                    let action = if row.is_dir {
+                        Self::paint_dir_row(ui, row, is_sel, nav_scroll_needed, ctx)
+                    } else {
+                        Self::paint_file_row(
+                            ui,
+                            row,
+                            is_sel,
+                            nav_scroll_needed,
+                            &self.selected,
+                            ctx,
+                            outcome,
+                        )
+                    };
+                    if !matches!(action, RowAction::None) {
+                        pending_actions.push(action);
+                    }
+                }
+            });
 
         if !pending_actions.is_empty() {
             ui.ctx().request_repaint();
@@ -441,7 +473,8 @@ impl ProjectTreeState {
         let dir_clip = Rect::from_min_max(
             Pos2::new(dir_text_x, rect.min.y),
             Pos2::new((rect.max.x - 14.0).max(dir_text_x + 12.0), rect.max.y),
-        );
+        )
+        .intersect(ui.clip_rect());
         let dir_font = if (is_sel && focused) || row.depth == 0 {
             font_ui_medium(pal.m.font_sm)
         } else {
@@ -563,7 +596,8 @@ impl ProjectTreeState {
         let clip_r = Rect::from_min_max(
             Pos2::new(text_x, rect.min.y),
             Pos2::new(text_max_x.max(text_x + 12.0), rect.max.y),
-        );
+        )
+        .intersect(ui.clip_rect());
         let file_font = if is_sel && focused {
             font_ui_medium(pal.m.font_sm)
         } else {

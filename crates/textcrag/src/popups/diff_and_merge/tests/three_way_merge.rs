@@ -1,6 +1,6 @@
 use super::{
-    click_evs, collect_small_square_rects_with_fill, find_exact, key_ev, make_ctx, raw, settle,
-    test_keymap, test_pal,
+    click_evs, collect_small_square_rects_with_fill, find_exact, key_ev, make_ctx, raw, render_ctx,
+    settle, test_keymap, test_pal,
 };
 use crate::popups::diff_and_merge::three_way_model::{MergeTabOutput, MergeTabState};
 use crag_core::AppConfig;
@@ -35,7 +35,7 @@ fn three_way_merge_tab_auto_apply_f7_nav_crlf_and_buttons() {
             let mut out = MergeTabOutput::default();
             let full = ctx.run(raw(events, 1280.0, 800.0), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    out = t.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                    out = t.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
                 });
             });
             (full, out)
@@ -167,7 +167,7 @@ fn three_way_merge_channel_buttons_resolve_all_four_actions_and_scroll_sync() {
 
     let show_merge = |ctx: &egui::Context, m: &mut MergeTabState| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = m.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = m.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     };
 
@@ -291,7 +291,7 @@ fn three_way_merge_toolbar_nav_pane_clicks_scroll_sync_mark_saved_and_hover() {
         let mut out = MergeTabOutput::default();
         let full = ctx.run(raw(events, w, h), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                out = m.show_in_tab(ui, 401, 1, true, &cfg, test_keymap(), &pal);
+                out = m.show_in_tab(ui, &render_ctx(401, 1, true, &cfg, test_keymap(), &pal));
             });
         });
         (full, out)
@@ -441,7 +441,7 @@ fn three_way_merge_detects_shebang_language_for_extensionless_files() {
     let pal = test_pal();
     let _ = ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = py_tab.show_in_tab(ui, 801, 1, true, &cfg, test_keymap(), &pal);
+            let _ = py_tab.show_in_tab(ui, &render_ctx(801, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     assert_eq!(
@@ -521,7 +521,7 @@ fn three_way_merge_hc_ignore_button_fill_and_mac_cmd_f7_guard() {
 
     let (full, ()) = settle(&ctx, 1280.0, 800.0, |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = tab.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &hc_pal);
+            let _ = tab.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &hc_pal));
         });
     });
     assert!(
@@ -550,7 +550,7 @@ fn three_way_merge_hc_ignore_button_fill_and_mac_cmd_f7_guard() {
         ),
         |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let _ = tab.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &hc_pal);
+                let _ = tab.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &hc_pal));
             });
         },
     );
@@ -576,7 +576,8 @@ fn three_way_merge_resolution_non_conflicting_cancel_and_unequal_scroll_sync() {
                     .map(|cause| format!("{cause:?}"))
                     .collect();
                 egui::CentralPanel::default().show(c, |ui| {
-                    let _ = tab.show_in_tab(ui, tab_id, 1, true, &cfg, test_keymap(), &pal);
+                    let _ = tab
+                        .show_in_tab(ui, &render_ctx(tab_id, 1, true, &cfg, test_keymap(), &pal));
                 });
             });
             assert!(
@@ -585,7 +586,8 @@ fn three_way_merge_resolution_non_conflicting_cancel_and_unequal_scroll_sync() {
             );
             let idle = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
                 egui::CentralPanel::default().show(c, |ui| {
-                    let _ = tab.show_in_tab(ui, tab_id, 1, true, &cfg, test_keymap(), &pal);
+                    let _ = tab
+                        .show_in_tab(ui, &render_ctx(tab_id, 1, true, &cfg, test_keymap(), &pal));
                 });
             });
             assert!(
@@ -605,7 +607,7 @@ fn three_way_merge_resolution_non_conflicting_cancel_and_unequal_scroll_sync() {
     let (f0, _) = settle(&ctx, 1280.0, 800.0, |c| {
         egui::CentralPanel::default()
             .show(c, |ui| {
-                tab_nc.show_in_tab(ui, 501, 1, true, &cfg, test_keymap(), &pal)
+                tab_nc.show_in_tab(ui, &render_ctx(501, 1, true, &cfg, test_keymap(), &pal))
             })
             .inner
     });
@@ -613,7 +615,7 @@ fn three_way_merge_resolution_non_conflicting_cancel_and_unequal_scroll_sync() {
         find_exact(&f0, "Apply Non-Conflicting Changes").expect("Apply Non-Conflicting button");
     let _ = ctx.run(raw(click_evs(apply_nc_pos), 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = tab_nc.show_in_tab(ui, 501, 1, true, &cfg, test_keymap(), &pal);
+            let _ = tab_nc.show_in_tab(ui, &render_ctx(501, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     assert!(tab_nc.can_resolve());
@@ -628,7 +630,7 @@ fn three_way_merge_resolution_non_conflicting_cancel_and_unequal_scroll_sync() {
     let (fc0, _) = settle(&ctx, 1280.0, 800.0, |c| {
         egui::CentralPanel::default()
             .show(c, |ui| {
-                tab_c.show_in_tab(ui, 502, 1, true, &cfg, test_keymap(), &pal)
+                tab_c.show_in_tab(ui, &render_ctx(502, 1, true, &cfg, test_keymap(), &pal))
             })
             .inner
     });
@@ -639,7 +641,7 @@ fn three_way_merge_resolution_non_conflicting_cancel_and_unequal_scroll_sync() {
         .center();
     let _ = ctx.run(raw(click_evs(acc_l_pos), 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = tab_c.show_in_tab(ui, 502, 1, true, &cfg, test_keymap(), &pal);
+            let _ = tab_c.show_in_tab(ui, &render_ctx(502, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     assert!(tab_c.can_resolve());
@@ -649,7 +651,8 @@ fn three_way_merge_resolution_non_conflicting_cancel_and_unequal_scroll_sync() {
     let mut cancel_out = MergeTabOutput::default();
     let _ = ctx.run(raw(click_evs(cancel_pos), 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            cancel_out = tab_c.show_in_tab(ui, 502, 1, true, &cfg, test_keymap(), &pal);
+            cancel_out =
+                tab_c.show_in_tab(ui, &render_ctx(502, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     assert!(cancel_out.close_tab);
@@ -670,7 +673,7 @@ fn three_way_merge_resolution_non_conflicting_cancel_and_unequal_scroll_sync() {
     let ctx_uneq = make_ctx();
     let _ = ctx_uneq.run(raw(vec![], 1200.0, 560.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = tab_uneq.show_in_tab(ui, 503, 1, true, &cfg, test_keymap(), &pal);
+            let _ = tab_uneq.show_in_tab(ui, &render_ctx(503, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     let left_pt = Pos2::new(180.0, 260.0);
@@ -684,13 +687,14 @@ fn three_way_merge_resolution_non_conflicting_cancel_and_unequal_scroll_sync() {
     ];
     let _ = ctx_uneq.run(raw(wheel_down, 1200.0, 560.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = tab_uneq.show_in_tab(ui, 503, 1, true, &cfg, test_keymap(), &pal);
+            let _ = tab_uneq.show_in_tab(ui, &render_ctx(503, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     for _ in 0..25 {
         let _ = ctx_uneq.run(raw(vec![], 1200.0, 560.0), |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = tab_uneq.show_in_tab(ui, 503, 1, true, &cfg, test_keymap(), &pal);
+                let _ =
+                    tab_uneq.show_in_tab(ui, &render_ctx(503, 1, true, &cfg, test_keymap(), &pal));
             });
         });
         if ctx_uneq.input(|i| i.smooth_scroll_delta.length() < 0.01) {
@@ -701,7 +705,8 @@ fn three_way_merge_resolution_non_conflicting_cancel_and_unequal_scroll_sync() {
     for _ in 0..3 {
         let out = ctx_uneq.run(raw(vec![], 1200.0, 560.0), |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = tab_uneq.show_in_tab(ui, 503, 1, true, &cfg, test_keymap(), &pal);
+                let _ =
+                    tab_uneq.show_in_tab(ui, &render_ctx(503, 1, true, &cfg, test_keymap(), &pal));
             });
         });
         settled_delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
@@ -722,5 +727,80 @@ fn three_way_merge_resolution_non_conflicting_cancel_and_unequal_scroll_sync() {
     assert!(
         settled_delay > std::time::Duration::ZERO,
         "unequal-height 3-way scroll sync must settle without a 0ms repaint loop (got {settled_delay:?})"
+    );
+}
+
+#[test]
+fn three_way_ui_culls_offscreen_conflict_connectors_and_buttons() {
+    let pad = "pad\n".repeat(150);
+    let base = format!("{pad}base_conflict\n");
+    let ours = format!("{pad}ours_conflict\n");
+    let theirs = format!("{pad}theirs_conflict\n");
+    let doc = ThreeWayDocument::from_three_stages(Some(&base), Some(&ours), Some(&theirs));
+    let mut tab = MergeTabState::new("src/conflict_cull.rs".into(), doc, None);
+    let cfg = AppConfig::default();
+    let pal = test_pal();
+    let ctx = make_ctx();
+
+    let out_top = ctx.run(raw(vec![], 1280.0, 400.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = tab.show_in_tab(ui, &render_ctx(504, 1, true, &cfg, test_keymap(), &pal));
+        });
+    });
+    assert!(
+        collect_small_square_rects_with_fill(&out_top.shapes, pal.button_primary_bg).is_empty(),
+        "off-screen conflict connectors/buttons at line 150 must be culled when scrolled to line 0"
+    );
+
+    let scroll_bottom = 140.0 * 18.0;
+    tab.left_view.scroll_y = scroll_bottom;
+    tab.center_view.scroll_y = scroll_bottom;
+    tab.right_view.scroll_y = scroll_bottom;
+    let out_bottom = ctx.run(raw(vec![], 1280.0, 400.0), |c| {
+        egui::CentralPanel::default().show(c, |ui| {
+            let _ = tab.show_in_tab(ui, &render_ctx(504, 1, true, &cfg, test_keymap(), &pal));
+        });
+    });
+    assert!(
+        !collect_small_square_rects_with_fill(&out_bottom.shapes, pal.button_primary_bg).is_empty(),
+        "conflict accept buttons must paint once scrolled into view"
+    );
+}
+
+#[test]
+fn three_way_center_edit_syncs_conflict_regions_and_jump_conflict_lands_on_shifted_line() {
+    let prefix: String = (0..10).map(|i| format!("ctx_{i}\n")).collect();
+    let base = format!("{prefix}base_line\n");
+    let ours = format!("{prefix}ours_line\n");
+    let theirs = format!("{prefix}theirs_line\n");
+    let doc = ThreeWayDocument::from_three_stages(Some(&base), Some(&ours), Some(&theirs));
+    let mut tab = MergeTabState::new("src/shifted.rs".into(), doc, None);
+
+    // Initially, conflict starts at center line 10.
+    let initial_conflict = tab
+        .doc
+        .regions
+        .iter()
+        .find(|r| r.kind == MergeRegionKind::Conflict)
+        .expect("conflict region present");
+    assert_eq!(initial_conflict.center_range.0, 10);
+
+    // Insert 5 new lines above the conflict in the editable center buffer without resolving.
+    let updated = format!("a\nb\nc\nd\ne\n{}", tab.center_buf.text());
+    tab.center_buf
+        .replace_all_text(&updated, &mut tab.center_view.carets);
+    assert!(tab.jump_conflict(true, 18.0));
+
+    let shifted_conflict = tab
+        .doc
+        .regions
+        .iter()
+        .find(|r| r.kind == MergeRegionKind::Conflict)
+        .expect("shifted conflict region present");
+    assert_eq!(shifted_conflict.center_range.0, 15);
+    assert!(
+        (tab.center_view.scroll_y - 11.0 * 18.0).abs() < 0.01,
+        "jump_conflict should scroll center pane to shifted conflict line 15 ((15-4)*18=198), got {}",
+        tab.center_view.scroll_y
     );
 }

@@ -21,8 +21,8 @@ pub(crate) mod test_support;
 mod tests;
 
 use app::{init_app_context, TextCragApp};
-use crag_syntax::parse_goto_suffix;
 use crag_vcs::{GitWorkspace, ThreeWayDocument};
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -61,8 +61,26 @@ enum CliInvocation {
     OpenTargets(Vec<CliTarget>),
 }
 
+fn parse_cli_goto_suffix(input: &str) -> (&str, Option<usize>, Option<usize>) {
+    if let Some((prefix, last)) = input.rsplit_once(':') {
+        if !last.is_empty() && last.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(last_num) = last.parse::<usize>() {
+                if let Some((base, mid)) = prefix.rsplit_once(':') {
+                    if !mid.is_empty() && mid.chars().all(|c| c.is_ascii_digit()) {
+                        if let Ok(line_num) = mid.parse::<usize>() {
+                            return (base, Some(line_num), Some(last_num));
+                        }
+                    }
+                }
+                return (prefix, Some(last_num), None);
+            }
+        }
+    }
+    (input, None, None)
+}
+
 fn parse_cli_target(raw: &str) -> CliTarget {
-    let (path_part, l1, c1) = parse_goto_suffix(raw);
+    let (path_part, l1, c1) = parse_cli_goto_suffix(raw);
     CliTarget {
         path: PathBuf::from(path_part),
         line: l1.map(|l| l.saturating_sub(1)),
@@ -70,21 +88,34 @@ fn parse_cli_target(raw: &str) -> CliTarget {
     }
 }
 
+fn parse_cli_target_os(raw: &OsStr) -> CliTarget {
+    if let Some(s) = raw.to_str() {
+        parse_cli_target(s)
+    } else {
+        CliTarget {
+            path: PathBuf::from(raw),
+            line: None,
+            col: None,
+        }
+    }
+}
+
 /// Filters out macOS `LaunchServices` process serial number arguments (`-psn_*`)
 /// passed when launching an `.app` bundle, while preserving any arguments after `--`.
-fn strip_macos_launch_args(args: &[String], is_macos: bool) -> Vec<String> {
+fn strip_macos_launch_args_os(args: &[OsString], is_macos: bool) -> Vec<OsString> {
     if !is_macos {
         return args.to_vec();
     }
     let mut out = Vec::with_capacity(args.len());
     let mut after_double_dash = false;
     for arg in args {
-        if !after_double_dash && arg == "--" {
+        let as_str = arg.to_str();
+        if !after_double_dash && as_str == Some("--") {
             after_double_dash = true;
             out.push(arg.clone());
             continue;
         }
-        if !after_double_dash && arg.starts_with("-psn_") {
+        if !after_double_dash && as_str.is_some_and(|s| s.starts_with("-psn_")) {
             continue;
         }
         out.push(arg.clone());
@@ -92,40 +123,49 @@ fn strip_macos_launch_args(args: &[String], is_macos: bool) -> Vec<String> {
     out
 }
 
-fn parse_cli_invocation(args: &[String]) -> CliInvocation {
+#[cfg(test)]
+fn strip_macos_launch_args(args: &[String], is_macos: bool) -> Vec<String> {
+    let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    strip_macos_launch_args_os(&os_args, is_macos)
+        .into_iter()
+        .map(|o| o.to_string_lossy().into_owned())
+        .collect()
+}
+
+fn parse_cli_invocation_os(args: &[OsString]) -> CliInvocation {
     let Some(first) = args.first() else {
         return CliInvocation::OpenTargets(Vec::new());
     };
-    match first.as_str() {
-        "--help" | "-h" => CliInvocation::PrintHelp,
-        "--version" | "-V" => CliInvocation::PrintVersion,
-        "--self-test" => CliInvocation::SelfTest,
-        "--install-git-tools" => CliInvocation::InstallGitTools,
-        "--uninstall-git-tools" => CliInvocation::UninstallGitTools,
-        "diff" | "--diff" | "-d" => {
-            if args.len() == 2 && matches!(args[1].as_str(), "--help" | "-h") {
+    match first.to_str() {
+        Some("--help" | "-h") => CliInvocation::PrintHelp,
+        Some("--version" | "-V") => CliInvocation::PrintVersion,
+        Some("--self-test") => CliInvocation::SelfTest,
+        Some("--install-git-tools") => CliInvocation::InstallGitTools,
+        Some("--uninstall-git-tools") => CliInvocation::UninstallGitTools,
+        Some(flag @ ("diff" | "--diff" | "-d")) => {
+            if args.len() == 2 && matches!(args[1].to_str(), Some("--help" | "-h")) {
                 CliInvocation::PrintHelp
-            } else if args.get(1).map(String::as_str) == Some("--") && args.len() == 4 {
+            } else if args.get(1).and_then(|s| s.to_str()) == Some("--") && args.len() == 4 {
                 CliInvocation::DiffFiles(PathBuf::from(&args[2]), PathBuf::from(&args[3]))
-            } else if args.len() == 3 && args.get(1).map(String::as_str) != Some("--") {
+            } else if args.len() == 3 && args.get(1).and_then(|s| s.to_str()) != Some("--") {
                 CliInvocation::DiffFiles(PathBuf::from(&args[1]), PathBuf::from(&args[2]))
             } else {
                 CliInvocation::UsageError(format!(
-                    "`{first}` expects 2 file paths: textcrag diff <LOCAL> <REMOTE> (run `textcrag --help` for usage)"
+                    "`{flag}` expects 2 file paths: textcrag diff <LOCAL> <REMOTE> (run `textcrag --help` for usage)"
                 ))
             }
         }
-        "merge" | "--merge" | "-m" => {
-            if args.len() == 2 && matches!(args[1].as_str(), "--help" | "-h") {
+        Some(flag @ ("merge" | "--merge" | "-m")) => {
+            if args.len() == 2 && matches!(args[1].to_str(), Some("--help" | "-h")) {
                 CliInvocation::PrintHelp
-            } else if args.get(1).map(String::as_str) == Some("--") && args.len() == 6 {
+            } else if args.get(1).and_then(|s| s.to_str()) == Some("--") && args.len() == 6 {
                 CliInvocation::MergeFiles {
                     base: PathBuf::from(&args[2]),
                     local: PathBuf::from(&args[3]),
                     remote: PathBuf::from(&args[4]),
                     merged: PathBuf::from(&args[5]),
                 }
-            } else if args.len() == 5 && args.get(1).map(String::as_str) != Some("--") {
+            } else if args.len() == 5 && args.get(1).and_then(|s| s.to_str()) != Some("--") {
                 CliInvocation::MergeFiles {
                     base: PathBuf::from(&args[1]),
                     local: PathBuf::from(&args[2]),
@@ -134,16 +174,24 @@ fn parse_cli_invocation(args: &[String]) -> CliInvocation {
                 }
             } else {
                 CliInvocation::UsageError(format!(
-                    "`{first}` expects 4 file paths: textcrag merge <BASE> <LOCAL> <REMOTE> <MERGED> (run `textcrag --help` for usage)"
+                    "`{flag}` expects 4 file paths: textcrag merge <BASE> <LOCAL> <REMOTE> <MERGED> (run `textcrag --help` for usage)"
                 ))
             }
         }
-        "--" => CliInvocation::OpenTargets(args[1..].iter().map(|a| parse_cli_target(a)).collect()),
-        other if other.starts_with('-') => CliInvocation::UsageError(format!(
+        Some("--") => CliInvocation::OpenTargets(
+            args[1..].iter().map(|a| parse_cli_target_os(a)).collect(),
+        ),
+        Some(other) if other.starts_with('-') => CliInvocation::UsageError(format!(
             "unknown option `{other}` (run `textcrag --help` for usage, or `textcrag -- {other}` to open a file)"
         )),
-        _ => CliInvocation::OpenTargets(args.iter().map(|a| parse_cli_target(a)).collect()),
+        _ => CliInvocation::OpenTargets(args.iter().map(|a| parse_cli_target_os(a)).collect()),
     }
+}
+
+#[cfg(test)]
+fn parse_cli_invocation(args: &[String]) -> CliInvocation {
+    let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    parse_cli_invocation_os(&os_args)
 }
 
 fn cli_help_text() -> String {
@@ -423,7 +471,17 @@ fn read_merge_stage_bytes(path: &Path) -> Option<Vec<u8>> {
     {
         return None;
     }
-    std::fs::read(path).ok()
+    match std::fs::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => {
+            eprintln!(
+                "Warning: could not read merge stage {}: {err}",
+                path.display()
+            );
+            None
+        }
+    }
 }
 
 fn window_init_params(cfg: &crag_core::AppConfig) -> (f32, f32, bool) {
@@ -498,22 +556,65 @@ fn build_root_viewport(init_w: f32, init_h: f32, init_maximized: bool) -> egui::
     }
 }
 
-fn cli_parent_dir<'a>(primary: &'a Path, fallback: &'a Path) -> Option<&'a Path> {
+fn cli_parent_dir(primary: &Path, fallback: &Path) -> Option<PathBuf> {
     primary
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .or_else(|| fallback.parent().filter(|p| !p.as_os_str().is_empty()))
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok())
 }
 
-fn build_app_from_invocation(
-    invocation: CliInvocation,
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum GuiInvocation {
+    DiffFiles(PathBuf, PathBuf),
+    MergeFiles {
+        base: PathBuf,
+        local: PathBuf,
+        remote: PathBuf,
+        merged: PathBuf,
+    },
+    OpenTargets(Vec<CliTarget>),
+}
+
+impl TryFrom<CliInvocation> for GuiInvocation {
+    type Error = ();
+
+    fn try_from(inv: CliInvocation) -> Result<Self, Self::Error> {
+        match inv {
+            CliInvocation::DiffFiles(left, right) => Ok(Self::DiffFiles(left, right)),
+            CliInvocation::MergeFiles {
+                base,
+                local,
+                remote,
+                merged,
+            } => Ok(Self::MergeFiles {
+                base,
+                local,
+                remote,
+                merged,
+            }),
+            CliInvocation::OpenTargets(targets) => Ok(Self::OpenTargets(targets)),
+            CliInvocation::SelfTest
+            | CliInvocation::PrintVersion
+            | CliInvocation::PrintHelp
+            | CliInvocation::InstallGitTools
+            | CliInvocation::UninstallGitTools
+            | CliInvocation::UsageError(_) => Err(()),
+        }
+    }
+}
+
+fn build_app_from_gui_invocation(
+    invocation: GuiInvocation,
     startup_cfg: crag_core::AppConfig,
     in_memory_mode: bool,
 ) -> TextCragApp {
     let init_maximized = startup_cfg.window_maximized;
     match invocation {
-        CliInvocation::DiffFiles(left, right) => {
+        GuiInvocation::DiffFiles(left, right) => {
             let mut cfg = startup_cfg;
+            cfg.keymap_onboarded = true;
             cfg.reopen_last_project = false;
             cfg.last_project_closed = true;
             let mut app = TextCragApp::new_with_config(cfg, None, None, None, in_memory_mode);
@@ -521,20 +622,21 @@ fn build_app_from_invocation(
             app.set_restore_saved_size_on_unmaximize(init_maximized);
             app.hide_left_tool_window();
             if let Some(parent) = cli_parent_dir(&right, &left) {
-                if let Some(gw) = GitWorkspace::discover(parent) {
+                if let Some(gw) = GitWorkspace::discover(&parent) {
                     app.attach_discovered_git(gw);
                 }
             }
             app.open_compare_files(&left, &right);
             app
         }
-        CliInvocation::MergeFiles {
+        GuiInvocation::MergeFiles {
             base,
             local,
             remote,
             merged,
         } => {
             let mut cfg = startup_cfg;
+            cfg.keymap_onboarded = true;
             cfg.reopen_last_project = false;
             cfg.last_project_closed = true;
             let mut app = TextCragApp::new_with_config(cfg, None, None, None, in_memory_mode);
@@ -542,7 +644,7 @@ fn build_app_from_invocation(
             app.set_restore_saved_size_on_unmaximize(init_maximized);
             app.hide_left_tool_window();
             if let Some(parent) = cli_parent_dir(&merged, &local) {
-                if let Some(gw) = GitWorkspace::discover(parent) {
+                if let Some(gw) = GitWorkspace::discover(&parent) {
                     app.attach_discovered_git(gw);
                 }
             }
@@ -562,7 +664,7 @@ fn build_app_from_invocation(
             app.open_merge_tab(label, doc, Some(merged));
             app
         }
-        CliInvocation::OpenTargets(targets) => {
+        GuiInvocation::OpenTargets(targets) => {
             let mut iter = targets.into_iter();
             let first = iter.next();
             let (initial_target, initial_line, initial_col) = match first {
@@ -582,24 +684,27 @@ fn build_app_from_invocation(
             app.set_restore_saved_size_on_unmaximize(init_maximized);
             app
         }
-        CliInvocation::SelfTest
-        | CliInvocation::PrintVersion
-        | CliInvocation::PrintHelp
-        | CliInvocation::InstallGitTools
-        | CliInvocation::UninstallGitTools
-        | CliInvocation::UsageError(_) => {
-            unreachable!()
-        }
     }
+}
+
+#[cfg(test)]
+fn build_app_from_invocation(
+    invocation: CliInvocation,
+    startup_cfg: crag_core::AppConfig,
+    in_memory_mode: bool,
+) -> TextCragApp {
+    let gui = GuiInvocation::try_from(invocation)
+        .expect("build_app_from_invocation requires a GUI invocation");
+    build_app_from_gui_invocation(gui, startup_cfg, in_memory_mode)
 }
 
 fn main() {
     std::hint::black_box(BUILD_PROVENANCE_MARKER);
-    let raw_args: Vec<String> = std::env::args().skip(1).collect();
-    let args = strip_macos_launch_args(&raw_args, cfg!(target_os = "macos"));
-    let invocation = parse_cli_invocation(&args);
+    let raw_args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let args = strip_macos_launch_args_os(&raw_args, cfg!(target_os = "macos"));
+    let invocation = parse_cli_invocation_os(&args);
 
-    match invocation {
+    let gui_invocation = match invocation {
         CliInvocation::SelfTest => {
             win_dwm::attach_parent_console_if_needed();
             match self_test::run_headless_self_test() {
@@ -654,12 +759,22 @@ fn main() {
             eprintln!("error: {msg}");
             std::process::exit(2);
         }
-        CliInvocation::DiffFiles(_, _)
-        | CliInvocation::MergeFiles { .. }
-        | CliInvocation::OpenTargets(_) => {}
-    }
+        CliInvocation::DiffFiles(left, right) => GuiInvocation::DiffFiles(left, right),
+        CliInvocation::MergeFiles {
+            base,
+            local,
+            remote,
+            merged,
+        } => GuiInvocation::MergeFiles {
+            base,
+            local,
+            remote,
+            merged,
+        },
+        CliInvocation::OpenTargets(targets) => GuiInvocation::OpenTargets(targets),
+    };
 
-    let is_cli_merge = matches!(invocation, CliInvocation::MergeFiles { .. });
+    let is_cli_merge = matches!(gui_invocation, GuiInvocation::MergeFiles { .. });
     let cli_merge_resolved_flag = Arc::new(AtomicBool::new(false));
     let cli_merge_flag_for_app = Arc::clone(&cli_merge_resolved_flag);
 
@@ -683,7 +798,7 @@ fn main() {
                     win_dwm::set_dwm_transitions_disabled(h, true);
                 }
             }
-            let mut app = build_app_from_invocation(invocation, startup_cfg, false);
+            let mut app = build_app_from_gui_invocation(gui_invocation, startup_cfg, false);
             if is_cli_merge {
                 app.set_cli_merge_resolved(cli_merge_flag_for_app);
             }

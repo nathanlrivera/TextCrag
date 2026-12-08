@@ -1,4 +1,5 @@
 use super::harness::*;
+use crate::app::split_canvas::SplitUiAction;
 use crate::app::*;
 use crag_core::ActionId;
 use egui::Key;
@@ -743,4 +744,184 @@ fn settings_dialog_keymap_changes_and_cancel_rollback_bump_keymap_revision() {
     );
     assert!(click_label(&ctx, &mut app, "OK", 1400.0, 900.0));
     assert!(!app.modals.settings_dialog.open);
+}
+
+#[test]
+fn open_project_folder_clears_stale_git_state_and_ui_when_switching_to_non_git_folder() {
+    let (dir_git, f_a, _lib_rs, _ws) = make_git_project();
+    std::fs::write(&f_a, "fn a() { 1 }\n").unwrap();
+
+    let dir_plain = tempfile::tempdir().unwrap();
+    std::fs::write(dir_plain.path().join("plain.txt"), "hello\n").unwrap();
+
+    let mut app = TextCragApp::new(Some(dir_git.path().to_path_buf()), None, None, true);
+    app.refresh_git_state();
+    assert!(app.vcs.git.is_some());
+    assert!(app.vcs.cached_branch.is_some());
+    assert!(!app.panels.commit_pane.files.is_empty());
+    app.modals.branches_popup.branches = vec![crag_vcs::BranchInfo {
+        name: "master".into(),
+        is_head: true,
+        is_remote: false,
+        upstream: None,
+        ahead: 0,
+        behind: 0,
+    }];
+
+    app.open_project_folder(dir_plain.path().to_path_buf(), true);
+    assert!(app.vcs.git.is_none());
+    assert!(app.vcs.cached_branch.is_none());
+    assert!(app.vcs.vcs_statuses.is_empty());
+    assert!(app.panels.commit_pane.files.is_empty());
+    assert!(app.panels.git_log_pane.rows.is_empty());
+    assert!(app.modals.branches_popup.branches.is_empty());
+}
+
+#[test]
+fn next_tab_and_prev_tab_update_lru_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let f1 = dir.path().join("a.rs");
+    let f2 = dir.path().join("b.rs");
+    std::fs::write(&f1, "a\n").unwrap();
+    std::fs::write(&f2, "b\n").unwrap();
+
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.open_file_at(&f1, None, None);
+    app.open_file_at(&f2, None, None);
+
+    let (t0_init, t1_init) = {
+        let g = app
+            .workspace
+            .splits
+            .find_group(app.workspace.active_group_id)
+            .unwrap();
+        assert_eq!(g.active_index, 1);
+        (g.tabs[0].last_used_tick, g.tabs[1].last_used_tick)
+    };
+    assert!(t1_init > t0_init);
+
+    app.execute_action(&ctx, ActionId::NextTab);
+    let t0_next = {
+        let g = app
+            .workspace
+            .splits
+            .find_group(app.workspace.active_group_id)
+            .unwrap();
+        assert_eq!(g.active_index, 0);
+        g.tabs[0].last_used_tick
+    };
+    assert!(t0_next > t1_init);
+
+    app.execute_action(&ctx, ActionId::PrevTab);
+    let t1_prev = {
+        let g = app
+            .workspace
+            .splits
+            .find_group(app.workspace.active_group_id)
+            .unwrap();
+        assert_eq!(g.active_index, 1);
+        g.tabs[1].last_used_tick
+    };
+    assert!(t1_prev > t0_next);
+}
+
+#[test]
+fn session_fingerprint_changes_when_utf16_bom_toggles() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("u16.txt");
+    let mut bytes = vec![0xFF, 0xFE];
+    for ch in "hello\n".encode_utf16() {
+        bytes.extend_from_slice(&ch.to_le_bytes());
+    }
+    std::fs::write(&f, bytes).unwrap();
+
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.open_file_at(&f, None, None);
+    let bid = app.active_buffer_id().unwrap();
+    let fp_with_bom = app.session_fingerprint();
+    {
+        let buf = app.workspace.vfs.get_mut(bid).unwrap();
+        assert!(buf.utf16_bom);
+        buf.utf16_bom = false;
+    }
+    let fp_without_bom = app.session_fingerprint();
+    assert_ne!(fp_with_bom, fp_without_bom);
+}
+
+#[test]
+fn stage_buffer_file_action_reports_error_when_git_stage_fails() {
+    let (dir, f, _lib_rs, _ws) = make_git_project();
+    std::fs::write(&f, "v2\n").unwrap();
+
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.open_file_at(&f, None, None);
+    let bid = app.active_buffer_id().unwrap();
+
+    // Hold `.git/index.lock` so `git add` fails cleanly.
+    std::fs::write(dir.path().join(".git/index.lock"), b"lock").unwrap();
+    let ok = app.apply_split_ui_action(SplitUiAction::StageBufferFile(bid), &mut Vec::new());
+    assert!(!ok);
+    assert!(
+        app.runtime.status_msg.contains("Failed staging"),
+        "expected failure status, got: {}",
+        app.runtime.status_msg
+    );
+}
+
+#[test]
+fn settings_dialog_cancel_and_escape_roll_back_and_do_not_persist_to_disk() {
+    let ctx = make_ctx();
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg_path = tmp.path().join("settings.toml");
+
+    let mut app = TextCragApp::new_with_config(
+        AppConfig {
+            keymap_onboarded: true,
+            show_whitespaces: false,
+            soft_wrap: false,
+            ..AppConfig::default()
+        },
+        None,
+        None,
+        None,
+        false,
+    );
+    app.runtime.test_persistence_dir = Some(tmp.path().to_path_buf());
+    app.save_config();
+    assert!(!AppConfig::load_from_path(&cfg_path).show_whitespaces);
+
+    // 1. Cancel restores live config and avoids persisting unconfirmed edits.
+    app.execute_action(&ctx, ActionId::Settings);
+    assert!(app.modals.settings_dialog.open);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    app.cfg.show_whitespaces = true;
+    assert!(click_label(&ctx, &mut app, "Cancel", 1400.0, 900.0));
+    assert!(!app.modals.settings_dialog.open);
+    assert!(!app.cfg.show_whitespaces);
+    assert!(
+        !AppConfig::load_from_path(&cfg_path).show_whitespaces,
+        "clicking Cancel in Settings must not persist unconfirmed AppConfig edits to disk"
+    );
+
+    // 2. Escape behaves identically: rolls back live edits without writing to disk.
+    app.execute_action(&ctx, ActionId::Settings);
+    assert!(app.modals.settings_dialog.open);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    app.cfg.show_whitespaces = true;
+    let mut esc_raw = make_raw(1400.0, 900.0);
+    esc_raw.events.push(egui::Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let _ = run_frame(&ctx, &mut app, esc_raw);
+    assert!(!app.modals.settings_dialog.open);
+    assert!(!app.cfg.show_whitespaces);
+    assert!(
+        !AppConfig::load_from_path(&cfg_path).show_whitespaces,
+        "pressing Escape in Settings must not persist unconfirmed AppConfig edits to disk"
+    );
 }

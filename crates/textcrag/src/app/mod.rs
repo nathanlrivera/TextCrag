@@ -301,9 +301,6 @@ impl TextCragApp {
         self.cfg.add_recent_project(canon.clone());
         self.save_config();
         self.workspace.vfs.watch_root(&canon);
-        self.panels.open_left_tw = Some(ToolWindowId::Project);
-        self.panels.project_tree.expanded.insert(canon.clone());
-        self.panels.project_tree.invalidate_dir_cache();
 
         if sync_index {
             self.workspace.workspace_index.rebuild_sync(&canon);
@@ -311,9 +308,15 @@ impl TextCragApp {
             self.workspace.workspace_index.rebuild_async(canon.clone());
         }
 
+        self.vcs.clear_for_project_close();
+        self.diff_merge.clear_staged_hunk_caches();
+        self.panels.clear_project_ui_state();
+        self.panels.open_left_tw = Some(ToolWindowId::Project);
+        self.panels.project_tree.expanded.insert(canon.clone());
+        self.panels.project_tree.invalidate_dir_cache();
+        self.modals.clear_git_dialogs_for_project_close();
         self.vcs.git = GitWorkspace::discover(&canon);
         self.workers.bump_git_repo_gen();
-        self.vcs.invalidate_for_repo_change();
         self.refresh_git_state();
         self.runtime.status_msg = format!("Opened workspace: {}", canon.display());
     }
@@ -871,11 +874,13 @@ impl TextCragApp {
                         .and_then(|bid| self.workspace.vfs.get(bid))
                         .is_none_or(|b| b.version == buf_version);
                     if version_ok {
+                        self.vcs
+                            .blame_versions
+                            .insert(path.clone(), (refresh_gen, buf_version));
                         if let Some(lines) = lines {
-                            self.vcs.blame_cache.insert(path.clone(), lines);
-                            self.vcs
-                                .blame_versions
-                                .insert(path, (refresh_gen, buf_version));
+                            self.vcs.blame_cache.insert(path, lines);
+                        } else {
+                            self.vcs.blame_cache.remove(&path);
                         }
                     }
                 }
@@ -1078,25 +1083,29 @@ impl TextCragApp {
             return;
         };
         let refresh_gen = self.workers.git_refresh_gen();
-        let (buf_version, working_text) = self
-            .workspace
-            .vfs
-            .id_for_path(&path)
-            .and_then(|bid| self.workspace.vfs.get(bid))
-            .map_or((0, None), |b| (b.version, Some(b.text())));
-        if self.vcs.blame_versions.get(&path) == Some(&(refresh_gen, buf_version))
+        let (bid_opt, canon_path) =
+            if let Some(bid) = self.workspace.vfs.id_for_canonical_path(&path) {
+                (Some(bid), path)
+            } else {
+                let canon = crag_core::canonicalize_loose(&path);
+                (self.workspace.vfs.id_for_canonical_path(&canon), canon)
+            };
+        let buf_opt = bid_opt.and_then(|bid| self.workspace.vfs.get(bid));
+        let buf_version = buf_opt.map_or(0, |b| b.version);
+        if self.vcs.blame_versions.get(&canon_path) == Some(&(refresh_gen, buf_version))
             || self
                 .workers
-                .is_blame_pending(&path, refresh_gen, buf_version)
+                .is_blame_pending(&canon_path, refresh_gen, buf_version)
         {
             return;
         }
+        let working_text = buf_opt.map(TextBuffer::text);
         let job = GitJob::BlameFile {
             refresh_gen,
             repo_gen: self.workers.git_repo_gen(),
             buf_version,
             git,
-            path,
+            path: canon_path,
             working_text,
         };
         if let Some(res) = self.workers.submit_git(job) {
@@ -1155,6 +1164,10 @@ impl TextCragApp {
         amend: bool,
         also_push: bool,
     ) {
+        if self.workers.is_commit_in_flight() {
+            self.runtime.status_msg = "Commit already in progress...".into();
+            return;
+        }
         let Some(git) = self.vcs.git.clone() else {
             return;
         };
@@ -1657,11 +1670,15 @@ impl TextCragApp {
     }
 
     pub(super) fn record_saved_batch(&mut self, batch: SaveBatchResult) {
+        self.record_saved_batch_with_refresh(batch, true);
+    }
+
+    fn record_saved_batch_with_refresh(&mut self, batch: SaveBatchResult, refresh_git: bool) {
         let saved_count = batch.saved.len();
         for ev in batch.saved {
             self.workspace.workspace_index.update_file(&ev.path);
         }
-        if saved_count > 0 {
+        if saved_count > 0 && refresh_git {
             self.refresh_git_state();
         }
         if !batch.errors.is_empty() {
@@ -2396,13 +2413,14 @@ impl eframe::App for TextCragApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if self.auto_save_enabled() {
+        if !self.runtime.discard_dirty_on_exit && self.auto_save_enabled() {
             let mut map = self.collect_carets_map();
             let batch = self
                 .workspace
                 .vfs
                 .save_all_auto(&self.cfg, &mut map, "Auto-Save (Exit)");
-            self.record_saved_batch(batch);
+            self.apply_carets_map(&map);
+            self.record_saved_batch_with_refresh(batch, false);
         }
         let _ = self.save_session();
         self.save_config();

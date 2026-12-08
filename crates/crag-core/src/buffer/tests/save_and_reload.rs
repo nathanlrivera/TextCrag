@@ -807,3 +807,46 @@ fn save_as_same_path_rejects_readonly_and_failed_save_does_not_mutate_buffer() {
     assert_eq!(buf.text(), "base");
     assert!(!buf.undo(&mut c));
 }
+
+#[test]
+fn atomic_save_preserves_symlinks_private_perms_and_decode_with_respects_requested_encoding() {
+    // 1. FileEncoding::decode_with must NOT sniff UTF-16 BOM when legacy encoding is requested
+    let win1252_with_ff_fe = [0xFF, 0xFE, b'o', b'k'];
+    assert_eq!(
+        FileEncoding::Windows1252.decode_with(&win1252_with_ff_fe),
+        "ÿþok"
+    );
+    assert_eq!(
+        FileEncoding::Utf8.decode_with(&[0xFF, 0xFE, b'a']),
+        "\u{FFFD}\u{FFFD}a"
+    );
+
+    // 2. Unix symlink preservation & 0600 secret permissions on atomic save
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real_secret.env");
+        let link = tmp.path().join("link.env");
+        fs::write(&real, "SECRET=1\n").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let mut buf = TextBuffer::from_file(BufferId(405), &link).unwrap();
+        let mut carets = CaretSet::single(buf.len_chars());
+        crate::edit_ops::insert_text(&mut buf, &mut carets, "NEW=2\n", false);
+        buf.save(TrimWhitespaceMode::None, false, &mut carets)
+            .unwrap();
+
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "atomic save must preserve symlink instead of replacing with regular file"
+        );
+        assert_eq!(fs::read_to_string(&real).unwrap(), "SECRET=1\nNEW=2\n");
+        let mode = fs::metadata(&real).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}

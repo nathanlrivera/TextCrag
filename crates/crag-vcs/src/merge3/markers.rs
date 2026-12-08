@@ -86,7 +86,9 @@ impl ThreeWayDocument {
             } else if matches!(mode, Mode::Ours) && line.starts_with("|||||||") {
                 cur_raw.push(line.to_string());
                 mode = Mode::Base;
-            } else if matches!(mode, Mode::Ours | Mode::Base) && line.starts_with("=======") {
+            } else if matches!(mode, Mode::Ours | Mode::Base)
+                && line.trim_end_matches('\r') == "======="
+            {
                 cur_raw.push(line.to_string());
                 mode = Mode::Theirs;
             } else if matches!(mode, Mode::Theirs) && line.starts_with(">>>>>>>") {

@@ -481,3 +481,33 @@ fn os_config_and_local_data_dir_resolution_handles_primary_fallback_empty_and_mi
         assert_eq!(resolve_os_local_data_dir(map_lookup(&[("HOME", "")])), None);
     }
 }
+
+#[test]
+fn load_from_path_sanitizes_nan_bounds_and_unknown_trim_mode() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg_path = tmp.path().join("settings.toml");
+    fs::write(
+        &cfg_path,
+        r#"
+trim_trailing_whitespace = "UnknownFutureVariant"
+font_size = nan
+ui_font_size = 0.0
+line_spacing = inf
+tab_limit = 0
+window_width = 10.0
+window_height = nan
+"#,
+    )
+    .unwrap();
+    let cfg = AppConfig::load_from_path(&cfg_path);
+    assert_eq!(
+        cfg.trim_trailing_whitespace,
+        TrimWhitespaceMode::ModifiedLines
+    );
+    assert_eq!(cfg.font_size, AppConfig::default().font_size);
+    assert_eq!(cfg.ui_font_size, 11.0);
+    assert_eq!(cfg.line_spacing, AppConfig::default().line_spacing);
+    assert_eq!(cfg.tab_limit, 1);
+    assert_eq!(cfg.window_width, 400.0);
+    assert_eq!(cfg.window_height, AppConfig::default().window_height);
+}

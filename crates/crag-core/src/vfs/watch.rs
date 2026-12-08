@@ -5,7 +5,7 @@ use crate::buffer::{normalize_to_lf, BufferId, DiskSnapshot, FileEncoding, TailP
 use crate::caret::CaretSet;
 use crate::path_utils::canonicalize_loose;
 use crossbeam_channel::Sender;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use notify::RecommendedWatcher;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use std::collections::{HashMap, HashSet};
@@ -46,8 +46,10 @@ impl WorkspaceVfs {
         }
         let tx = self.fs_tx.clone();
         let wake = Arc::clone(&self.fs_wake);
+        let root_owned = root.to_path_buf();
+        let root_canon = canonicalize_loose(root);
         let watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
-            if handle_fs_event(res, &tx) {
+            if handle_fs_event_under(res, &tx, Some((&root_owned, &root_canon))) {
                 let cb = wake.lock().ok().and_then(|g| g.clone());
                 if let Some(f) = cb {
                     f();
@@ -55,15 +57,23 @@ impl WorkspaceVfs {
             }
         });
         if let Ok(mut w) = watcher {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             let watched_ok = w.watch(root, RecursiveMode::Recursive).is_ok();
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_os = "macos")))]
             let watched_ok = watch_non_ignored_dirs(&mut w, root);
             if watched_ok {
                 self._watcher = Some(w);
                 self.watched_root = Some(root.to_path_buf());
+                return;
             }
         }
+        self._watcher = None;
+        self.watched_root = None;
+    }
+
+    pub fn unwatch_root(&mut self) {
+        self._watcher = None;
+        self.watched_root = None;
     }
 
     pub fn has_conflict(&self, id: BufferId) -> bool {
@@ -400,7 +410,27 @@ pub(crate) fn is_ignored_watch_path(path: &Path) -> bool {
     })
 }
 
-#[cfg(not(windows))]
+/// Checks ignore rules relative to `root` when `path` is inside `root`, so ancestor directories
+/// named `target` or `node_modules` above `root` never suppress workspace notifications.
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+pub(crate) fn is_ignored_watch_path_under(root: Option<&Path>, path: &Path) -> bool {
+    is_ignored_watch_path_with_roots(root.map(|r| (r, r)), path)
+}
+
+/// Checks ignore rules against either the raw watched root or its canonicalized form
+/// (e.g., `/var` vs `/private/var` or symlinked workspace roots).
+pub(super) fn is_ignored_watch_path_with_roots(roots: Option<(&Path, &Path)>, path: &Path) -> bool {
+    let check_path = roots
+        .and_then(|(raw, canon)| {
+            path.strip_prefix(canon)
+                .or_else(|_| path.strip_prefix(raw))
+                .ok()
+        })
+        .unwrap_or(path);
+    is_ignored_watch_path(check_path)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn watch_non_ignored_dirs(watcher: &mut RecommendedWatcher, root: &Path) -> bool {
     const MAX_WATCH_DIRS: usize = 4096;
     if watcher.watch(root, RecursiveMode::NonRecursive).is_err() {
@@ -420,7 +450,7 @@ fn watch_non_ignored_dirs(watcher: &mut RecommendedWatcher, root: &Path) -> bool
             // exhaust `MAX_WATCH_DIRS` or starve real workspace directories.
             if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
                 let p = entry.path();
-                if !is_ignored_watch_path(&p)
+                if !is_ignored_watch_path_under(Some(root), &p)
                     && watcher.watch(&p, RecursiveMode::NonRecursive).is_ok()
                 {
                     watched += 1;
@@ -432,12 +462,21 @@ fn watch_non_ignored_dirs(watcher: &mut RecommendedWatcher, root: &Path) -> bool
     true
 }
 
+#[cfg(test)]
 pub(super) fn handle_fs_event(res: notify::Result<Event>, tx: &Sender<PathBuf>) -> bool {
+    handle_fs_event_under(res, tx, None)
+}
+
+pub(super) fn handle_fs_event_under(
+    res: notify::Result<Event>,
+    tx: &Sender<PathBuf>,
+    roots: Option<(&Path, &Path)>,
+) -> bool {
     let mut forwarded = false;
     if let Ok(ev) = res {
         if matches!(ev.kind, EventKind::Modify(_) | EventKind::Create(_)) {
             for p in ev.paths {
-                if !is_ignored_watch_path(&p) && tx.send(p).is_ok() {
+                if !is_ignored_watch_path_with_roots(roots, &p) && tx.send(p).is_ok() {
                     forwarded = true;
                 }
             }

@@ -896,3 +896,89 @@ fn search_in_files_report_surfaces_oversized_closed_files_and_searches_when_open
     assert_eq!(open_report.matches.len(), 1);
     assert!(open_report.skipped_oversized_files.is_empty());
 }
+
+#[test]
+fn replace_in_files_skips_unrepresentable_chars_in_windows1252_instead_of_html_entities() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("legacy.txt");
+    // Windows-1252 file with `café` (`0xE9`) and `->`
+    fs::write(&path, b"caf\xE9 -> ok\n").unwrap();
+
+    let opts = SearchOptions {
+        query: "->".into(),
+        ..Default::default()
+    };
+    let report = search_in_files_report(
+        &SearchScope::InProject(tmp.path().to_path_buf()),
+        Some(tmp.path()),
+        "",
+        &opts,
+        &HashMap::new(),
+        100,
+        None,
+    )
+    .unwrap();
+    let outcomes = compute_replace_in_files(
+        &report.matches,
+        &HashSet::new(),
+        &opts,
+        "→",
+        &HashMap::new(),
+    )
+    .unwrap();
+    assert_eq!(outcomes.len(), 1);
+    assert!(outcomes[0].unrepresentable_skipped);
+    assert_eq!(outcomes[0].replacements, 0);
+}
+
+#[test]
+fn replace_in_files_normalizes_crlf_replacement_to_lf_without_double_cr() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lf_path = tmp.path().join("lf.txt");
+    let crlf_path = tmp.path().join("crlf.txt");
+    fs::write(&lf_path, "hit_a\n").unwrap();
+    fs::write(&crlf_path, "hit_b\r\n").unwrap();
+
+    let opts = SearchOptions {
+        query: "hit_[ab]".into(),
+        use_regex: true,
+        ..Default::default()
+    };
+    let report = search_in_files_report(
+        &SearchScope::InProject(tmp.path().to_path_buf()),
+        Some(tmp.path()),
+        "",
+        &opts,
+        &HashMap::new(),
+        100,
+        None,
+    )
+    .unwrap();
+    assert_eq!(report.matches.len(), 2);
+
+    let outcomes = compute_replace_in_files(
+        &report.matches,
+        &HashSet::new(),
+        &opts,
+        "one\r\ntwo",
+        &HashMap::new(),
+    )
+    .unwrap();
+    assert_eq!(outcomes.len(), 2);
+    for out in &outcomes {
+        assert!(
+            !out.after_text.contains('\r'),
+            "after_text for {:?} must stay LF-normalized: {:?}",
+            out.path,
+            out.after_text
+        );
+        let raw = out.serialize_after_bytes();
+        let text = String::from_utf8(raw).unwrap();
+        assert!(!text.contains("\r\r\n"), "double CR detected in {text:?}");
+        if out.path.ends_with("lf.txt") {
+            assert_eq!(text, "one\ntwo\n");
+        } else {
+            assert_eq!(text, "one\r\ntwo\r\n");
+        }
+    }
+}

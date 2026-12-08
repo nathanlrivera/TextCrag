@@ -374,12 +374,13 @@ impl GitWorkspace {
             if entry.status != FileVcsStatus::Untracked
                 && !matches!(work, BoundedFileContent::SkippedLargeOrBinary)
             {
-                need_head_rels.push(entry.rel_path.clone());
+                let head_key = entry.orig_path.as_deref().unwrap_or(&entry.rel_path);
+                need_head_rels.push(head_key.to_string());
             }
             working_contents.push(work);
         }
 
-        let mut head_blobs =
+        let head_blobs =
             read_head_blobs_batched(&self.workdir, &need_head_rels, MAX_CHANGED_FILE_DIFF_BYTES);
 
         let mut out = Vec::with_capacity(active.len());
@@ -388,8 +389,10 @@ impl GitWorkspace {
             let head = if entry.status == FileVcsStatus::Untracked {
                 BatchHeadBlob::Missing
             } else {
+                let head_key = entry.orig_path.as_deref().unwrap_or(&entry.rel_path);
                 head_blobs
-                    .remove(&entry.rel_path)
+                    .get(head_key)
+                    .cloned()
                     .unwrap_or(BatchHeadBlob::Missing)
             };
 

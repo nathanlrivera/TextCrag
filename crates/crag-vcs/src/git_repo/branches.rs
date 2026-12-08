@@ -100,7 +100,7 @@ impl GitWorkspace {
         )
         .is_ok_and(|o| o.status.success());
         if is_local {
-            run_git_stdout(&self.workdir, ["checkout", name])?;
+            run_git_stdout(&self.workdir, ["switch", "--", name])?;
         } else {
             let spec = format!("{name}^{{commit}}");
             let commit_oid = run_git_text(&self.workdir, ["rev-parse", "--verify", &spec])?;
@@ -193,7 +193,7 @@ impl GitWorkspace {
     /// Loads a 3-way conflict document directly from Git index stages (`ancestor`, `ours`, `theirs`),
     /// falling back to conflict markers in the working file if present.
     pub fn load_three_way_conflict(&self, rel_path: &str) -> VcsResult<ThreeWayDocument> {
-        let rel_norm = rel_path.replace('\\', "/");
+        let rel_norm = validate_repo_rel_path(rel_path)?;
         let is_unmerged = run_git_stdout(
             &self.workdir,
             [

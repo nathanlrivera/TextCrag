@@ -21,7 +21,7 @@ pub use format::{
     format_json, json_fold_range_at_byte, json_path_at_byte, minify_json, sort_json_keys_pretty,
 };
 pub use fuzzy::{fuzzy_match, parse_goto_suffix, FuzzyMatch};
-pub use treesitter_engine::IncrementalTreeCache;
+pub use treesitter_engine::{IncrementalTreeCache, RopeAnalyzeParams};
 pub use workspace_index::{IndexedFile, WorkspaceIndex};
 
 /// Unified entry point: parses & highlights any supported language into a `SyntaxSnapshot`.

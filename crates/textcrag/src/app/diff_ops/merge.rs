@@ -148,21 +148,31 @@ impl TextCragApp {
             return false;
         };
         let observed = crag_core::DiskSnapshot::capture_expected_state_from_path(&dest_abs);
-        if let crag_core::ExpectedDiskState::CaptureFailed(ref reason) = observed {
-            if let Some(m) = self.diff_merge.merge_tabs.get_mut(&mid) {
-                m.expected_output_path = Some(dest_abs.clone());
-                m.expected_output_disk_state = Some(observed.clone());
-                m.destination_warning = Some(MergeDestinationWarning {
-                    path: dest_abs.clone(),
-                    kind: MergeDestinationWarningKind::CaptureFailed(reason.clone()),
-                });
+        let summary = match &observed {
+            crag_core::ExpectedDiskState::CaptureFailed(reason) => {
+                if let Some(m) = self.diff_merge.merge_tabs.get_mut(&mid) {
+                    m.expected_output_path = Some(dest_abs.clone());
+                    m.expected_output_disk_state = Some(observed.clone());
+                    m.destination_warning = Some(MergeDestinationWarning {
+                        path: dest_abs.clone(),
+                        kind: MergeDestinationWarningKind::CaptureFailed(reason.clone()),
+                    });
+                }
+                self.runtime.status_msg = format!(
+                    "Could not inspect destination {}: {reason}",
+                    dest_abs.display()
+                );
+                return false;
             }
-            self.runtime.status_msg = format!(
-                "Could not inspect destination {}: {reason}",
+            crag_core::ExpectedDiskState::Missing => format!(
+                "Destination {} was deleted on disk — review resolution before clicking Recreate & Save",
                 dest_abs.display()
-            );
-            return false;
-        }
+            ),
+            crag_core::ExpectedDiskState::Snapshot(_) => format!(
+                "Destination {} changed on disk — review resolution before clicking Overwrite & Save",
+                dest_abs.display()
+            ),
+        };
         let matches_previous = prev_path.as_deref().is_some_and(|p| {
             crag_core::canonicalize_loose(p) == crag_core::canonicalize_loose(&dest_abs)
         }) && prev_state.as_ref().is_some_and(|prev| {
@@ -176,17 +186,6 @@ impl TextCragApp {
                 format!("Destination {} matches baseline", dest_abs.display());
             return true;
         }
-        let summary = match &observed {
-            crag_core::ExpectedDiskState::Missing => format!(
-                "Destination {} was deleted on disk — review resolution before clicking Recreate & Save",
-                dest_abs.display()
-            ),
-            crag_core::ExpectedDiskState::Snapshot(_) => format!(
-                "Destination {} changed on disk — review resolution before clicking Overwrite & Save",
-                dest_abs.display()
-            ),
-            crag_core::ExpectedDiskState::CaptureFailed(_) => unreachable!(),
-        };
         if let Some(m) = self.diff_merge.merge_tabs.get_mut(&mid) {
             m.destination_warning = Some(MergeDestinationWarning {
                 path: dest_abs,

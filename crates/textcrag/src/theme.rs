@@ -140,6 +140,7 @@ pub(crate) struct ThemePalette {
     pub(crate) folder_color: Color32,
     pub(crate) button_bg: Color32,
     pub(crate) button_primary_bg: Color32,
+    pub(crate) button_primary_hover_bg: Color32,
     pub(crate) inset_radius: f32,
     pub(crate) inset_gap: f32,
     pub(crate) control_radius: u8,
@@ -219,6 +220,7 @@ impl ThemePalette {
                 folder_color: Color32::from_rgb(0x8F, 0x94, 0x9B),
                 button_bg: Color32::from_rgb(0x2B, 0x2F, 0x36),
                 button_primary_bg: Color32::from_rgb(0x2F, 0x66, 0x68),
+                button_primary_hover_bg: Color32::from_rgb(0x3A, 0x7C, 0x7E),
                 inset_radius: 8.0,
                 inset_gap: 8.0,
                 control_radius: 6,
@@ -293,6 +295,7 @@ impl ThemePalette {
                 folder_color: Color32::from_rgb(0x7A, 0x7F, 0x8A),
                 button_bg: Color32::from_rgb(0x1C, 0x1E, 0x24),
                 button_primary_bg: Color32::from_rgb(0x2B, 0x62, 0xB8),
+                button_primary_hover_bg: Color32::from_rgb(0x36, 0x72, 0xCF),
                 inset_radius: 8.0,
                 inset_gap: 8.0,
                 control_radius: 6,
@@ -367,6 +370,7 @@ impl ThemePalette {
                 folder_color: Color32::from_rgb(0x6B, 0x72, 0x80),
                 button_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
                 button_primary_bg: Color32::from_rgb(0x25, 0x63, 0xEB),
+                button_primary_hover_bg: Color32::from_rgb(0x1D, 0x4E, 0xD8),
                 inset_radius: 8.0,
                 inset_gap: 8.0,
                 control_radius: 6,
@@ -441,6 +445,7 @@ impl ThemePalette {
                 folder_color: Color32::from_rgb(0xFF, 0xCC, 0x44),
                 button_bg: Color32::from_rgb(0x18, 0x18, 0x18),
                 button_primary_bg: Color32::from_rgb(0x00, 0x55, 0xAA),
+                button_primary_hover_bg: Color32::from_rgb(0x1A, 0xEB, 0xFF),
                 inset_radius: 0.0,
                 inset_gap: 0.0,
                 control_radius: 3,
@@ -550,15 +555,7 @@ impl ThemePalette {
     /// Primary button hover fill preserving WCAG AA contrast (>= 4.5:1, and AAA >= 7:1 in High Contrast)
     /// against [`ThemePalette::contrast_fg_on`].
     pub(crate) fn button_primary_hover_bg(&self) -> Color32 {
-        if self.is_high_contrast {
-            self.tab_underline
-        } else if self.is_light {
-            Color32::from_rgb(0x1D, 0x4E, 0xD8)
-        } else if self.button_primary_bg == Color32::from_rgb(0x2B, 0x62, 0xB8) {
-            Color32::from_rgb(0x36, 0x72, 0xCF)
-        } else {
-            Color32::from_rgb(0x3A, 0x7C, 0x7E)
-        }
+        self.button_primary_hover_bg
     }
 
     pub(crate) fn vcs_color(&self, status: FileVcsStatus) -> Color32 {

@@ -106,10 +106,12 @@ impl GitWorkspace {
             .filter(|e| e.oid.eq_ignore_ascii_case(target_oid))
             .collect();
         match matches.as_slice() {
-            [] => Err(VcsError::from(format!(
-                "Stash {} no longer exists; nothing was modified",
-                &target_oid[..target_oid.len().min(7)]
-            ))),
+            [] => {
+                let short: String = target_oid.chars().take(7).collect();
+                Err(VcsError::from(format!(
+                    "Stash {short} no longer exists; nothing was modified"
+                )))
+            }
             [entry] => {
                 let selector = format!("stash@{{{}}}", entry.index);
                 let resolved = run_git_text(&self.workdir, ["rev-parse", "--verify", &selector])?;

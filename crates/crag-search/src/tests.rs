@@ -9,6 +9,7 @@ pub(crate) fn mock_analyze_document(lang: LanguageId, text: &str, version: u64) 
     let mut snap = SyntaxSnapshot {
         language: lang,
         buffer_version: version,
+        snapshot_id: SyntaxSnapshot::next_snapshot_id(),
         is_analyzed: true,
         lines: Vec::new(),
         folds: Vec::new(),

@@ -163,6 +163,14 @@ fn unc_verbatim_stripping_watch_filter_remove_buffer_and_save_buffer_as() {
         "/repo/node_modules/pkg/a.js"
     )));
     assert!(!is_ignored_watch_path(Path::new("/repo/src/main.rs")));
+    assert!(!is_ignored_watch_path_under(
+        Some(Path::new("/Users/dev/target/app")),
+        Path::new("/Users/dev/target/app/src/main.rs")
+    ));
+    assert!(is_ignored_watch_path_under(
+        Some(Path::new("/Users/dev/target/app")),
+        Path::new("/Users/dev/target/app/target/debug/bin")
+    ));
 
     let (tx, rx) = unbounded();
     let ignored_ev = Event::new(EventKind::Modify(notify::event::ModifyKind::Any))
@@ -271,4 +279,31 @@ fn rename_directory_remaps_open_descendants_without_affecting_siblings() {
         fs::read_to_string(dir_renamed.join("relocated.txt")).unwrap(),
         "top_v1_unsaved"
     );
+}
+
+#[test]
+fn rename_path_clears_displaced_conflicts_and_id_for_canonical_path_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src.txt");
+    let dst = tmp.path().join("dst.txt");
+    fs::write(&src, "src_v1\n").unwrap();
+    fs::write(&dst, "dst_v1\n").unwrap();
+
+    let mut vfs = WorkspaceVfs::new();
+    let id_src = vfs.open_file(&src).unwrap();
+    let id_dst = vfs.open_file(&dst).unwrap();
+
+    let canon_dst = canonicalize_loose(&dst);
+    assert_eq!(vfs.id_for_canonical_path(&canon_dst), Some(id_dst));
+
+    // Queue an active conflict on `dst` (which is clean and will be evicted on displacement).
+    fs::write(&dst, "dst_external\n").unwrap();
+    vfs.queue_conflict_from_disk(id_dst);
+    assert!(vfs.has_conflict(id_dst));
+
+    vfs.rename_path(&src, &dst);
+    assert_eq!(vfs.id_for_canonical_path(&canon_dst), Some(id_src));
+    assert!(!vfs.has_conflict(id_dst));
+    assert!(!vfs.has_dismissed_conflict(id_dst));
+    assert!(vfs.conflicts().is_empty());
 }

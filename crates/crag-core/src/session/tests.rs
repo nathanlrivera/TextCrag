@@ -47,6 +47,7 @@ fn session_state_roundtrip_and_corrupt_or_version_mismatch_fallback() {
                     &DiskSnapshot::from_bytes_and_meta(b"fn orig() {}\n", None),
                 )),
                 encoding: FileEncoding::Utf8,
+                utf16_bom: true,
                 line_ending: LineEnding::Lf,
                 indent_style: IndentStyle::Spaces(4),
                 language_override: None,
@@ -59,6 +60,7 @@ fn session_state_roundtrip_and_corrupt_or_version_mismatch_fallback() {
                 dirty_text: Some("{\"a\":1}".into()),
                 disk_baseline: None,
                 encoding: FileEncoding::Utf8Bom,
+                utf16_bom: true,
                 line_ending: LineEnding::CrLf,
                 indent_style: IndentStyle::Tabs(4),
                 language_override: Some("JSON".into()),
@@ -71,10 +73,14 @@ fn session_state_roundtrip_and_corrupt_or_version_mismatch_fallback() {
     let loaded = SessionState::load_from_path(&path).expect("valid session");
     assert_eq!(loaded, state);
 
-    // Corrupt JSON returns None
+    // Corrupt JSON returns None and backs up corrupt session file
     let corrupt_path = tmp.path().join("corrupt.json");
     fs::write(&corrupt_path, "{broken").unwrap();
     assert!(SessionState::load_from_path(&corrupt_path).is_none());
+    assert_eq!(
+        fs::read_to_string(corrupt_path.with_extension("json.corrupt.bak")).unwrap(),
+        "{broken"
+    );
 
     // Unsupported version returns None
     let mut bad_ver = state;
@@ -162,6 +168,7 @@ fn portable_session_save_and_load_default_child() {
             dirty_text: Some("hello portable".into()),
             disk_baseline: None,
             encoding: FileEncoding::Utf8,
+            utf16_bom: true,
             line_ending: LineEnding::Lf,
             indent_style: IndentStyle::Spaces(4),
             language_override: None,

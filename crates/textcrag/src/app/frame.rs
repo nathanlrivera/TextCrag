@@ -60,7 +60,7 @@ impl TextCragApp {
             }
         }
         let in_dpi_transition = self.sync_window_and_dpi(ctx);
-        self.poll_autosave_and_fs(ctx, in_dpi_transition);
+        let idle_poll_interval = self.poll_autosave_and_fs(ctx, in_dpi_transition);
 
         // Guard OS window close when dirty buffers/tabs remain (attempting Auto-Save first if enabled)
         if ctx.input(|i| i.viewport().close_requested()) && !self.runtime.allow_immediate_close {
@@ -105,6 +105,17 @@ impl TextCragApp {
         if self.diff_merge.pending_cli_close {
             self.diff_merge.pending_cli_close = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+
+        // Schedule reactive repaints while idle so external disk reloads, conflict banners,
+        // Follow Tail log updates, and idle Auto-Save run without waiting for keyboard input.
+        // Scheduling at the end of `render_frame` with a 50ms floor ensures slow frames never
+        // expire the timer before `ctx.run` finishes (preserving `repaint_delay > 0`).
+        if let Some(poll_interval) = idle_poll_interval {
+            let remaining = poll_interval
+                .saturating_sub(self.runtime.last_fs_poll.elapsed())
+                .max(Duration::from_millis(50));
+            ctx.request_repaint_after(remaining);
         }
     }
 
@@ -388,7 +399,11 @@ impl TextCragApp {
         in_dpi_transition
     }
 
-    fn poll_autosave_and_fs(&mut self, ctx: &egui::Context, in_dpi_transition: bool) {
+    fn poll_autosave_and_fs(
+        &mut self,
+        ctx: &egui::Context,
+        in_dpi_transition: bool,
+    ) -> Option<Duration> {
         // Auto-Save on focus loss (debounced 250ms so OS drag/snap focus flickers don't stall UI)
         let focused_now = ctx.input(|i| i.focused);
         let regained_focus = focused_now && !self.runtime.was_focused;
@@ -570,14 +585,7 @@ impl TextCragApp {
             }
         }
 
-        // Schedule reactive repaints while idle so external disk reloads, conflict banners,
-        // Follow Tail log updates, and idle Auto-Save run without waiting for keyboard input.
-        if has_follow_tail || has_disk_buffer {
-            let remaining = poll_interval
-                .saturating_sub(self.runtime.last_fs_poll.elapsed())
-                .max(Duration::from_millis(16));
-            ctx.request_repaint_after(remaining);
-        }
+        (has_follow_tail || has_disk_buffer).then_some(poll_interval)
     }
 
     fn collect_frame_shortcuts(&mut self, ctx: &egui::Context, dispatched: &mut Vec<ActionId>) {

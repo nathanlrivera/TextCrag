@@ -129,7 +129,7 @@ impl GitLogPaneState {
         clamp_selected_idx(self.rows.len(), &mut self.selected_idx);
         if focused
             && !ui.ctx().wants_keyboard_input()
-            && !self.has_open_modal()
+            && !modal_open
             && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
         {
             ui.input(|i| {
@@ -367,12 +367,11 @@ impl GitLogPaneState {
             egui::Frame::NONE
                 .inner_margin(egui::Margin::symmetric(0, 6))
                 .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     egui::ScrollArea::vertical()
                         .id_salt("git_graph_scroll")
                         .auto_shrink([false, false])
                         .show_rows(ui, row_h, total_rows, |ui, row_range| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-
                             if nav_scroll_needed && !row_range.contains(&self.selected_idx) {
                                 let origin_y = ui.cursor().min.y - (row_range.start as f32) * row_h;
                                 let target_rect = Rect::from_min_size(
@@ -898,7 +897,8 @@ impl GitLogPaneState {
                             let clip_r = Rect::from_min_max(
                                 Pos2::new(tx, fr.min.y),
                                 Pos2::new((fr.max.x - 14.0).max(tx + 12.0), fr.max.y),
-                            );
+                            )
+                            .intersect(ui.clip_rect());
                             ui.painter().with_clip_rect(clip_r).text(
                                 Pos2::new(tx, fr.center().y),
                                 egui::Align2::LEFT_CENTER,

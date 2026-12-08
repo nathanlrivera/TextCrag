@@ -27,8 +27,8 @@ use self::keyboard_and_menus::{
 use self::layout::{
     build_visible_lines_compact, build_visible_lines_from_log_filter, hash_collapsed_folds,
     hash_fold_regions, max_scroll_y, pos_to_line_col_and_vcol, unfold_enclosing_folds,
-    visible_row_for_line, GutterMetrics, GutterMetricsInput, PointerHitMetrics, SoftWrapCacheKey,
-    SoftWrapLayout, VisibleLines,
+    visible_row_for_line, FoldedLinesCacheKey, GutterMetrics, GutterMetricsInput,
+    PointerHitMetrics, SoftWrapCacheKey, SoftWrapLayout, VisibleLines,
 };
 use self::log_filter_state::{render_binary_file_banner, render_large_or_log_banner};
 use self::paint::{paint_editor_canvas, CachedLargeSlice, EditorRowsPaintCtx};
@@ -81,6 +81,7 @@ pub(crate) struct EditorViewState {
     /// Active OS IME composition preedit text painted inline at the primary caret.
     ime_preedit: Option<String>,
     large_slice_cache: Option<Arc<CachedLargeSlice>>,
+    folded_lines_cache: Option<(FoldedLinesCacheKey, Arc<Vec<usize>>)>,
     soft_wrap_cache: Option<Arc<SoftWrapLayout>>,
     cached_snap_folds_key: Option<SyntaxCacheKey>,
     cached_snap_folds: Arc<[FoldRegion]>,
@@ -103,6 +104,7 @@ impl Default for EditorViewState {
             rect_dragging: false,
             ime_preedit: None,
             large_slice_cache: None,
+            folded_lines_cache: None,
             soft_wrap_cache: None,
             cached_snap_folds_key: None,
             cached_snap_folds: Arc::from([]),
@@ -117,6 +119,10 @@ impl EditorViewState {
         self.soft_wrap_cache
             .as_ref()
             .map(|c| c.row_lines.as_slice())
+    }
+
+    pub(crate) fn snap_folds_arc(&self) -> Arc<[FoldRegion]> {
+        Arc::clone(&self.cached_snap_folds)
     }
 
     pub(super) fn sync_snap_folds(&mut self, snap: &SyntaxSnapshot) {
@@ -163,7 +169,7 @@ impl EditorViewState {
                 .unwrap_or_else(|| visible_lines.line_to_row_or_insert(line))
         };
         let y = display_row as f32 * line_height;
-        let margin = line_height * 2.0;
+        let margin = (line_height * 2.0).min(((viewport_height - line_height) * 0.5).max(0.0));
         if y < self.scroll_y + margin {
             self.scroll_y = (y - margin).max(0.0);
         } else if y + line_height > self.scroll_y + viewport_height - margin {
@@ -273,21 +279,43 @@ pub(crate) struct EditorViewportOutcome {
     pub(crate) dispatched_actions: Vec<ActionId>,
 }
 
-fn build_visible_lines_for_viewport(
+pub(super) fn build_visible_lines_for_viewport(
     buf: &TextBuffer,
-    view: &EditorViewState,
+    view: &mut EditorViewState,
     ctx_data: &EditorViewportContext<'_>,
 ) -> VisibleLines {
     let total_lines = buf.len_lines();
     if let Some(ref vis) = view.log_filter.visible_lines {
         build_visible_lines_from_log_filter(vis, total_lines)
+    } else if view.collapsed_folds.is_empty() {
+        view.folded_lines_cache = None;
+        VisibleLines::Unfolded(total_lines)
     } else {
-        build_visible_lines_compact(
+        let key = FoldedLinesCacheKey {
+            buf_version: buf.version,
+            total_lines,
+            snap_folds_len: ctx_data.snap.folds.len(),
+            snap_folds_hash: hash_fold_regions(&ctx_data.snap.folds),
+            custom_folds_len: view.custom_folds.len(),
+            custom_folds_hash: hash_fold_regions(&view.custom_folds),
+            collapsed_len: view.collapsed_folds.len(),
+            collapsed_hash: hash_collapsed_folds(&view.collapsed_folds),
+        };
+        if let Some((cached_key, ref cached_arc)) = view.folded_lines_cache {
+            if cached_key == key {
+                return VisibleLines::Folded(Arc::clone(cached_arc));
+            }
+        }
+        let built = build_visible_lines_compact(
             total_lines,
             &ctx_data.snap.folds,
             &view.custom_folds,
             &view.collapsed_folds,
-        )
+        );
+        if let VisibleLines::Folded(ref arc) = built {
+            view.folded_lines_cache = Some((key, Arc::clone(arc)));
+        }
+        built
     }
 }
 

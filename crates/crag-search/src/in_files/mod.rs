@@ -155,6 +155,8 @@ fn search_single_file(
     let mut cur_char = 0usize;
     let mut cur_line = 0usize;
     let mut line_start_char = 0usize;
+    let mut cur_line_start_byte = 0usize;
+    let mut cur_line_end_byte = text.find('\n').unwrap_or(text.len());
 
     for m in iter {
         if ctx.cancel.load(Ordering::Relaxed) {
@@ -205,11 +207,13 @@ fn search_single_file(
             }
         }
 
-        let line_start_byte = text[..m.start()].rfind('\n').map_or(0, |idx| idx + 1);
-        let line_end_byte = text[m.start()..]
-            .find('\n')
-            .map_or(text.len(), |off| m.start() + off);
-        let line_slice = &text[line_start_byte..line_end_byte];
+        if m.start() > cur_line_end_byte {
+            cur_line_start_byte = text[..m.start()].rfind('\n').map_or(0, |idx| idx + 1);
+            cur_line_end_byte = text[m.start()..]
+                .find('\n')
+                .map_or(text.len(), |off| m.start() + off);
+        }
+        let line_slice = &text[cur_line_start_byte..cur_line_end_byte];
         let end_line = cur_line;
         let col_end = end_char - line_start_char;
 

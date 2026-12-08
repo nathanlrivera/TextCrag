@@ -24,6 +24,10 @@ fn all_variants_have_display_name_badge_and_comments() {
         Some(LanguageId::Rust)
     );
     assert_eq!(LanguageId::from_display_name("nonexistent_lang"), None);
+    assert_ne!(
+        LanguageId::Tsx.badge().tag,
+        LanguageId::PlainLog.badge().tag
+    );
     // Spot-check comment tokens across every comment-style group
     assert_eq!(LanguageId::Rust.comments().line, "//");
     assert_eq!(LanguageId::Css.comments().line, "/*");
@@ -101,6 +105,15 @@ fn from_fence_tag_covers_all_aliases_and_unknown() {
         ("pwsh", LanguageId::PowerShell),
         ("ini", LanguageId::IniConf),
         ("env", LanguageId::IniConf),
+        ("mjs", LanguageId::JavaScript),
+        ("cts", LanguageId::TypeScript),
+        ("mdx", LanguageId::Markdown),
+        ("jsonl", LanguageId::Json),
+        ("tfvars", LanguageId::Hcl),
+        ("ksh", LanguageId::Bash),
+        ("psm1", LanguageId::PowerShell),
+        ("heex", LanguageId::Elixir),
+        ("plist", LanguageId::Xml),
         ("csv", LanguageId::Csv),
         ("tsv", LanguageId::Csv),
     ];

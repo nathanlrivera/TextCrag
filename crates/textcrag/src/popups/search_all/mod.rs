@@ -15,6 +15,15 @@ use crag_syntax::{LanguageId, WorkspaceIndex};
 use egui::{Color32, CornerRadius, FontId, Key, Margin, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use std::path::{Path, PathBuf};
 
+pub(crate) struct SearchAllContext<'a> {
+    pub(crate) index: &'a WorkspaceIndex,
+    pub(crate) recent_files: &'a [PathBuf],
+    pub(crate) project_root: Option<&'a Path>,
+    pub(crate) keymap: &'a KeymapRegistry,
+    pub(crate) cfg: &'a AppConfig,
+    pub(crate) pal: &'a ThemePalette,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SearchAllTab {
     All,
@@ -123,17 +132,23 @@ impl SearchAllState {
         self.focus_input = true;
     }
 
-    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn suspend_for_blocking_modal(&mut self) {
+        self.was_open = false;
+    }
+
     pub(crate) fn show(
         &mut self,
         ctx: &egui::Context,
-        index: &WorkspaceIndex,
-        recent_files: &[PathBuf],
-        project_root: Option<&Path>,
-        keymap: &KeymapRegistry,
-        cfg: &AppConfig,
-        pal: &ThemePalette,
+        input: &SearchAllContext<'_>,
     ) -> SearchAllOutcome {
+        let SearchAllContext {
+            index,
+            recent_files,
+            project_root,
+            keymap,
+            cfg,
+            pal,
+        } = *input;
         let mut outcome = SearchAllOutcome::default();
         if !self.open {
             self.was_open = false;

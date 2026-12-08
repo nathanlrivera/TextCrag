@@ -55,7 +55,7 @@ pub(crate) enum VisibleLines {
     /// All lines `0..total_lines` are visible in 1:1 order (zero heap allocation).
     Unfolded(usize),
     /// Sorted list of visible buffer line indices when one or more folds are collapsed.
-    Folded(Vec<usize>),
+    Folded(Arc<Vec<usize>>),
     /// Shared sorted list of visible buffer line indices when Live Log Filter is active (zero per-frame clone).
     Filtered(Arc<Vec<usize>>),
 }
@@ -65,8 +65,7 @@ impl VisibleLines {
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::Unfolded(n) => *n,
-            Self::Folded(v) => v.len(),
-            Self::Filtered(v) => v.len(),
+            Self::Folded(v) | Self::Filtered(v) => v.len(),
         }
     }
 
@@ -79,8 +78,7 @@ impl VisibleLines {
     pub(crate) fn row_to_line(&self, row: usize) -> Option<usize> {
         match self {
             Self::Unfolded(n) => (row < *n).then_some(row),
-            Self::Folded(v) => v.get(row).copied(),
-            Self::Filtered(v) => v.get(row).copied(),
+            Self::Folded(v) | Self::Filtered(v) => v.get(row).copied(),
         }
     }
 
@@ -88,8 +86,7 @@ impl VisibleLines {
     pub(crate) fn line_to_row(&self, line: usize) -> Option<usize> {
         match self {
             Self::Unfolded(n) => (line < *n).then_some(line),
-            Self::Folded(v) => v.binary_search(&line).ok(),
-            Self::Filtered(v) => v.binary_search(&line).ok(),
+            Self::Folded(v) | Self::Filtered(v) => v.binary_search(&line).ok(),
         }
     }
 
@@ -97,8 +94,7 @@ impl VisibleLines {
     pub(super) fn line_to_row_or_insert(&self, line: usize) -> usize {
         match self {
             Self::Unfolded(n) => line.min(*n),
-            Self::Folded(v) => v.binary_search(&line).unwrap_or_else(|i| i),
-            Self::Filtered(v) => v.binary_search(&line).unwrap_or_else(|i| i),
+            Self::Folded(v) | Self::Filtered(v) => v.binary_search(&line).unwrap_or_else(|i| i),
         }
     }
 }
@@ -203,6 +199,19 @@ pub(crate) fn build_visible_lines(
     visible
 }
 
+/// Cache key for compact [`VisibleLines::Folded`] indices on `EditorViewState`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct FoldedLinesCacheKey {
+    pub(super) buf_version: u64,
+    pub(super) total_lines: usize,
+    pub(super) snap_folds_len: usize,
+    pub(super) snap_folds_hash: u64,
+    pub(super) custom_folds_len: usize,
+    pub(super) custom_folds_hash: u64,
+    pub(super) collapsed_len: usize,
+    pub(super) collapsed_hash: u64,
+}
+
 /// Computes a compact [`VisibleLines`] mapping, allocating zero bytes when `collapsed` is empty.
 pub(crate) fn build_visible_lines_compact(
     total_lines: usize,
@@ -225,7 +234,7 @@ pub(crate) fn build_visible_lines_compact(
         }
         line += 1;
     }
-    VisibleLines::Folded(visible)
+    VisibleLines::Folded(Arc::new(visible))
 }
 
 /// Wraps a sorted live-log-filter visible-line list in `O(1)` when all entries are in-bounds,
@@ -383,7 +392,7 @@ pub(super) struct GutterMetrics {
 
 impl GutterMetrics {
     pub(super) fn compute(input: GutterMetricsInput) -> Self {
-        let blame_width = if input.show_blame && input.has_blame_lines && !input.compact_embed {
+        let mut blame_width = if input.show_blame && input.has_blame_lines && !input.compact_embed {
             (185.0 * input.scale).round()
         } else {
             0.0
@@ -404,21 +413,25 @@ impl GutterMetrics {
         } else {
             (22.0 * input.scale).round()
         };
-        let left_gutter_w = blame_width + line_num_w + fold_vcs_w;
+        let raw_left_gutter_w = blame_width + line_num_w + fold_vcs_w;
         let right_gutter_w = if input.compact_embed {
             10.0
         } else {
             (16.0 * input.scale).round().max(16.0)
         };
+        let max_left_gutter_w = (input.full_rect.width() - right_gutter_w - 20.0).max(0.0);
+        let left_gutter_w = raw_left_gutter_w.min(max_left_gutter_w);
+        if raw_left_gutter_w > max_left_gutter_w {
+            blame_width = blame_width.min((max_left_gutter_w - (line_num_w + fold_vcs_w)).max(0.0));
+        }
         let code_pad_x = (14.0 * input.scale).round();
 
+        let text_min_x = (input.full_rect.min.x + left_gutter_w).min(input.full_rect.max.x);
+        let text_max_x =
+            (input.full_rect.max.x - right_gutter_w).clamp(text_min_x, input.full_rect.max.x);
         let text_rect = Rect::from_min_max(
-            Pos2::new(input.full_rect.min.x + left_gutter_w, input.full_rect.min.y),
-            Pos2::new(
-                (input.full_rect.max.x - right_gutter_w)
-                    .max(input.full_rect.min.x + left_gutter_w + 20.0),
-                input.full_rect.max.y,
-            ),
+            Pos2::new(text_min_x, input.full_rect.min.y),
+            Pos2::new(text_max_x, input.full_rect.max.y),
         );
         let gutter_rect = Rect::from_min_max(
             input.full_rect.min,

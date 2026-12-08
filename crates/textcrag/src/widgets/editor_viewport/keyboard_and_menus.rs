@@ -29,6 +29,21 @@ fn is_filtered_or_folded(visible_lines: &VisibleLines) -> bool {
     !matches!(visible_lines, VisibleLines::Unfolded(_))
 }
 
+fn safe_byte_slice(s: &str, start: usize, end: usize) -> &str {
+    let mut st = start.min(s.len());
+    while st > 0 && !s.is_char_boundary(st) {
+        st -= 1;
+    }
+    let mut en = end.min(s.len());
+    while en > st && !s.is_char_boundary(en) {
+        en -= 1;
+    }
+    if en < st {
+        en = st;
+    }
+    &s[st..en]
+}
+
 fn move_carets_visual_vertical(
     buf: &TextBuffer,
     carets: &mut CaretSet,
@@ -52,8 +67,7 @@ fn move_carets_visual_vertical(
             let cur_vcol = if let Some(drow) = wrap.rows.get(cur_row) {
                 if drow.line_idx == line {
                     let line_cow = buf.line_cow_no_nl(line);
-                    let seg_str = &line_cow
-                        [drow.start_byte.min(line_cow.len())..drow.end_byte.min(line_cow.len())];
+                    let seg_str = safe_byte_slice(&line_cow, drow.start_byte, drow.end_byte);
                     char_col_to_visual_col(seg_str, col.saturating_sub(drow.start_char), tab_width)
                 } else {
                     0
@@ -83,8 +97,7 @@ fn move_carets_visual_vertical(
             } else {
                 let tdrow = wrap.rows[target_i as usize];
                 let tline_cow = buf.line_cow_no_nl(tdrow.line_idx);
-                let tseg_str = &tline_cow
-                    [tdrow.start_byte.min(tline_cow.len())..tdrow.end_byte.min(tline_cow.len())];
+                let tseg_str = safe_byte_slice(&tline_cow, tdrow.start_byte, tdrow.end_byte);
                 let local_char = visual_col_to_char_col(tseg_str, pref, tab_width);
                 let mut new_col = tdrow.start_char + local_char;
                 if !tdrow.is_last_seg
@@ -728,4 +741,46 @@ pub(super) fn show_editor_context_menu(
             out,
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::layout::{SoftWrapCacheKey, SoftWrapLayout, VisibleLines};
+    use super::{move_carets_visual_vertical, safe_byte_slice};
+    use crag_core::{BufferId, CaretSet, TextBuffer};
+
+    #[test]
+    fn safe_byte_slice_and_visual_vertical_handle_stale_utf8_wrap() {
+        assert_eq!(safe_byte_slice("a😀b", 2, 10), "😀b");
+        assert_eq!(safe_byte_slice("a😀b", 2, 3), "");
+        assert_eq!(safe_byte_slice("a😀b", 0, 4), "a");
+
+        let buf = TextBuffer::from_str(BufferId(940), "utf8_wrap.txt", "a😀b\ncd\n");
+        let vis = VisibleLines::Unfolded(2);
+        let mut stale = SoftWrapLayout::build(
+            &buf,
+            &vis,
+            SoftWrapCacheKey {
+                buf_version: buf.version,
+                wrap_cols: 80,
+                tab_width: 4,
+                total_lines: 2,
+                collapsed_count: 0,
+                collapsed_hash: 0,
+                custom_folds_count: 0,
+                custom_folds_hash: 0,
+                snap_folds_count: 0,
+                snap_folds_hash: 0,
+                filter_gen: 0,
+            },
+        );
+        // Simulate stale wrap byte bounds splitting inside the 4-byte emoji (bytes 1..5).
+        stale.rows[0].start_byte = 2;
+        stale.rows[0].end_byte = 4;
+
+        let mut carets = CaretSet::single(1);
+        move_carets_visual_vertical(&buf, &mut carets, 1, false, &vis, Some(&stale), 4);
+        let (line, _) = buf.char_to_line_col(carets.primary().head);
+        assert_eq!(line, 1);
+    }
 }

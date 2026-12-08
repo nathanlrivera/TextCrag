@@ -767,9 +767,12 @@ fn cli_diff_relative_filename_discovers_git_repo_from_non_empty_parent() {
     assert_eq!(rel_right.parent(), Some(Path::new("")));
     assert_eq!(
         cli_parent_dir(&rel_right, &left_in_repo),
-        Some(repo_dir.as_path())
+        Some(repo_dir.clone())
     );
-    assert_eq!(cli_parent_dir(Path::new("a.txt"), Path::new("b.txt")), None);
+    assert_eq!(
+        cli_parent_dir(Path::new("a.txt"), Path::new("b.txt")),
+        std::env::current_dir().ok()
+    );
 
     let app = build_app_from_invocation(
         CliInvocation::DiffFiles(left_in_repo, rel_right),
@@ -1073,4 +1076,69 @@ fn treesitter_query_snapshots_preserve_crag_search_lexical_context_filtering() {
             "{lang:?} string partition mismatch"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn parse_cli_invocation_os_preserves_non_utf8_paths() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let raw = OsString::from_vec(b"dir/\xff_non_utf8.txt".to_vec());
+    let stripped = strip_macos_launch_args_os(&[OsString::from("-psn_0_99"), raw.clone()], true);
+    assert_eq!(stripped, vec![raw.clone()]);
+    assert_eq!(
+        parse_cli_invocation_os(&stripped),
+        CliInvocation::OpenTargets(vec![CliTarget {
+            path: PathBuf::from(&raw),
+            line: None,
+            col: None,
+        }])
+    );
+}
+
+#[test]
+fn cli_diff_merge_skip_keymap_onboarding_and_preserve_space_and_cwd() {
+    let dir = tempfile::tempdir().unwrap();
+    let f_left = dir.path().join("left.txt");
+    let f_right = dir.path().join("right.txt");
+    std::fs::write(&f_left, "a\n").unwrap();
+    std::fs::write(&f_right, "b\n").unwrap();
+
+    let fresh_cfg = crag_core::AppConfig {
+        keymap_onboarded: false,
+        ..Default::default()
+    };
+
+    let diff_app = build_app_from_gui_invocation(
+        GuiInvocation::DiffFiles(f_left.clone(), f_right.clone()),
+        fresh_cfg.clone(),
+        true,
+    );
+    assert!(!diff_app.modals.show_keymap_picker);
+
+    let merge_app = build_app_from_gui_invocation(
+        GuiInvocation::MergeFiles {
+            base: f_left.clone(),
+            local: f_left,
+            remote: f_right.clone(),
+            merged: f_right,
+        },
+        fresh_cfg,
+        true,
+    );
+    assert!(!merge_app.modals.show_keymap_picker);
+
+    assert_eq!(
+        cli_parent_dir(Path::new("a.rs"), Path::new("b.rs")),
+        std::env::current_dir().ok()
+    );
+    assert_eq!(
+        parse_cli_target(" notes.txt:12:3"),
+        CliTarget {
+            path: PathBuf::from(" notes.txt"),
+            line: Some(11),
+            col: Some(2),
+        }
+    );
 }

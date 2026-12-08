@@ -8,7 +8,6 @@ use super::three_way_model::{MergeDestinationWarningKind, MergeTabOutput, MergeT
 use crate::theme::{compact_button, ThemePalette};
 use crate::widgets::editor_viewport::{show_editor_viewport, EditorViewportContext};
 use crate::widgets::icons::{icon_button, paint_icon, UiIcon};
-use crag_core::{AppConfig, KeymapRegistry};
 use crag_vcs::{MergeRegionKind, MergeResolution};
 use egui::{Color32, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2};
 
@@ -234,17 +233,19 @@ impl MergeTabState {
     }
 
     /// Renders the 3-Way Merge resolver edge-to-edge inside an editor tab leaf.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn show_in_tab(
         &mut self,
         ui: &mut egui::Ui,
-        tab_id: u64,
-        group_id: u64,
-        is_focused: bool,
-        cfg: &AppConfig,
-        keymap: &KeymapRegistry,
-        pal: &ThemePalette,
+        render_ctx: &super::DiffTabRenderCtx<'_>,
     ) -> MergeTabOutput {
+        let super::DiffTabRenderCtx {
+            tab_id,
+            group_id,
+            is_focused,
+            cfg,
+            keymap,
+            pal,
+        } = *render_ctx;
         let mut out = MergeTabOutput::default();
         let modal_open = crate::theme::background_blocked_by_modal(ui);
         let line_height = crate::theme::editor_line_height(cfg);
@@ -292,6 +293,7 @@ impl MergeTabState {
         let body_rect =
             Rect::from_min_max(Pos2::new(full_rect.min.x, warn_rect.max.y), full_rect.max);
 
+        self.sync_center_if_edited();
         self.show_toolbar(ui, toolbar_rect, line_height, pal, &mut out);
         self.show_destination_warning_banner(ui, warn_rect, pal, &mut out);
 
@@ -499,6 +501,9 @@ impl MergeTabState {
             }
         }
 
+        // Keep merged region ranges synchronized immediately after any same-frame center edit.
+        self.sync_center_if_edited();
+
         // Paint Dual Straight-Edged Hunk Connector Channels + Accept Left (`⇥`), Accept Right (`⇤`), Ignore (`×`), Both (`+`) buttons
         let p1 = ui.painter_at(r_ch1);
         let p2 = ui.painter_at(r_ch2);
@@ -506,176 +511,217 @@ impl MergeTabState {
         p2.rect_filled(r_ch2, 0.0, pal.chrome_bg);
 
         let mut resolve_req: Option<(usize, MergeResolution)> = None;
-        for r in &self.doc.regions {
-            if r.kind == MergeRegionKind::Unchanged || r.resolution != MergeResolution::Pending {
-                continue;
-            }
-            let col = if r.kind == MergeRegionKind::Conflict {
-                pal.diff_conflict_bg
-            } else {
-                pal.diff_mod_bg
-            };
-            let ly0 = r_ch1.min.y + r.left_range.0 as f32 * line_height - self.left_view.scroll_y;
-            let ly1 = r_ch1.min.y + r.left_range.1 as f32 * line_height - self.left_view.scroll_y;
-            let cy0 =
-                r_ch1.min.y + r.center_range.0 as f32 * line_height - self.center_view.scroll_y;
-            let cy1 =
-                r_ch1.min.y + r.center_range.1 as f32 * line_height - self.center_view.scroll_y;
-            let ry0 = r_ch2.min.y + r.right_range.0 as f32 * line_height - self.right_view.scroll_y;
-            let ry1 = r_ch2.min.y + r.right_range.1 as f32 * line_height - self.right_view.scroll_y;
-
-            paint_hunk_connector(
-                &p1,
-                &HunkConnectorSpec {
-                    x0: r_ch1.min.x,
-                    x1: r_ch1.max.x,
-                    ly0,
-                    ly1: ly1.max(ly0 + 4.0),
-                    ry0: cy0,
-                    ry1: cy1.max(cy0 + 4.0),
-                    fill: col,
-                    stroke_col: pal.border_light,
-                },
+        {
+            let left_vis = self.left_vis_cache.resolve(
+                cfg.soft_wrap,
+                self.left_buf.version,
+                self.left_buf.len_lines(),
+                &self.left_view,
+                &l_snap.folds,
             );
-            paint_hunk_connector(
-                &p2,
-                &HunkConnectorSpec {
-                    x0: r_ch2.min.x,
-                    x1: r_ch2.max.x,
-                    ly0: cy0,
-                    ly1: cy1.max(cy0 + 4.0),
-                    ry0,
-                    ry1: ry1.max(ry0 + 4.0),
-                    fill: col,
-                    stroke_col: pal.border_light,
-                },
+            let center_vis = self.center_vis_cache.resolve(
+                cfg.soft_wrap,
+                self.center_buf.version,
+                self.center_buf.len_lines(),
+                &self.center_view,
+                &c_snap.folds,
             );
-
-            let by1 = f32::midpoint(ly0, cy0).clamp(r_ch1.min.y + 2.0, r_ch1.max.y - btn_sz - 2.0);
-            let b_acc_l =
-                Rect::from_min_size(Pos2::new(r_ch1.min.x + 2.0, by1), Vec2::splat(btn_sz));
-            let b_ign_l = Rect::from_min_size(
-                Pos2::new(r_ch1.max.x - btn_sz - 2.0, by1),
-                Vec2::splat(btn_sz),
+            let right_vis = self.right_vis_cache.resolve(
+                cfg.soft_wrap,
+                self.right_buf.version,
+                self.right_buf.len_lines(),
+                &self.right_view,
+                &r_snap.folds,
             );
-            let resp_al = ui
-                .interact(
-                    b_acc_l,
-                    ui.id().with(("m3_al", group_id, tab_id, r.id)),
-                    Sense::click(),
-                )
-                .on_hover_text("Accept Left (Yours)");
-            let resp_il = ui
-                .interact(
-                    b_ign_l,
-                    ui.id().with(("m3_il", group_id, tab_id, r.id)),
-                    Sense::click(),
-                )
-                .on_hover_text("Ignore");
+            for r in &self.doc.regions {
+                if r.kind == MergeRegionKind::Unchanged || r.resolution != MergeResolution::Pending
+                {
+                    continue;
+                }
+                let col = if r.kind == MergeRegionKind::Conflict {
+                    pal.diff_conflict_bg
+                } else {
+                    pal.diff_mod_bg
+                };
+                let l_row0 = left_vis.line_to_vis_row(r.left_range.0);
+                let l_row1 = left_vis.line_to_vis_row(r.left_range.1.max(r.left_range.0));
+                let c_row0 = center_vis.line_to_vis_row(r.center_range.0);
+                let c_row1 = center_vis.line_to_vis_row(r.center_range.1.max(r.center_range.0));
+                let r_row0 = right_vis.line_to_vis_row(r.right_range.0);
+                let r_row1 = right_vis.line_to_vis_row(r.right_range.1.max(r.right_range.0));
 
-            let al_bg = if resp_al.hovered() {
-                pal.button_primary_hover_bg()
-            } else {
-                pal.button_primary_bg
-            };
-            p1.rect_filled(b_acc_l, 2.0, al_bg);
-            paint_apply_arrow(
-                &p1,
-                b_acc_l.center(),
-                btn_sz * 0.85,
-                true,
-                ThemePalette::contrast_fg_on(al_bg),
-            );
+                let ly0 = r_ch1.min.y + l_row0 as f32 * line_height - self.left_view.scroll_y;
+                let ly1 = r_ch1.min.y + l_row1 as f32 * line_height - self.left_view.scroll_y;
+                let cy0 = r_ch1.min.y + c_row0 as f32 * line_height - self.center_view.scroll_y;
+                let cy1 = r_ch1.min.y + c_row1 as f32 * line_height - self.center_view.scroll_y;
+                let ry0 = r_ch2.min.y + r_row0 as f32 * line_height - self.right_view.scroll_y;
+                let ry1 = r_ch2.min.y + r_row1 as f32 * line_height - self.right_view.scroll_y;
 
-            let il_bg = if resp_il.hovered() {
-                pal.error_color
-            } else if pal.is_high_contrast {
-                pal.surface_raised
-            } else {
-                Color32::from_rgb(0x66, 0x6A, 0x6E)
-            };
-            p1.rect_filled(b_ign_l, 2.0, il_bg);
-            if pal.is_high_contrast {
-                p1.rect_stroke(
-                    b_ign_l,
-                    2.0,
-                    Stroke::new(1.0_f32, pal.border_control),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            paint_icon(
-                &p1,
-                b_ign_l.center(),
-                (btn_sz * 0.72).max(12.0),
-                UiIcon::Close,
-                ThemePalette::contrast_fg_on(il_bg),
-            );
+                let ch1_vis =
+                    ly1.max(cy1) >= r_ch1.min.y - btn_sz && ly0.min(cy0) <= r_ch1.max.y + btn_sz;
+                let ch2_vis =
+                    cy1.max(ry1) >= r_ch2.min.y - btn_sz && cy0.min(ry0) <= r_ch2.max.y + btn_sz;
 
-            if !modal_open && resp_al.clicked() {
-                resolve_req = Some((r.id, MergeResolution::AcceptedLeft));
-                out.clicked_focus = true;
-            }
-            if !modal_open && resp_il.clicked() {
-                resolve_req = Some((r.id, MergeResolution::Ignored));
-                out.clicked_focus = true;
-            }
+                if ch1_vis {
+                    paint_hunk_connector(
+                        &p1,
+                        &HunkConnectorSpec {
+                            x0: r_ch1.min.x,
+                            x1: r_ch1.max.x,
+                            ly0,
+                            ly1: ly1.max(ly0 + 4.0),
+                            ry0: cy0,
+                            ry1: cy1.max(cy0 + 4.0),
+                            fill: col,
+                            stroke_col: pal.border_light,
+                        },
+                    );
 
-            let by2 = f32::midpoint(ry0, cy0).clamp(r_ch2.min.y + 2.0, r_ch2.max.y - btn_sz - 2.0);
-            let b_acc_r =
-                Rect::from_min_size(Pos2::new(r_ch2.min.x + 2.0, by2), Vec2::splat(btn_sz));
-            let b_both = Rect::from_min_size(
-                Pos2::new(r_ch2.max.x - btn_sz - 2.0, by2),
-                Vec2::splat(btn_sz),
-            );
-            let resp_ar = ui
-                .interact(
-                    b_acc_r,
-                    ui.id().with(("m3_ar", group_id, tab_id, r.id)),
-                    Sense::click(),
-                )
-                .on_hover_text("Accept Right (Theirs)");
-            let resp_ab = ui
-                .interact(
-                    b_both,
-                    ui.id().with(("m3_ab", group_id, tab_id, r.id)),
-                    Sense::click(),
-                )
-                .on_hover_text("Accept Both");
+                    let by1 = f32::midpoint(ly0, cy0)
+                        .clamp(r_ch1.min.y + 2.0, r_ch1.max.y - btn_sz - 2.0);
+                    let b_acc_l =
+                        Rect::from_min_size(Pos2::new(r_ch1.min.x + 2.0, by1), Vec2::splat(btn_sz));
+                    let b_ign_l = Rect::from_min_size(
+                        Pos2::new(r_ch1.max.x - btn_sz - 2.0, by1),
+                        Vec2::splat(btn_sz),
+                    );
+                    let resp_al = ui
+                        .interact(
+                            b_acc_l,
+                            ui.id().with(("m3_al", group_id, tab_id, r.id)),
+                            Sense::click(),
+                        )
+                        .on_hover_text("Accept Left (Yours)");
+                    let resp_il = ui
+                        .interact(
+                            b_ign_l,
+                            ui.id().with(("m3_il", group_id, tab_id, r.id)),
+                            Sense::click(),
+                        )
+                        .on_hover_text("Ignore");
 
-            let ar_bg = if resp_ar.hovered() {
-                pal.button_primary_hover_bg()
-            } else {
-                pal.button_primary_bg
-            };
-            p2.rect_filled(b_acc_r, 2.0, ar_bg);
-            paint_apply_arrow(
-                &p2,
-                b_acc_r.center(),
-                btn_sz * 0.85,
-                false,
-                ThemePalette::contrast_fg_on(ar_bg),
-            );
+                    let al_bg = if resp_al.hovered() {
+                        pal.button_primary_hover_bg()
+                    } else {
+                        pal.button_primary_bg
+                    };
+                    p1.rect_filled(b_acc_l, 2.0, al_bg);
+                    paint_apply_arrow(
+                        &p1,
+                        b_acc_l.center(),
+                        btn_sz * 0.85,
+                        true,
+                        ThemePalette::contrast_fg_on(al_bg),
+                    );
 
-            let ab_bg = if resp_ab.hovered() {
-                pal.ok_green
-            } else {
-                pal.vcs_added
-            };
-            p2.rect_filled(b_both, 2.0, ab_bg);
-            paint_plus_icon(
-                &p2,
-                b_both.center(),
-                btn_sz,
-                ThemePalette::contrast_fg_on(ab_bg),
-            );
+                    let il_bg = if resp_il.hovered() {
+                        pal.error_color
+                    } else if pal.is_high_contrast {
+                        pal.surface_raised
+                    } else {
+                        Color32::from_rgb(0x66, 0x6A, 0x6E)
+                    };
+                    p1.rect_filled(b_ign_l, 2.0, il_bg);
+                    if pal.is_high_contrast {
+                        p1.rect_stroke(
+                            b_ign_l,
+                            2.0,
+                            Stroke::new(1.0_f32, pal.border_control),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    paint_icon(
+                        &p1,
+                        b_ign_l.center(),
+                        (btn_sz * 0.72).max(12.0),
+                        UiIcon::Close,
+                        ThemePalette::contrast_fg_on(il_bg),
+                    );
 
-            if !modal_open && resp_ar.clicked() {
-                resolve_req = Some((r.id, MergeResolution::AcceptedRight));
-                out.clicked_focus = true;
-            }
-            if !modal_open && resp_ab.clicked() {
-                resolve_req = Some((r.id, MergeResolution::AcceptedLeftThenRight));
-                out.clicked_focus = true;
+                    if !modal_open && resp_al.clicked() {
+                        resolve_req = Some((r.id, MergeResolution::AcceptedLeft));
+                        out.clicked_focus = true;
+                    }
+                    if !modal_open && resp_il.clicked() {
+                        resolve_req = Some((r.id, MergeResolution::Ignored));
+                        out.clicked_focus = true;
+                    }
+                }
+
+                if ch2_vis {
+                    paint_hunk_connector(
+                        &p2,
+                        &HunkConnectorSpec {
+                            x0: r_ch2.min.x,
+                            x1: r_ch2.max.x,
+                            ly0: cy0,
+                            ly1: cy1.max(cy0 + 4.0),
+                            ry0,
+                            ry1: ry1.max(ry0 + 4.0),
+                            fill: col,
+                            stroke_col: pal.border_light,
+                        },
+                    );
+
+                    let by2 = f32::midpoint(ry0, cy0)
+                        .clamp(r_ch2.min.y + 2.0, r_ch2.max.y - btn_sz - 2.0);
+                    let b_acc_r =
+                        Rect::from_min_size(Pos2::new(r_ch2.min.x + 2.0, by2), Vec2::splat(btn_sz));
+                    let b_both = Rect::from_min_size(
+                        Pos2::new(r_ch2.max.x - btn_sz - 2.0, by2),
+                        Vec2::splat(btn_sz),
+                    );
+                    let resp_ar = ui
+                        .interact(
+                            b_acc_r,
+                            ui.id().with(("m3_ar", group_id, tab_id, r.id)),
+                            Sense::click(),
+                        )
+                        .on_hover_text("Accept Right (Theirs)");
+                    let resp_ab = ui
+                        .interact(
+                            b_both,
+                            ui.id().with(("m3_ab", group_id, tab_id, r.id)),
+                            Sense::click(),
+                        )
+                        .on_hover_text("Accept Both");
+
+                    let ar_bg = if resp_ar.hovered() {
+                        pal.button_primary_hover_bg()
+                    } else {
+                        pal.button_primary_bg
+                    };
+                    p2.rect_filled(b_acc_r, 2.0, ar_bg);
+                    paint_apply_arrow(
+                        &p2,
+                        b_acc_r.center(),
+                        btn_sz * 0.85,
+                        false,
+                        ThemePalette::contrast_fg_on(ar_bg),
+                    );
+
+                    let ab_bg = if resp_ab.hovered() {
+                        pal.ok_green
+                    } else {
+                        pal.vcs_added
+                    };
+                    p2.rect_filled(b_both, 2.0, ab_bg);
+                    paint_plus_icon(
+                        &p2,
+                        b_both.center(),
+                        btn_sz,
+                        ThemePalette::contrast_fg_on(ab_bg),
+                    );
+
+                    if !modal_open && resp_ar.clicked() {
+                        resolve_req = Some((r.id, MergeResolution::AcceptedRight));
+                        out.clicked_focus = true;
+                    }
+                    if !modal_open && resp_ab.clicked() {
+                        resolve_req = Some((r.id, MergeResolution::AcceptedLeftThenRight));
+                        out.clicked_focus = true;
+                    }
+                }
             }
         }
 

@@ -3,6 +3,7 @@
 
 use crate::language::LanguageId;
 use crag_core::ThemeKind;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -224,6 +225,7 @@ pub struct AstRange {
 pub struct SyntaxSnapshot {
     pub language: LanguageId,
     pub buffer_version: u64,
+    pub snapshot_id: u64,
     pub is_analyzed: bool,
     pub lines: Vec<Arc<Vec<HighlightSpan>>>,
     pub folds: Vec<FoldRegion>,
@@ -231,6 +233,12 @@ pub struct SyntaxSnapshot {
 }
 
 impl SyntaxSnapshot {
+    /// Returns a monotonic process-unique identifier for a [`SyntaxSnapshot`].
+    pub fn next_snapshot_id() -> u64 {
+        static NEXT_SNAPSHOT_ID: AtomicU64 = AtomicU64::new(1);
+        NEXT_SNAPSHOT_ID.fetch_add(1, Ordering::Relaxed)
+    }
+
     /// Returns a shared empty line span buffer to avoid per-line heap allocations.
     pub fn empty_line() -> Arc<Vec<HighlightSpan>> {
         static EMPTY: OnceLock<Arc<Vec<HighlightSpan>>> = OnceLock::new();
@@ -241,6 +249,7 @@ impl SyntaxSnapshot {
         Self {
             language,
             buffer_version,
+            snapshot_id: Self::next_snapshot_id(),
             is_analyzed: false,
             lines: vec![Self::empty_line(); line_count.max(1)],
             folds: Vec::new(),
@@ -343,54 +352,37 @@ pub fn build_region_folds_from_markers(
     }
 }
 
-fn scan_region_fold_line(
-    idx: usize,
-    line: &str,
-    stack: &mut Vec<(usize, String)>,
-    out: &mut Vec<FoldRegion>,
-) {
-    match parse_region_marker_line(line) {
-        Some(RegionMarkerKind::Start(label)) => stack.push((idx, label)),
-        Some(RegionMarkerKind::End) => {
-            if let Some((start_line, label)) = stack.pop() {
-                if idx > start_line {
-                    out.push(FoldRegion {
-                        start_line,
-                        end_line: idx,
-                        kind: FoldKind::Region,
-                        placeholder: label,
-                    });
-                }
-            }
-        }
-        None => {}
-    }
-}
-
 /// Scans `#region` / `#endregion` and `// region` / `// endregion` custom markers across any language.
 pub fn extract_region_folds(text: &str, out: &mut Vec<FoldRegion>) {
-    let mut stack: Vec<(usize, String)> = Vec::new();
+    let mut markers = Vec::new();
     for (idx, line) in text.lines().enumerate() {
-        scan_region_fold_line(idx, line, &mut stack, out);
+        if let Some(kind) = parse_region_marker_line(line) {
+            markers.push((idx, kind));
+        }
     }
+    build_region_folds_from_markers(&markers, out);
 }
 
 /// Scans `#region` / `#endregion` custom markers directly from a [`crag_core::ropey::Rope`]
 /// without allocating a full-file `String`.
 pub fn extract_region_folds_from_rope(rope: &crag_core::ropey::Rope, out: &mut Vec<FoldRegion>) {
-    let mut stack: Vec<(usize, String)> = Vec::new();
+    let mut markers = Vec::new();
     let mut scratch = String::new();
     for (idx, line) in rope.lines().enumerate() {
-        if let Some(s) = line.as_str() {
-            scan_region_fold_line(idx, s, &mut stack, out);
+        let kind = if let Some(s) = line.as_str() {
+            parse_region_marker_line(s)
         } else {
             scratch.clear();
             for chunk in line.chunks() {
                 scratch.push_str(chunk);
             }
-            scan_region_fold_line(idx, &scratch, &mut stack, out);
+            parse_region_marker_line(&scratch)
+        };
+        if let Some(k) = kind {
+            markers.push((idx, k));
         }
     }
+    build_region_folds_from_markers(&markers, out);
 }
 
 #[cfg(test)]

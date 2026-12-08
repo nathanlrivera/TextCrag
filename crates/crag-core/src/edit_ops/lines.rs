@@ -16,6 +16,7 @@ pub fn duplicate_line_or_selection(buf: &mut TextBuffer, carets: &mut CaretSet) 
 
     struct DupEdit {
         insert_pos: usize,
+        is_line_dup: bool,
         order: usize,
         inserted: String,
         inserted_chars: usize,
@@ -48,6 +49,7 @@ pub fn duplicate_line_or_selection(buf: &mut TextBuffer, carets: &mut CaretSet) 
                 let inserted_chars = inserted.chars().count();
                 dup_edits.push(DupEdit {
                     insert_pos,
+                    is_line_dup: true,
                     order,
                     inserted,
                     inserted_chars,
@@ -66,6 +68,7 @@ pub fn duplicate_line_or_selection(buf: &mut TextBuffer, carets: &mut CaretSet) 
             let edit_order = dup_edits.len();
             dup_edits.push(DupEdit {
                 insert_pos: end,
+                is_line_dup: false,
                 order: edit_order,
                 inserted: selected,
                 inserted_chars: sel_len,
@@ -78,7 +81,13 @@ pub fn duplicate_line_or_selection(buf: &mut TextBuffer, carets: &mut CaretSet) 
         }
     }
 
-    dup_edits.sort_by_key(|e| (e.insert_pos, e.order));
+    dup_edits.sort_by_key(|e| (e.insert_pos, e.is_line_dup, e.order));
+    let mut shift_by_order = vec![0usize; dup_edits.len()];
+    let mut running_shift = 0usize;
+    for e in &dup_edits {
+        shift_by_order[e.order] = running_shift;
+        running_shift += e.inserted_chars;
+    }
 
     let mut new_carets = orig_carets.to_vec();
     for (idx, target) in targets.into_iter().enumerate() {
@@ -88,11 +97,7 @@ pub fn duplicate_line_or_selection(buf: &mut TextBuffer, carets: &mut CaretSet) 
                 col,
                 line_edit_order,
             } => {
-                let shift_before: usize = dup_edits
-                    .iter()
-                    .take_while(|e| e.order != line_edit_order)
-                    .map(|e| e.inserted_chars)
-                    .sum();
+                let shift_before = shift_by_order[line_edit_order];
                 let new_pos = shift_before + insert_pos + 1 + col;
                 new_carets[idx].anchor = new_pos;
                 new_carets[idx].head = new_pos;
@@ -103,11 +108,7 @@ pub fn duplicate_line_or_selection(buf: &mut TextBuffer, carets: &mut CaretSet) 
                 sel_len,
                 edit_order,
             } => {
-                let shift_before: usize = dup_edits
-                    .iter()
-                    .take_while(|e| e.order != edit_order)
-                    .map(|e| e.inserted_chars)
-                    .sum();
+                let shift_before = shift_by_order[edit_order];
                 new_carets[idx].anchor = shift_before + end;
                 new_carets[idx].head = shift_before + end + sel_len;
                 new_carets[idx].expand_stack.clear();

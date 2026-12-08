@@ -1341,3 +1341,88 @@ fn orphaned_context_menus_global_shortcuts_and_render_order_dropdowns() {
         "Left Split Editor must accept typing again after orphaned Diff dropdown is reaped"
     );
 }
+
+#[test]
+fn modal_blocks_focused_tool_window_shortcuts() {
+    let (dir, main_rs, lib_rs, ws) = make_git_project();
+    std::fs::write(&main_rs, "pub fn needle_a() {}\n").unwrap();
+    std::fs::write(&lib_rs, "pub fn needle_a() {}\n").unwrap();
+    ws.commit_selected(
+        &[crag_vcs::PartialCommitFile {
+            rel_path: "src/lib.rs".into(),
+            selected_hunks: None,
+        }],
+        &HashSet::new(),
+        "second commit",
+        false,
+    )
+    .unwrap();
+    // Re-dirty both files so CommitPane lists 2 files.
+    std::fs::write(&main_rs, "pub fn needle_a() { let a = 1; }\n").unwrap();
+    std::fs::write(&lib_rs, "pub fn needle_a() { let b = 2; }\n").unwrap();
+
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.open_file_at(&main_rs, None, None);
+    app.refresh_git_state();
+
+    // Seed FindResults with 2 matches.
+    app.panels.find_results.opts.query = "needle_a".into();
+    app.panels.find_results.matches = crag_search::search_in_files_report(
+        &crag_search::SearchScope::InProject(dir.path().to_path_buf()),
+        Some(dir.path()),
+        "",
+        &app.panels.find_results.opts,
+        &HashMap::new(),
+        100,
+        None,
+    )
+    .unwrap()
+    .matches;
+    assert!(app.panels.find_results.matches.len() >= 2);
+
+    // 1. ProjectTree: ArrowDown & Delete blocked while Settings modal is open.
+    app.panels.open_left_tw = Some(ToolWindowId::Project);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Project);
+    let canon_main = crag_core::canonicalize_loose(&main_rs);
+    app.panels.project_tree.selected = vec![canon_main.clone()];
+    app.execute_action(&ctx, ActionId::Settings);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = send_key(&ctx, &mut app, Key::ArrowDown, Modifiers::NONE);
+    let _ = send_key(&ctx, &mut app, Key::Delete, Modifiers::NONE);
+    assert_eq!(app.panels.project_tree.selected, vec![canon_main]);
+    assert!(app.panels.project_tree.file_op_modal.is_none());
+
+    // 2. CommitPane: ArrowDown & Space blocked while Settings modal is open.
+    app.panels.open_left_tw = Some(ToolWindowId::Commit);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Commit);
+    app.panels.commit_pane.model.selected_rel = Some("src/lib.rs".into());
+    let checked_before = app.panels.commit_pane.model.checked_files.clone();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = send_key(&ctx, &mut app, Key::ArrowDown, Modifiers::NONE);
+    let _ = send_key(&ctx, &mut app, Key::Space, Modifiers::NONE);
+    assert_eq!(
+        app.panels.commit_pane.model.selected_rel.as_deref(),
+        Some("src/lib.rs")
+    );
+    assert_eq!(app.panels.commit_pane.model.checked_files, checked_before);
+
+    // 3. GitLogPane: ArrowDown blocked while Settings modal is open.
+    app.panels.open_left_tw = None;
+    app.panels.open_bottom_tw = Some(ToolWindowId::GitLog);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::GitLog);
+    let log_idx_before = app.panels.git_log_pane.selected_idx;
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = send_key(&ctx, &mut app, Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(app.panels.git_log_pane.selected_idx, log_idx_before);
+
+    // 4. FindResults: ArrowDown & Delete blocked while Settings modal is open.
+    app.panels.open_bottom_tw = Some(ToolWindowId::Find);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Find);
+    app.panels.find_results.selected_idx = 0;
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let _ = send_key(&ctx, &mut app, Key::ArrowDown, Modifiers::NONE);
+    let _ = send_key(&ctx, &mut app, Key::Delete, Modifiers::NONE);
+    assert_eq!(app.panels.find_results.selected_idx, 0);
+    assert!(app.panels.find_results.excluded.is_empty());
+}

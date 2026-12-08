@@ -431,6 +431,25 @@ fn push_filtered_match(
     });
 }
 
+fn query_has_boundary_or_end_anchor(query: &str) -> bool {
+    let mut escaped = false;
+    for ch in query.chars() {
+        if escaped {
+            if matches!(ch, 'b' | 'B' | 'z' | 'Z') {
+                return true;
+            }
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' => escaped = true,
+            '$' => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 pub(super) fn find_all_with_regex(
     buf: &TextBuffer,
     full: &str,
@@ -462,6 +481,10 @@ pub(super) fn find_all_with_regex(
         };
         let scan_haystack = &full[..scan_end];
 
+        let sel_haystack = &full[..sel_end_byte];
+        let forbid_end_fallback = sel_end_byte < full.len()
+            && (opts.whole_word || query_has_boundary_or_end_anchor(&opts.query));
+
         let init_line = buf.rope.char_to_line(sel_s);
         let mut cursor = CursorState {
             byte: sel_start_byte,
@@ -479,7 +502,35 @@ pub(super) fn find_all_with_regex(
             if m.start() > sel_end_byte {
                 break;
             }
-            if m.start() == m.end() && last_match_end == Some(m.start()) {
+            let matched = if m.end() > sel_end_byte {
+                if !opts.use_regex {
+                    break;
+                }
+                let raw_fallback = re.find_at(sel_haystack, pos);
+                let fallback = raw_fallback.filter(|m2| {
+                    m2.start() <= sel_end_byte && (m2.end() < sel_end_byte || !forbid_end_fallback)
+                });
+                if let Some(m2) = fallback {
+                    m2
+                } else {
+                    if !forbid_end_fallback || raw_fallback.is_none() {
+                        break;
+                    }
+                    let next_from = m.start().max(pos);
+                    if next_from >= sel_end_byte {
+                        break;
+                    }
+                    let ch_len = scan_haystack[next_from..]
+                        .chars()
+                        .next()
+                        .map_or(1, char::len_utf8);
+                    pos = next_from + ch_len;
+                    continue;
+                }
+            } else {
+                m
+            };
+            if matched.start() == matched.end() && last_match_end == Some(matched.start()) {
                 if pos >= sel_end_byte {
                     break;
                 }
@@ -490,22 +541,19 @@ pub(super) fn find_all_with_regex(
                 pos += ch_len;
                 continue;
             }
-            last_match_end = Some(m.end());
-            if m.end() > sel_end_byte {
-                break;
-            }
-            push_filtered_match(full, m, opts, snap, &mut cursor, &mut results);
-            if m.start() == m.end() {
-                if m.end() >= sel_end_byte {
+            last_match_end = Some(matched.end());
+            push_filtered_match(full, matched, opts, snap, &mut cursor, &mut results);
+            if matched.start() == matched.end() {
+                if matched.end() >= sel_end_byte {
                     break;
                 }
-                let ch_len = scan_haystack[m.end()..]
+                let ch_len = scan_haystack[matched.end()..]
                     .chars()
                     .next()
                     .map_or(1, char::len_utf8);
-                pos = m.end() + ch_len;
+                pos = matched.end() + ch_len;
             } else {
-                pos = m.end();
+                pos = matched.end();
             }
         }
         return results;

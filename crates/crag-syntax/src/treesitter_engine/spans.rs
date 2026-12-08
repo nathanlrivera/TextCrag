@@ -3,7 +3,7 @@
 
 use crag_core::ropey::Rope;
 use crag_lang::{HighlightSpan, TokenKind};
-use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 pub(crate) fn compute_line_starts(text: &str) -> Vec<usize> {
     let mut starts = vec![0];
@@ -130,13 +130,28 @@ pub(super) fn push_multiline_span_rope_offset(
         } else {
             total_bytes
         };
-        let mut l_end_byte = if line_idx + 1 < line_count && l_next_byte > l_start_byte {
-            l_next_byte - 1
-        } else {
-            l_next_byte
-        };
-        if l_end_byte > l_start_byte && rope.byte(l_end_byte - 1) == b'\r' {
-            l_end_byte -= 1;
+        let mut l_end_byte = l_next_byte;
+        if line_idx + 1 < line_count && l_end_byte > l_start_byte {
+            let b_last = rope.byte(l_end_byte - 1);
+            if l_end_byte - l_start_byte >= 3
+                && rope.byte(l_end_byte - 3) == 0xE2
+                && rope.byte(l_end_byte - 2) == 0x80
+                && matches!(b_last, 0xA8 | 0xA9)
+            {
+                l_end_byte -= 3;
+            } else if l_end_byte - l_start_byte >= 2
+                && rope.byte(l_end_byte - 2) == 0xC2
+                && b_last == 0x85
+            {
+                l_end_byte -= 2;
+            } else if b_last == b'\n' {
+                l_end_byte -= 1;
+                if l_end_byte > l_start_byte && rope.byte(l_end_byte - 1) == b'\r' {
+                    l_end_byte -= 1;
+                }
+            } else if matches!(b_last, b'\r' | 0x0B | 0x0C) {
+                l_end_byte -= 1;
+            }
         }
         let s_b = start_byte.max(l_start_byte).min(l_end_byte);
         let e_b = end_byte.max(l_start_byte).min(l_end_byte);
@@ -267,14 +282,30 @@ pub(crate) fn normalize_line_spans(spans: &mut Vec<HighlightSpan>) {
             pts.sort_unstable();
             pts.dedup();
 
+            let mut k = 0usize;
+            let mut heap: BinaryHeap<ActiveSpan> = BinaryHeap::with_capacity(cluster.len());
             for seg in pts.windows(2) {
                 let seg_start = seg[0];
                 let seg_end = seg[1];
-                let winner = cluster
-                    .iter()
-                    .filter(|s| s.start_col <= seg_start && s.end_col >= seg_end)
-                    .max_by_key(|s| (Reverse(s.end_col - s.start_col), span_priority(s.kind)));
-                if let Some(w) = winner {
+                while k < cluster.len() && cluster[k].start_col <= seg_start {
+                    let s = cluster[k];
+                    heap.push(ActiveSpan {
+                        len: s.end_col - s.start_col,
+                        prio: span_priority(s.kind),
+                        cluster_idx: k,
+                        end_col: s.end_col,
+                        kind: s.kind,
+                    });
+                    k += 1;
+                }
+                while let Some(&top) = heap.peek() {
+                    if top.end_col <= seg_start {
+                        heap.pop();
+                    } else {
+                        break;
+                    }
+                }
+                if let Some(w) = heap.peek() {
                     if let Some(prev) = out.last_mut() {
                         if prev.end_col == seg_start && prev.kind == w.kind {
                             prev.end_col = seg_end;
@@ -293,4 +324,29 @@ pub(crate) fn normalize_line_spans(spans: &mut Vec<HighlightSpan>) {
     }
 
     *spans = out;
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct ActiveSpan {
+    len: usize,
+    prio: u8,
+    cluster_idx: usize,
+    end_col: usize,
+    kind: TokenKind,
+}
+
+impl Ord for ActiveSpan {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .len
+            .cmp(&self.len)
+            .then_with(|| self.prio.cmp(&other.prio))
+            .then_with(|| self.cluster_idx.cmp(&other.cluster_idx))
+    }
+}
+
+impl PartialOrd for ActiveSpan {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }

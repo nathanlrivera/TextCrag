@@ -14,9 +14,9 @@ pub use disk::{
     is_pending_tail_bytes_error, validate_disk_snapshot, CheckedWriteError, DiskSnapshot,
     ExpectedDiskState,
 };
-pub(crate) use disk::{atomic_write_file, DiskConflictError, PendingTailBytesError};
 #[cfg(test)]
-use disk::{set_before_checked_rename_hook, ATOMIC_TMP_SEQ};
+use disk::{atomic_write_file, set_before_checked_rename_hook, ATOMIC_TMP_SEQ};
+pub(crate) use disk::{atomic_write_private_file, DiskConflictError, PendingTailBytesError};
 #[cfg(test)]
 use encoding::format_binary_hex_preview;
 pub use encoding::{
@@ -532,10 +532,9 @@ impl TextBuffer {
         let before_version = self.text_version;
         let before_bookmarks = self.bookmarks.clone();
         let mut byte_edits = Vec::with_capacity(edits.len());
+        let mut marked_ranges = Vec::with_capacity(edits.len());
         for edit in &edits {
             let be = edit.apply_with_byte_edit(&mut self.rope);
-            self.shift_bookmarks_for_byte_edit(&be);
-            self.shift_modified_lines_for_byte_edit(&be);
             let pure_line_prefix_insert = be.start_col_byte == 0
                 && be.old_end_row == be.start_row
                 && be.old_end_col_byte == 0
@@ -547,11 +546,12 @@ impl TextBuffer {
             } else {
                 be.new_end_row
             };
-            for l in be.start_row..=mark_end_row {
-                self.modified_lines.insert(l);
-            }
+            marked_ranges.push((be.start_row, mark_end_row));
             byte_edits.push(be);
         }
+        self.shift_bookmarks_for_byte_edits(&byte_edits);
+        self.shift_modified_lines_for_byte_edits(&byte_edits);
+        self.mark_modified_lines_after_edits(&byte_edits, &marked_ranges);
         let bookmark_snapshot = if before_bookmarks.is_empty() && self.bookmarks.is_empty() {
             None
         } else {
@@ -609,16 +609,12 @@ impl TextBuffer {
                     step.line_move.map(LineMoveBookmarkOp::inverse),
                 );
             } else {
-                for be in &step.byte_edits {
-                    self.shift_bookmarks_for_byte_edit(be);
-                }
+                self.shift_bookmarks_for_byte_edits(&step.byte_edits);
                 if let Some(op) = step.line_move {
                     op.inverse().apply(&mut self.bookmarks);
                 }
             }
-            for be in &step.byte_edits {
-                self.shift_modified_lines_for_byte_edit(be);
-            }
+            self.shift_modified_lines_for_byte_edits(&step.byte_edits);
             self.record_syntax_edits(step.byte_edits);
             self.version = step.version;
             self.text_version = step.version;
@@ -645,16 +641,12 @@ impl TextBuffer {
                     step.line_move,
                 );
             } else {
-                for be in &step.byte_edits {
-                    self.shift_bookmarks_for_byte_edit(be);
-                }
+                self.shift_bookmarks_for_byte_edits(&step.byte_edits);
                 if let Some(op) = step.line_move {
                     op.apply(&mut self.bookmarks);
                 }
             }
-            for be in &step.byte_edits {
-                self.shift_modified_lines_for_byte_edit(be);
-            }
+            self.shift_modified_lines_for_byte_edits(&step.byte_edits);
             self.record_syntax_edits(step.byte_edits);
             self.version = step.version;
             self.text_version = step.version;
@@ -752,18 +744,7 @@ impl TextBuffer {
             return None;
         }
         let mut after = carets.clone();
-        for e in &edits {
-            let rm = e.removed.chars().count();
-            for c in after.as_mut_slice() {
-                if c.head > e.start {
-                    c.head = c.head.saturating_sub(rm.min(c.head - e.start));
-                }
-                if c.anchor > e.start {
-                    c.anchor = c.anchor.saturating_sub(rm.min(c.anchor - e.start));
-                }
-            }
-        }
-        after.normalize();
+        crate::caret::adjust_carets_for_reverse_edits(&mut after, &edits);
         Some((edits, after))
     }
 
@@ -1242,7 +1223,7 @@ impl TextBuffer {
 
         let disk_len = loaded.disk_len;
         let is_large = disk_len >= LARGE_FILE_THRESHOLD_BYTES;
-        if was_binary || is_large || self.read_only {
+        if was_binary || is_large || self.is_large_file || self.read_only {
             self.replace_rope_clearing_undo(loaded.rope, Some(carets));
         } else {
             let normalized = loaded.rope.to_string();
@@ -1288,7 +1269,7 @@ impl TextBuffer {
         self.editorconfig_props = ec;
 
         let is_large = loaded.disk_len >= LARGE_FILE_THRESHOLD_BYTES;
-        if was_binary || is_large || self.read_only {
+        if was_binary || is_large || self.is_large_file || self.read_only {
             if was_binary || self.rope != loaded.rope {
                 self.replace_rope_clearing_undo(loaded.rope, Some(carets));
             }

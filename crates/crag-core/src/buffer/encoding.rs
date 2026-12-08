@@ -251,23 +251,29 @@ impl FileEncoding {
         match self {
             FileEncoding::Utf8 | FileEncoding::Utf8Bom => {
                 let slice = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
-                UTF_8.decode(slice).0.into_owned()
+                UTF_8.decode_without_bom_handling(slice).0.into_owned()
             }
             FileEncoding::Utf16Le => {
                 let slice = bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(bytes);
-                UTF_16LE.decode(slice).0.into_owned()
+                UTF_16LE.decode_without_bom_handling(slice).0.into_owned()
             }
             FileEncoding::Utf16Be => {
                 let slice = bytes.strip_prefix(&[0xFE, 0xFF]).unwrap_or(bytes);
-                UTF_16BE.decode(slice).0.into_owned()
+                UTF_16BE.decode_without_bom_handling(slice).0.into_owned()
             }
-            FileEncoding::Windows1252 => WINDOWS_1252.decode(bytes).0.into_owned(),
+            FileEncoding::Windows1252 => WINDOWS_1252
+                .decode_without_bom_handling(bytes)
+                .0
+                .into_owned(),
             FileEncoding::Iso8859_1 => bytes.iter().map(|&b| b as char).collect(),
-            FileEncoding::Windows1251 => WINDOWS_1251.decode(bytes).0.into_owned(),
-            FileEncoding::ShiftJis => SHIFT_JIS.decode(bytes).0.into_owned(),
-            FileEncoding::Gb18030 => GB18030.decode(bytes).0.into_owned(),
-            FileEncoding::EucKr => EUC_KR.decode(bytes).0.into_owned(),
-            FileEncoding::Big5 => BIG5.decode(bytes).0.into_owned(),
+            FileEncoding::Windows1251 => WINDOWS_1251
+                .decode_without_bom_handling(bytes)
+                .0
+                .into_owned(),
+            FileEncoding::ShiftJis => SHIFT_JIS.decode_without_bom_handling(bytes).0.into_owned(),
+            FileEncoding::Gb18030 => GB18030.decode_without_bom_handling(bytes).0.into_owned(),
+            FileEncoding::EucKr => EUC_KR.decode_without_bom_handling(bytes).0.into_owned(),
+            FileEncoding::Big5 => BIG5.decode_without_bom_handling(bytes).0.into_owned(),
         }
     }
 
@@ -458,7 +464,7 @@ impl FileEncoding {
         )
     }
 
-    fn encoding_rs_table(self) -> Option<&'static Encoding> {
+    pub(super) fn encoding_rs_table(self) -> Option<&'static Encoding> {
         match self {
             FileEncoding::Windows1252 => Some(WINDOWS_1252),
             FileEncoding::Windows1251 => Some(WINDOWS_1251),

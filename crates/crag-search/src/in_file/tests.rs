@@ -598,3 +598,100 @@ fn in_selection_bounded_scan_preserves_boundary_assertions() {
     assert_eq!(bol_hits.len(), 1);
     assert_eq!((bol_hits[0].line, bol_hits[0].start_col), (1, 0));
 }
+
+#[test]
+fn in_selection_greedy_regex_and_bounded_captures_and_lf_replace_regressions() {
+    // 1. Greedy `.+` and `.*` must match inside selection instead of breaking on extra scan char
+    let mut buf = TextBuffer::from_str(BufferId(41), "sel2.txt", "hello world");
+    let opts_plus = SearchOptions {
+        query: ".+".into(),
+        use_regex: true,
+        in_selection: Some((0, 5)),
+        ..Default::default()
+    };
+    let hits = find_all_in_buffer(&buf, &opts_plus, None).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].start_char, hits[0].end_char), (0, 5));
+
+    // Alternation crossing boundary (`ob.|b` on `"foob"` in `"foobar"`) still finds `"b"`
+    let buf_alt = TextBuffer::from_str(BufferId(42), "alt.txt", "foobar");
+    let opts_alt = SearchOptions {
+        query: "ob.|b".into(),
+        use_regex: true,
+        in_selection: Some((0, 4)),
+        ..Default::default()
+    };
+    let alt_hits = find_all_in_buffer(&buf_alt, &opts_alt, None).unwrap();
+    assert_eq!(alt_hits.len(), 1);
+    assert_eq!((alt_hits[0].start_char, alt_hits[0].end_char), (3, 4));
+
+    // 2. Replace in Selection must not capture groups from outside selection
+    let mut cap_buf = TextBuffer::from_str(BufferId(43), "cap.txt", "foo\nbar");
+    let cap_opts = SearchOptions {
+        query: r"foo(\nbar)?".into(),
+        use_regex: true,
+        in_selection: Some((0, 3)),
+        ..Default::default()
+    };
+    let mut carets = CaretSet::single(0);
+    assert_eq!(
+        replace_all_in_buffer(&mut cap_buf, &mut carets, &cap_opts, "[$0]", None).unwrap(),
+        1
+    );
+    assert_eq!(cap_buf.text(), "[foo]\nbar");
+
+    // 3. Regex `\r\n` replacement normalizes to LF inside TextBuffer
+    let crlf_opts = SearchOptions {
+        query: "hello".into(),
+        use_regex: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        replace_all_in_buffer(&mut buf, &mut carets, &crlf_opts, r"hi\r\nthere", None).unwrap(),
+        1
+    );
+    assert_eq!(buf.text(), "hi\nthere world");
+    assert!(!buf.text().contains('\r'));
+}
+
+#[test]
+fn find_in_selection_large_overlap_completes_linearly_and_boundary_captures_expand() {
+    // 1. Large prefix ending in partial match `fo` before trailing `o` outside selection must not
+    //    rescan O(N^2).
+    let mut big = "x".repeat(100_000);
+    big.push_str("foo");
+    let big_buf = TextBuffer::from_str(BufferId(44), "big_sel.txt", &big);
+    let lit_opts = SearchOptions {
+        query: "foo".into(),
+        use_regex: false,
+        in_selection: Some((0, 100_002)),
+        ..Default::default()
+    };
+    let hits = find_all_in_buffer(&big_buf, &lit_opts, None).unwrap();
+    assert!(hits.is_empty());
+
+    // 2. `\B` assertion at selection end expands capture group cleanly in single & all replace.
+    let mut b_buf = TextBuffer::from_str(BufferId(45), "b_cap.txt", "foobar");
+    let b_opts = SearchOptions {
+        query: r"(foo)\B".into(),
+        use_regex: true,
+        in_selection: Some((0, 3)),
+        ..Default::default()
+    };
+    let b_hits = find_all_in_buffer(&b_buf, &b_opts, None).unwrap();
+    assert_eq!(b_hits.len(), 1);
+    let mut carets = CaretSet::single(0);
+    assert!(
+        replace_single_in_buffer(&mut b_buf, &mut carets, &b_opts, &b_hits[0], "[$1]", None)
+            .unwrap()
+    );
+    assert_eq!(b_buf.text(), "[foo]bar");
+
+    let mut b_buf2 = TextBuffer::from_str(BufferId(46), "b_cap2.txt", "foobar");
+    let mut c2 = CaretSet::single(0);
+    assert_eq!(
+        replace_all_in_buffer(&mut b_buf2, &mut c2, &b_opts, "[$1]", None).unwrap(),
+        1
+    );
+    assert_eq!(b_buf2.text(), "[foo]bar");
+}

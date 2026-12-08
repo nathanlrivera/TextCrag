@@ -477,7 +477,8 @@ fn render_visual_polish_preview_png() {
                 root.join("crates")
                     .join("textcrag")
                     .join("src")
-                    .join("app.rs"),
+                    .join("app")
+                    .join("mod.rs"),
             ],
             index: 0,
         });
@@ -540,8 +541,8 @@ fn render_visual_polish_preview_png() {
     ));
     app.panels.commit_pane.sync_files(vec![
         crag_vcs::ChangedFileEntry {
-            rel_path: "crates/textcrag/src/app.rs".into(),
-            abs_path: root.join("crates/textcrag/src/app.rs"),
+            rel_path: "crates/textcrag/src/app/mod.rs".into(),
+            abs_path: root.join("crates/textcrag/src/app/mod.rs"),
             status: crag_vcs::FileVcsStatus::Modified,
             is_staged: false,
             has_unstaged: true,

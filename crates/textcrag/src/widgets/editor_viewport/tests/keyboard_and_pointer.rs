@@ -929,3 +929,26 @@ fn regression_right_gutter_scrollbar_matches_max_scroll_y_without_snap_back() {
         os0.max_scroll_y
     );
 }
+
+#[test]
+fn ensure_caret_visible_in_view_does_not_oscillate_in_short_viewport() {
+    let text = (0..10).map(|i| format!("line_{i}\n")).collect::<String>();
+    let buf = TextBuffer::from_str(BufferId(941), "short_vp.txt", &text);
+    let mut view = EditorViewState::default();
+    let line5 = buf.line_col_to_char(5, 0);
+    view.carets.as_mut_slice()[0].head = line5;
+    view.carets.as_mut_slice()[0].anchor = line5;
+
+    let vis = VisibleLines::Unfolded(buf.len_lines());
+    let line_height = 18.0;
+    let short_vh = 1.5 * line_height; // 27px < 2 * margin previously (36px)
+
+    view.ensure_caret_visible_in_view(&buf, &vis, short_vh, line_height);
+    let s1 = view.scroll_y;
+    view.ensure_caret_visible_in_view(&buf, &vis, short_vh, line_height);
+    let s2 = view.scroll_y;
+    assert!(
+        (s2 - s1).abs() < 0.01,
+        "ensure_caret_visible_in_view must not oscillate in a short viewport: s1={s1}, s2={s2}"
+    );
+}

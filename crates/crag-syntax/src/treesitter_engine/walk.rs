@@ -84,6 +84,7 @@ pub(super) fn extract_snapshot_from_str(
     let mut snap = SyntaxSnapshot {
         language: lang,
         buffer_version,
+        snapshot_id: SyntaxSnapshot::next_snapshot_id(),
         is_analyzed: true,
         lines: wrap_lines_arc(raw_lines),
         folds: Vec::new(),
@@ -128,6 +129,7 @@ pub(super) fn build_incremental_snapshot(
     SyntaxSnapshot {
         language: lang,
         buffer_version,
+        snapshot_id: SyntaxSnapshot::next_snapshot_id(),
         is_analyzed: true,
         lines,
         folds,

@@ -101,6 +101,9 @@ impl SettingsDialog {
             };
             if compact_button(ui, find_lbl, self.listening_find_shortcut, pal).clicked() {
                 self.listening_find_shortcut = !self.listening_find_shortcut;
+                if self.listening_find_shortcut {
+                    self.rebinding_action = None;
+                }
                 self.found_shortcut_filter = None;
             }
             if let Some(ch) = self.found_shortcut_filter {
@@ -153,12 +156,12 @@ impl SettingsDialog {
             .fill(pal.editor_bg)
             .stroke(Stroke::new(1.0_f32, pal.border_dark))
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
                 egui::ScrollArea::vertical()
                     .id_salt("keymap_actions_scroll")
                     .auto_shrink([false, false])
                     .max_height((list_h - 2.0).max(60.0))
                     .show_rows(ui, row_h, visible_actions.len(), |ui, row_range| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
                         for meta in &visible_actions[row_range] {
                             let is_rebinding = self.rebinding_action == Some(meta.id);
                             let row_w = ui.available_width().max(260.0);
@@ -244,6 +247,7 @@ impl SettingsDialog {
                                 is_rebinding,
                             ) {
                                 self.rebinding_action = Some(meta.id);
+                                self.listening_find_shortcut = false;
                                 self.conflict_notice = None;
                             }
                             if !sc.is_empty()

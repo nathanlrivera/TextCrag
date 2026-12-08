@@ -31,18 +31,32 @@ impl EditorConfigProps {
         match self.indent_style_raw.as_deref() {
             Some("tab") => Some(IndentStyle::Tabs(self.tab_width.unwrap_or(size))),
             Some("space") => Some(IndentStyle::Spaces(size)),
-            None if effective_indent_size.is_some() => Some(IndentStyle::Spaces(size)),
+            None if effective_indent_size.or(self.tab_width).is_some() => {
+                Some(IndentStyle::Spaces(size))
+            }
             _ => None,
         }
     }
 
     pub fn resolve_for_file(file_path: &Path) -> Option<Self> {
+        if file_path.as_os_str().is_empty() {
+            return None;
+        }
+        let abs_path = if file_path.is_absolute() {
+            file_path.to_path_buf()
+        } else if let Ok(cwd) = std::env::current_dir() {
+            cwd.join(file_path)
+        } else {
+            file_path.to_path_buf()
+        };
         let mut config_files: Vec<(PathBuf, String)> = Vec::new();
-        let mut cur = file_path.parent();
+        let mut cur = abs_path.parent();
         while let Some(dir) = cur {
             let candidate = dir.join(".editorconfig");
             if candidate.is_file() {
-                let text = fs::read_to_string(&candidate).unwrap_or_default();
+                let Ok(text) = fs::read_to_string(&candidate) else {
+                    break;
+                };
                 let is_root = is_root_editorconfig(&text);
                 config_files.push((candidate, text));
                 if is_root {
@@ -62,9 +76,9 @@ impl EditorConfigProps {
 
         for (cfg_path, content) in config_files {
             let cfg_dir = cfg_path.parent().unwrap_or_else(|| Path::new(""));
-            let rel = file_path
+            let rel = abs_path
                 .strip_prefix(cfg_dir)
-                .unwrap_or(file_path)
+                .unwrap_or(&abs_path)
                 .to_string_lossy()
                 .replace('\\', "/");
             if apply_editorconfig_text(&content, &rel, &mut props) {
@@ -99,12 +113,35 @@ fn is_root_editorconfig(text: &str) -> bool {
     false
 }
 
+fn expand_editorconfig_doublestar(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len() + 4);
+    let bytes = pattern.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let at_seg_start = i == 0 || bytes[i - 1] == b'/';
+        if at_seg_start
+            && bytes[i..].starts_with(b"**")
+            && i + 2 < bytes.len()
+            && bytes[i + 2] != b'/'
+        {
+            out.push_str("**/*");
+            i += 2;
+        } else {
+            let ch = pattern[i..].chars().next().unwrap_or_default();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
 fn section_matches(section: &str, rel_path: &str) -> bool {
-    let pattern = if section.contains('/') {
+    let raw = if section.contains('/') {
         section.trim_start_matches('/').to_string()
     } else {
         format!("**/{section}")
     };
+    let pattern = expand_editorconfig_doublestar(&raw);
     let Ok(glob) = GlobBuilder::new(&pattern).literal_separator(true).build() else {
         return false;
     };

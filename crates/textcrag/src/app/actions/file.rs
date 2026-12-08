@@ -39,6 +39,7 @@ impl TextCragApp {
             }
             ActionId::CloseProject => {
                 self.workspace.project_root = None;
+                self.workspace.vfs.unwatch_root();
                 self.workspace.workspace_index = crag_syntax::WorkspaceIndex::new();
                 self.vcs.clear_for_project_close();
                 self.diff_merge.clear_staged_hunk_caches();
@@ -47,6 +48,9 @@ impl TextCragApp {
                 self.workers.clear_syntax_trees();
                 self.panels.clear_project_ui_state();
                 self.modals.clear_git_dialogs_for_project_close();
+                self.modals.find_in_files.cancel_in_flight();
+                self.modals.find_in_files.clear_preview();
+                self.gc_unused_buffers();
                 self.cfg.last_project = None;
                 self.cfg.last_project_closed = true;
                 self.save_config();

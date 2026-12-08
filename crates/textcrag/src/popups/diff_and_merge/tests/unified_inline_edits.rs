@@ -1,4 +1,4 @@
-use super::{make_ctx, raw, test_keymap};
+use super::{make_ctx, raw, render_ctx, test_keymap};
 use crate::popups::diff_and_merge::two_way_model::{
     DiffFileSeries, DiffPaneSpec, DiffTabSpec, DiffTabState,
 };
@@ -15,7 +15,7 @@ fn working_tree_stage_unstage_hunk_targets_exact_clicked_hunk_after_inline_commi
     let click_toolbar_label = |st: &mut DiffTabState, label: &str| {
         let out0 = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         });
         let pos = crate::test_support::find_text_pos(&out0, label)
@@ -25,7 +25,9 @@ fn working_tree_stage_unstage_hunk_targets_exact_clicked_hunk_after_inline_commi
             raw(crate::test_support::click_at(pos), 1280.0, 800.0),
             |c| {
                 egui::CentralPanel::default().show(c, |ui| {
-                    tab_out = Some(st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal));
+                    tab_out = Some(
+                        st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal)),
+                    );
                 });
             },
         );
@@ -110,7 +112,9 @@ fn unified_toolbar_controls_commit_active_inline_edit() {
             raw(crate::test_support::click_at(pos), 1280.0, 800.0),
             |c| {
                 egui::CentralPanel::default().show(c, |ui| {
-                    tab_out = Some(st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal));
+                    tab_out = Some(
+                        st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal)),
+                    );
                 });
             },
         );
@@ -153,7 +157,7 @@ fn unified_toolbar_controls_commit_active_inline_edit() {
     st.editing_unified_line = Some((0, "same_0_next_edit".into()));
     let out0 = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     let next_pos = crate::test_support::find_text_pos(&out0, "Next").expect("Next button");
@@ -165,7 +169,7 @@ fn unified_toolbar_controls_commit_active_inline_edit() {
     st.editing_unified_line = Some((1, "same_1_series_edit".into()));
     let out1 = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     let counter_rect =
@@ -180,7 +184,7 @@ fn unified_toolbar_controls_commit_active_inline_edit() {
     st.editing_unified_line = Some((2, "same_2_ignore_edit".into()));
     let out2 = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     let ignore_pos = crate::test_support::find_text_pos(&out2, "Ignore:").expect("Ignore dropdown");
@@ -188,13 +192,13 @@ fn unified_toolbar_controls_commit_active_inline_edit() {
         raw(crate::test_support::click_at(ignore_pos), 1280.0, 800.0),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
     let out_menu = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     let item_pos = crate::test_support::find_text_pos(&out_menu, "Ignore whitespaces")
@@ -208,7 +212,7 @@ fn unified_toolbar_controls_commit_active_inline_edit() {
     st.editing_unified_line = Some((10, "same_10_collapse_edit".into()));
     let out3 = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     let hl_rect =
@@ -235,7 +239,7 @@ fn unified_toolbar_controls_commit_active_inline_edit() {
     st.editing_unified_line = Some((3, "same_3_f4_edit".into()));
     let _ = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     let icon_stride = ((pal.m.row_h + 14.0).round() - 10.0).max(22.0) + 8.0;
@@ -304,7 +308,7 @@ fn collapse_unchanged_keeps_newly_clicked_inline_edit_expanded_after_adjacent_co
 
     let out_expanded = ctx.run(raw(vec![], 1280.0, 900.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     let line12_pos =
@@ -313,7 +317,7 @@ fn collapse_unchanged_keeps_newly_clicked_inline_edit_expanded_after_adjacent_co
         raw(crate::test_support::click_at(line12_pos), 1280.0, 900.0),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -324,7 +328,7 @@ fn collapse_unchanged_keeps_newly_clicked_inline_edit_expanded_after_adjacent_co
     // behind a CollapsedBanner) and Escape must cancel it + request an immediate repaint.
     let out_after = ctx.run(raw(vec![], 1280.0, 900.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     assert!(
@@ -340,7 +344,7 @@ fn collapse_unchanged_keeps_newly_clicked_inline_edit_expanded_after_adjacent_co
         ),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -360,7 +364,7 @@ fn collapse_unchanged_keeps_newly_clicked_inline_edit_expanded_after_adjacent_co
     st.editing_unified_line = Some((6, "same_6_twoframe_edit".into()));
     let out_pre_2f = ctx.run(raw(vec![], 1280.0, 900.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     let line12_pos2 =
@@ -381,7 +385,7 @@ fn collapse_unchanged_keeps_newly_clicked_inline_edit_expanded_after_adjacent_co
         ),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -400,7 +404,7 @@ fn collapse_unchanged_keeps_newly_clicked_inline_edit_expanded_after_adjacent_co
         ),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -459,7 +463,7 @@ fn unified_cancelled_release_repaints_prev_clears_snapshot_and_swap_checks_diff_
     st.editing_unified_line = Some((4, "DD".into()));
     let _ = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     let empty_pos = egui::Pos2::new(1000.0, 28.0);
@@ -479,7 +483,7 @@ fn unified_cancelled_release_repaints_prev_clears_snapshot_and_swap_checks_diff_
         ),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -497,7 +501,7 @@ fn unified_cancelled_release_repaints_prev_clears_snapshot_and_swap_checks_diff_
         ),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -508,7 +512,7 @@ fn unified_cancelled_release_repaints_prev_clears_snapshot_and_swap_checks_diff_
     );
     let out_settled = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     assert!(st.same_frame_inline_commit.is_none());
@@ -524,7 +528,7 @@ fn unified_cancelled_release_repaints_prev_clears_snapshot_and_swap_checks_diff_
     st.editing_unified_line = Some((0, "A".into()));
     let out_before_prev = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     let prev_pos = crate::test_support::find_text_pos(&out_before_prev, "Prev").expect("Prev btn");
@@ -544,7 +548,7 @@ fn unified_cancelled_release_repaints_prev_clears_snapshot_and_swap_checks_diff_
         ),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -561,7 +565,7 @@ fn unified_cancelled_release_repaints_prev_clears_snapshot_and_swap_checks_diff_
         ),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -666,7 +670,7 @@ fn refresh_if_clean_resets_expanded_and_staged_keyboard_clears_snapshot_and_anch
     //    and schedules an immediate repaint.
     let out_banner = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     let banner_pos =
@@ -675,7 +679,7 @@ fn refresh_if_clean_resets_expanded_and_staged_keyboard_clears_snapshot_and_anch
         raw(crate::test_support::click_at(banner_pos), 1280.0, 800.0),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -726,7 +730,7 @@ fn refresh_if_clean_resets_expanded_and_staged_keyboard_clears_snapshot_and_anch
         kst.editing_unified_line = Some((0, format!("A_{key:?}")));
         let _ = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = kst.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                let _ = kst.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         });
         let _ = ctx.run(
@@ -745,14 +749,14 @@ fn refresh_if_clean_resets_expanded_and_staged_keyboard_clears_snapshot_and_anch
             ),
             |c| {
                 egui::CentralPanel::default().show(c, |ui| {
-                    let _ = kst.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                    let _ = kst.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
                 });
             },
         );
         assert!(kst.same_frame_inline_commit.is_some());
         let out_k = ctx.run(raw(vec![super::key_ev(key, mods)], 1280.0, 800.0), |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = kst.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                let _ = kst.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         });
         assert!(
@@ -856,7 +860,7 @@ fn refresh_if_clean_resets_expanded_and_staged_keyboard_clears_snapshot_and_anch
     sbs.recompute_diff_and_folds();
     let out_sbs0 = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = sbs.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = sbs.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
 
@@ -865,7 +869,7 @@ fn refresh_if_clean_resets_expanded_and_staged_keyboard_clears_snapshot_and_anch
         raw(vec![egui::Event::Text("Z".into())], 1280.0, 800.0),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = sbs.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                let _ = sbs.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -882,14 +886,14 @@ fn refresh_if_clean_resets_expanded_and_staged_keyboard_clears_snapshot_and_anch
         .expect("Side-by-Side unchanged fold pill");
     let _ = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = sbs.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+            let _ = sbs.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
     });
     let out_fold = ctx.run(
         raw(crate::test_support::click_at(pill_pos), 1280.0, 800.0),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = sbs.show_in_tab(ui, 1, 1, true, &cfg, test_keymap(), &pal);
+                let _ = sbs.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -941,7 +945,8 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
     let ctx_wrap = make_ctx();
     let _ = ctx_wrap.run(raw(vec![], 1000.0, 560.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st_wrap.show_in_tab(ui, 10, 1, true, &wrap_cfg, test_keymap(), &pal);
+            let _ =
+                st_wrap.show_in_tab(ui, &render_ctx(10, 1, true, &wrap_cfg, test_keymap(), &pal));
         });
     });
 
@@ -957,7 +962,8 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
     ];
     let _ = ctx_wrap.run(raw(wheel_to_bottom, 1000.0, 560.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st_wrap.show_in_tab(ui, 10, 1, true, &wrap_cfg, test_keymap(), &pal);
+            let _ =
+                st_wrap.show_in_tab(ui, &render_ctx(10, 1, true, &wrap_cfg, test_keymap(), &pal));
         });
     });
     // Drain egui's internal mouse-wheel smooth-scroll animation, then verify idle frames settle
@@ -965,7 +971,8 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
     for _ in 0..25 {
         let _ = ctx_wrap.run(raw(vec![], 1000.0, 560.0), |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st_wrap.show_in_tab(ui, 10, 1, true, &wrap_cfg, test_keymap(), &pal);
+                let _ = st_wrap
+                    .show_in_tab(ui, &render_ctx(10, 1, true, &wrap_cfg, test_keymap(), &pal));
             });
         });
         if ctx_wrap.input(|i| i.smooth_scroll_delta.length() < 0.01) {
@@ -976,7 +983,8 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
     for _ in 0..4 {
         let out = ctx_wrap.run(raw(vec![], 1000.0, 560.0), |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st_wrap.show_in_tab(ui, 10, 1, true, &wrap_cfg, test_keymap(), &pal);
+                let _ = st_wrap
+                    .show_in_tab(ui, &render_ctx(10, 1, true, &wrap_cfg, test_keymap(), &pal));
             });
         });
         settled_delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
@@ -1031,7 +1039,8 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
     let ctx_uneq = make_ctx();
     let _ = ctx_uneq.run(raw(vec![], 1000.0, 560.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st_uneq.show_in_tab(ui, 11, 1, true, &cfg, test_keymap(), &pal_std);
+            let _ =
+                st_uneq.show_in_tab(ui, &render_ctx(11, 1, true, &cfg, test_keymap(), &pal_std));
         });
     });
     let wheel_down_600 = vec![
@@ -1044,13 +1053,15 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
     ];
     let _ = ctx_uneq.run(raw(wheel_down_600, 1000.0, 560.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st_uneq.show_in_tab(ui, 11, 1, true, &cfg, test_keymap(), &pal_std);
+            let _ =
+                st_uneq.show_in_tab(ui, &render_ctx(11, 1, true, &cfg, test_keymap(), &pal_std));
         });
     });
     for _ in 0..25 {
         let _ = ctx_uneq.run(raw(vec![], 1000.0, 560.0), |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st_uneq.show_in_tab(ui, 11, 1, true, &cfg, test_keymap(), &pal_std);
+                let _ = st_uneq
+                    .show_in_tab(ui, &render_ctx(11, 1, true, &cfg, test_keymap(), &pal_std));
             });
         });
         if ctx_uneq.input(|i| i.smooth_scroll_delta.length() < 0.01) {
@@ -1061,7 +1072,8 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
     for _ in 0..3 {
         let out = ctx_uneq.run(raw(vec![], 1000.0, 560.0), |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st_uneq.show_in_tab(ui, 11, 1, true, &cfg, test_keymap(), &pal_std);
+                let _ = st_uneq
+                    .show_in_tab(ui, &render_ctx(11, 1, true, &cfg, test_keymap(), &pal_std));
             });
         });
         uneq_delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
@@ -1101,12 +1113,14 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
     let ctx_mode = make_ctx();
     let _ = ctx_mode.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st_mode.show_in_tab(ui, 12, 1, true, &cfg, test_keymap(), &pal_std);
+            let _ =
+                st_mode.show_in_tab(ui, &render_ctx(12, 1, true, &cfg, test_keymap(), &pal_std));
         });
     });
     let out_m0 = ctx_mode.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st_mode.show_in_tab(ui, 12, 1, true, &cfg, test_keymap(), &pal_std);
+            let _ =
+                st_mode.show_in_tab(ui, &render_ctx(12, 1, true, &cfg, test_keymap(), &pal_std));
         });
     });
     let sbs_pill = crate::test_support::find_text_pos(&out_m0, "Side-by-Side")
@@ -1118,7 +1132,8 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
         raw(crate::test_support::click_at(sbs_pill), 1280.0, 800.0),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st_mode.show_in_tab(ui, 12, 1, true, &cfg, test_keymap(), &pal_std);
+                let _ = st_mode
+                    .show_in_tab(ui, &render_ctx(12, 1, true, &cfg, test_keymap(), &pal_std));
             });
         },
     );
@@ -1132,14 +1147,16 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
     // Clicking Unified switches back AND requests immediate repaint.
     let _ = ctx_mode.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st_mode.show_in_tab(ui, 12, 1, true, &cfg, test_keymap(), &pal_std);
+            let _ =
+                st_mode.show_in_tab(ui, &render_ctx(12, 1, true, &cfg, test_keymap(), &pal_std));
         });
     });
     let out_to_uni = ctx_mode.run(
         raw(crate::test_support::click_at(unified_pill), 1280.0, 800.0),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st_mode.show_in_tab(ui, 12, 1, true, &cfg, test_keymap(), &pal_std);
+                let _ = st_mode
+                    .show_in_tab(ui, &render_ctx(12, 1, true, &cfg, test_keymap(), &pal_std));
             });
         },
     );
@@ -1179,7 +1196,7 @@ fn two_editable_side_by_side_pane_focus_switch_requests_immediate_repaint() {
 
     let _ = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
         egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, 13, 1, true, &cfg, test_keymap(), &pal);
+            let _ = st.show_in_tab(ui, &render_ctx(13, 1, true, &cfg, test_keymap(), &pal));
         });
     });
 
@@ -1192,7 +1209,7 @@ fn two_editable_side_by_side_pane_focus_switch_requests_immediate_repaint() {
         ),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st.show_in_tab(ui, 13, 1, true, &cfg, test_keymap(), &pal);
+                let _ = st.show_in_tab(ui, &render_ctx(13, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );
@@ -1212,7 +1229,7 @@ fn two_editable_side_by_side_pane_focus_switch_requests_immediate_repaint() {
         ),
         |c| {
             egui::CentralPanel::default().show(c, |ui| {
-                let _ = st.show_in_tab(ui, 13, 1, true, &cfg, test_keymap(), &pal);
+                let _ = st.show_in_tab(ui, &render_ctx(13, 1, true, &cfg, test_keymap(), &pal));
             });
         },
     );

@@ -59,7 +59,7 @@ impl WorkspaceIndex {
     /// Spawns a non-blocking background thread to walk & index file paths using `ignore`.
     pub fn rebuild_async(&self, root: PathBuf) {
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        let canonical_root = canonicalize_best_effort(&root);
+        let canonical_root = crag_core::canonicalize_loose(&root);
         {
             let mut w = self.inner.write();
             w.root = Some(root.clone());
@@ -113,7 +113,7 @@ impl WorkspaceIndex {
             }
         }
 
-        let canonical_root = canonicalize_best_effort(root);
+        let canonical_root = crag_core::canonicalize_loose(root);
         let mut w = self.inner.write();
         if let Some(gen) = expected_gen {
             if self.generation.load(Ordering::SeqCst) != gen {
@@ -140,7 +140,7 @@ impl WorkspaceIndex {
             }
         };
 
-        let canon_path = canonicalize_best_effort(path);
+        let canon_path = crag_core::canonicalize_loose(path);
         let Ok(rel) = canon_path.strip_prefix(&canonical_root) else {
             return;
         };
@@ -213,18 +213,6 @@ impl WorkspaceIndex {
             .map(|(idx, m)| (files[idx].clone(), m))
             .collect()
     }
-}
-
-fn canonicalize_best_effort(path: &Path) -> PathBuf {
-    if let Ok(canon) = std::fs::canonicalize(path) {
-        return canon;
-    }
-    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
-        if let Ok(canon_parent) = std::fs::canonicalize(parent) {
-            return canon_parent.join(name);
-        }
-    }
-    path.to_path_buf()
 }
 
 fn is_ignored_rel_path(rel: &Path) -> bool {

@@ -1244,3 +1244,78 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
         "CommitPane must settle cleanly on idle frames"
     );
 }
+
+#[test]
+fn commit_pane_virtualizes_large_file_list_via_show_rows() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 14.0);
+    let km = KeymapRegistry::from_preset(KeymapPreset::Standard, &HashMap::new());
+
+    let entries: Vec<ChangedFileEntry> = (0..120)
+        .map(|i| ChangedFileEntry {
+            rel_path: format!("src/file_{i:03}.rs"),
+            abs_path: PathBuf::from(format!("/repo/src/file_{i:03}.rs")),
+            status: FileVcsStatus::Modified,
+            is_staged: false,
+            has_unstaged: true,
+            head_text: "a\n".into(),
+            working_text: "b\n".into(),
+            hunks: vec![make_hunk(0, HunkKind::Modified, 0, 1)],
+        })
+        .collect();
+    let mut st = pane_with(|m| {
+        m.sync_files(entries);
+    });
+
+    let out = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 400.0))),
+            focused: true,
+            ..Default::default()
+        },
+        |c| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(c, |ui| {
+                    let _ = st.show(
+                        ui,
+                        &CommitPaneContext {
+                            focused: true,
+                            modal_open: false,
+                            keymap: &km,
+                            pal: &pal,
+                        },
+                    );
+                });
+        },
+    );
+
+    let mut painted_files = 0usize;
+    fn count_file_labels(shape: &egui::Shape, out_count: &mut usize) {
+        match shape {
+            egui::Shape::Text(ts) => {
+                let txt = ts.galley.text();
+                if txt.starts_with("file_")
+                    && std::path::Path::new(txt)
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("rs"))
+                {
+                    *out_count += 1;
+                }
+            }
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    count_file_labels(s, out_count);
+                }
+            }
+            _ => {}
+        }
+    }
+    for cs in &out.shapes {
+        count_file_labels(&cs.shape, &mut painted_files);
+    }
+    assert!(
+        painted_files > 0 && painted_files < 40,
+        "expected < 40 virtualized rows painted out of 120 in 400px viewport, got {painted_files}"
+    );
+}

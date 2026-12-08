@@ -21,6 +21,7 @@ use crate::widgets::icons::{paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::menu_row;
 use crag_core::{ActionId, AppConfig, KeyChord, KeymapRegistry, ThemeKind, TrimWhitespaceMode};
 use egui::{CornerRadius, FontId, Key, Pos2, Rect, Sense, Stroke, Vec2};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum SettingsSection {
@@ -104,6 +105,7 @@ pub(crate) struct SettingsDialog {
     pub(crate) found_shortcut_filter: Option<KeyChord>,
     pub(crate) rebinding_action: Option<ActionId>,
     pub(crate) conflict_notice: Option<String>,
+    pub(super) cached_storage_dirs: Option<(Option<PathBuf>, Option<PathBuf>)>,
 }
 
 #[cfg(test)]
@@ -114,8 +116,10 @@ fn app_config_eq(a: &AppConfig, b: &AppConfig) -> bool {
 /// Result returned by a single frame of [`SettingsDialog::show`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SettingsDialogOutcome {
-    /// `true` when any setting changed or was confirmed/reverted and config should be saved.
+    /// `true` when any setting changed or was confirmed/reverted (live preview or rollback).
     pub(crate) changed: bool,
+    /// `true` when the user explicitly clicked `Apply` or `OK` and config should be saved to disk.
+    pub(crate) should_persist: bool,
     /// `true` when `cfg.keymap_preset` or `cfg.custom_shortcuts` changed (including live edits,
     /// OK/Apply confirmation, or Cancel rollback) so native menu bindings must resync.
     pub(crate) keymap_changed: bool,
@@ -133,6 +137,7 @@ impl SettingsDialog {
         if !self.open {
             self.was_open = false;
             self.backup_cfg = None;
+            self.cached_storage_dirs = None;
             return SettingsDialogOutcome::default();
         }
         let just_opened = !self.was_open;
@@ -142,6 +147,7 @@ impl SettingsDialog {
         }
 
         let mut changed = false;
+        let mut should_persist = false;
         let mut keymap_changed = false;
         let mut close = false;
         let mut cancel = false;
@@ -343,6 +349,12 @@ impl SettingsDialog {
                     keymap_changed = true;
                 }
             } else {
+                if self.section == SettingsSection::SystemSettings
+                    && self.cached_storage_dirs.is_none()
+                {
+                    self.cached_storage_dirs =
+                        Some((crag_core::portable_data_dir(), crag_core::config_dir_path()));
+                }
                 let scroll_h = right_ui.available_height().max(60.0);
                 egui::ScrollArea::vertical()
                     .id_salt("settings_body_v2")
@@ -362,7 +374,13 @@ impl SettingsDialog {
                                 ui.spacing_mut().icon_spacing = 8.0;
                                 match self.section {
                                     SettingsSection::SystemSettings => {
-                                        if show_system_settings_section(ui, cfg, &q, pal) {
+                                        if show_system_settings_section(
+                                            ui,
+                                            cfg,
+                                            &q,
+                                            pal,
+                                            self.cached_storage_dirs.as_ref(),
+                                        ) {
                                             changed = true;
                                         }
                                     }
@@ -418,6 +436,7 @@ impl SettingsDialog {
                     }
                     self.backup_cfg = Some(cfg.clone());
                     changed = true;
+                    should_persist = true;
                 }
             });
             if dialog_button(&mut footer_ui, "Cancel", false, pal).clicked() {
@@ -434,6 +453,7 @@ impl SettingsDialog {
                 }
                 self.backup_cfg = None;
                 changed = true;
+                should_persist = true;
                 close = true;
             }
         });
@@ -463,6 +483,7 @@ impl SettingsDialog {
         }
         SettingsDialogOutcome {
             changed,
+            should_persist,
             keymap_changed,
         }
     }
@@ -473,6 +494,7 @@ fn show_system_settings_section(
     cfg: &mut AppConfig,
     q: &str,
     pal: &ThemePalette,
+    storage_dirs: Option<&(Option<PathBuf>, Option<PathBuf>)>,
 ) -> bool {
     let mut changed = false;
     let show_focus = matches_filter(
@@ -582,12 +604,14 @@ fn show_system_settings_section(
 
     if matches_filter(q, "storage mode portable standard data directory config") {
         ui.label(egui::RichText::new("Storage Mode").strong());
-        if let Some(portable_dir) = crag_core::portable_data_dir() {
+        let (portable_opt, std_opt) =
+            storage_dirs.map_or((None, None), |(p, s)| (p.as_deref(), s.as_deref()));
+        if let Some(portable_dir) = portable_opt {
             ui.label(
                 egui::RichText::new(format!("Portable Mode ({})", portable_dir.display()))
                     .color(pal.ok_green),
             );
-        } else if let Some(std_dir) = crag_core::config_dir_path() {
+        } else if let Some(std_dir) = std_opt {
             ui.label(format!("Standard ({})", std_dir.display()));
         } else {
             ui.label("Standard (system config directory)");

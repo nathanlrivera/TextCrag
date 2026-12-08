@@ -5,7 +5,9 @@ use crate::diff_engine::{
     HunkKind, HunkSelection,
 };
 use crate::git_cli::{run_git_stdout, run_git_text};
-use crate::git_repo::hunk_staging::apply_hunk_selection_to_index_bytes;
+use crate::git_repo::hunk_staging::{
+    apply_hunk_selection_to_index_bytes, build_selected_hunks_raw_bytes,
+};
 use crate::git_repo::plumbing::{
     decode_blob_text, read_raw_head_blob, read_raw_index_blob, write_raw_blob_to_index,
 };
@@ -845,4 +847,64 @@ fn revert_hunk_after_encoding_conversion_transcodes_faithfully_and_rejects_unrep
         iso_err.contains("ISO-8859-1"),
         "unexpected iso_err: {iso_err}"
     );
+}
+
+#[test]
+fn eof_append_partial_hunk_preserves_eol_and_unstage_restores_no_trailing_eol_and_rejects_binary() {
+    let head_bytes = b"a\nb";
+    let work_bytes = b"a\nb\nc";
+    let diff = compute_diff("a\nb", "a\nb\nc");
+    let eof_hunk = diff
+        .hunks
+        .iter()
+        .find(|h| h.kind == HunkKind::Added)
+        .expect("expected EOF Added hunk");
+
+    let selected = HashSet::from([eof_hunk.id]);
+    let built = build_selected_hunks_raw_bytes(head_bytes, work_bytes, &selected).unwrap();
+    assert_eq!(built, b"a\nb\nc");
+
+    let sel = HunkSelection::from_diff_hunk("a\nb", "a\nb\nc", eof_hunk);
+    let unstaged =
+        apply_hunk_selection_to_index_bytes(head_bytes, &built, work_bytes, &sel, false).unwrap();
+    assert_eq!(unstaged, head_bytes);
+
+    let bin_err = apply_hunk_selection_to_index_bytes(
+        b"\x00\x01\x02",
+        b"\x00\x01\x02",
+        b"\x00\x01\x03",
+        &sel,
+        true,
+    )
+    .unwrap_err();
+    assert!(bin_err.contains("binary"));
+}
+
+#[test]
+fn dirty_buffer_hunk_staging_preserves_utf8_bom() {
+    let (dir, ws) = init_configured_repo();
+    let f = dir.path().join("bom.txt");
+    let mut head_bytes = Vec::from(&[0xEF, 0xBB, 0xBF][..]);
+    head_bytes.extend_from_slice(b"alpha\nbeta\n");
+    fs::write(&f, &head_bytes).unwrap();
+    commit_whole(&ws, &["bom.txt"], "bom init");
+
+    // In-memory dirty buffer (disk still has HEAD bytes, working_text does not include BOM char)
+    let dirty_text = "alpha edited\nbeta\n";
+    let head_text = ws.head_file_content(&f).unwrap();
+    let diff = compute_diff(&head_text, dirty_text);
+    let hunk_id = diff
+        .hunks
+        .iter()
+        .find(|h| h.kind != HunkKind::Unchanged)
+        .unwrap()
+        .id;
+
+    ws.stage_hunk(&f, dirty_text, hunk_id).unwrap();
+    let staged_raw = read_raw_index_blob(dir.path(), "bom.txt").unwrap();
+    assert!(
+        staged_raw.starts_with(&[0xEF, 0xBB, 0xBF]),
+        "dirty buffer hunk staging must preserve UTF-8 BOM, got: {staged_raw:?}"
+    );
+    assert_eq!(&staged_raw[3..], b"alpha edited\nbeta\n");
 }

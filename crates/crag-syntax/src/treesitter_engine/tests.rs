@@ -421,12 +421,23 @@ fn query_highlighting_regressions_for_keywords_constants_macros_and_doc_comments
     let rope = Rope::from_str(rust);
     let mut cache = IncrementalTreeCache::new();
     let bid = BufferId(123);
-    let full = cache.analyze_rope(bid, LanguageId::Rust, &rope, 1, 0, &[], true);
+    let full = cache.analyze_rope(RopeAnalyzeParams {
+        bid,
+        lang: LanguageId::Rust,
+        rope: &rope,
+        version: 1,
+        base_version: 0,
+        edits: &[],
+        reset_tree: true,
+    });
     let line2_start = rope.line_to_byte(2);
     let line3_end = rope.len_bytes();
     let (start_line, vp_lines) = cache
-        .highlight_cached_byte_range(bid, LanguageId::Rust, &rope, line2_start..line3_end)
+        .highlight_cached_byte_range(bid, LanguageId::Rust, 1, &rope, line2_start..line3_end)
         .unwrap();
+    assert!(cache
+        .highlight_cached_byte_range(bid, LanguageId::Rust, 999, &rope, line2_start..line3_end)
+        .is_none());
     assert_eq!(start_line, 2);
     assert_eq!(vp_lines[0], full.lines[2]);
 }
@@ -523,15 +534,15 @@ fn incremental_tree_cache_matches_fresh_parse_across_edits_undo_and_lang_switch(
 
     // 1. Initial parse
     let (base, edits, reset) = buf.take_pending_syntax_edits();
-    let snap1 = cache.analyze_rope(
+    let snap1 = cache.analyze_rope(RopeAnalyzeParams {
         bid,
-        LanguageId::Rust,
-        &buf.rope,
-        buf.version,
-        base,
-        &edits,
-        reset,
-    );
+        lang: LanguageId::Rust,
+        rope: &buf.rope,
+        version: buf.version,
+        base_version: base,
+        edits: &edits,
+        reset_tree: reset,
+    });
     let fresh1 = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
     assert_eq!(snap1.lines, fresh1.lines);
     assert_eq!(snap1.folds, fresh1.folds);
@@ -553,15 +564,15 @@ fn incremental_tree_cache_matches_fresh_parse_across_edits_undo_and_lang_switch(
     );
     let (base, edits, reset) = buf.take_pending_syntax_edits();
     assert!(!reset && edits.len() == 1);
-    let snap2 = cache.analyze_rope(
+    let snap2 = cache.analyze_rope(RopeAnalyzeParams {
         bid,
-        LanguageId::Rust,
-        &buf.rope,
-        buf.version,
-        base,
-        &edits,
-        reset,
-    );
+        lang: LanguageId::Rust,
+        rope: &buf.rope,
+        version: buf.version,
+        base_version: base,
+        edits: &edits,
+        reset_tree: reset,
+    });
     let fresh2 = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
     assert_eq!(snap2.lines, fresh2.lines);
     assert_eq!(snap2.folds, fresh2.folds);
@@ -584,15 +595,15 @@ fn incremental_tree_cache_matches_fresh_parse_across_edits_undo_and_lang_switch(
     );
     let (base, edits, reset) = buf.take_pending_syntax_edits();
     assert!(!reset && edits.len() == 1);
-    let snap3 = cache.analyze_rope(
+    let snap3 = cache.analyze_rope(RopeAnalyzeParams {
         bid,
-        LanguageId::Rust,
-        &buf.rope,
-        buf.version,
-        base,
-        &edits,
-        reset,
-    );
+        lang: LanguageId::Rust,
+        rope: &buf.rope,
+        version: buf.version,
+        base_version: base,
+        edits: &edits,
+        reset_tree: reset,
+    });
     let fresh3 = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
     assert_eq!(snap3.lines, fresh3.lines);
     assert_eq!(snap3.folds, fresh3.folds);
@@ -603,15 +614,15 @@ fn incremental_tree_cache_matches_fresh_parse_across_edits_undo_and_lang_switch(
     assert!(buf.undo(&mut carets));
     let (base, edits, reset) = buf.take_pending_syntax_edits();
     assert!(!reset && edits.len() == 1);
-    let snap4 = cache.analyze_rope(
+    let snap4 = cache.analyze_rope(RopeAnalyzeParams {
         bid,
-        LanguageId::Rust,
-        &buf.rope,
-        buf.version,
-        base,
-        &edits,
-        reset,
-    );
+        lang: LanguageId::Rust,
+        rope: &buf.rope,
+        version: buf.version,
+        base_version: base,
+        edits: &edits,
+        reset_tree: reset,
+    });
     let fresh4 = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
     assert_eq!(snap4.lines, fresh4.lines);
     assert_eq!(snap4.folds, fresh4.folds);
@@ -620,13 +631,29 @@ fn incremental_tree_cache_matches_fresh_parse_across_edits_undo_and_lang_switch(
 
     // 5. Language switch (Tree-sitter -> Tree-sitter and -> custom)
     let py_rope = Rope::from_str("def greet():\n    return \"hi\"\n");
-    let snap_py = cache.analyze_rope(bid, LanguageId::Python, &py_rope, 100, 99, &[], false);
+    let snap_py = cache.analyze_rope(RopeAnalyzeParams {
+        bid,
+        lang: LanguageId::Python,
+        rope: &py_rope,
+        version: 100,
+        base_version: 99,
+        edits: &[],
+        reset_tree: false,
+    });
     let fresh_py =
         crate::analyze_document(LanguageId::Python, "def greet():\n    return \"hi\"\n", 100);
     assert_eq!(snap_py.lines, fresh_py.lines);
 
     let yaml_rope = Rope::from_str("key: value\n");
-    let snap_yaml = cache.analyze_rope(bid, LanguageId::Yaml, &yaml_rope, 101, 100, &[], false);
+    let snap_yaml = cache.analyze_rope(RopeAnalyzeParams {
+        bid,
+        lang: LanguageId::Yaml,
+        rope: &yaml_rope,
+        version: 101,
+        base_version: 100,
+        edits: &[],
+        reset_tree: false,
+    });
     let fresh_yaml = crate::analyze_document(LanguageId::Yaml, "key: value\n", 101);
     assert_eq!(snap_yaml.lines, fresh_yaml.lines);
 
@@ -652,7 +679,15 @@ fn long_non_ascii_single_line_highlights_accurately_and_fast() {
     let snap_str = analyze_with_tree_sitter(LanguageId::JavaScript, &line, 1).unwrap();
     let rope = Rope::from_str(&line);
     let mut cache = IncrementalTreeCache::new();
-    let snap_rope = cache.analyze_rope(BufferId(7), LanguageId::JavaScript, &rope, 1, 0, &[], true);
+    let snap_rope = cache.analyze_rope(RopeAnalyzeParams {
+        bid: BufferId(7),
+        lang: LanguageId::JavaScript,
+        rope: &rope,
+        version: 1,
+        base_version: 0,
+        edits: &[],
+        reset_tree: true,
+    });
 
     assert_eq!(snap_str.lines, snap_rope.lines);
     assert!(snap_str.lines[0]
@@ -704,13 +739,29 @@ fn incremental_tree_cache_reparses_fresh_when_version_changes_with_empty_edits()
     let mut cache = IncrementalTreeCache::new();
     let bid = BufferId(99);
     let rope1 = Rope::from_str("fn alpha() { let x = 1; }\n");
-    let snap1 = cache.analyze_rope(bid, LanguageId::Rust, &rope1, 1, 0, &[], false);
+    let snap1 = cache.analyze_rope(RopeAnalyzeParams {
+        bid,
+        lang: LanguageId::Rust,
+        rope: &rope1,
+        version: 1,
+        base_version: 0,
+        edits: &[],
+        reset_tree: false,
+    });
     assert!(has_token(&snap1, TokenKind::Number));
 
     // Buffer mutated to version 2 with `base_version == 1` (matches cached) but empty edits:
     // must NOT feed unedited old_tree into Tree-sitter.
     let rope2 = Rope::from_str("// completely replaced comment\nlet s = \"hello\";\n");
-    let snap2 = cache.analyze_rope(bid, LanguageId::Rust, &rope2, 2, 1, &[], false);
+    let snap2 = cache.analyze_rope(RopeAnalyzeParams {
+        bid,
+        lang: LanguageId::Rust,
+        rope: &rope2,
+        version: 2,
+        base_version: 1,
+        edits: &[],
+        reset_tree: false,
+    });
     let fresh2 = analyze_with_tree_sitter(LanguageId::Rust, &rope2.to_string(), 2).unwrap();
     assert_eq!(snap2.lines, fresh2.lines);
     assert_eq!(snap2.folds, fresh2.folds);
@@ -723,7 +774,15 @@ fn crlf_multiline_spans_trim_trailing_carriage_return_consistently() {
     let snap_str = analyze_with_tree_sitter(LanguageId::Rust, src, 1).unwrap();
     let rope = Rope::from_str(src);
     let mut cache = IncrementalTreeCache::new();
-    let snap_rope = cache.analyze_rope(BufferId(11), LanguageId::Rust, &rope, 1, 0, &[], true);
+    let snap_rope = cache.analyze_rope(RopeAnalyzeParams {
+        bid: BufferId(11),
+        lang: LanguageId::Rust,
+        rope: &rope,
+        version: 1,
+        base_version: 0,
+        edits: &[],
+        reset_tree: true,
+    });
     assert_eq!(snap_str.lines, snap_rope.lines);
     // Line 0 is `// hello` (8 chars, excluding `\r`)
     assert_eq!(snap_str.lines[0][0].end_col, 8);
@@ -876,15 +935,15 @@ fn incremental_line_highlighting_matches_fresh_parse_on_large_rust_file() {
 
     let assert_matches = |cache: &mut IncrementalTreeCache, buf: &mut TextBuffer| {
         let (base, edits, reset) = buf.take_pending_syntax_edits();
-        let inc = cache.analyze_rope(
+        let inc = cache.analyze_rope(RopeAnalyzeParams {
             bid,
-            LanguageId::Rust,
-            &buf.rope,
-            buf.version,
-            base,
-            &edits,
-            reset,
-        );
+            lang: LanguageId::Rust,
+            rope: &buf.rope,
+            version: buf.version,
+            base_version: base,
+            edits: &edits,
+            reset_tree: reset,
+        });
         let fresh = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
         assert_eq!(inc.lines, fresh.lines);
         assert_eq!(inc.folds, fresh.folds);
@@ -988,15 +1047,15 @@ fn keep_bottom() -> i32 {
     let carets = CaretSet::default();
 
     let (base, edits, reset) = buf.take_pending_syntax_edits();
-    let snap1 = cache.analyze_rope(
+    let snap1 = cache.analyze_rope(RopeAnalyzeParams {
         bid,
-        LanguageId::Rust,
-        &buf.rope,
-        buf.version,
-        base,
-        &edits,
-        reset,
-    );
+        lang: LanguageId::Rust,
+        rope: &buf.rope,
+        version: buf.version,
+        base_version: base,
+        edits: &edits,
+        reset_tree: reset,
+    });
     let fresh1 = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
     assert_eq!(snap1.lines, fresh1.lines);
     assert_eq!(snap1.folds, fresh1.folds);
@@ -1014,15 +1073,15 @@ fn keep_bottom() -> i32 {
         UndoGroupKind::Atomic,
     );
     let (base, edits, reset) = buf.take_pending_syntax_edits();
-    let snap2 = cache.analyze_rope(
+    let snap2 = cache.analyze_rope(RopeAnalyzeParams {
         bid,
-        LanguageId::Rust,
-        &buf.rope,
-        buf.version,
-        base,
-        &edits,
-        reset,
-    );
+        lang: LanguageId::Rust,
+        rope: &buf.rope,
+        version: buf.version,
+        base_version: base,
+        edits: &edits,
+        reset_tree: reset,
+    });
     let fresh2 = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
     assert_eq!(snap2.lines, fresh2.lines);
     assert_eq!(snap2.folds, fresh2.folds);
@@ -1048,15 +1107,15 @@ fn keep_bottom() -> i32 {
         UndoGroupKind::Atomic,
     );
     let (base, edits, reset) = buf.take_pending_syntax_edits();
-    let snap3 = cache.analyze_rope(
+    let snap3 = cache.analyze_rope(RopeAnalyzeParams {
         bid,
-        LanguageId::Rust,
-        &buf.rope,
-        buf.version,
-        base,
-        &edits,
-        reset,
-    );
+        lang: LanguageId::Rust,
+        rope: &buf.rope,
+        version: buf.version,
+        base_version: base,
+        edits: &edits,
+        reset_tree: reset,
+    });
     let fresh3 = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
     assert_eq!(snap3.lines, fresh3.lines);
     assert_eq!(snap3.folds, fresh3.folds);
@@ -1079,15 +1138,15 @@ fn keep_bottom() -> i32 {
         UndoGroupKind::Atomic,
     );
     let (base, edits, reset) = buf.take_pending_syntax_edits();
-    let snap4 = cache.analyze_rope(
+    let snap4 = cache.analyze_rope(RopeAnalyzeParams {
         bid,
-        LanguageId::Rust,
-        &buf.rope,
-        buf.version,
-        base,
-        &edits,
-        reset,
-    );
+        lang: LanguageId::Rust,
+        rope: &buf.rope,
+        version: buf.version,
+        base_version: base,
+        edits: &edits,
+        reset_tree: reset,
+    });
     let fresh4 = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
     assert_eq!(snap4.lines, fresh4.lines);
     assert_eq!(snap4.folds, fresh4.folds);
@@ -1104,15 +1163,15 @@ fn keep_bottom() -> i32 {
         UndoGroupKind::Atomic,
     );
     let (base, edits, reset) = buf.take_pending_syntax_edits();
-    let snap5 = cache.analyze_rope(
+    let snap5 = cache.analyze_rope(RopeAnalyzeParams {
         bid,
-        LanguageId::Rust,
-        &buf.rope,
-        buf.version,
-        base,
-        &edits,
-        reset,
-    );
+        lang: LanguageId::Rust,
+        rope: &buf.rope,
+        version: buf.version,
+        base_version: base,
+        edits: &edits,
+        reset_tree: reset,
+    });
     let fresh5 = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
     assert_eq!(snap5.lines, fresh5.lines);
     assert_eq!(snap5.folds, fresh5.folds);
@@ -1132,15 +1191,15 @@ fn keep_bottom() -> i32 {
         UndoGroupKind::Atomic,
     );
     let (base, edits, reset) = buf.take_pending_syntax_edits();
-    let snap6 = cache.analyze_rope(
+    let snap6 = cache.analyze_rope(RopeAnalyzeParams {
         bid,
-        LanguageId::Rust,
-        &buf.rope,
-        buf.version,
-        base,
-        &edits,
-        reset,
-    );
+        lang: LanguageId::Rust,
+        rope: &buf.rope,
+        version: buf.version,
+        base_version: base,
+        edits: &edits,
+        reset_tree: reset,
+    });
     let fresh6 = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
     assert_eq!(snap6.lines, fresh6.lines);
     assert_eq!(snap6.folds, fresh6.folds);
@@ -1161,7 +1220,15 @@ fn on_demand_enclosing_ast_ranges_expands_selection_past_20000_nodes() {
     let bid = BufferId(902);
     let buf = TextBuffer::from_str(bid, "huge.rs", &src);
     let mut cache = IncrementalTreeCache::new();
-    let snap = cache.analyze_rope(bid, LanguageId::Rust, &buf.rope, buf.version, 0, &[], true);
+    let snap = cache.analyze_rope(RopeAnalyzeParams {
+        bid,
+        lang: LanguageId::Rust,
+        rope: &buf.rope,
+        version: buf.version,
+        base_version: 0,
+        edits: &[],
+        reset_tree: true,
+    });
     assert!(snap.ast_ranges.is_empty());
 
     let caret_byte = src.find("alpha_val").unwrap() + 2;
@@ -1185,4 +1252,40 @@ fn on_demand_enclosing_ast_ranges_expands_selection_past_20000_nodes() {
         seen.iter().any(|s| s == "compute(alpha_val, beta_val)"),
         "expected on-demand AST expansion to include call expression past 20,000 nodes, got: {seen:?}"
     );
+}
+
+#[test]
+fn unicode_line_separator_and_dense_nested_span_normalization_do_not_panic_or_stall() {
+    use crate::HighlightSpan;
+    let src = "// first\u{2028}let x = 1;\n";
+    let rope = Rope::from_str(src);
+    let mut cache = IncrementalTreeCache::new();
+    let snap = cache.analyze_rope(RopeAnalyzeParams {
+        bid: BufferId(903),
+        lang: LanguageId::Rust,
+        rope: &rope,
+        version: 1,
+        base_version: 0,
+        edits: &[],
+        reset_tree: true,
+    });
+    assert_eq!(snap.lines.len(), rope.len_lines());
+
+    // Dense nested overlapping spans normalize in O(K log K) with inner-span priority
+    let mut spans = Vec::with_capacity(2000);
+    for i in 0..1000 {
+        spans.push(HighlightSpan {
+            start_col: i,
+            end_col: 4000 - i,
+            kind: TokenKind::String,
+        });
+        spans.push(HighlightSpan {
+            start_col: i + 1,
+            end_col: i + 2,
+            kind: TokenKind::StringEscape,
+        });
+    }
+    normalize_line_spans(&mut spans);
+    assert!(spans.windows(2).all(|w| w[0].end_col <= w[1].start_col));
+    assert!(spans.iter().any(|s| s.kind == TokenKind::StringEscape));
 }

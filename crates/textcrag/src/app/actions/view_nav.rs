@@ -15,6 +15,8 @@ impl TextCragApp {
         match action {
             // ── Tabs & splits ───────────────────────────────────────────────
             ActionId::NextTab => {
+                self.workspace.tab_tick += 1;
+                let tick = self.workspace.tab_tick;
                 if let Some(g) = self
                     .workspace
                     .splits
@@ -22,10 +24,13 @@ impl TextCragApp {
                 {
                     if !g.tabs.is_empty() {
                         g.active_index = (g.active_index + 1) % g.tabs.len();
+                        g.tabs[g.active_index].last_used_tick = tick;
                     }
                 }
             }
             ActionId::PrevTab => {
+                self.workspace.tab_tick += 1;
+                let tick = self.workspace.tab_tick;
                 if let Some(g) = self
                     .workspace
                     .splits
@@ -33,6 +38,7 @@ impl TextCragApp {
                 {
                     if !g.tabs.is_empty() {
                         g.active_index = (g.active_index + g.tabs.len() - 1) % g.tabs.len();
+                        g.tabs[g.active_index].last_used_tick = tick;
                     }
                 }
             }

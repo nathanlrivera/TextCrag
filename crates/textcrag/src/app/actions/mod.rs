@@ -121,13 +121,27 @@ pub(in crate::app) fn compute_code_nav_pos(
     }
 }
 
-/// Resolves the line-comment prefix for a buffer, honoring `//` for `.jsonc`/`.json5` files.
+/// Resolves the line-comment prefix for a buffer, honoring `//` for `.jsonc`/`.json5` and
+/// `go.mod`/`go.work`, and `#` for hash-commented config files (`.gitignore`, `.env`, `hosts`).
 pub(in crate::app) fn line_comment_prefix_for_buffer(
     path: Option<&Path>,
     title: &str,
     lang: LanguageId,
 ) -> &'static str {
     let eff_path = path.unwrap_or_else(|| Path::new(title));
+    if let Some(name) = eff_path.file_name().and_then(|n| n.to_str()) {
+        let lower = name.to_ascii_lowercase();
+        if matches!(lower.as_str(), "go.mod" | "go.work") {
+            return "//";
+        }
+        if matches!(
+            lower.as_str(),
+            ".gitignore" | ".dockerignore" | "hosts" | ".env"
+        ) || lower.starts_with(".env.")
+        {
+            return "#";
+        }
+    }
     let is_jsonc = eff_path
         .extension()
         .and_then(|e| e.to_str())

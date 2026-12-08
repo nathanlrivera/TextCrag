@@ -40,18 +40,22 @@ pub(crate) fn lexical_unavailable_explanation(
 pub(super) struct SyntaxCacheKey {
     language: LanguageId,
     buffer_version: u64,
+    snapshot_id: u64,
     is_analyzed: bool,
-    lines_ptr: usize,
     lines_len: usize,
+    folds_len: usize,
+    folds_hash: u64,
 }
 
 pub(super) fn syntax_snapshot_cache_key(snap: Option<&SyntaxSnapshot>) -> Option<SyntaxCacheKey> {
     snap.map(|s| SyntaxCacheKey {
         language: s.language,
         buffer_version: s.buffer_version,
+        snapshot_id: s.snapshot_id,
         is_analyzed: s.is_analyzed,
-        lines_ptr: s.lines.as_ptr() as usize,
         lines_len: s.lines.len(),
+        folds_len: s.folds.len(),
+        folds_hash: super::layout::hash_fold_regions(&s.folds),
     })
 }
 

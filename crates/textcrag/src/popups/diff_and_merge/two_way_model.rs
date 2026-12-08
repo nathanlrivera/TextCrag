@@ -346,8 +346,8 @@ impl VisibleLineMap<'_> {
 struct VisibleLinesCacheKey {
     buf_version: u64,
     total_lines: usize,
-    snap_folds_ptr: usize,
     snap_folds_len: usize,
+    snap_folds_hash: u64,
     custom_folds_len: usize,
     custom_folds_hash: u64,
     collapsed_len: usize,
@@ -382,8 +382,8 @@ impl PaneVisibleLinesCache {
         let key = VisibleLinesCacheKey {
             buf_version,
             total_lines,
-            snap_folds_ptr: snap_folds.as_ptr() as usize,
             snap_folds_len: snap_folds.len(),
+            snap_folds_hash: hash_fold_ranges(snap_folds),
             custom_folds_len: view.custom_folds.len(),
             custom_folds_hash: hash_fold_ranges(&view.custom_folds),
             collapsed_len: view.collapsed_folds.len(),
@@ -1598,19 +1598,21 @@ impl DiffTabState {
         };
         let left_start = h.left_start;
         let right_start = h.right_start;
+        let left_snap_folds = self.left_view.snap_folds_arc();
+        let right_snap_folds = self.right_view.snap_folds_arc();
         let left_vis = self.left_visible_cache.resolve(
-            true,
+            self.left_view.display_line_indices().is_some(),
             self.left_buf.version,
             self.left_buf.len_lines(),
             &self.left_view,
-            &[],
+            &left_snap_folds,
         );
         let right_vis = self.right_visible_cache.resolve(
-            true,
+            self.right_view.display_line_indices().is_some(),
             self.right_buf.version,
             self.right_buf.len_lines(),
             &self.right_view,
-            &[],
+            &right_snap_folds,
         );
         let l_row = left_vis.line_to_vis_row(left_start);
         let r_row = right_vis.line_to_vis_row(right_start);
@@ -1662,6 +1664,11 @@ impl DiffTabState {
         self.saved_right_version = self.right_buf.version;
         self.base_left_text = self.left_buf.text();
         self.base_right_text = self.right_buf.text();
+        self.target_left_baseline = None;
+        self.target_right_baseline = self
+            .target_right_path
+            .as_ref()
+            .map(|_| self.base_right_text.clone());
         self.current_diff_idx = 0;
         self.refresh_epoch = self.refresh_epoch.wrapping_add(1);
         self.expanded_unified_hunks.clear();

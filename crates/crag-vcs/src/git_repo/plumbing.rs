@@ -30,6 +30,27 @@ pub(super) fn read_porcelain_entries_checked(workdir: &Path) -> VcsResult<Vec<Po
     Ok(parse_porcelain_z(&bytes))
 }
 
+pub(super) fn normalize_rel(p: &str) -> String {
+    p.replace('\\', "/").trim_end_matches('/').to_string()
+}
+
+/// Resolves the `HEAD` path corresponding to `rel`: for staged renames (`orig -> rel`), returns `orig`
+/// whenever `rel` does not exist in `HEAD`, otherwise returns `rel`.
+pub(super) fn resolve_head_rel_for_staged_path(workdir: &Path, rel: &str) -> String {
+    let rel_norm = normalize_rel(rel);
+    if read_raw_head_blob(workdir, &rel_norm).is_some() {
+        return rel_norm;
+    }
+    for entry in read_porcelain_entries(workdir) {
+        if entry.is_staged && normalize_rel(&entry.rel_path) == rel_norm {
+            if let Some(orig) = entry.orig_path {
+                return normalize_rel(&orig);
+            }
+        }
+    }
+    rel_norm
+}
+
 pub(super) fn read_porcelain_entries(workdir: &Path) -> Vec<PorcelainEntry> {
     read_porcelain_entries_checked(workdir).unwrap_or_default()
 }
@@ -395,6 +416,7 @@ fn has_windows_drive_prefix(path: &str) -> bool {
 pub(super) fn validate_repo_rel_path(rel_path: &str) -> VcsResult<String> {
     let rel_norm = rel_path.replace('\\', "/");
     if rel_norm.is_empty()
+        || rel_norm.bytes().any(|b| b < 0x20)
         || has_windows_drive_prefix(&rel_norm)
         || Path::new(&rel_norm).is_absolute()
         || Path::new(&rel_norm).components().any(|c| {
@@ -404,7 +426,12 @@ pub(super) fn validate_repo_rel_path(rel_path: &str) -> VcsResult<String> {
             )
         })
         || rel_norm.split('/').any(|seg| {
-            seg.is_empty() || seg == "." || seg == ".." || seg.eq_ignore_ascii_case(".git")
+            let trimmed = seg.trim_end_matches(['.', ' ']);
+            seg.is_empty()
+                || trimmed.is_empty()
+                || trimmed == "."
+                || trimmed == ".."
+                || trimmed.eq_ignore_ascii_case(".git")
         })
     {
         return Err(VcsError::from(format!(
@@ -539,14 +566,42 @@ pub(super) fn verify_non_merge_commit(
 
 static GIT_TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
-pub(super) struct TempIndexGuard(pub(super) PathBuf);
+fn create_exclusive_temp_dir(base_dir: &Path, prefix: &str) -> VcsResult<PathBuf> {
+    for _ in 0..64 {
+        let seq = GIT_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = base_dir.join(format!("{prefix}-{}-{seq}", std::process::id()));
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(VcsError::Io(err)),
+        }
+    }
+    Err(VcsError::from(
+        "Failed to create an exclusive temporary directory",
+    ))
+}
+
+pub(super) struct TempIndexGuard {
+    dir: PathBuf,
+    index_path: PathBuf,
+}
+
+impl TempIndexGuard {
+    pub(super) fn path(&self) -> &Path {
+        &self.index_path
+    }
+}
 
 impl Drop for TempIndexGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-        let mut lock_os = OsString::from(self.0.as_os_str());
-        lock_os.push(".lock");
-        let _ = fs::remove_file(PathBuf::from(lock_os));
+        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -650,17 +705,31 @@ pub(super) fn create_replacement_index_guard(
     workdir: &Path,
     live_index: &Path,
 ) -> VcsResult<TempIndexGuard> {
-    let seq = GIT_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = std::env::temp_dir().join(format!(
-        "textcrag-live-repl-index-{}-{seq}",
-        std::process::id()
-    ));
-    let _ = fs::remove_file(&tmp_path);
-    let guard = TempIndexGuard(tmp_path);
+    let fallback_tmp;
+    let base_dir = match live_index.parent().filter(|p| p.exists()) {
+        Some(p) => p,
+        None => {
+            fallback_tmp = std::env::temp_dir();
+            &fallback_tmp
+        }
+    };
+    let dir = create_exclusive_temp_dir(base_dir, "textcrag-live-repl-index")?;
+    let index_path = dir.join("index");
+    let guard = TempIndexGuard { dir, index_path };
     if live_index.exists() {
-        fs::copy(live_index, &guard.0)?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut dst = opts.open(guard.path())?;
+        let mut src = fs::File::open(live_index)?;
+        std::io::copy(&mut src, &mut dst)?;
+        dst.sync_all()?;
     } else {
-        let envs = [("GIT_INDEX_FILE", guard.0.as_os_str())];
+        let envs = [("GIT_INDEX_FILE", guard.path().as_os_str())];
         run_git_stdout_with_env(workdir, ["read-tree", "--empty"], &envs)?;
     }
     Ok(guard)
@@ -675,15 +744,11 @@ pub(super) fn create_temp_index_guard(
         .parent()
         .ok_or_else(|| VcsError::from("Could not resolve Git index directory"))?;
     fs::create_dir_all(parent)?;
-    let seq = GIT_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = parent.join(format!(
-        "textcrag-commit-index-{}-{seq}",
-        std::process::id()
-    ));
-    let _ = fs::remove_file(&tmp_path);
-    let guard = TempIndexGuard(tmp_path);
+    let dir = create_exclusive_temp_dir(parent, "textcrag-commit-index")?;
+    let index_path = dir.join("index");
+    let guard = TempIndexGuard { dir, index_path };
     if from_head {
-        let envs = [("GIT_INDEX_FILE", guard.0.as_os_str())];
+        let envs = [("GIT_INDEX_FILE", guard.path().as_os_str())];
         run_git_stdout_with_env(workdir, ["read-tree", "HEAD"], &envs)?;
     }
     Ok(guard)
@@ -830,10 +895,7 @@ pub(super) fn clean_working_bytes_for_git(
     rel_norm: &str,
     work_bytes: &[u8],
 ) -> VcsResult<Vec<u8>> {
-    let seq = GIT_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let obj_dir =
-        std::env::temp_dir().join(format!("textcrag-git-obj-{}-{seq}", std::process::id()));
-    fs::create_dir_all(&obj_dir)?;
+    let obj_dir = create_exclusive_temp_dir(&std::env::temp_dir(), "textcrag-git-obj")?;
     let _guard = TempDirGuard(obj_dir.clone());
     let repo_obj_dir = git_path(workdir, "objects")?;
     let envs = [
@@ -902,5 +964,16 @@ pub(super) fn write_staged_text_to_index(
         }
     }
 
-    write_raw_blob_to_index(workdir, None, rel_norm, staged_content.as_bytes())
+    let has_utf8_bom = raw_head.is_some_and(|b| b.starts_with(&[0xEF, 0xBB, 0xBF]));
+    let blob_bytes =
+        if has_utf8_bom && !staged_content.is_empty() && !staged_content.starts_with('\u{FEFF}') {
+            let mut out = Vec::with_capacity(3 + staged_content.len());
+            out.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+            out.extend_from_slice(staged_content.as_bytes());
+            out
+        } else {
+            staged_content.into_bytes()
+        };
+
+    write_raw_blob_to_index(workdir, None, rel_norm, &blob_bytes)
 }

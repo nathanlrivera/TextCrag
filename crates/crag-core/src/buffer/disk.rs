@@ -31,7 +31,7 @@ impl DiskSnapshot {
         let mut hasher = Hash128::new();
         hasher.update(bytes);
         Self {
-            len: meta.map_or(bytes.len() as u64, fs::Metadata::len),
+            len: bytes.len() as u64,
             mtime: meta.and_then(|m| m.modified().ok()),
             content_hash: hasher.finish(),
         }
@@ -56,7 +56,7 @@ impl DiskSnapshot {
             hasher.update(&buf[..n]);
         }
         Ok(Some(Self {
-            len: meta.as_ref().map_or(read_len, fs::Metadata::len),
+            len: read_len,
             mtime: meta.as_ref().and_then(|m| m.modified().ok()),
             content_hash: hasher.finish(),
         }))
@@ -241,41 +241,80 @@ pub fn atomic_write_checked_state(
             reason: reason.clone(),
         });
     }
-    let tmp_path = prepare_atomic_temp_file(path, bytes).map_err(CheckedWriteError::Io)?;
+    let target = resolve_write_target(path);
+    let tmp_path =
+        prepare_atomic_temp_file(&target, bytes, false).map_err(CheckedWriteError::Io)?;
     #[cfg(test)]
     invoke_before_checked_rename_hook(path, &tmp_path);
     if let Err(err) = validate_expected_disk_state(path, expected) {
         let _ = fs::remove_file(&tmp_path);
         return Err(err);
     }
-    if let Err(err) = fs::rename(&tmp_path, path) {
+    if let Err(err) = fs::rename(&tmp_path, &target) {
         let _ = fs::remove_file(&tmp_path);
         return Err(CheckedWriteError::Io(err));
     }
-    let meta = fs::metadata(path).ok();
+    let meta = fs::metadata(&target).ok();
     Ok(DiskSnapshot::from_bytes_and_meta(bytes, meta.as_ref()))
 }
 
 pub(super) static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
-fn prepare_atomic_temp_file(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
-    let parent = path
+fn resolve_write_target(path: &Path) -> PathBuf {
+    let Ok(sym_meta) = fs::symlink_metadata(path) else {
+        return path.to_path_buf();
+    };
+    if !sym_meta.file_type().is_symlink() {
+        return path.to_path_buf();
+    }
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
+    }
+    // Dangling symlink: resolve relative chain without canonicalize failing on missing target.
+    let mut cur = path.to_path_buf();
+    for _ in 0..40 {
+        let Ok(link_target) = fs::read_link(&cur) else {
+            break;
+        };
+        let next = if link_target.is_absolute() {
+            link_target
+        } else {
+            cur.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."))
+                .join(link_target)
+        };
+        cur = next;
+        match fs::symlink_metadata(&cur) {
+            Ok(m) if m.file_type().is_symlink() => continue,
+            _ => return cur,
+        }
+    }
+    path.to_path_buf()
+}
+
+fn prepare_atomic_temp_file(
+    target: &Path,
+    bytes: &[u8],
+    private_mode: bool,
+) -> io::Result<PathBuf> {
+    let parent = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
 
-    let existing_perms = fs::metadata(path).ok().map(|m| m.permissions());
+    let existing_perms = fs::metadata(target).ok().map(|m| m.permissions());
     if existing_perms
         .as_ref()
         .is_some_and(fs::Permissions::readonly)
     {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("Destination file is read-only: {}", path.display()),
+            format!("Destination file is read-only: {}", target.display()),
         ));
     }
-    let file_name = path
+    let file_name = target
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("buffer");
@@ -286,11 +325,14 @@ fn prepare_atomic_temp_file(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     for _ in 0..32 {
         let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let candidate = parent.join(format!(".{file_name}.textcrag-tmp-{pid}-{seq}"));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        if private_mode || existing_perms.is_some() {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&candidate) {
             Ok(f) => {
                 tmp_path = candidate;
                 file_opt = Some(f);
@@ -312,25 +354,47 @@ fn prepare_atomic_temp_file(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
         let _ = fs::remove_file(&tmp_path);
         return Err(err);
     }
-    let _ = file.sync_all();
+    if let Err(err) = file.sync_all() {
+        drop(file);
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
     drop(file);
 
-    if let Some(perms) = existing_perms {
-        if !perms.readonly() {
-            let _ = fs::set_permissions(&tmp_path, perms);
+    if !private_mode {
+        if let Some(perms) = existing_perms {
+            if !perms.readonly() {
+                if let Err(err) = fs::set_permissions(&tmp_path, perms) {
+                    if err.kind() != io::ErrorKind::Unsupported {
+                        let _ = fs::remove_file(&tmp_path);
+                        return Err(err);
+                    }
+                }
+            }
         }
     }
 
     Ok(tmp_path)
 }
 
-/// Atomically writes `bytes` to `path` via a sibling temporary file + `rename`, preserving
-/// existing non-readonly permissions and cleaning up the temp file on failure.
-pub(crate) fn atomic_write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp_path = prepare_atomic_temp_file(path, bytes)?;
-    if let Err(err) = fs::rename(&tmp_path, path) {
+fn atomic_write_with_mode(path: &Path, bytes: &[u8], private_mode: bool) -> io::Result<()> {
+    let target = resolve_write_target(path);
+    let tmp_path = prepare_atomic_temp_file(&target, bytes, private_mode)?;
+    if let Err(err) = fs::rename(&tmp_path, &target) {
         let _ = fs::remove_file(&tmp_path);
         return Err(err);
     }
     Ok(())
+}
+
+/// Atomically writes `bytes` to `path` via a sibling temporary file + `rename`, preserving
+/// symlinks and existing non-readonly permissions and cleaning up the temp file on failure.
+#[cfg(test)]
+pub(crate) fn atomic_write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    atomic_write_with_mode(path, bytes, false)
+}
+
+/// Atomically writes sensitive `bytes` (e.g. Hot-Exit session or config) with `0600` permissions on Unix.
+pub(crate) fn atomic_write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    atomic_write_with_mode(path, bytes, true)
 }

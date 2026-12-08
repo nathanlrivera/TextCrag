@@ -941,3 +941,40 @@ fn keymap_listening_button_uses_dark_contrast_fg_on_light_theme() {
         "Listening... button on LimestoneLight must use dark contrast_fg_on(tree_sel_focused), not Color32::WHITE"
     );
 }
+
+#[test]
+fn keymap_search_by_shortcut_and_rebind_are_mutually_exclusive() {
+    let ctx = crate::test_support::make_ctx();
+    let pal = test_pal();
+    let mut cfg = AppConfig::default();
+    let mut keymap = KeymapRegistry::from_preset(cfg.keymap_preset, &cfg.custom_shortcuts);
+    let mut dlg = SettingsDialog {
+        open: true,
+        section: SettingsSection::Keymap,
+        keymap_filter: "Save".into(),
+        listening_find_shortcut: true,
+        ..Default::default()
+    };
+
+    let (full, _) = settle(&ctx, |ctx| dlg.show(ctx, &mut cfg, &mut keymap, &pal));
+    let rebind_pos = find_exact(&full, "Rebind").expect("Rebind button");
+    let _ = ctx.run(raw(crate::test_support::click_at(rebind_pos)), |c| {
+        let _ = dlg.show(c, &mut cfg, &mut keymap, &pal);
+    });
+    assert!(
+        !dlg.listening_find_shortcut,
+        "clicking Rebind must cancel active listening_find_shortcut"
+    );
+    assert!(dlg.rebinding_action.is_some());
+
+    let (full2, _) = settle(&ctx, |ctx| dlg.show(ctx, &mut cfg, &mut keymap, &pal));
+    let search_pos = find_exact(&full2, "Search by Shortcut").expect("Search by Shortcut button");
+    let _ = ctx.run(raw(crate::test_support::click_at(search_pos)), |c| {
+        let _ = dlg.show(c, &mut cfg, &mut keymap, &pal);
+    });
+    assert!(dlg.listening_find_shortcut);
+    assert!(
+        dlg.rebinding_action.is_none(),
+        "enabling Search by Shortcut must cancel active rebinding_action"
+    );
+}

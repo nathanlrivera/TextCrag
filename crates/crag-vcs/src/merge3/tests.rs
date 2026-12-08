@@ -363,3 +363,27 @@ fn apply_non_conflicting_changes_batched_preserves_manual_edits_across_many_regi
         "u0_MANUAL\nl1_ours_a\nl1_ours_b\nu1_MANUAL_1\nu1_MANUAL_2\nr1_theirs\nu2\nconf_theirs\nu3\nboth_same\nu4_MANUAL\n"
     );
 }
+
+#[test]
+fn conflict_markers_do_not_split_on_markdown_underline_inside_ours() {
+    let raw = "\
+<<<<<<< ours
+Heading
+==========
+body in ours
+=======
+theirs line
+>>>>>>> theirs
+";
+    let doc = ThreeWayDocument::from_conflict_marker_bytes(raw.as_bytes());
+    let conflict = doc
+        .regions
+        .iter()
+        .find(|r| r.kind == MergeRegionKind::Conflict)
+        .expect("expected conflict region");
+    assert_eq!(
+        conflict.ours_lines,
+        vec!["Heading", "==========", "body in ours"]
+    );
+    assert_eq!(conflict.theirs_lines, vec!["theirs line"]);
+}

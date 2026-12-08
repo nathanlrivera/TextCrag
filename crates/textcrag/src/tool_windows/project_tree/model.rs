@@ -5,8 +5,10 @@
 use crate::widgets::quick_filter::QuickFilterState;
 use crag_core::canonicalize_loose;
 use crag_syntax::LanguageId;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -51,6 +53,28 @@ pub(crate) struct TreeNavOutcome {
     pub(crate) focus_editor: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VisibleRowsCacheKey {
+    cache_generation: u64,
+    canon_root: PathBuf,
+    expanded_len: usize,
+    expanded_hash: u64,
+    compact_dirs: bool,
+    sort_by_type: bool,
+    filter_query: String,
+}
+
+fn hash_path_set(paths: &HashSet<PathBuf>) -> u64 {
+    let mut acc = 0u64;
+    for p in paths {
+        let mut h = DefaultHasher::new();
+        p.hash(&mut h);
+        let x = h.finish();
+        acc = acc.wrapping_add(x ^ x.rotate_left(17));
+    }
+    acc
+}
+
 /// Pure, UI-independent tree cache, filter memoizer, flat-row builder, and navigation model.
 #[derive(Debug, Default)]
 pub(crate) struct TreeModel {
@@ -64,6 +88,7 @@ pub(crate) struct TreeModel {
     filter_memo_gen: u64,
     filter_memo_query: String,
     filter_match_memo: HashMap<PathBuf, bool>,
+    visible_rows_key: Option<VisibleRowsCacheKey>,
     visible_rows: Vec<TreeRow>,
     any_visible_match: bool,
 }
@@ -77,9 +102,23 @@ pub(crate) fn is_ignored_dir_name(name: &str) -> bool {
     matches!(name, ".git" | "target" | "node_modules")
 }
 
+/// Canonicalizes `path` while preserving the final path component when `path` itself is a symlink
+/// (canonicalizing only its parent directory), so delete/rename/move operate on the symlink itself.
+pub(crate) fn canonicalize_preserving_symlink_leaf(path: &Path) -> PathBuf {
+    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+            if !parent.as_os_str().is_empty() {
+                return canonicalize_loose(parent).join(name);
+            }
+        }
+        return path.to_path_buf();
+    }
+    canonicalize_loose(path)
+}
+
 /// Validates that `target` does not already exist on disk before a create/rename/copy/move.
 pub(crate) fn validate_non_existing_target(target: &Path) -> Result<(), String> {
-    if target.exists() {
+    if fs::symlink_metadata(target).is_ok() {
         Err(format!("Target already exists: {}", target.display()))
     } else {
         Ok(())
@@ -90,7 +129,7 @@ pub(crate) fn validate_non_existing_target(target: &Path) -> Result<(), String> 
 pub(crate) fn normalize_tree_path(path: &Path, project_root: Option<&Path>) -> PathBuf {
     if let Some(root) = project_root {
         let root_c = canonicalize_loose(root);
-        let path_c = canonicalize_loose(path);
+        let path_c = canonicalize_preserving_symlink_leaf(path);
         if let Ok(rel) = path_c.strip_prefix(&root_c) {
             return if rel.as_os_str().is_empty() {
                 root.to_path_buf()
@@ -131,6 +170,7 @@ impl TreeModel {
         self.dir_cache.clear();
         self.canon_cache.clear();
         self.filter_match_memo.clear();
+        self.visible_rows_key = None;
         self.last_dir_scan = None;
         self.cache_generation = self.cache_generation.wrapping_add(1);
     }
@@ -151,6 +191,7 @@ impl TreeModel {
             self.dir_cache.clear();
             self.canon_cache.clear();
             self.filter_match_memo.clear();
+            self.visible_rows_key = None;
             self.cache_generation = self.cache_generation.wrapping_add(1);
             self.last_dir_scan = Some(Instant::now());
             self.last_raw_root = raw_root.map(Path::to_path_buf);
@@ -160,12 +201,13 @@ impl TreeModel {
         self.last_cached_root.clone()
     }
 
-    /// Returns a cached canonicalized path for `path`, avoiding repeated OS syscalls within a cache epoch.
+    /// Returns a cached canonicalized path for `path`, preserving a symlink leaf without resolving
+    /// through it to an external target, avoiding repeated OS syscalls within a cache epoch.
     pub(crate) fn canonicalize_cached(&mut self, path: &Path) -> PathBuf {
         if let Some(hit) = self.canon_cache.get(path) {
             return hit.clone();
         }
-        let canon = canonicalize_loose(path);
+        let canon = canonicalize_preserving_symlink_leaf(path);
         self.canon_cache.insert(path.to_path_buf(), canon.clone());
         if canon != path {
             self.canon_cache.insert(canon.clone(), canon.clone());
@@ -194,6 +236,7 @@ impl TreeModel {
 
     pub(crate) fn clear_visible_rows(&mut self) {
         self.visible_rows.clear();
+        self.visible_rows_key = None;
         self.any_visible_match = false;
     }
 
@@ -214,10 +257,17 @@ impl TreeModel {
             if is_ignored_dir_name(&name) {
                 continue;
             }
-            let raw_path = entry.path();
-            let path = canonicalize_loose(&raw_path);
+            let ft = entry.file_type().ok();
+            let is_symlink = ft.as_ref().is_some_and(fs::FileType::is_symlink);
+            let (path, is_dir) = if is_symlink {
+                (canon_dir.join(entry.file_name()), false)
+            } else {
+                (
+                    canonicalize_loose(&entry.path()),
+                    ft.is_some_and(|t| t.is_dir()),
+                )
+            };
             self.canon_cache.insert(path.clone(), path.clone());
-            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
             entries.push(CachedDirEntry { path, name, is_dir });
         }
 
@@ -318,7 +368,7 @@ impl TreeModel {
         (display_dir, label)
     }
 
-    /// Rebuilds the flat visible row list for `canon_root` without cloning rows during rendering.
+    /// Rebuilds the flat visible row list for `canon_root`, returning early on steady-state cache hits.
     pub(crate) fn build_visible_rows(
         &mut self,
         canon_root: &Path,
@@ -328,6 +378,18 @@ impl TreeModel {
         quick_filter: &QuickFilterState,
     ) {
         let canon_expanded = self.canonicalize_set(expanded);
+        let key = VisibleRowsCacheKey {
+            cache_generation: self.cache_generation,
+            canon_root: canon_root.to_path_buf(),
+            expanded_len: canon_expanded.len(),
+            expanded_hash: hash_path_set(&canon_expanded),
+            compact_dirs,
+            sort_by_type,
+            filter_query: quick_filter.query.clone(),
+        };
+        if self.visible_rows_key.as_ref() == Some(&key) {
+            return;
+        }
         self.visible_rows.clear();
         self.any_visible_match = false;
         self.collect_dir_rows(
@@ -338,6 +400,7 @@ impl TreeModel {
             sort_by_type,
             quick_filter,
         );
+        self.visible_rows_key = Some(key);
     }
 
     fn collect_dir_rows(

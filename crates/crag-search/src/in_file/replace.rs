@@ -186,6 +186,46 @@ pub(crate) fn apply_preserve_case(matched: &str, replacement: &str) -> String {
     replacement.to_string()
 }
 
+fn selection_haystacks<'a>(
+    buf: &TextBuffer,
+    full: &'a str,
+    opts: &SearchOptions,
+) -> (&'a str, &'a str) {
+    let Some((_, sel_e)) = opts.in_selection else {
+        return (full, full);
+    };
+    let sel_end_byte = buf.rope.char_to_byte(sel_e.min(buf.rope.len_chars()));
+    let scan_end = if sel_end_byte < full.len() {
+        let next_len = full[sel_end_byte..]
+            .chars()
+            .next()
+            .map_or(0, char::len_utf8);
+        sel_end_byte + next_len
+    } else {
+        full.len()
+    };
+    (&full[..scan_end], &full[..sel_end_byte])
+}
+
+fn match_captures<'t>(
+    re: &regex::Regex,
+    use_regex: bool,
+    scan_haystack: &'t str,
+    cap_haystack: &'t str,
+    start_byte: usize,
+    end_byte: usize,
+) -> Option<Captures<'t>> {
+    if !use_regex {
+        return None;
+    }
+    re.captures_at(scan_haystack, start_byte)
+        .filter(|c| {
+            c.get(0)
+                .is_some_and(|g| g.start() == start_byte && g.end() == end_byte)
+        })
+        .or_else(|| re.captures_at(cap_haystack, start_byte))
+}
+
 pub fn replace_single_in_buffer(
     buf: &mut TextBuffer,
     carets: &mut CaretSet,
@@ -211,18 +251,24 @@ pub fn replace_single_in_buffer(
     else {
         return Ok(false);
     };
+    let (scan_haystack, cap_haystack) = selection_haystacks(buf, &full, opts);
     let removed = full[verified.start_byte..verified.end_byte].to_string();
-    let caps = opts
-        .use_regex
-        .then(|| re.captures_at(&full, verified.start_byte))
-        .flatten();
-    let inserted = expand_replacement(
+    let caps = match_captures(
+        &re,
+        opts.use_regex,
+        scan_haystack,
+        cap_haystack,
+        verified.start_byte,
+        verified.end_byte,
+    );
+    let inserted = crag_core::normalize_to_lf(&expand_replacement(
         &removed,
         caps.as_ref(),
         replacement,
         opts.use_regex,
         opts.preserve_case,
-    );
+    ))
+    .into_owned();
     let new_end = verified.start_char + inserted.chars().count();
     let before = carets.clone();
     let after = CaretSet::single(new_end);
@@ -254,23 +300,29 @@ pub fn replace_all_in_buffer(
     if matches.is_empty() {
         return Ok(0);
     }
+    let (scan_haystack, cap_haystack) = selection_haystacks(buf, &full, opts);
     let count = matches.len();
     let before = carets.clone();
     let mut edits = Vec::with_capacity(count);
 
     for m in matches.iter().rev() {
         let removed = full[m.start_byte..m.end_byte].to_string();
-        let caps = opts
-            .use_regex
-            .then(|| re.captures_at(&full, m.start_byte))
-            .flatten();
-        let inserted = expand_replacement(
+        let caps = match_captures(
+            &re,
+            opts.use_regex,
+            scan_haystack,
+            cap_haystack,
+            m.start_byte,
+            m.end_byte,
+        );
+        let inserted = crag_core::normalize_to_lf(&expand_replacement(
             &removed,
             caps.as_ref(),
             replacement,
             opts.use_regex,
             opts.preserve_case,
-        );
+        ))
+        .into_owned();
         edits.push(TextEdit {
             start: m.start_char,
             removed,

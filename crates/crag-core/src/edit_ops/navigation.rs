@@ -160,10 +160,16 @@ where
         _ => return None,
     };
 
+    const MAX_BRACE_SCAN_CHARS: usize = 65_536;
     let mut depth = 0i32;
     if forward {
-        for i in probe..len {
-            let c = buf.rope.char(i);
+        for (offset, c) in buf
+            .rope
+            .chars_at(probe)
+            .take(MAX_BRACE_SCAN_CHARS)
+            .enumerate()
+        {
+            let i = probe + offset;
             if (c == ch || c == target) && is_code_char(i) {
                 if c == ch {
                     depth += 1;
@@ -176,8 +182,10 @@ where
             }
         }
     } else {
-        for i in (0..=probe).rev() {
-            let c = buf.rope.char(i);
+        let mut chars = buf.rope.chars_at(probe + 1);
+        let mut i = probe;
+        let mut scanned = 0usize;
+        while let Some(c) = chars.prev() {
             if (c == ch || c == target) && is_code_char(i) {
                 if c == ch {
                     depth += 1;
@@ -187,6 +195,14 @@ where
                         return Some(i);
                     }
                 }
+            }
+            if i == 0 {
+                break;
+            }
+            i -= 1;
+            scanned += 1;
+            if scanned >= MAX_BRACE_SCAN_CHARS {
+                break;
             }
         }
     }

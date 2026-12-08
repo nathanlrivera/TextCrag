@@ -13,9 +13,20 @@ use crag_core::{
 use std::collections::HashMap;
 
 /// Serializes a split tree and its referenced open buffers into a Hot-Exit payload.
+#[cfg(test)]
 pub(super) fn serialize_split_tree(
     node: &SplitNode,
     vfs: &WorkspaceVfs,
+) -> (SessionSplitNode, Vec<SessionBuffer>) {
+    serialize_split_tree_with_options(node, vfs, false)
+}
+
+/// Serializes a split tree and its referenced open buffers into a Hot-Exit payload,
+/// optionally stripping unsaved edits and untitled drafts when discarding on exit.
+pub(super) fn serialize_split_tree_with_options(
+    node: &SplitNode,
+    vfs: &WorkspaceVfs,
+    discard_dirty: bool,
 ) -> (SessionSplitNode, Vec<SessionBuffer>) {
     let mut id_map: HashMap<BufferId, u64> = HashMap::new();
     let mut buffers: Vec<SessionBuffer> = Vec::new();
@@ -24,6 +35,7 @@ pub(super) fn serialize_split_tree(
     fn serialize_node(
         node: &SplitNode,
         vfs: &WorkspaceVfs,
+        discard_dirty: bool,
         id_map: &mut HashMap<BufferId, u64>,
         buffers: &mut Vec<SessionBuffer>,
         next_sbid: &mut u64,
@@ -39,21 +51,26 @@ pub(super) fn serialize_split_tree(
                     let Some(buf) = vfs.get(bid) else {
                         continue;
                     };
+                    if discard_dirty && buf.path.is_none() {
+                        continue;
+                    }
                     let sbid = *id_map.entry(bid).or_insert_with(|| {
                         let assigned = *next_sbid;
                         *next_sbid += 1;
-                        let dirty_text = if buf.path.is_none() || buf.is_dirty() {
+                        let dirty_text = if !discard_dirty && (buf.path.is_none() || buf.is_dirty())
+                        {
                             Some(buf.text())
                         } else {
                             None
                         };
-                        let disk_baseline = if buf.path.is_some() && buf.is_dirty() {
-                            buf.disk_snapshot
-                                .as_ref()
-                                .map(SessionDiskBaseline::from_snapshot)
-                        } else {
-                            None
-                        };
+                        let disk_baseline =
+                            if !discard_dirty && buf.path.is_some() && buf.is_dirty() {
+                                buf.disk_snapshot
+                                    .as_ref()
+                                    .map(SessionDiskBaseline::from_snapshot)
+                            } else {
+                                None
+                            };
                         buffers.push(SessionBuffer {
                             session_buf_id: assigned,
                             path: buf.path.clone(),
@@ -61,6 +78,7 @@ pub(super) fn serialize_split_tree(
                             dirty_text,
                             disk_baseline,
                             encoding: buf.encoding,
+                            utf16_bom: buf.utf16_bom,
                             line_ending: buf.line_ending,
                             indent_style: buf.indent_style,
                             language_override: buf.language_override.clone(),
@@ -103,13 +121,34 @@ pub(super) fn serialize_split_tree(
             } => SessionSplitNode::Branch {
                 horizontal: *horizontal,
                 ratio: *ratio,
-                left: Box::new(serialize_node(left, vfs, id_map, buffers, next_sbid)),
-                right: Box::new(serialize_node(right, vfs, id_map, buffers, next_sbid)),
+                left: Box::new(serialize_node(
+                    left,
+                    vfs,
+                    discard_dirty,
+                    id_map,
+                    buffers,
+                    next_sbid,
+                )),
+                right: Box::new(serialize_node(
+                    right,
+                    vfs,
+                    discard_dirty,
+                    id_map,
+                    buffers,
+                    next_sbid,
+                )),
             },
         }
     }
 
-    let splits = serialize_node(node, vfs, &mut id_map, &mut buffers, &mut next_sbid);
+    let splits = serialize_node(
+        node,
+        vfs,
+        discard_dirty,
+        &mut id_map,
+        &mut buffers,
+        &mut next_sbid,
+    );
     (splits, buffers)
 }
 
@@ -208,6 +247,7 @@ pub(super) fn session_has_restorable_state(session: &SessionState) -> bool {
 /// `language_override`, `read_only`) onto an untitled or recovered buffer.
 pub(super) fn apply_restored_buffer_metadata(buf: &mut TextBuffer, sb: &SessionBuffer) {
     buf.encoding = sb.encoding;
+    buf.utf16_bom = sb.utf16_bom;
     buf.line_ending = sb.line_ending;
     buf.indent_style = sb.indent_style;
     buf.language_override = sb.language_override.clone();
@@ -217,8 +257,17 @@ pub(super) fn apply_restored_buffer_metadata(buf: &mut TextBuffer, sb: &SessionB
 impl TextCragApp {
     /// Captures the current workspace splits, tabs, carets, scroll positions, folds,
     /// language overrides, and any dirty/untitled buffer contents for Hot-Exit persistence.
+    #[cfg(test)]
     pub(crate) fn capture_session(&self) -> SessionState {
-        let (splits, buffers) = serialize_split_tree(&self.workspace.splits, &self.workspace.vfs);
+        self.capture_session_with_options(false)
+    }
+
+    pub(crate) fn capture_session_with_options(&self, discard_dirty: bool) -> SessionState {
+        let (splits, buffers) = serialize_split_tree_with_options(
+            &self.workspace.splits,
+            &self.workspace.vfs,
+            discard_dirty,
+        );
         SessionState {
             version: SESSION_SCHEMA_VERSION,
             project_root: self.workspace.project_root.clone(),
@@ -264,8 +313,10 @@ impl TextCragApp {
                                     buf.read_only = false;
                                     let mut cs = CaretSet::single(0);
                                     let _ = buf.replace_all_text(dirty, &mut cs);
-                                    if sb.encoding != buf.saved_encoding {
-                                        buf.utf16_bom = true;
+                                    if sb.encoding != buf.saved_encoding
+                                        || sb.utf16_bom != buf.utf16_bom
+                                    {
+                                        buf.utf16_bom = sb.utf16_bom;
                                     }
                                     buf.encoding = sb.encoding;
                                     buf.line_ending = sb.line_ending;
@@ -415,6 +466,7 @@ impl TextCragApp {
                                 }
                             }
                             h.update_u64(buf.encoding as u64);
+                            h.update_u64(u64::from(buf.utf16_bom));
                             h.update_u64(buf.line_ending as u64);
                             match buf.indent_style {
                                 crag_core::IndentStyle::Tabs(n) => {
@@ -485,23 +537,21 @@ impl TextCragApp {
         if self.runtime.in_memory_mode || self.runtime.ephemeral_cli_mode {
             return false;
         }
+        let discard_dirty = self.runtime.discard_dirty_on_exit;
         let fp = self.session_fingerprint();
-        if self.runtime.last_saved_session_fingerprint == Some(fp) {
+        if !discard_dirty && self.runtime.last_saved_session_fingerprint == Some(fp) {
             return false;
         }
+        let session = self.capture_session_with_options(discard_dirty);
         #[cfg(test)]
         if let Some(ref dir) = self.runtime.test_persistence_dir {
-            if self
-                .capture_session()
-                .save_to_path(&dir.join("session.json"))
-                .is_ok()
-            {
+            if session.save_to_path(&dir.join("session.json")).is_ok() {
                 self.runtime.last_saved_session_fingerprint = Some(fp);
                 return true;
             }
             return false;
         }
-        if self.capture_session().save_default().is_ok() {
+        if session.save_default().is_ok() {
             self.runtime.last_saved_session_fingerprint = Some(fp);
             return true;
         }

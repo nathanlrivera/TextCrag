@@ -857,17 +857,19 @@ impl DiffTabState {
     }
 
     /// Renders this Diff viewer edge-to-edge inside an editor document tab.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn show_in_tab(
         &mut self,
         ui: &mut egui::Ui,
-        tab_id: u64,
-        group_id: u64,
-        is_focused: bool,
-        cfg: &AppConfig,
-        keymap: &KeymapRegistry,
-        pal: &ThemePalette,
+        render_ctx: &super::DiffTabRenderCtx<'_>,
     ) -> DiffTabOutput {
+        let super::DiffTabRenderCtx {
+            tab_id,
+            group_id,
+            is_focused,
+            cfg,
+            keymap,
+            pal,
+        } = *render_ctx;
         let mut out = DiffTabOutput::default();
         let modal_open = crate::theme::background_blocked_by_modal(ui);
         let cur_frame_nr = ui.ctx().cumulative_pass_nr();

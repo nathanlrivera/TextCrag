@@ -280,7 +280,7 @@ fn parse_toml_section_header(line: &str) -> Option<(usize, Option<usize>)> {
             i += 1;
             continue;
         }
-        if rest[i..].starts_with(close_pat) {
+        if bytes[i..].starts_with(close_pat.as_bytes()) {
             header_end_rel = Some(i + close_pat.len());
             break;
         }

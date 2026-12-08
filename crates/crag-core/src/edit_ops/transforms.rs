@@ -2,7 +2,7 @@
 
 use super::typing::insert_text;
 use crate::buffer::{IndentStyle, TextBuffer};
-use crate::caret::{Caret, CaretSet};
+use crate::caret::{adjust_carets_for_reverse_edits, Caret, CaretSet};
 use crate::subword::word_range_at;
 use crate::undo::{TextEdit, UndoGroupKind};
 use crate::unicode_layout::tab_advance;
@@ -23,36 +23,6 @@ fn collect_spanned_lines(buf: &TextBuffer, carets: &CaretSet) -> Vec<usize> {
     lines.sort_unstable();
     lines.dedup();
     lines
-}
-
-/// Adjusts every caret in `carets` for a list of non-overlapping edits ordered from largest
-/// `start` to smallest `start`.
-fn adjust_carets_for_reverse_edits(carets: &mut CaretSet, edits: &[TextEdit]) {
-    for e in edits {
-        let ins = e.inserted.chars().count();
-        let rm = e.removed.chars().count();
-        for c in carets.as_mut_slice() {
-            if ins >= rm {
-                let d = ins - rm;
-                let empty = c.is_empty();
-                if c.head > e.start || (empty && c.head == e.start) {
-                    c.head += d;
-                }
-                if c.anchor > e.start || (empty && c.anchor == e.start) {
-                    c.anchor += d;
-                }
-            } else {
-                let d = rm - ins;
-                if c.head > e.start {
-                    c.head = c.head.saturating_sub(d.min(c.head - e.start));
-                }
-                if c.anchor > e.start {
-                    c.anchor = c.anchor.saturating_sub(d.min(c.anchor - e.start));
-                }
-            }
-        }
-    }
-    carets.normalize();
 }
 
 /// `Ctrl+Shift+U` — Toggle UPPERCASE / lowercase on selection (or word at caret).
@@ -221,7 +191,9 @@ pub fn toggle_line_comment(buf: &mut TextBuffer, carets: &mut CaretSet, prefix: 
         } else if all_commented {
             if rest.starts_with(prefix) {
                 let prefix_chars = prefix.chars().count();
-                let extra_space = usize::from(rest.chars().nth(prefix_chars) == Some(' '));
+                let extra_space = usize::from(
+                    !prefix.ends_with(' ') && rest.chars().nth(prefix_chars) == Some(' '),
+                );
                 let rm_len = prefix_chars + extra_space;
                 let removed: String = rest.chars().take(rm_len).collect();
                 edits.push(TextEdit {
@@ -231,10 +203,15 @@ pub fn toggle_line_comment(buf: &mut TextBuffer, carets: &mut CaretSet, prefix: 
                 });
             }
         } else {
+            let inserted = if prefix.ends_with(' ') {
+                prefix.to_string()
+            } else {
+                format!("{prefix} ")
+            };
             edits.push(TextEdit {
                 start: line_start + leading_ws,
                 removed: String::new(),
-                inserted: format!("{prefix} "),
+                inserted,
             });
         }
     }

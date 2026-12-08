@@ -385,3 +385,22 @@ fn split_and_join_lines_roundtrip() {
     assert_eq!(join_lines_like("no_nl", &["a", "b"]), "a\nb");
     assert_eq!(join_lines_like("with_nl\n", &["a", "b"]), "a\nb\n");
 }
+
+#[test]
+fn inline_diff_skips_oversized_lines_without_hanging() {
+    let left = format!("{}a{}\n", "x".repeat(10_000), "y".repeat(7_000));
+    let right = format!("{}b{}\n", "x".repeat(10_000), "y".repeat(7_000));
+    let diff = compute_diff_with_options(
+        &left,
+        &right,
+        DiffOptions {
+            ignore: DiffIgnoreMode::DoNotIgnore,
+            highlight: DiffHighlightMode::HighlightCharacters,
+        },
+    );
+    assert_eq!(diff.changed_indices.len(), 1);
+    let hunk = &diff.hunks[diff.changed_indices[0]];
+    assert_eq!(hunk.kind, HunkKind::Modified);
+    assert!(hunk.left_inline.is_empty());
+    assert!(hunk.right_inline.is_empty());
+}

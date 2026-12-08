@@ -74,6 +74,16 @@ impl Default for IncrementalTreeCache {
     }
 }
 
+pub struct RopeAnalyzeParams<'a> {
+    pub bid: BufferId,
+    pub lang: LanguageId,
+    pub rope: &'a Rope,
+    pub version: u64,
+    pub base_version: u64,
+    pub edits: &'a [ByteEdit],
+    pub reset_tree: bool,
+}
+
 impl IncrementalTreeCache {
     pub fn new() -> Self {
         Self {
@@ -90,17 +100,16 @@ impl IncrementalTreeCache {
         self.trees.clear();
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn analyze_rope(
-        &mut self,
-        bid: BufferId,
-        lang: LanguageId,
-        rope: &Rope,
-        version: u64,
-        base_version: u64,
-        edits: &[ByteEdit],
-        reset_tree: bool,
-    ) -> SyntaxSnapshot {
+    pub fn analyze_rope(&mut self, params: RopeAnalyzeParams<'_>) -> SyntaxSnapshot {
+        let RopeAnalyzeParams {
+            bid,
+            lang,
+            rope,
+            version,
+            base_version,
+            edits,
+            reset_tree,
+        } = params;
         if tree_sitter_language(lang).is_none() {
             self.trees.remove(&bid);
             return crate::custom_langs::analyze_custom(lang, &rope.to_string(), version);
@@ -321,11 +330,12 @@ impl IncrementalTreeCache {
         &self,
         bid: BufferId,
         lang: LanguageId,
+        version: u64,
         rope: &Rope,
         byte_range: Range<usize>,
     ) -> Option<(usize, Vec<Arc<Vec<HighlightSpan>>>)> {
         let entry = self.trees.get(&bid)?;
-        if entry.lang != lang {
+        if entry.lang != lang || entry.version != version {
             return None;
         }
         let total = rope.len_bytes();

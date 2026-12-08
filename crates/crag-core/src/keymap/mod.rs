@@ -122,6 +122,8 @@ impl KeymapRegistry {
     pub fn bind(&mut self, action: ActionId, chord: KeyChord) {
         self.remove_global_bindings(action);
         self.evict_chord(chord, action);
+        self.scoped_bindings
+            .retain(|&(_, c), &mut a| a != action && c != chord);
         self.action_to_chords.insert(action, vec![chord]);
         self.chord_to_actions.insert(chord, vec![action]);
     }

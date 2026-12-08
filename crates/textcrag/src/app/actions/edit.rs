@@ -563,6 +563,13 @@ impl TextCragApp {
                         ));
                         continue;
                     }
+                    if o.unrepresentable_skipped {
+                        skipped.push(format!(
+                            "{display_name} (cannot encode in {})",
+                            o.encoding.label()
+                        ));
+                        continue;
+                    }
                     if let Some(bid) = self
                         .workspace
                         .vfs

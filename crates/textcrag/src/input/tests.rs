@@ -430,3 +430,40 @@ fn text_edit_exempts_macos_cmd_clipboard_undo_and_redo_shortcuts() {
         egui_to_chord(Key::S, ctrl_shift).unwrap()
     ));
 }
+
+#[test]
+fn word_nav_and_delete_chords_are_exempt_in_focused_text_edit() {
+    let mac_cmd = egui::Modifiers {
+        mac_cmd: true,
+        command: true,
+        ..Default::default()
+    };
+    let ctrl_shift = egui::Modifiers {
+        ctrl: true,
+        shift: true,
+        ..Default::default()
+    };
+
+    for (k, m) in [
+        (Key::ArrowLeft, egui::Modifiers::CTRL),
+        (Key::ArrowRight, ctrl_shift),
+        (Key::Backspace, egui::Modifiers::CTRL),
+        (Key::Delete, egui::Modifiers::CTRL),
+        (Key::ArrowLeft, mac_cmd),
+        (Key::Backspace, mac_cmd),
+    ] {
+        assert!(
+            is_text_edit_exempt_chord(egui_to_chord(k, m).unwrap()),
+            "expected {k:?} with {m:?} to be exempt in focused TextEdit"
+        );
+    }
+
+    if cfg!(target_os = "macos") {
+        assert!(is_text_edit_exempt_chord(
+            egui_to_chord(Key::ArrowLeft, egui::Modifiers::ALT).unwrap()
+        ));
+        assert!(is_text_edit_exempt_chord(
+            egui_to_chord(Key::Backspace, egui::Modifiers::ALT).unwrap()
+        ));
+    }
+}

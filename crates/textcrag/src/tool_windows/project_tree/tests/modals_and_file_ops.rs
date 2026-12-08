@@ -732,3 +732,111 @@ fn confirm_delete_skips_file_read_and_prunes_deleted_subtree_and_toolbar_clears_
     assert!(matches!(st.file_op_modal, Some(FileOpModal::NewDir { .. })));
     assert!(st.file_op_error.is_none());
 }
+
+#[cfg(unix)]
+#[test]
+fn confirm_delete_directory_symlink_removes_only_symlink_preserving_target() {
+    let ctx = make_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
+    let tmp = TestTempDir::new("symlink_delete");
+    let root = tmp.path();
+    let real_dir = root.join("real_dir");
+    fs::create_dir_all(&real_dir).unwrap();
+    let precious = real_dir.join("precious.txt");
+    fs::write(&precious, "keep me").unwrap();
+    let link_dir = root.join("link_dir");
+    std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
+
+    let vcs = HashMap::new();
+    let mut st = ProjectTreeState::default();
+    let tctx = ProjectTreeContext {
+        focused: true,
+        project_root: Some(root),
+        vcs_statuses: &vcs,
+        compact_dirs: false,
+        keymap: test_keymap(),
+        pal: &pal,
+    };
+
+    st.file_op_modal = Some(FileOpModal::ConfirmDelete {
+        target: link_dir.clone(),
+    });
+    let _ = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &tctx);
+    let _ = run_tree_frame(
+        &ctx,
+        raw_with(key_event(Key::Enter, egui::Modifiers::NONE)),
+        &mut st,
+        &tctx,
+    );
+
+    assert!(
+        fs::symlink_metadata(&link_dir).is_err(),
+        "directory symlink itself must be unlinked"
+    );
+    assert_eq!(
+        fs::read_to_string(&precious).unwrap(),
+        "keep me",
+        "deleting a directory symlink must preserve the target directory contents"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn project_tree_read_dir_preserves_symlink_path_on_delete_and_blocks_dangling_clobber() {
+    let ctx = make_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
+    let tmp = TestTempDir::new("tree_symlink_e2e");
+    let root = tmp.path().join("proj");
+    let ext_dir = tmp.path().join("external");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(&ext_dir).unwrap();
+    let secret = ext_dir.join("external_secret.txt");
+    fs::write(&secret, "do not touch").unwrap();
+
+    let link_to_ext = root.join("link_to_ext");
+    std::os::unix::fs::symlink(&ext_dir, &link_to_ext).unwrap();
+
+    // Dangling symlink must still be detected by `validate_non_existing_target`.
+    let dangling = root.join("dangling_link");
+    std::os::unix::fs::symlink(tmp.path().join("missing_target"), &dangling).unwrap();
+    assert!(model::validate_non_existing_target(&dangling).is_err());
+
+    let vcs = HashMap::new();
+    let mut st = ProjectTreeState::default();
+    let tctx = ProjectTreeContext {
+        focused: true,
+        project_root: Some(&root),
+        vcs_statuses: &vcs,
+        compact_dirs: false,
+        keymap: test_keymap(),
+        pal: &pal,
+    };
+
+    let _ = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &tctx);
+    let link_row_path = st
+        .model
+        .visible_rows()
+        .iter()
+        .find(|r| r.label == "link_to_ext")
+        .map(|r| r.path.clone())
+        .expect("link_to_ext row must be listed");
+    assert!(
+        link_row_path.ends_with("link_to_ext"),
+        "TreeModel::read_dir_cached must preserve symlink path, got {}",
+        link_row_path.display()
+    );
+
+    st.file_op_modal = Some(FileOpModal::ConfirmDelete {
+        target: link_row_path,
+    });
+    let _ = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &tctx);
+    let _ = run_tree_frame(
+        &ctx,
+        raw_with(key_event(Key::Enter, egui::Modifiers::NONE)),
+        &mut st,
+        &tctx,
+    );
+
+    assert!(fs::symlink_metadata(&link_to_ext).is_err());
+    assert_eq!(fs::read_to_string(&secret).unwrap(), "do not touch");
+}

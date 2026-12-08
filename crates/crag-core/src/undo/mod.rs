@@ -181,11 +181,21 @@ pub(crate) struct UndoStepEffects {
     pub(crate) bookmark_snapshot: Option<(BTreeSet<usize>, BTreeSet<usize>)>,
 }
 
+const MAX_UNDO_BYTES: usize = 64 * 1024 * 1024;
+
+fn tx_bytes(tx: &UndoTransaction) -> usize {
+    tx.edits
+        .iter()
+        .map(|e| e.inserted.len() + e.removed.len())
+        .sum()
+}
+
 #[derive(Debug)]
 pub(crate) struct UndoStack {
     undo: VecDeque<UndoTransaction>,
     redo: Vec<UndoTransaction>,
     max_entries: usize,
+    undo_bytes: usize,
     coalesce_blocked: bool,
 }
 
@@ -201,6 +211,7 @@ impl UndoStack {
             undo: VecDeque::new(),
             redo: Vec::new(),
             max_entries: max_entries.max(32),
+            undo_bytes: 0,
             coalesce_blocked: false,
         }
     }
@@ -231,13 +242,17 @@ impl UndoStack {
                     && tx.timestamp.saturating_duration_since(last.timestamp) <= coalesce_window
                     && tx.edits.len() == 1
                     && last.edits.len() < 128
+                    && !last.edits[0].inserted.contains('\n')
+                    && !last.edits[0].removed.contains('\n')
                     && !tx.edits[0].inserted.contains('\n')
                     && !tx.edits[0].removed.contains('\n')
                 {
+                    let added_bytes = tx_bytes(&tx);
                     last.edits.extend(tx.edits);
                     last.after_carets = tx.after_carets;
                     last.timestamp = tx.timestamp;
                     last.after_version = tx.after_version;
+                    self.undo_bytes += added_bytes;
                     match (&mut last.bookmark_snapshot, tx.bookmark_snapshot) {
                         (Some(last_snap), Some(tx_snap)) => {
                             last_snap.1 = tx_snap.1;
@@ -250,14 +265,24 @@ impl UndoStack {
                         }
                         (None, None) => {}
                     }
+                    while self.undo.len() > 1 && self.undo_bytes > MAX_UNDO_BYTES {
+                        if let Some(evicted) = self.undo.pop_front() {
+                            self.undo_bytes = self.undo_bytes.saturating_sub(tx_bytes(&evicted));
+                        }
+                    }
                     return;
                 }
             }
         }
 
+        self.undo_bytes += tx_bytes(&tx);
         self.undo.push_back(tx);
-        if self.undo.len() > self.max_entries {
-            self.undo.pop_front();
+        while self.undo.len() > self.max_entries
+            || (self.undo.len() > 1 && self.undo_bytes > MAX_UNDO_BYTES)
+        {
+            if let Some(evicted) = self.undo.pop_front() {
+                self.undo_bytes = self.undo_bytes.saturating_sub(tx_bytes(&evicted));
+            }
         }
     }
 
@@ -310,6 +335,7 @@ impl UndoStack {
 
     pub(crate) fn undo_step(&mut self, rope: &mut Rope) -> Option<UndoStepEffects> {
         let tx = self.undo.pop_back()?;
+        self.undo_bytes = self.undo_bytes.saturating_sub(tx_bytes(&tx));
         self.coalesce_blocked = true;
         let mut byte_edits = Vec::with_capacity(tx.edits.len());
         for edit in tx.edits.iter().rev() {
@@ -345,7 +371,15 @@ impl UndoStack {
         let version = tx.after_version;
         let line_move = tx.bookmark_line_move;
         let bookmark_snapshot = tx.bookmark_snapshot.as_deref().cloned();
+        self.undo_bytes += tx_bytes(&tx);
         self.undo.push_back(tx);
+        while self.undo.len() > self.max_entries
+            || (self.undo.len() > 1 && self.undo_bytes > MAX_UNDO_BYTES)
+        {
+            if let Some(evicted) = self.undo.pop_front() {
+                self.undo_bytes = self.undo_bytes.saturating_sub(tx_bytes(&evicted));
+            }
+        }
         Some(UndoStepEffects {
             carets,
             version,
@@ -358,6 +392,7 @@ impl UndoStack {
     pub(crate) fn clear(&mut self) {
         self.undo.clear();
         self.redo.clear();
+        self.undo_bytes = 0;
         self.coalesce_blocked = false;
     }
 }

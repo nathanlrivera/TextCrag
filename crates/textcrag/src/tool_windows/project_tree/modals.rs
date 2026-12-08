@@ -468,10 +468,16 @@ impl ProjectTreeState {
                         }
                         FileOpModal::ConfirmDelete { target } => {
                             let canon_target = canonicalize_loose(target.as_path());
-                            let del_res = if target.is_dir() {
-                                fs::remove_dir_all(target.as_path())
-                            } else {
-                                fs::remove_file(target.as_path())
+                            let del_res = match fs::symlink_metadata(target.as_path()) {
+                                Ok(meta) if meta.file_type().is_symlink() => {
+                                    fs::remove_file(target.as_path())
+                                        .or_else(|_| fs::remove_dir(target.as_path()))
+                                }
+                                Ok(meta) if meta.file_type().is_dir() => {
+                                    fs::remove_dir_all(target.as_path())
+                                }
+                                Ok(_) => fs::remove_file(target.as_path()),
+                                Err(err) => Err(err),
                             };
                             match del_res {
                                 Ok(()) => {

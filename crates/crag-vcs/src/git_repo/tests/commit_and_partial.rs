@@ -955,3 +955,125 @@ fn staged_cherry_pick_resolution_rejects_partial_selection_and_commits_full_inde
     assert_eq!(ws.head_file_content(&unrelated_f).as_deref(), Some("u0\n"));
     assert_eq!(fs::read_to_string(&unrelated_f).unwrap(), "u1_unstaged\n");
 }
+
+#[test]
+fn validate_repo_rel_path_blocks_traversal_control_bytes_and_ntfs_dotgit_variants() {
+    use crate::git_repo::plumbing::validate_repo_rel_path;
+
+    for bad in [
+        "",
+        "../secret",
+        "a/../b",
+        "a\x00b",
+        "a\nb",
+        ".git",
+        ".git/config",
+        ".git.",
+        ".GIT ",
+        "a/.git./config",
+        ".. ",
+        "..",
+        "/abs/path",
+        "C:\\foo",
+    ] {
+        assert!(
+            validate_repo_rel_path(bad).is_err(),
+            "expected invalid path rejection for {bad:?}"
+        );
+    }
+
+    assert_eq!(validate_repo_rel_path(".gitignore").unwrap(), ".gitignore");
+    assert_eq!(
+        validate_repo_rel_path("src\\main.rs").unwrap(),
+        "src/main.rs"
+    );
+}
+
+#[test]
+fn load_three_way_conflict_and_commit_selected_reject_unsafe_paths() {
+    let (dir, ws) = init_configured_repo();
+    let f = dir.path().join("base.txt");
+    fs::write(&f, "base\n").unwrap();
+    commit_whole(&ws, &["base.txt"], "base");
+
+    assert!(ws.load_three_way_conflict("../secret").is_err());
+    assert!(ws.load_three_way_conflict(".git./config").is_err());
+
+    let bad_commit = ws.commit_partial(
+        &[PartialCommitFile {
+            rel_path: ".git./config".into(),
+            selected_hunks: None,
+        }],
+        "unsafe path",
+        false,
+    );
+    assert!(bad_commit.is_err());
+}
+
+#[test]
+fn staged_rename_hunk_staging_and_partial_commit_use_orig_head_blob() {
+    use crate::diff_engine::{compute_diff, HunkKind};
+    use std::fmt::Write as _;
+
+    let (dir, ws) = init_configured_repo();
+    let a = dir.path().join("a.txt");
+    let b = dir.path().join("b.txt");
+    let mut orig = String::new();
+    for i in 0..16 {
+        let _ = writeln!(orig, "line_{i:02}_common");
+    }
+    fs::write(&a, &orig).unwrap();
+    commit_whole(&ws, &["a.txt"], "initial a");
+
+    // Stage rename `a.txt -> b.txt`.
+    run_git_text(dir.path(), ["mv", "a.txt", "b.txt"]).unwrap();
+
+    // Edit two separated hunks in `b.txt` while keeping overall rename similarity high.
+    let mut edited = orig.clone();
+    edited = edited.replacen("line_00_common", "line_00_hunk0", 1);
+    edited = edited.replacen("line_15_common", "line_15_hunk1", 1);
+    fs::write(&b, &edited).unwrap();
+
+    let head_blob_a = ws.head_file_content(&b).unwrap_or_else(|| orig.clone());
+    let diff = compute_diff(&head_blob_a, &edited);
+    let changed_ids: Vec<usize> = diff
+        .hunks
+        .iter()
+        .filter(|h| h.kind != HunkKind::Unchanged)
+        .map(|h| h.id)
+        .collect();
+    assert_eq!(changed_ids.len(), 2);
+
+    // 1. stage_hunk / staged_hunk_ids / unstage_hunk on staged rename must preserve `b.txt`.
+    ws.stage_hunk(&b, &edited, changed_ids[0]).unwrap();
+    let staged_ids = ws.staged_hunk_ids(&b, &edited);
+    assert!(staged_ids.contains(&changed_ids[0]));
+    assert!(!staged_ids.contains(&changed_ids[1]));
+
+    ws.unstage_hunk(&b, &edited, changed_ids[0]).unwrap();
+    assert!(ws.staged_hunk_ids(&b, &edited).is_empty());
+    let idx_after_unstage =
+        crate::git_repo::plumbing::read_index_blob(dir.path(), "b.txt").unwrap();
+    assert_eq!(idx_after_unstage, orig);
+
+    // 2. Partial commit of only hunk 0 must commit `b.txt` with hunk 0 applied (not 0 bytes!)
+    //    while deleting `a.txt` and leaving hunk 1 unstaged.
+    ws.commit_partial(
+        &[PartialCommitFile {
+            rel_path: "b.txt".into(),
+            selected_hunks: Some(std::iter::once(changed_ids[0]).collect()),
+        }],
+        "partial rename commit",
+        false,
+    )
+    .unwrap();
+    let committed_b = run_git_text(dir.path(), ["show", "HEAD:b.txt"]).unwrap();
+    assert!(committed_b.contains("line_00_hunk0"));
+    assert!(committed_b.contains("line_15_common"));
+    assert!(!committed_b.contains("line_15_hunk1"));
+    assert!(run_git_text(dir.path(), ["cat-file", "-e", "HEAD:a.txt"]).is_err());
+
+    let after_snap = ws.working_tree_snapshot();
+    assert_eq!(after_snap.changed_files.len(), 1);
+    assert_eq!(after_snap.changed_files[0].rel_path, "b.txt");
+}

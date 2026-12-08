@@ -20,6 +20,16 @@ pub(crate) use two_way_model::{
     DiffFileSeries, DiffPaneSpec, DiffTabSpec, DiffTabState, StagedHunkKey,
 };
 
+/// Borrowed per-frame inputs required to render a Diff or 3-Way Merge editor tab.
+pub(crate) struct DiffTabRenderCtx<'a> {
+    pub(crate) tab_id: u64,
+    pub(crate) group_id: u64,
+    pub(crate) is_focused: bool,
+    pub(crate) cfg: &'a crag_core::AppConfig,
+    pub(crate) keymap: &'a crag_core::KeymapRegistry,
+    pub(crate) pal: &'a crate::theme::ThemePalette,
+}
+
 use crag_core::TextBuffer;
 use crag_syntax::{analyze_document, LanguageId, SyntaxSnapshot};
 use std::sync::Arc;

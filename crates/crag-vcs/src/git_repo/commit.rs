@@ -4,8 +4,8 @@ use super::hunk_staging::build_selected_hunks_raw_bytes;
 use super::plumbing::{
     clean_working_bytes_for_git, create_replacement_index_guard, create_temp_index_guard,
     decode_blob_text, ensure_git_author_identity, has_head_commit, index_env_for,
-    index_has_unresolved_conflicts, is_bare_repo, is_same_case_only_rename, path_in_head,
-    path_in_index, read_blob_by_oid, read_commit_blob, read_index_stage0_entry,
+    index_has_unresolved_conflicts, is_bare_repo, is_same_case_only_rename, normalize_rel,
+    path_in_head, path_in_index, read_blob_by_oid, read_commit_blob, read_index_stage0_entry,
     read_porcelain_entries, read_porcelain_entries_checked, read_raw_head_blob,
     restore_path_to_head_in_index_in, validate_absent_rename_source, validate_repo_rel_path,
     write_raw_blob_to_index, LiveIndexLockGuard, TempIndexGuard,
@@ -175,17 +175,22 @@ impl GitWorkspace {
         let mut selected_paths: HashSet<String> = HashSet::new();
 
         if !use_native_whole_index {
+            for sel in selections {
+                validate_repo_rel_path(sel.rel_path.trim_end_matches(['/', '\\']))?;
+            }
+            for p in preserve_partial_index_paths {
+                validate_repo_rel_path(p.trim_end_matches(['/', '\\']))?;
+            }
             let live_index = git_path(&self.workdir, "index")?;
             if let Some(parent) = live_index.parent() {
                 fs::create_dir_all(parent)?;
             }
             let lock_guard = LiveIndexLockGuard::acquire(&live_index)?;
             let repl_guard = create_replacement_index_guard(&self.workdir, &live_index)?;
-            if index_has_unresolved_conflicts(&self.workdir, Some(&repl_guard.0))? {
+            if index_has_unresolved_conflicts(&self.workdir, Some(repl_guard.path()))? {
                 return Err(VcsError::from("Resolve all conflicts before committing"));
             }
 
-            let normalize_rel = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_string();
             let preserve_partial_set: HashSet<String> = preserve_partial_index_paths
                 .iter()
                 .map(|p| normalize_rel(p))
@@ -206,10 +211,10 @@ impl GitWorkspace {
             }
 
             let guard = create_temp_index_guard(&self.workdir, old_head_oid.is_some())?;
-            let index_env = [("GIT_INDEX_FILE", guard.0.as_os_str())];
+            let index_env = [("GIT_INDEX_FILE", guard.path().as_os_str())];
 
             for sel in selections {
-                let rel_norm = normalize_rel(&sel.rel_path);
+                let rel_norm = validate_repo_rel_path(sel.rel_path.trim_end_matches(['/', '\\']))?;
                 selected_paths.insert(rel_norm.clone());
                 let abs = self.workdir.join(&rel_norm);
 
@@ -232,7 +237,7 @@ impl GitWorkspace {
 
                 if sel.selected_hunks.is_none() && preserve_partial_set.contains(&rel_norm) {
                     if let Some((mode, oid)) =
-                        read_index_stage0_entry(&self.workdir, Some(&repl_guard.0), &rel_norm)
+                        read_index_stage0_entry(&self.workdir, Some(repl_guard.path()), &rel_norm)
                     {
                         let cacheinfo = format!("{mode},{oid},{rel_norm}");
                         run_git_stdout_with_env(
@@ -287,11 +292,19 @@ impl GitWorkspace {
                     .map_err(|e| VcsError::Message(format!("Failed reading {rel_norm}: {e}")))?;
                 let work_blob_bytes =
                     clean_working_bytes_for_git(&self.workdir, &rel_norm, &raw_working_bytes)?;
-                let raw_head = read_raw_head_blob(&self.workdir, &rel_norm);
+                let raw_head = renamed_orig_by_rel.get(&rel_norm).map_or_else(
+                    || read_raw_head_blob(&self.workdir, &rel_norm),
+                    |orig_rel| read_raw_head_blob(&self.workdir, orig_rel),
+                );
                 let head_bytes = raw_head.as_deref().unwrap_or(&[]);
                 let staged_bytes =
                     build_selected_hunks_raw_bytes(head_bytes, &work_blob_bytes, hunk_ids)?;
-                write_raw_blob_to_index(&self.workdir, Some(&guard.0), &rel_norm, &staged_bytes)?;
+                write_raw_blob_to_index(
+                    &self.workdir,
+                    Some(guard.path()),
+                    &rel_norm,
+                    &staged_bytes,
+                )?;
             }
 
             commit_index_guard = Some(guard);
@@ -300,7 +313,7 @@ impl GitWorkspace {
         }
 
         ensure_git_author_identity(&self.workdir)?;
-        let index_override = commit_index_guard.as_ref().map(|g| g.0.as_path());
+        let index_override = commit_index_guard.as_ref().map(TempIndexGuard::path);
         run_git_commit_cli(&self.workdir, index_override, &clean_msg, amend)?;
         let new_head_oid = run_git_text(&self.workdir, ["rev-parse", "HEAD"])?
             .trim()
@@ -355,9 +368,9 @@ impl GitWorkspace {
                     }
                 }
                 for rel_norm in sync_paths {
-                    restore_path_to_head_in_index_in(&self.workdir, Some(&repl.0), &rel_norm)?;
+                    restore_path_to_head_in_index_in(&self.workdir, Some(repl.path()), &rel_norm)?;
                 }
-                lock.publish_from_index_file(&repl.0)
+                lock.publish_from_index_file(repl.path())
             })();
             if let Err(err) = sync_result {
                 return Err(VcsError::CommitIndexSyncFailed {

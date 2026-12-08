@@ -13,6 +13,32 @@ use crag_vcs::BranchInfo;
 use egui::{Color32, FontId, Key, Margin, Pos2, Rect, Sense, Stroke, Vec2};
 
 #[derive(Debug, Default)]
+struct BranchTreeCache {
+    valid: bool,
+    branches_len: usize,
+    branches_hash: u64,
+    query: String,
+    model: BranchTreeModel,
+}
+
+fn compute_branches_hash(branches: &[BranchInfo]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mix = |h: &mut u64, v: u64| {
+        *h ^= v;
+        *h = h.wrapping_mul(0x100_0000_01b3);
+    };
+    mix(&mut h, branches.len() as u64);
+    for b in branches {
+        mix(&mut h, u64::from(b.is_remote));
+        for &byte in b.name.as_bytes() {
+            mix(&mut h, u64::from(byte));
+        }
+        mix(&mut h, 0xff);
+    }
+    h
+}
+
+#[derive(Debug, Default)]
 pub(crate) struct BranchesPopup {
     pub(crate) open: bool,
     pub(crate) branches: Vec<BranchInfo>,
@@ -24,6 +50,7 @@ pub(crate) struct BranchesPopup {
     was_open: bool,
     creating_new_was_open: bool,
     submenu_open: bool,
+    cached_tree: Option<BranchTreeCache>,
 }
 
 #[derive(Debug, Default)]
@@ -52,6 +79,7 @@ impl BranchesPopup {
             self.focus_input = true;
             self.creating_new = false;
             self.selected_idx = 0;
+            self.cached_tree = None;
             return out;
         }
         let just_opened = !self.was_open;
@@ -69,7 +97,21 @@ impl BranchesPopup {
             }
         }
 
-        let model = BranchTreeModel::filter(&self.branches, &self.query);
+        let mut cached = self.cached_tree.take().unwrap_or_default();
+        let branches_hash = compute_branches_hash(&self.branches);
+        if !cached.valid
+            || cached.branches_len != self.branches.len()
+            || cached.branches_hash != branches_hash
+            || cached.query != self.query
+        {
+            cached.model = BranchTreeModel::filter(&self.branches, &self.query);
+            cached.branches_len = self.branches.len();
+            cached.branches_hash = branches_hash;
+            cached.query.clear();
+            cached.query.push_str(&self.query);
+            cached.valid = true;
+        }
+        let model = &cached.model;
         let visible_len = model.visible_len();
         self.selected_idx = model.clamp_selection(self.selected_idx);
 
@@ -457,6 +499,7 @@ impl BranchesPopup {
             crate::theme::clear_egui_focus(ctx);
             ctx.request_repaint();
         }
+        self.cached_tree = Some(cached);
         out
     }
 }

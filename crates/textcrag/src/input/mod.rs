@@ -95,8 +95,8 @@ pub(crate) fn egui_to_chord(key: Key, mods: egui::Modifiers) -> Option<KeyChord>
 }
 
 /// Returns `true` when `chord` belongs to a focused `TextEdit` (plain typing, primary-modifier
-/// clipboard/select-all/undo/redo on Windows/Linux (`Ctrl`) and macOS (`Cmd`), plus
-/// `Ctrl+Shift+Z` / `Cmd+Shift+Z` redo) and must not be hijacked by global app keybindings.
+/// clipboard/select-all/undo/redo, and word/line navigation & deletion chords on Windows/Linux
+/// and macOS) and must not be hijacked by global app keybindings.
 fn is_text_edit_exempt_chord(chord: KeyChord) -> bool {
     let m = chord.mods;
     if !m.ctrl && !m.alt && !m.cmd {
@@ -112,7 +112,37 @@ fn is_text_edit_exempt_chord(chord: KeyChord) -> bool {
         return true;
     }
     let primary_shift = !m.alt && m.shift && (m.ctrl ^ m.cmd);
-    primary_shift && chord.key == KeyCode::Z
+    if primary_shift && chord.key == KeyCode::Z {
+        return true;
+    }
+    let is_nav_or_del = matches!(
+        chord.key,
+        KeyCode::Left
+            | KeyCode::Right
+            | KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::Home
+            | KeyCode::End
+            | KeyCode::Backspace
+            | KeyCode::Delete
+    );
+    if is_nav_or_del {
+        if !m.alt && (m.ctrl ^ m.cmd) {
+            return true;
+        }
+        if cfg!(target_os = "macos")
+            && m.alt
+            && !m.ctrl
+            && !m.cmd
+            && matches!(
+                chord.key,
+                KeyCode::Left | KeyCode::Right | KeyCode::Backspace | KeyCode::Delete
+            )
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Scans `ctx.input` key-press events against the active `KeymapRegistry` using `KeyContext::Global`.

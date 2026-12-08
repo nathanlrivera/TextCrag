@@ -181,3 +181,83 @@ fn caret_set_normalize_merges_overlaps_and_preserves_direction() {
     assert_eq!(set.primary().anchor, 9);
     assert_eq!(set.primary().head, 0);
 }
+
+#[test]
+fn deserializing_empty_caret_set_enforces_non_empty_invariant() {
+    let parsed: CaretSet =
+        serde_json::from_str(r#"{"carets":[],"primary":9,"column_mode":true}"#).unwrap();
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed.primary(), &Caret::point(0));
+    assert!(!parsed.column_mode);
+}
+
+#[test]
+fn adjust_carets_for_reverse_edits_handles_touching_and_duplicate_start_edits() {
+    use crate::undo::TextEdit;
+
+    // 5 touching edits in descending start order + 5 empty carets exercises fast path.
+    let edits = vec![
+        TextEdit {
+            start: 4,
+            removed: "a".into(),
+            inserted: "bb".into(),
+        },
+        TextEdit {
+            start: 3,
+            removed: "a".into(),
+            inserted: "bb".into(),
+        },
+        TextEdit {
+            start: 2,
+            removed: "a".into(),
+            inserted: "bb".into(),
+        },
+        TextEdit {
+            start: 1,
+            removed: "a".into(),
+            inserted: "bb".into(),
+        },
+        TextEdit {
+            start: 0,
+            removed: "a".into(),
+            inserted: "bb".into(),
+        },
+    ];
+    let mut carets = CaretSet::from_carets((0..5).map(Caret::point).collect(), 0, false);
+    adjust_carets_for_reverse_edits(&mut carets, &edits);
+    let shifted: Vec<usize> = carets.as_slice().iter().map(|c| c.head).collect();
+    assert_eq!(shifted, vec![1, 3, 5, 7, 9]);
+
+    // Duplicate-start zero-length insertions + extra touching edits (len > 4) match naive order.
+    let dup_edits = vec![
+        TextEdit {
+            start: 4,
+            removed: String::new(),
+            inserted: "z".into(),
+        },
+        TextEdit {
+            start: 3,
+            removed: String::new(),
+            inserted: "y".into(),
+        },
+        TextEdit {
+            start: 2,
+            removed: String::new(),
+            inserted: "x".into(),
+        },
+        TextEdit {
+            start: 1,
+            removed: String::new(),
+            inserted: "aa".into(),
+        },
+        TextEdit {
+            start: 1,
+            removed: String::new(),
+            inserted: "bbb".into(),
+        },
+    ];
+    let mut dup_carets = CaretSet::from_carets((0..5).map(Caret::point).collect(), 0, false);
+    adjust_carets_for_reverse_edits(&mut dup_carets, &dup_edits);
+    let dup_shifted: Vec<usize> = dup_carets.as_slice().iter().map(|c| c.head).collect();
+    assert_eq!(dup_shifted, vec![0, 6, 8, 10, 12]);
+}

@@ -154,6 +154,7 @@ pub(super) fn populate_preset(reg: &mut KeymapRegistry, preset: KeymapPreset, is
                 (DeleteLine, KeyChord::new(Modifiers::CMD, Backspace)),
                 (ToggleCase, KeyChord::new(Modifiers::CMD_SHIFT, U)),
                 (ToggleLineComment, KeyChord::new(Modifiers::CMD, Slash)),
+                (SmartJoinLines, KeyChord::new(Modifiers::CMD_SHIFT, J)),
                 (AddNextOccurrence, KeyChord::new(Modifiers::CTRL, G)),
                 (UnselectOccurrence, KeyChord::new(Modifiers::CTRL_SHIFT, G)),
                 (SelectAllOccurrences, KeyChord::new(Modifiers::CTRL_CMD, G)),
@@ -162,6 +163,18 @@ pub(super) fn populate_preset(reg: &mut KeymapRegistry, preset: KeymapPreset, is
                     KeyChord::new(Modifiers::CMD_SHIFT, Num8),
                 ),
                 (MoveToMatchingBrace, KeyChord::new(Modifiers::CTRL, M)),
+                (
+                    MoveToCodeBlockStart,
+                    KeyChord::new(Modifiers::CMD_ALT, OpenBracket),
+                ),
+                (
+                    MoveToCodeBlockEnd,
+                    KeyChord::new(Modifiers::CMD_ALT, CloseBracket),
+                ),
+                (CollapseRegion, KeyChord::new(Modifiers::CMD, Minus)),
+                (ExpandRegion, KeyChord::new(Modifiers::CMD, Plus)),
+                (CollapseAll, KeyChord::new(Modifiers::CMD_SHIFT, Minus)),
+                (ExpandAll, KeyChord::new(Modifiers::CMD_SHIFT, Plus)),
                 (FormatJson, KeyChord::new(Modifiers::CMD_ALT, L)),
                 (SearchAll, KeyChord::new(Modifiers::CMD, E)),
                 (CommandPalette, KeyChord::new(Modifiers::CMD_SHIFT, A)),
@@ -184,6 +197,8 @@ pub(super) fn populate_preset(reg: &mut KeymapRegistry, preset: KeymapPreset, is
                 (GitPush, KeyChord::new(Modifiers::CMD_SHIFT, K)),
                 (GitPull, KeyChord::new(Modifiers::CMD, T)),
                 (GitRevertLines, KeyChord::new(Modifiers::CMD_ALT, Z)),
+                (ZoomInUi, KeyChord::new(Modifiers::CMD_ALT, Plus)),
+                (ZoomOutUi, KeyChord::new(Modifiers::CMD_ALT, Minus)),
             ];
             for (a, c) in mac_overrides {
                 reg.bind(a, c);

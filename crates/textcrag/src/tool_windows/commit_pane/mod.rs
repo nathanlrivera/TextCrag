@@ -19,11 +19,20 @@ use egui::{Color32, CornerRadius, FontId, Key, Pos2, Rect, Sense, Stroke, Ui, Ve
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Copy)]
+enum CommitDisplayRow {
+    TrackedHeader { count: usize },
+    EmptyTrackedMessage,
+    File(usize),
+    UntrackedHeader { count: usize },
+}
+
 /// Persistent UI state for the `Commit` panel.
 #[derive(Debug, Default)]
 pub(crate) struct CommitPaneState {
     pub(crate) model: CommitStagingModel,
     nav_scroll_needed: bool,
+    display_rows: Vec<CommitDisplayRow>,
 }
 
 impl Deref for CommitPaneState {
@@ -88,6 +97,8 @@ impl CommitPaneState {
         self.model.normalize_amend_state();
 
         if ctx.focused
+            && !ctx.modal_open
+            && !crate::theme::background_blocked_by_modal(ui)
             && !ui.ctx().wants_keyboard_input()
             && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
             && !self.model.files.is_empty()
@@ -251,103 +262,171 @@ impl CommitPaneState {
         outcome: &mut CommitPaneOutcome,
     ) {
         let pal = ctx.pal;
+        if let Some(op) = self.model.whole_index_op_label() {
+            let banner = match op {
+                "merge" => {
+                    "Merge in progress — partial selection disabled; commits full resolved index"
+                }
+                "cherry-pick" => {
+                    "Cherry-pick in progress — partial selection disabled; commits full resolved index"
+                }
+                _ => {
+                    "Revert in progress — partial selection disabled; commits full resolved index"
+                }
+            };
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(10, 4))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(banner)
+                            .size(pal.m.font_xs)
+                            .color(pal.text_accent),
+                    );
+                });
+        } else if self.model.has_unresolved_conflicts {
+            egui::Frame::NONE
+                .inner_margin(egui::Margin::symmetric(10, 4))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(
+                            "Unresolved conflicts — resolve all conflicts before committing",
+                        )
+                        .size(pal.m.font_xs)
+                        .color(pal.warn_color),
+                    );
+                });
+        }
+
         let avail_h = ui.available_height().max(180.0);
         let bottom_reserve = (204.0 * pal.m.scale).round();
         let list_h = (avail_h - bottom_reserve).max(70.0);
         let cb_left_offset = 12.0;
+        let row_h = pal.m.row_h.max(26.0);
 
-        egui::ScrollArea::vertical()
-            .id_salt("commit_changes_scroll")
-            .max_height(list_h)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.add_space(6.0);
-                let tracked_count = self.model.group_count(false);
-                let untracked_count = self.model.group_count(true);
-                let tracked_state = self.model.group_tri_state(false);
-                let allow_partial = !self.model.is_whole_index_commit_mode();
+        let tracked_count = self.model.group_count(false);
+        let untracked_count = self.model.group_count(true);
+        let tracked_state = self.model.group_tri_state(false);
+        let untracked_state = self.model.group_tri_state(true);
+        let allow_partial = !self.model.is_whole_index_commit_mode();
 
-                if Self::paint_group_header(
-                    ui,
-                    &format!("Tracked Changes ({tracked_count})"),
-                    (tracked_count > 0).then_some((tracked_state, cb_left_offset, allow_partial)),
-                    pal,
-                ) && !ctx.modal_open
-                {
-                    self.model
-                        .set_group_checked(false, tracked_state != TriState::Checked);
-                }
-                if let Some(op) = self.model.whole_index_op_label() {
-                    let banner = match op {
-                        "merge" => {
-                            "Merge in progress — partial selection disabled; commits full resolved index"
-                        }
-                        "cherry-pick" => {
-                            "Cherry-pick in progress — partial selection disabled; commits full resolved index"
-                        }
-                        _ => {
-                            "Revert in progress — partial selection disabled; commits full resolved index"
-                        }
-                    };
-                    egui::Frame::NONE
-                        .inner_margin(egui::Margin::symmetric(10, 4))
-                        .show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new(banner)
-                                    .size(pal.m.font_xs)
-                                    .color(pal.text_accent),
-                            );
-                        });
-                } else if self.model.has_unresolved_conflicts {
-                    egui::Frame::NONE
-                        .inner_margin(egui::Margin::symmetric(10, 4))
-                        .show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new(
-                                    "Unresolved conflicts — resolve all conflicts before committing",
-                                )
-                                .size(pal.m.font_xs)
-                                .color(pal.warn_color),
-                            );
-                        });
-                }
-                if tracked_count == 0 {
-                    egui::Frame::NONE
-                        .inner_margin(egui::Margin::symmetric(12, 10))
-                        .show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new("No tracked modifications")
-                                    .size(pal.m.font_md)
-                                    .color(pal.text_muted),
-                            );
-                        });
-                }
-                for idx in 0..self.model.files.len() {
-                    if self.model.files[idx].status != FileVcsStatus::Untracked {
-                        self.render_file_item(ui, idx, ctx, outcome);
+        let mut rows = std::mem::take(&mut self.display_rows);
+        rows.clear();
+        let mut target_display_row: Option<usize> = None;
+        let selected_rel = self.model.selected_rel.as_deref();
+
+        rows.push(CommitDisplayRow::TrackedHeader {
+            count: tracked_count,
+        });
+        if tracked_count == 0 {
+            rows.push(CommitDisplayRow::EmptyTrackedMessage);
+        } else {
+            for (idx, f) in self.model.files.iter().enumerate() {
+                if f.status != FileVcsStatus::Untracked {
+                    if selected_rel == Some(f.rel_path.as_str()) {
+                        target_display_row = Some(rows.len());
                     }
+                    rows.push(CommitDisplayRow::File(idx));
                 }
+            }
+        }
+        rows.push(CommitDisplayRow::UntrackedHeader {
+            count: untracked_count,
+        });
+        for (idx, f) in self.model.files.iter().enumerate() {
+            if f.status == FileVcsStatus::Untracked {
+                if selected_rel == Some(f.rel_path.as_str()) {
+                    target_display_row = Some(rows.len());
+                }
+                rows.push(CommitDisplayRow::File(idx));
+            }
+        }
 
-                ui.add_space(10.0);
-                let untracked_state = self.model.group_tri_state(true);
-                if Self::paint_group_header(
-                    ui,
-                    &format!("Untracked Files ({untracked_count})"),
-                    (untracked_count > 0)
-                        .then_some((untracked_state, cb_left_offset, allow_partial)),
-                    pal,
-                ) && !ctx.modal_open
-                {
-                    self.model
-                        .set_group_checked(true, untracked_state != TriState::Checked);
-                }
-                for idx in 0..self.model.files.len() {
-                    if self.model.files[idx].status == FileVcsStatus::Untracked {
-                        self.render_file_item(ui, idx, ctx, outcome);
+        let total_rows = rows.len();
+        let nav_scroll = self.nav_scroll_needed;
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            egui::ScrollArea::vertical()
+                .id_salt("commit_changes_scroll")
+                .max_height(list_h)
+                .auto_shrink([false, false])
+                .show_rows(ui, row_h, total_rows, |ui, row_range| {
+                    if nav_scroll {
+                        if let Some(target_row) = target_display_row {
+                            let origin_y = ui.cursor().min.y - (row_range.start as f32) * row_h;
+                            let target_rect = Rect::from_min_size(
+                                Pos2::new(
+                                    ui.cursor().min.x,
+                                    origin_y + (target_row as f32) * row_h,
+                                ),
+                                Vec2::new(ui.available_width().max(160.0), row_h),
+                            );
+                            ui.scroll_to_rect(target_rect, None);
+                        }
                     }
-                }
-            });
+
+                    let end = row_range.end.min(total_rows);
+                    for row in rows[row_range.start..end].iter().copied() {
+                        match row {
+                            CommitDisplayRow::TrackedHeader { count } => {
+                                if Self::paint_group_header(
+                                    ui,
+                                    &format!("Tracked Changes ({count})"),
+                                    (count > 0).then_some((
+                                        tracked_state,
+                                        cb_left_offset,
+                                        allow_partial,
+                                    )),
+                                    pal,
+                                ) && !ctx.modal_open
+                                {
+                                    self.model.set_group_checked(
+                                        false,
+                                        tracked_state != TriState::Checked,
+                                    );
+                                }
+                            }
+                            CommitDisplayRow::EmptyTrackedMessage => {
+                                let (msg_r, _) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width().max(140.0), row_h),
+                                    Sense::hover(),
+                                );
+                                ui.painter()
+                                    .with_clip_rect(msg_r.intersect(ui.clip_rect()))
+                                    .text(
+                                        Pos2::new(msg_r.min.x + 12.0, msg_r.center().y),
+                                        egui::Align2::LEFT_CENTER,
+                                        "No tracked modifications",
+                                        FontId::proportional(pal.m.font_md),
+                                        pal.text_muted,
+                                    );
+                            }
+                            CommitDisplayRow::UntrackedHeader { count } => {
+                                if Self::paint_group_header(
+                                    ui,
+                                    &format!("Untracked Files ({count})"),
+                                    (count > 0).then_some((
+                                        untracked_state,
+                                        cb_left_offset,
+                                        allow_partial,
+                                    )),
+                                    pal,
+                                ) && !ctx.modal_open
+                                {
+                                    self.model.set_group_checked(
+                                        true,
+                                        untracked_state != TriState::Checked,
+                                    );
+                                }
+                            }
+                            CommitDisplayRow::File(idx) => {
+                                self.render_file_item(ui, idx, ctx, outcome);
+                            }
+                        }
+                    }
+                });
+        });
+        rows.clear();
+        self.display_rows = rows;
     }
 
     fn render_commit_footer(
@@ -756,7 +835,8 @@ impl CommitPaneState {
             let is_selected = self.model.selected_rel.as_deref() == Some(f.rel_path.as_str());
 
             let row_w = ui.available_width().max(160.0);
-            let (row_r, _) = ui.allocate_exact_size(Vec2::new(row_w, pal.m.row_h), Sense::hover());
+            let row_h = pal.m.row_h.max(26.0);
+            let (row_r, _) = ui.allocate_exact_size(Vec2::new(row_w, row_h), Sense::hover());
             let merge_reserve = if f.status == FileVcsStatus::Conflicted {
                 (78.0 * pal.m.scale).round()
             } else {
@@ -774,9 +854,6 @@ impl CommitPaneState {
                 ui.id().with(("commit_file_row", &f.rel_path)),
                 Sense::click(),
             );
-            if is_selected && self.nav_scroll_needed {
-                row_resp.scroll_to_me(None);
-            }
 
             paint_list_row_bg(
                 ui.painter(),
@@ -870,7 +947,8 @@ impl CommitPaneState {
             let clip_r = Rect::from_min_max(
                 Pos2::new(text_x, row_r.min.y),
                 Pos2::new(text_right_edge.max(text_x + 16.0), row_r.max.y),
-            );
+            )
+            .intersect(ui.clip_rect());
             let clipped = ui.painter().with_clip_rect(clip_r);
             let name_col = pal.row_fg(is_selected, focused, pal.vcs_color(f.status));
             let name_font = if is_selected && focused {

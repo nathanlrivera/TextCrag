@@ -186,7 +186,17 @@ fn search_all_all_tabs_suffix_jump_toggles_and_keyboard() {
 
     // Closed state
     let _ = ctx.run(raw(vec![]), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &dark_pal,
+            },
+        );
     });
     assert!(out.open_file.is_none());
     assert!(out.run_action.is_none());
@@ -195,7 +205,17 @@ fn search_all_all_tabs_suffix_jump_toggles_and_keyboard() {
     se.open_with(SearchAllTab::All);
     assert_eq!(se.tab, SearchAllTab::All);
     let (full_all, _) = settle(&ctx, |ctx| {
-        se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal)
+        se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &dark_pal,
+            },
+        )
     });
     let cached_empty = se.cached_results.as_ref().expect("cached results");
     assert!(
@@ -212,7 +232,17 @@ fn search_all_all_tabs_suffix_jump_toggles_and_keyboard() {
         SearchAllTab::All,
     ] {
         let _ = ctx.run(raw(vec![key_ev(Key::Tab)]), |ctx| {
-            out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal);
+            out = se.show(
+                ctx,
+                &SearchAllContext {
+                    index: &index,
+                    recent_files: &recent,
+                    project_root: root,
+                    keymap: &keymap,
+                    cfg: &cfg,
+                    pal: &dark_pal,
+                },
+            );
         });
         assert_eq!(se.tab, expected_tab);
     }
@@ -220,17 +250,47 @@ fn search_all_all_tabs_suffix_jump_toggles_and_keyboard() {
     // Hover & click Files tab
     let files_tab = find_exact(&full_all, "Files").expect("Files tab");
     let _ = ctx.run(raw(vec![Event::PointerMoved(files_tab)]), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &dark_pal,
+            },
+        );
     });
     let _ = ctx.run(raw(click_evs(files_tab)), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &dark_pal,
+            },
+        );
     });
     assert_eq!(se.tab, SearchAllTab::Files);
 
     // File:line:col suffix jump via Enter
     se.query = "engine.rs:10:2".into();
     let _ = ctx.run(raw(vec![key_ev(Key::Enter)]), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &dark_pal,
+            },
+        );
     });
     assert_eq!(out.open_file, Some((f_main.clone(), Some(9), Some(1))));
     assert!(!se.open);
@@ -239,11 +299,31 @@ fn search_all_all_tabs_suffix_jump_toggles_and_keyboard() {
     se.open_goto_line(42, 5);
     assert_eq!(se.query, ":42:5");
     let f_goto = ctx.run(raw(vec![]), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &dark_pal,
+            },
+        );
     });
     assert!(find_text(&f_goto, "Go to Line 42, Column 5").is_some());
     let _ = ctx.run(raw(vec![key_ev(Key::Enter)]), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &dark_pal,
+            },
+        );
     });
     assert_eq!(out.goto_line, Some((41, 4)));
     assert!(!se.open);
@@ -252,11 +332,31 @@ fn search_all_all_tabs_suffix_jump_toggles_and_keyboard() {
     se.open_with(SearchAllTab::All);
     se.query = ":7".into();
     let f_line = ctx.run(raw(vec![]), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &dark_pal,
+            },
+        );
     });
     let goto_pos = find_text(&f_line, "Go to Line 7").expect("Go to Line 7 row");
     let _ = ctx.run(raw(click_evs(goto_pos)), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &dark_pal,
+            },
+        );
     });
     assert_eq!(out.goto_line, Some((6, 0)));
     assert!(!se.open);
@@ -265,10 +365,30 @@ fn search_all_all_tabs_suffix_jump_toggles_and_keyboard() {
     se.open_with(SearchAllTab::Actions);
     se.query = "Whitespaces".into();
     let _ = ctx.run(raw(vec![]), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &light_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &light_pal,
+            },
+        );
     });
     let _ = ctx.run(raw(vec![key_ev(Key::Enter)]), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &dark_pal,
+            },
+        );
     });
     assert_eq!(out.run_action, Some(ActionId::ToggleShowWhitespaces));
     assert!(se.open, "toggle action should keep Search All open");
@@ -277,16 +397,46 @@ fn search_all_all_tabs_suffix_jump_toggles_and_keyboard() {
     cfg.show_whitespaces = true;
     se.query = "Toggle".into();
     let _ = ctx.run(raw(vec![]), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &light_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &light_pal,
+            },
+        );
     });
     let _ = ctx.run(raw(vec![]), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &dark_pal,
+            },
+        );
     });
 
     // Non-toggle action closes popup on Enter
     se.query = "Save All".into();
     let _ = ctx.run(raw(vec![key_ev(Key::Enter)]), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &dark_pal,
+            },
+        );
     });
     assert_eq!(out.run_action, Some(ActionId::SaveAll));
     assert!(!se.open);
@@ -295,15 +445,45 @@ fn search_all_all_tabs_suffix_jump_toggles_and_keyboard() {
     se.open_with(SearchAllTab::All);
     se.query = "zzzz_no_match_ever".into();
     let f_none = ctx.run(raw(vec![]), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &dark_pal,
+            },
+        );
     });
     assert!(find_text(&f_none, "Nothing found").is_some());
 
     let _ = ctx.run(raw(vec![Event::Text("x".into())]), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &dark_pal,
+            },
+        );
     });
     let _ = ctx.run(raw(vec![key_ev(Key::Escape)]), |ctx| {
-        out = se.show(ctx, &index, &recent, root, &keymap, &cfg, &dark_pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: root,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &dark_pal,
+            },
+        );
     });
     assert!(!se.open);
 }
@@ -325,14 +505,34 @@ fn search_all_result_cache_reuses_and_invalidates_on_config_toggles() {
     se.query = "Whitespaces".into();
 
     let _ = ctx.run(raw(vec![]), |ctx| {
-        let _ = se.show(ctx, &index, &[], Some(dir.path()), &keymap, &cfg, &pal);
+        let _ = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &[],
+                project_root: Some(dir.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
+        );
     });
     let ptr1 = se.cached_results.as_ref().unwrap().items.as_ptr();
     let bits1 = se.cached_results.as_ref().unwrap().key.toggle_bits;
 
     // Second identical frame reuses cached Vec allocation without rebuilding
     let _ = ctx.run(raw(vec![]), |ctx| {
-        let _ = se.show(ctx, &index, &[], Some(dir.path()), &keymap, &cfg, &pal);
+        let _ = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &[],
+                project_root: Some(dir.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
+        );
     });
     let ptr2 = se.cached_results.as_ref().unwrap().items.as_ptr();
     assert_eq!(ptr1, ptr2);
@@ -340,7 +540,17 @@ fn search_all_result_cache_reuses_and_invalidates_on_config_toggles() {
     // Toggling show_whitespaces changes toggle_bits and refreshes cached Action toggle_state
     cfg.show_whitespaces = !cfg.show_whitespaces;
     let _ = ctx.run(raw(vec![]), |ctx| {
-        let _ = se.show(ctx, &index, &[], Some(dir.path()), &keymap, &cfg, &pal);
+        let _ = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &[],
+                project_root: Some(dir.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
+        );
     });
     let cached = se.cached_results.as_ref().unwrap();
     assert_ne!(cached.key.toggle_bits, bits1);
@@ -379,7 +589,17 @@ fn search_all_gt_prefix_theme_keymap_and_outside_click_dismissal() {
     se.open_with(SearchAllTab::All);
     se.query = ">Theme: Limestone".into();
     let (_, _) = settle(&ctx, |ctx| {
-        se.show(ctx, &index, &[], Some(dir.path()), &keymap, &cfg, &pal)
+        se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &[],
+                project_root: Some(dir.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
+        )
     });
 
     // `>` prefix must exclude file matches (`theme_demo.rs`) and return SetTheme item
@@ -394,7 +614,17 @@ fn search_all_gt_prefix_theme_keymap_and_outside_click_dismissal() {
     );
     let mut out = SearchAllOutcome::default();
     let _ = ctx.run(raw(vec![key_ev(Key::Enter)]), |ctx| {
-        out = se.show(ctx, &index, &[], Some(dir.path()), &keymap, &cfg, &pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &[],
+                project_root: Some(dir.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
+        );
     });
     assert_eq!(out.set_theme, Some(ThemeKind::LimestoneLight));
     assert!(!se.open);
@@ -403,10 +633,30 @@ fn search_all_gt_prefix_theme_keymap_and_outside_click_dismissal() {
     se.open_with(SearchAllTab::All);
     se.query = ">Keymap: Standard".into();
     let (_, _) = settle(&ctx, |ctx| {
-        se.show(ctx, &index, &[], Some(dir.path()), &keymap, &cfg, &pal)
+        se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &[],
+                project_root: Some(dir.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
+        )
     });
     let _ = ctx.run(raw(vec![key_ev(Key::Enter)]), |ctx| {
-        out = se.show(ctx, &index, &[], Some(dir.path()), &keymap, &cfg, &pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &[],
+                project_root: Some(dir.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
+        );
     });
     assert_eq!(out.set_keymap, Some(KeymapPreset::Standard));
     assert!(!se.open);
@@ -414,7 +664,17 @@ fn search_all_gt_prefix_theme_keymap_and_outside_click_dismissal() {
     // Outside click dismisses popup after frame 1
     se.open_with(SearchAllTab::All);
     let (_, _) = settle(&ctx, |ctx| {
-        se.show(ctx, &index, &[], Some(dir.path()), &keymap, &cfg, &pal)
+        se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &[],
+                project_root: Some(dir.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
+        )
     });
     assert!(se.open);
     let outside = Pos2::new(8.0, 8.0);
@@ -435,7 +695,17 @@ fn search_all_gt_prefix_theme_keymap_and_outside_click_dismissal() {
             },
         ]),
         |ctx| {
-            let _ = se.show(ctx, &index, &[], Some(dir.path()), &keymap, &cfg, &pal);
+            let _ = se.show(
+                ctx,
+                &SearchAllContext {
+                    index: &index,
+                    recent_files: &[],
+                    project_root: Some(dir.path()),
+                    keymap: &keymap,
+                    cfg: &cfg,
+                    pal: &pal,
+                },
+            );
         },
     );
     assert!(!se.open, "clicking outside SearchAll should dismiss it");
@@ -456,14 +726,44 @@ fn find_action_clears_previous_query_on_reopen() {
     // Open Command Palette, type "minify", execute Minify JSON (closes popup)
     se.open_with(SearchAllTab::Actions);
     let _ = ctx.run(raw(vec![]), |ctx| {
-        out = se.show(ctx, &index, &[], Some(dir.path()), &keymap, &cfg, &pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &[],
+                project_root: Some(dir.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
+        );
     });
     let _ = ctx.run(raw(vec![Event::Text("minify".into())]), |ctx| {
-        out = se.show(ctx, &index, &[], Some(dir.path()), &keymap, &cfg, &pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &[],
+                project_root: Some(dir.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
+        );
     });
     assert_eq!(se.query, "minify");
     let _ = ctx.run(raw(vec![key_ev(Key::Enter)]), |ctx| {
-        out = se.show(ctx, &index, &[], Some(dir.path()), &keymap, &cfg, &pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &[],
+                project_root: Some(dir.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
+        );
     });
     assert_eq!(out.run_action, Some(ActionId::MinifyJson));
     assert!(!se.open);
@@ -475,14 +775,44 @@ fn find_action_clears_previous_query_on_reopen() {
         "reopening Command Palette must clear stale query"
     );
     let _ = ctx.run(raw(vec![]), |ctx| {
-        out = se.show(ctx, &index, &[], Some(dir.path()), &keymap, &cfg, &pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &[],
+                project_root: Some(dir.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
+        );
     });
     let _ = ctx.run(raw(vec![Event::Text("sort json".into())]), |ctx| {
-        out = se.show(ctx, &index, &[], Some(dir.path()), &keymap, &cfg, &pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &[],
+                project_root: Some(dir.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
+        );
     });
     assert_eq!(se.query, "sort json");
     let _ = ctx.run(raw(vec![key_ev(Key::Enter)]), |ctx| {
-        out = se.show(ctx, &index, &[], Some(dir.path()), &keymap, &cfg, &pal);
+        out = se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &[],
+                project_root: Some(dir.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
+        );
     });
     assert_eq!(out.run_action, Some(ActionId::SortJsonKeys));
     assert!(!se.open);
@@ -518,12 +848,14 @@ fn search_all_cache_invalidates_on_project_root_switch_with_same_recent_files() 
     let _ = ctx.run(raw(vec![]), |ctx| {
         let _ = se.show(
             ctx,
-            &index,
-            &recent,
-            Some(dir_a.path()),
-            &keymap,
-            &cfg,
-            &pal,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: Some(dir_a.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
         );
     });
     let sub_a = match se.cached_results.as_ref().unwrap().items.first() {
@@ -536,12 +868,14 @@ fn search_all_cache_invalidates_on_project_root_switch_with_same_recent_files() 
     let _ = ctx.run(raw(vec![]), |ctx| {
         let _ = se.show(
             ctx,
-            &index,
-            &recent,
-            Some(dir_b.path()),
-            &keymap,
-            &cfg,
-            &pal,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &recent,
+                project_root: Some(dir_b.path()),
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
         );
     });
     let cached_b = se.cached_results.as_ref().unwrap();

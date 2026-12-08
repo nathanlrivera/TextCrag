@@ -583,3 +583,38 @@ fn tail_poll_pipeline_rejects_stale_outcomes_and_preserves_rotation_truncation_a
     assert_eq!(u16_buf.text(), "rot\n");
     assert_eq!(u16_buf.disk_len, trunc_bytes.len() as u64);
 }
+
+#[test]
+fn follow_tail_defers_split_shift_jis_character_without_decode_errors() {
+    use std::io::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("sjis_tail.log");
+    // "hi " + Shift_JIS 'あ' (0x82 0xA0)
+    fs::write(&path, b"hi \x82\xA0\n").unwrap();
+
+    let mut carets = CaretSet::single(0);
+    let mut buf = TextBuffer::from_file(BufferId(705), &path).unwrap();
+    buf.reload_with_encoding(FileEncoding::ShiftJis, &mut carets)
+        .unwrap();
+    buf.follow_tail = true;
+
+    // Append only the lead byte 0x82 of 'あ'
+    {
+        let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(&[0x82]).unwrap();
+    }
+    assert!(!buf.poll_tail_append());
+    assert!(buf.has_pending_tail_bytes());
+    assert!(!buf.had_decode_errors);
+    assert_eq!(buf.text(), "hi あ\n");
+
+    // Append the trail byte 0xA0 -> completes 'あ' cleanly without decode error
+    {
+        let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(&[0xA0]).unwrap();
+    }
+    assert!(buf.poll_tail_append());
+    assert!(!buf.has_pending_tail_bytes());
+    assert!(!buf.had_decode_errors);
+    assert_eq!(buf.text(), "hi あ\nあ");
+}

@@ -10,7 +10,7 @@ pub use save::{SaveBatchResult, SavedEvent};
 pub use watch::BufferConflict;
 
 #[cfg(test)]
-use watch::{handle_fs_event, is_ignored_watch_path};
+use watch::{handle_fs_event, is_ignored_watch_path, is_ignored_watch_path_under};
 
 use crate::buffer::{BufferId, DiskSnapshot, TextBuffer};
 use crate::caret::CaretSet;
@@ -130,6 +130,16 @@ impl WorkspaceVfs {
         self.path_to_id.get(&canonical).copied()
     }
 
+    /// Looks up a buffer by an already-canonicalized path without issuing filesystem syscalls.
+    pub fn id_for_canonical_path(&self, canon: &Path) -> Option<BufferId> {
+        self.path_to_id.get(canon).copied()
+    }
+
+    /// Returns the currently watched project root directory, if a watcher is active.
+    pub fn watched_root(&self) -> Option<&Path> {
+        self.watched_root.as_deref()
+    }
+
     pub fn all_ids(&self) -> Vec<BufferId> {
         self.buffers.keys().copied().collect()
     }
@@ -185,12 +195,30 @@ impl WorkspaceVfs {
             self.path_to_id.remove(old_entry);
         }
         for (_, new_entry, id) in moved_entries {
-            self.path_to_id.insert(new_entry.clone(), id);
+            if let Some(displaced_id) = self.path_to_id.insert(new_entry.clone(), id) {
+                if displaced_id != id {
+                    let remove_clean = self
+                        .buffers
+                        .get(&displaced_id)
+                        .is_some_and(|b| !b.is_dirty());
+                    if remove_clean {
+                        self.buffers.remove(&displaced_id);
+                    } else if let Some(displaced_buf) = self.buffers.get_mut(&displaced_id) {
+                        displaced_buf.path = None;
+                        displaced_buf.title = format!("{} (Displaced)", displaced_buf.title);
+                    }
+                    self.conflicts.retain(|c| c.buffer_id != displaced_id);
+                    self.dismissed_conflicts.remove(&displaced_id);
+                }
+            }
             if let Some(buf) = self.buffers.get_mut(&id) {
                 buf.path = Some(new_entry.clone());
                 buf.title = new_entry
                     .file_name()
                     .map_or_else(|| buf.title.clone(), |s| s.to_string_lossy().into_owned());
+                let ec = crate::editorconfig::EditorConfigProps::resolve_for_file(&new_entry);
+                buf.editorconfig_active = ec.is_some();
+                buf.editorconfig_props = ec;
             }
         }
 

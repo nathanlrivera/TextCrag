@@ -13,6 +13,7 @@ use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 thread_local! {
@@ -117,40 +118,71 @@ pub(crate) fn show_navigation_bar(
                 if seg.is_dir {
                     ui.push_id(idx, |ui| {
                         compact_pill_menu_button(ui, &seg.label, crumb_h, crumb_pad, pal, |ui| {
-                            if let Ok(rd) = std::fs::read_dir(&seg.path) {
-                                let mut entries: Vec<(PathBuf, bool)> = rd
-                                    .flatten()
-                                    .map(|e| {
-                                        let is_d = e
-                                            .file_type()
-                                            .map_or_else(|_| e.path().is_dir(), |ft| ft.is_dir());
-                                        (e.path(), is_d)
-                                    })
-                                    .collect();
-                                entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-                                for (p, is_d) in entries.into_iter().take(40) {
-                                    let n = p.file_name().map_or_else(String::new, |s| {
-                                        s.to_string_lossy().into_owned()
+                            let menu_cache_id = egui::Id::new(("nav_bar_dir_menu", &seg.path));
+                            let now = Instant::now();
+                            let cached_entries = ui.ctx().data(|d| {
+                                d.get_temp::<(Instant, Arc<[(PathBuf, String, bool)]>)>(
+                                    menu_cache_id,
+                                )
+                            });
+                            let entries: Arc<[(PathBuf, String, bool)]> = match cached_entries {
+                                Some((ts, list))
+                                    if now.duration_since(ts) < Duration::from_secs(1) =>
+                                {
+                                    list
+                                }
+                                _ => {
+                                    let mut raw: Vec<(PathBuf, bool)> =
+                                        std::fs::read_dir(&seg.path)
+                                            .into_iter()
+                                            .flatten()
+                                            .flatten()
+                                            .map(|e| {
+                                                let is_d = e.file_type().map_or_else(
+                                                    |_| e.path().is_dir(),
+                                                    |ft| ft.is_dir(),
+                                                );
+                                                (e.path(), is_d)
+                                            })
+                                            .collect();
+                                    raw.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                                    let trimmed: Arc<[(PathBuf, String, bool)]> = raw
+                                        .into_iter()
+                                        .take(40)
+                                        .map(|(p, is_d)| {
+                                            let name =
+                                                p.file_name().map_or_else(String::new, |s| {
+                                                    s.to_string_lossy().into_owned()
+                                                });
+                                            (p, name, is_d)
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .into();
+                                    ui.ctx().data_mut(|d| {
+                                        d.insert_temp(menu_cache_id, (now, Arc::clone(&trimmed)));
                                     });
-                                    let clicked = if is_d {
-                                        menu_icon_row(
-                                            ui,
-                                            Some((UiIcon::Folder, pal.folder_color)),
-                                            None,
-                                            &n,
-                                            "",
-                                            pal,
-                                        )
-                                    } else {
-                                        let lang = LanguageId::detect(Some(&p), "");
-                                        menu_icon_row(ui, None, Some(lang), &n, "", pal)
-                                    };
-                                    if clicked {
-                                        if !is_d && p.is_file() {
-                                            open_file_req = Some(p);
-                                        }
-                                        ui.close_menu();
+                                    trimmed
+                                }
+                            };
+                            for (p, n, is_d) in entries.iter() {
+                                let clicked = if *is_d {
+                                    menu_icon_row(
+                                        ui,
+                                        Some((UiIcon::Folder, pal.folder_color)),
+                                        None,
+                                        n,
+                                        "",
+                                        pal,
+                                    )
+                                } else {
+                                    let lang = LanguageId::detect(Some(p), "");
+                                    menu_icon_row(ui, None, Some(lang), n, "", pal)
+                                };
+                                if clicked {
+                                    if !*is_d && p.is_file() {
+                                        open_file_req = Some(p.clone());
                                     }
+                                    ui.close_menu();
                                 }
                             }
                         });

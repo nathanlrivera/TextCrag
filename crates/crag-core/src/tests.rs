@@ -331,3 +331,29 @@ fn startup_project_and_window_state_config_roundtrip() {
     disabled_cfg.reopen_last_project = false;
     assert_eq!(disabled_cfg.startup_project_to_reopen(), None);
 }
+
+#[test]
+fn multicaret_cut_duplicate_and_batch_comment_regressions() {
+    // 1. Mixed empty + selected carets in cut_payload delete full line for empty caret
+    let mut buf = TextBuffer::from_str(BufferId(901), "cut.txt", "foo bar\nbaz qux\nend\n");
+    let mut carets = CaretSet::from_carets(vec![Caret::selection(0, 3), Caret::point(8)], 0, false);
+    let payload = cut_payload(&mut buf, &mut carets).unwrap();
+    assert_eq!(payload.text, "foo\nbaz qux");
+    assert_eq!(buf.text(), " bar\nend\n");
+
+    // 2. Mixed empty + selection caret on same line in duplicate_line_or_selection
+    let mut d_buf = TextBuffer::from_str(BufferId(902), "dup.txt", "hello world");
+    let mut d_carets =
+        CaretSet::from_carets(vec![Caret::point(2), Caret::selection(6, 11)], 0, false);
+    assert!(duplicate_line_or_selection(&mut d_buf, &mut d_carets));
+    assert_eq!(d_buf.text(), "hello worldworld\nhello world");
+
+    // 3. Batch prefix ending in space ("REM ") does not double-space on toggle_line_comment
+    let mut b_buf = TextBuffer::from_str(BufferId(903), "test.bat", "echo hi\n");
+    let mut b_carets = CaretSet::single(0);
+    assert!(toggle_line_comment(&mut b_buf, &mut b_carets, "REM "));
+    assert_eq!(b_buf.text(), "REM echo hi\n");
+    b_carets = CaretSet::single(0);
+    assert!(toggle_line_comment(&mut b_buf, &mut b_carets, "REM "));
+    assert_eq!(b_buf.text(), "echo hi\n");
+}

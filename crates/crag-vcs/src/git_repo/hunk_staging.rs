@@ -2,14 +2,15 @@
 
 use super::plumbing::{
     clean_working_bytes_for_git, decode_blob_text, is_bare_repo, read_head_blob, read_index_blob,
-    read_raw_head_blob, read_raw_index_blob, restore_path_to_head_in_index,
-    write_raw_blob_to_index, write_staged_text_to_index,
+    read_raw_head_blob, read_raw_index_blob, resolve_head_rel_for_staged_path,
+    restore_path_to_head_in_index, write_raw_blob_to_index, write_staged_text_to_index,
 };
 use super::GitWorkspace;
 use crate::diff_engine::{
     apply_selected_hunks, compute_diff_with_options, decode_normalized_blob_for_hunk,
-    join_lines_like, normalize_lf, splice_raw_lines, split_lines_preserve_empty, split_raw_lines,
-    DiffHighlightMode, DiffHunk, DiffIgnoreMode, DiffOptions, HunkKind, HunkSelection,
+    dominant_raw_eol, join_lines_like, line_has_raw_eol, normalize_lf, splice_raw_lines,
+    split_lines_preserve_empty, split_raw_line_eol, split_raw_lines, DiffHighlightMode, DiffHunk,
+    DiffIgnoreMode, DiffOptions, HunkKind, HunkSelection,
 };
 use crate::error::{VcsError, VcsResult};
 use crate::git_cli::run_git_stdout;
@@ -96,7 +97,8 @@ impl GitWorkspace {
         let Some(index_text) = read_index_blob(&self.workdir, &rel) else {
             return out;
         };
-        let head_text = read_head_blob(&self.workdir, &rel).unwrap_or_default();
+        let head_rel = resolve_head_rel_for_staged_path(&self.workdir, &rel);
+        let head_text = read_head_blob(&self.workdir, &head_rel).unwrap_or_default();
         let wt_norm = normalize_lf(working_text);
         let diff_head_wt = compute_diff_with_options(&head_text, &wt_norm, diff_opts);
         if index_text == wt_norm.as_ref() {
@@ -195,7 +197,8 @@ impl GitWorkspace {
             .to_rel_path(abs_path)
             .ok_or_else(|| VcsError::from("Path is outside Git repository"))?;
 
-        let raw_head = read_raw_head_blob(&self.workdir, &rel);
+        let head_rel = resolve_head_rel_for_staged_path(&self.workdir, &rel);
+        let raw_head = read_raw_head_blob(&self.workdir, &head_rel);
         let head_bytes = raw_head.as_deref().unwrap_or(&[]);
         let raw_index = read_raw_index_blob(&self.workdir, &rel);
         let index_bytes = raw_index.as_deref().unwrap_or(head_bytes);
@@ -212,6 +215,7 @@ impl GitWorkspace {
         .map_err(VcsError::Message)?;
 
         if !stage
+            && head_rel == rel
             && raw_head
                 .as_deref()
                 .is_some_and(|hb| hb == updated_bytes.as_slice())
@@ -252,7 +256,8 @@ impl GitWorkspace {
             .to_rel_path(abs_path)
             .ok_or_else(|| VcsError::from("Path is outside Git repository"))?;
 
-        let raw_head = read_raw_head_blob(&self.workdir, &rel);
+        let head_rel = resolve_head_rel_for_staged_path(&self.workdir, &rel);
+        let raw_head = read_raw_head_blob(&self.workdir, &head_rel);
         let head_bytes = raw_head.as_deref().unwrap_or(&[]);
         let head_text = decode_blob_text(head_bytes);
         let wt_norm = normalize_lf(working_text);
@@ -526,6 +531,12 @@ pub(crate) fn apply_hunk_selection_to_index_bytes(
     sel: &HunkSelection,
     stage: bool,
 ) -> Result<Vec<u8>, String> {
+    if (!head_bytes.is_empty() && crag_core::is_likely_binary(head_bytes))
+        || (!index_bytes.is_empty() && crag_core::is_likely_binary(index_bytes))
+        || (!work_bytes.is_empty() && crag_core::is_likely_binary(work_bytes))
+    {
+        return Err("Partial hunk selection is not supported for binary files".to_string());
+    }
     check_compatible_hunk_encodings(head_bytes, work_bytes, "HEAD", "working tree")?;
     check_compatible_hunk_encodings(head_bytes, index_bytes, "HEAD", "index")?;
     check_compatible_hunk_encodings(index_bytes, work_bytes, "index", "working tree")?;
@@ -657,14 +668,28 @@ pub(crate) fn apply_hunk_selection_to_index_bytes(
         );
     };
 
-    Ok(finish(splice_raw_lines(
+    let mut spliced = splice_raw_lines(
         &index_raw,
         idx_s,
         idx_e,
         &head_raw,
         sel.left_start,
         sel.left_end,
-    )))
+    );
+    // Unstaging an EOF-append hunk after an under-terminated HEAD line leaves the separator EOL
+    // attached to the preceding line unless we restore HEAD's missing EOF EOL.
+    if sel.left_start == sel.left_end
+        && sel.left_end == head_raw.len()
+        && idx_e == index_raw.len()
+        && idx_s > 0
+        && sel.left_start > 0
+        && !line_has_raw_eol(head_raw[sel.left_start - 1])
+        && split_raw_line_eol(index_raw[idx_s - 1]).0 == head_raw[sel.left_start - 1]
+    {
+        let eol_len = split_raw_line_eol(&spliced).1.len();
+        spliced.truncate(spliced.len().saturating_sub(eol_len));
+    }
+    Ok(finish(spliced))
 }
 
 pub(super) fn build_selected_hunks_raw_bytes(
@@ -708,14 +733,25 @@ pub(super) fn build_selected_hunks_raw_bytes(
             highlight: DiffHighlightMode::DoNotHighlight,
         },
     );
+    let eol = dominant_raw_eol(if head_raw.is_empty() {
+        &work_raw
+    } else {
+        &head_raw
+    });
     let mut out = Vec::new();
     for h in &diff.hunks {
         if h.kind != HunkKind::Unchanged && selected_hunk_ids.contains(&h.id) {
             for &line in &work_raw[h.right_start..h.right_end] {
+                if !out.is_empty() && !line_has_raw_eol(&out) {
+                    out.extend_from_slice(eol);
+                }
                 out.extend_from_slice(line);
             }
         } else {
             for &line in &head_raw[h.left_start..h.left_end] {
+                if !out.is_empty() && !line_has_raw_eol(&out) {
+                    out.extend_from_slice(eol);
+                }
                 out.extend_from_slice(line);
             }
         }

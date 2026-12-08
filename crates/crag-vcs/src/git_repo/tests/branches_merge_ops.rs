@@ -691,3 +691,34 @@ fn stash_drop_by_oid_targets_confirmed_stash_after_concurrent_push() {
     assert_eq!(still.len(), 1);
     assert_eq!(still[0].oid, oid_b);
 }
+
+#[test]
+fn checkout_branch_handles_dash_prefixed_names_safely_and_switches_local() {
+    let (dir, ws) = init_configured_repo();
+    let f = dir.path().join("file.txt");
+    fs::write(&f, "initial\n").unwrap();
+    commit_whole(&ws, &["file.txt"], "init");
+
+    let main_branch = ws.current_branch();
+    ws.create_branch("feature-x", None, true).unwrap();
+    assert_eq!(ws.current_branch(), "feature-x");
+    ws.checkout_branch(&main_branch).unwrap();
+    assert_eq!(ws.current_branch(), main_branch);
+    ws.checkout_branch("feature-x").unwrap();
+    assert_eq!(ws.current_branch(), "feature-x");
+
+    // Option-like branch name must not pass `--force` flag to `git checkout` or mutate dirty worktree.
+    fs::write(&f, "dirty local work\n").unwrap();
+    assert!(ws.checkout_branch("--force").is_err());
+    assert_eq!(fs::read_to_string(&f).unwrap(), "dirty local work\n");
+}
+
+#[test]
+fn stash_pop_by_oid_handles_non_ascii_invalid_oid_without_panicking() {
+    let (dir, ws) = init_configured_repo();
+    let f = dir.path().join("file.txt");
+    fs::write(&f, "initial\n").unwrap();
+    commit_whole(&ws, &["file.txt"], "init");
+
+    assert!(ws.stash_pop_by_oid("🦀🔥invalid_oid").is_err());
+}

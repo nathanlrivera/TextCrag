@@ -1,6 +1,7 @@
 mod helpers_and_caches;
 mod three_way_merge;
 mod two_way_diff;
+mod two_way_diff_hunks_and_folds;
 mod unified_inline_edits;
 
 pub(super) use crate::test_support::{
@@ -15,6 +16,24 @@ use std::sync::OnceLock;
 
 pub(super) fn test_pal() -> ThemePalette {
     ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0)
+}
+
+pub(super) fn render_ctx<'a>(
+    tab_id: u64,
+    group_id: u64,
+    is_focused: bool,
+    cfg: &'a crag_core::AppConfig,
+    keymap: &'a KeymapRegistry,
+    pal: &'a ThemePalette,
+) -> super::DiffTabRenderCtx<'a> {
+    super::DiffTabRenderCtx {
+        tab_id,
+        group_id,
+        is_focused,
+        cfg,
+        keymap,
+        pal,
+    }
 }
 
 pub(super) fn test_keymap() -> &'static KeymapRegistry {
