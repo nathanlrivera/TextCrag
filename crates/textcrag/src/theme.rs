@@ -627,8 +627,50 @@ pub(crate) fn paint_list_row_bg(
 const DEFERRED_MODAL_SCRIM_PASS_KEY: &str = "textcrag_deferred_modal_scrim_pass";
 const FRAME_MODAL_SCRIM_LAYER_KEY: &str = "textcrag_frame_modal_scrim_layer";
 const APP_MODAL_OPEN_PASS_KEY: &str = "textcrag_app_modal_open_pass";
-const DROPDOWN_MENU_OPEN_PASS_KEY: &str = "textcrag_dropdown_menu_open_pass";
+const EGUI_CONTEXT_MENU_ID: &str = "__egui::context_menu";
+const OPEN_DROPDOWN_BAR_IDS_KEY: &str = "textcrag_open_dropdown_bar_ids";
 const OVERLAY_OPEN_AT_FRAME_START_KEY: &str = "textcrag_overlay_open_at_frame_start";
+
+fn bar_open_menu_layer(ctx: &egui::Context, bar_id: egui::Id) -> Option<egui::LayerId> {
+    ctx.data(|d| {
+        d.get_temp::<egui::menu::BarState>(bar_id)
+            .and_then(|state| {
+                state
+                    .as_ref()
+                    .map(|root| egui::LayerId::new(egui::Order::Foreground, root.id.with("__menu")))
+            })
+    })
+}
+
+fn any_tracked_dropdown_open(ctx: &egui::Context) -> bool {
+    let tracked = ctx
+        .data(|d| d.get_temp::<Vec<egui::Id>>(egui::Id::new(OPEN_DROPDOWN_BAR_IDS_KEY)))
+        .unwrap_or_default();
+    tracked
+        .into_iter()
+        .any(|bar_id| bar_open_menu_layer(ctx, bar_id).is_some())
+}
+
+/// Immediately clears any open `egui` context menu and any tracked background dropdown menu
+/// (including orphaned menus whose owning widget is no longer mounted).
+pub(crate) fn close_open_context_and_dropdown_menus(ctx: &egui::Context) {
+    let tracked = ctx
+        .data(|d| d.get_temp::<Vec<egui::Id>>(egui::Id::new(OPEN_DROPDOWN_BAR_IDS_KEY)))
+        .unwrap_or_default();
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new(EGUI_CONTEXT_MENU_ID),
+            egui::menu::BarState::default(),
+        );
+        for bar_id in tracked {
+            d.insert_temp(bar_id, egui::menu::BarState::default());
+        }
+        d.insert_temp(
+            egui::Id::new(OPEN_DROPDOWN_BAR_IDS_KEY),
+            Vec::<egui::Id>::new(),
+        );
+    });
+}
 
 /// Surrenders any active `egui` widget focus and stops IME text input.
 pub(crate) fn clear_egui_focus(ctx: &egui::Context) {
@@ -646,12 +688,9 @@ pub(crate) fn clear_egui_focus(ctx: &egui::Context) {
 /// on this pass for Frame-1 background click/popup isolation.
 pub(crate) fn begin_app_modal_layer_frame(ctx: &egui::Context, modal_open_at_start: bool) {
     let pass = ctx.cumulative_pass_nr();
-    let prev_dropdown_open = pass > 0
-        && ctx.data(|d| d.get_temp::<u64>(egui::Id::new(DROPDOWN_MENU_OPEN_PASS_KEY)))
-            == Some(pass - 1);
     let overlay_open_at_start = ctx.memory(egui::Memory::any_popup_open)
         || ctx.is_context_menu_open()
-        || prev_dropdown_open;
+        || any_tracked_dropdown_open(ctx);
     ctx.data_mut(|d| {
         d.insert_temp(egui::Id::new(DEFERRED_MODAL_SCRIM_PASS_KEY), pass);
         d.insert_temp(
@@ -693,30 +732,40 @@ pub(crate) fn background_blocked_by_modal(ui: &egui::Ui) -> bool {
     app_modal_open_this_pass(ui.ctx()) && ui.layer_id().order < egui::Order::Foreground
 }
 
-/// Records that a non-modal dropdown menu (`menu_button` / `menu_custom_button`) is open on the
-/// current pass so background editor/panel keyboard handlers ignore typing and `Escape` while it
-/// is visible (and on the pass where `Escape` dismisses it).
-pub(crate) fn mark_dropdown_menu_open_this_pass(ctx: &egui::Context) {
-    let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| {
-        d.insert_temp(egui::Id::new(DROPDOWN_MENU_OPEN_PASS_KEY), pass);
+/// Updates tracked non-modal dropdown menu bar state from `egui::menu::BarState` right after a
+/// `menu_button` / `menu_custom_button` finishes rendering (so clicking an item that calls
+/// `ui.close_menu()` immediately untracks it, while an open menu is visible to every keyboard
+/// handler on subsequent passes regardless of render order).
+pub(crate) fn track_dropdown_menu_bar(ui: &egui::Ui) {
+    let bar_id = ui.id();
+    let is_open = bar_open_menu_layer(ui.ctx(), bar_id).is_some();
+    ui.ctx().data_mut(|d| {
+        let mut bars = d
+            .get_temp::<Vec<egui::Id>>(egui::Id::new(OPEN_DROPDOWN_BAR_IDS_KEY))
+            .unwrap_or_default();
+        if is_open {
+            if !bars.contains(&bar_id) {
+                bars.push(bar_id);
+            }
+        } else {
+            bars.retain(|&id| id != bar_id);
+        }
+        d.insert_temp(egui::Id::new(OPEN_DROPDOWN_BAR_IDS_KEY), bars);
     });
 }
 
 /// Returns `true` when any `egui` popup (`ComboBox` / `popup_below_widget`), context menu, or
-/// non-modal dropdown menu is currently open — or was open at the start of this pass and is being
-/// dismissed by `Escape` on this pass — so background keyboard handlers never mutate buffers or
-/// cascade `Escape` underneath an open overlay.
+/// tracked non-modal dropdown menu is currently open — or was open at the start of this pass and
+/// is being dismissed by `Escape` on this pass — so background keyboard handlers and shortcuts
+/// never mutate buffers or cascade `Escape` underneath an open overlay.
 pub(crate) fn any_overlay_menu_or_popup_open(ctx: &egui::Context) -> bool {
-    if ctx.memory(egui::Memory::any_popup_open) || ctx.is_context_menu_open() {
+    if ctx.memory(egui::Memory::any_popup_open)
+        || ctx.is_context_menu_open()
+        || any_tracked_dropdown_open(ctx)
+    {
         return true;
     }
     let pass = ctx.cumulative_pass_nr();
-    let dropdown_open_now =
-        ctx.data(|d| d.get_temp::<u64>(egui::Id::new(DROPDOWN_MENU_OPEN_PASS_KEY))) == Some(pass);
-    if dropdown_open_now {
-        return true;
-    }
     let overlay_at_start = ctx
         .data(|d| d.get_temp::<(u64, bool)>(egui::Id::new(OVERLAY_OPEN_AT_FRAME_START_KEY)))
         .is_some_and(|(recorded_pass, open)| recorded_pass == pass && open);
@@ -763,6 +812,46 @@ pub(crate) fn finish_app_modal_layer_frame(
             ctx.memory_mut(egui::Memory::close_popup);
         }
     }
+    // Reap orphaned `egui` context menus (e.g., if the owning tab closed, panel hid, or a
+    // virtualized `show_rows` row scrolled out of view) so `is_context_menu_open()` never stays
+    // stuck `true` and deadlocks keyboard input.
+    if let Some(ctx_menu_layer) = bar_open_menu_layer(ctx, egui::Id::new(EGUI_CONTEXT_MENU_ID)) {
+        let rendered_this_pass =
+            ctx.graphics(|g| g.get(ctx_menu_layer).is_some_and(|pl| !pl.is_empty()));
+        if !rendered_this_pass {
+            ctx.data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::new(EGUI_CONTEXT_MENU_ID),
+                    egui::menu::BarState::default(),
+                );
+            });
+        }
+    }
+    // Reap orphaned tracked non-modal dropdown menus whose owning toolbar/tab/panel unmounted.
+    let tracked_bars = ctx
+        .data(|d| d.get_temp::<Vec<egui::Id>>(egui::Id::new(OPEN_DROPDOWN_BAR_IDS_KEY)))
+        .unwrap_or_default();
+    if !tracked_bars.is_empty() {
+        let mut still_open = Vec::with_capacity(tracked_bars.len());
+        let mut stale_bars = Vec::new();
+        for bar_id in tracked_bars {
+            if let Some(menu_layer) = bar_open_menu_layer(ctx, bar_id) {
+                let rendered_this_pass =
+                    ctx.graphics(|g| g.get(menu_layer).is_some_and(|pl| !pl.is_empty()));
+                if rendered_this_pass {
+                    still_open.push(bar_id);
+                } else {
+                    stale_bars.push(bar_id);
+                }
+            }
+        }
+        ctx.data_mut(|d| {
+            for bar_id in stale_bars {
+                d.insert_temp(bar_id, egui::menu::BarState::default());
+            }
+            d.insert_temp(egui::Id::new(OPEN_DROPDOWN_BAR_IDS_KEY), still_open);
+        });
+    }
 }
 
 /// Paints an interactive translucent backdrop scrim on `Order::Middle` behind floating
@@ -790,8 +879,10 @@ pub(crate) fn paint_modal_scrim(ctx: &egui::Context, id_salt: &str, pal: &ThemeP
     if deferred {
         mark_app_modal_open_this_pass(ctx);
     }
+    let mut newly_modal = false;
     ctx.memory_mut(|m| {
         if m.top_modal_layer() != Some(scrim_layer) {
+            newly_modal = true;
             if let Some(id) = m.focused() {
                 m.surrender_focus(id);
             }
@@ -802,6 +893,9 @@ pub(crate) fn paint_modal_scrim(ctx: &egui::Context, id_salt: &str, pal: &ThemeP
             m.set_modal_layer(scrim_layer);
         }
     });
+    if newly_modal {
+        close_open_context_and_dropdown_menus(ctx);
+    }
     if deferred {
         ctx.data_mut(|d| {
             d.insert_temp(

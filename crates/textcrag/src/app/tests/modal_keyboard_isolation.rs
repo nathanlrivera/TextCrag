@@ -1112,3 +1112,232 @@ fn open_findbar_filter_context_menu_and_status_dropdown_block_editor_keyboard_an
         "precondition: typing with no overlay open must edit the buffer"
     );
 }
+
+#[test]
+fn orphaned_context_menus_global_shortcuts_and_render_order_dropdowns() {
+    let (dir, main_rs, lib_rs, _ws) = make_git_project();
+    let main_initial = "line_one\nline_two\n";
+    let lib_initial = "pub fn lib_fn() {}\n";
+    std::fs::write(&main_rs, main_initial).unwrap();
+    std::fs::write(&lib_rs, lib_initial).unwrap();
+
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(Some(dir.path().to_path_buf()), None, None, true);
+    app.open_file_at(&lib_rs, Some(0), Some(0));
+    app.open_file_at(&main_rs, Some(0), Some(0));
+    app.refresh_git_state();
+    app.panels.focus = FocusTarget::Editor;
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 1. Orphaned Editor context menu on tab switch must be reaped immediately (zero lockout).
+    let _ = click_secondary(&ctx, &mut app, Pos2::new(400.0, 350.0));
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        ctx.is_context_menu_open(),
+        "precondition: editor context menu must be open before tab switch"
+    );
+
+    // 2. While context menu is open, global shortcuts (Cmd/Ctrl+D, Cmd/Ctrl+F) and OS Paste
+    //    must be blocked from mutating the buffer or opening FindBar underneath the menu.
+    let cmd_mod = Modifiers {
+        command: true,
+        mac_cmd: cfg!(target_os = "macos"),
+        ctrl: !cfg!(target_os = "macos"),
+        ..Modifiers::NONE
+    };
+    let mut r_paste_and_chord = make_raw(1400.0, 900.0);
+    r_paste_and_chord.modifiers = cmd_mod;
+    r_paste_and_chord
+        .events
+        .push(egui::Event::Paste("PASTED_BLOCKED".into()));
+    r_paste_and_chord.events.push(egui::Event::Key {
+        key: Key::D,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: cmd_mod,
+    });
+    r_paste_and_chord.events.push(egui::Event::Key {
+        key: Key::F,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: cmd_mod,
+    });
+    let _ = run_frame(&ctx, &mut app, r_paste_and_chord);
+    let main_text = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .map_or_default(TextBuffer::text);
+    assert_eq!(
+        main_text, main_initial,
+        "global shortcuts and Paste must NOT mutate buffer underneath an open context menu"
+    );
+    let mut find_opened = false;
+    app.with_active_editor(|_, tab, _, _| {
+        find_opened = tab.view.find_bar.open;
+    });
+    assert!(
+        !find_opened,
+        "Cmd/Ctrl+F shortcut must NOT open FindBar underneath an open context menu"
+    );
+
+    // Switch away to lib.rs while main.rs context menu is open -> must reap orphaned BarState!
+    app.execute_action(&ctx, ActionId::NextTab);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        !ctx.is_context_menu_open(),
+        "switching away from tab with open context menu must reap orphaned egui context menu"
+    );
+    let _ = send_text(&ctx, &mut app, "X");
+    let lib_after = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .map_or_default(TextBuffer::text);
+    assert!(
+        lib_after.contains('X'),
+        "keyboard typing must NOT be deadlocked after reaping orphaned context menu on tab switch"
+    );
+    // Restore lib.rs text and verify non-vacuous Paste works when no overlay is open.
+    let mut r_paste = make_raw(1400.0, 900.0);
+    r_paste.events.push(egui::Event::Paste("PASTED_OK".into()));
+    let _ = run_frame(&ctx, &mut app, r_paste);
+    let lib_pasted = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .map_or_default(TextBuffer::text);
+    assert!(
+        lib_pasted.contains("PASTED_OK"),
+        "precondition: Paste with no overlay open must insert text into active buffer"
+    );
+
+    // 3. CommitPane History dropdown (rendered AFTER CommitPane's Space/Enter keyboard handler):
+    //    must block Space toggling behind it AND untrack immediately after clicking a History item.
+    app.panels.open_left_tw = Some(ToolWindowId::Commit);
+    app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Commit);
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_cm = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let first_rel = app
+        .panels
+        .commit_pane
+        .model
+        .files
+        .first()
+        .expect("precondition: Commit panel has changed file")
+        .rel_path
+        .clone();
+    let checked_before = app
+        .panels
+        .commit_pane
+        .model
+        .checked_files
+        .contains(&first_rel);
+    let hist_btn = find_text_rect_where(&f_cm, "History", |r| r.max.x < 400.0)
+        .expect("Commit panel History dropdown button");
+    let _ = click_primary(&ctx, &mut app, hist_btn.center());
+    let f_hist = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let head_item = find_text_rect_where(&f_hist, "HEAD (", |_| true)
+        .expect("precondition: History dropdown must show HEAD commit entry");
+    let _ = send_key(&ctx, &mut app, Key::Space, Modifiers::NONE);
+    assert_eq!(
+        app.panels
+            .commit_pane
+            .model
+            .checked_files
+            .contains(&first_rel),
+        checked_before,
+        "Space must NOT toggle Commit file checkbox behind open History dropdown"
+    );
+    // Click HEAD item (calls ui.close_menu()) -> must immediately untrack dropdown bar.
+    let _ = click_primary(&ctx, &mut app, head_item.center());
+    assert!(
+        !crate::theme::any_overlay_menu_or_popup_open(&ctx),
+        "clicking a History menu item that calls ui.close_menu() must immediately untrack the dropdown"
+    );
+    // Also verify hiding Commit panel while a file context menu is open reaps the orphaned menu.
+    let main_row = find_text_rect_where(&f_cm, "main.rs", |r| r.max.x < 400.0 && r.min.y > 80.0)
+        .expect("main.rs row in Commit panel");
+    let _ = click_secondary(&ctx, &mut app, main_row.center());
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(ctx.is_context_menu_open());
+    app.panels.open_left_tw = None;
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        !ctx.is_context_menu_open(),
+        "hiding Commit panel with an open context menu must reap orphaned context menu"
+    );
+
+    // 4. Split View: Left Split Editor focused + Right Split Diff toolbar dropdown open
+    //    (Left Split renders BEFORE Right Split): typing in Left Split must be blocked while
+    //    dropdown is open, and closing the Diff tab must reap the orphaned dropdown bar.
+    app.panels.focus = FocusTarget::Editor;
+    app.open_file_at(&main_rs, Some(0), Some(0));
+    app.execute_action(&ctx, ActionId::SplitRight);
+    let mut gids = Vec::new();
+    app.workspace.splits.group_ids(&mut gids);
+    let left_group_id = gids[0];
+    let right_group_id = gids[1];
+    app.workspace.active_group_id = right_group_id;
+    let _did = app.open_diff_tab(DiffTabSpec {
+        dedup_key: Some("split_dropdown_test".into()),
+        tab_title: "DiffSplit".into(),
+        tooltip: "DiffSplit".into(),
+        left: DiffPaneSpec {
+            label: "L".into(),
+            text: "a\n",
+            editable: false,
+        },
+        right: DiffPaneSpec {
+            label: "R".into(),
+            text: "b\n",
+            editable: true,
+        },
+        target_right_path: None,
+    });
+    // Keep keyboard focus on Left Split Editor while opening Right Split Diff toolbar dropdown.
+    app.workspace.active_group_id = left_group_id;
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let f_split = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let ignore_btn = find_text_rect_where(&f_split, "Ignore: None", |r| r.min.x > 600.0)
+        .or_else(|| find_text_rect_where(&f_split, "None", |r| r.min.x > 600.0 && r.min.y < 180.0))
+        .expect("Right Split Diff Ignore dropdown");
+    let _ = click_primary(&ctx, &mut app, ignore_btn.center());
+    let f_ign = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        find_text_rect_where(&f_ign, "Ignore whitespaces", |_| true).is_some(),
+        "precondition: Right Split Diff Ignore dropdown menu must be open"
+    );
+    let left_before = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .map_or_default(TextBuffer::text);
+    let _ = send_text(&ctx, &mut app, "Z");
+    let _ = send_key(&ctx, &mut app, Key::Backspace, Modifiers::NONE);
+    let left_during = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .map_or_default(TextBuffer::text);
+    assert_eq!(
+        left_during, left_before,
+        "Left Split Editor (rendered before Right Split) must NOT mutate behind open Right Split Diff dropdown"
+    );
+
+    // Close the Right Split Diff tab while its Ignore dropdown is open -> must reap orphaned bar!
+    app.workspace.active_group_id = right_group_id;
+    app.execute_action(&ctx, ActionId::CloseTab);
+    app.workspace.active_group_id = left_group_id;
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        !crate::theme::any_overlay_menu_or_popup_open(&ctx),
+        "closing Diff tab with open toolbar dropdown must reap orphaned dropdown BarState"
+    );
+    let _ = send_text(&ctx, &mut app, "Y");
+    let left_after = app
+        .active_buffer_id()
+        .and_then(|bid| app.workspace.vfs.get(bid))
+        .map_or_default(TextBuffer::text);
+    assert!(
+        left_after.contains('Y'),
+        "Left Split Editor must accept typing again after orphaned Diff dropdown is reaped"
+    );
+}

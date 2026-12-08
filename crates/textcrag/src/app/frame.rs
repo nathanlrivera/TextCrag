@@ -72,6 +72,7 @@ impl TextCragApp {
         if modal_open_at_start && ctx.memory(|m| m.top_modal_layer().is_none()) {
             crate::theme::clear_egui_focus(ctx);
             ctx.memory_mut(egui::Memory::close_popup);
+            crate::theme::close_open_context_and_dropdown_menus(ctx);
         }
 
         let mut dispatched = Vec::new();
@@ -585,6 +586,9 @@ impl TextCragApp {
         }
         let modal_open = self.any_modal_open();
         if !modal_open {
+            if crate::theme::any_overlay_menu_or_popup_open(ctx) {
+                return;
+            }
             let text_focused = ctx.wants_keyboard_input();
             if !text_focused && self.panels.focus == FocusTarget::Editor {
                 let pasted = ctx.input(|i| {

@@ -416,7 +416,6 @@ impl CommitPaneState {
                                     ui.close_menu();
                                     return;
                                 }
-                                crate::theme::mark_dropdown_menu_open_this_pass(ui.ctx());
                                 if let Some((oid, head_msg)) = &self.model.head_commit {
                                     let first = head_msg.lines().next().unwrap_or(head_msg);
                                     let lbl = format!("HEAD ({oid}): {first}");
@@ -436,6 +435,7 @@ impl CommitPaneState {
                                     }
                                 }
                             });
+                            crate::theme::track_dropdown_menu_bar(ui);
                         });
                     }
                 });

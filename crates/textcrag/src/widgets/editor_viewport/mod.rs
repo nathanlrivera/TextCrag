@@ -394,10 +394,14 @@ pub(crate) fn show_editor_viewport(
     let mut visible_lines = build_visible_lines_for_viewport(buf, view, ctx_data);
 
     let avail = ui.available_rect_before_wrap();
-    let (full_rect, resp) = ui.allocate_exact_size(
-        avail.size().max(egui::vec2(80.0, 60.0)),
-        Sense::CLICK | Sense::DRAG,
-    );
+    let (full_rect, resp) = ui
+        .push_id(&id_salt, |ui| {
+            ui.allocate_exact_size(
+                avail.size().max(egui::vec2(80.0, 60.0)),
+                Sense::CLICK | Sense::DRAG,
+            )
+        })
+        .inner;
     if !modal_open && (resp.clicked() || resp.drag_started() || resp.secondary_clicked()) {
         outcome.clicked_focus = true;
     }

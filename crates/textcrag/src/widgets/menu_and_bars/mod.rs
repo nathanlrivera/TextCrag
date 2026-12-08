@@ -349,10 +349,10 @@ pub(crate) fn compact_pill_menu_button(
             return;
         }
         menu_open = true;
-        crate::theme::mark_dropdown_menu_open_this_pass(ui.ctx());
         ui.spacing_mut().item_spacing.y = 0.0;
         add_contents(ui);
     });
+    crate::theme::track_dropdown_menu_bar(ui);
     let resp = inner_resp.response;
     let is_open = !modal_open && (menu_open || inner_resp.inner.is_some());
 

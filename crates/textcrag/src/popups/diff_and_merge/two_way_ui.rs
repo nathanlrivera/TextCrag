@@ -48,10 +48,10 @@ fn diff_toolbar_dropdown(
             return;
         }
         menu_open = true;
-        crate::theme::mark_dropdown_menu_open_this_pass(ui.ctx());
         ui.spacing_mut().item_spacing.y = 0.0;
         add_contents(ui);
     });
+    crate::theme::track_dropdown_menu_bar(ui);
     let resp = inner_resp.response.on_hover_text(tooltip);
     let is_open = !modal_open && (menu_open || inner_resp.inner.is_some());
 
@@ -111,10 +111,10 @@ fn diff_toolbar_icon_dropdown(
             return;
         }
         menu_open = true;
-        crate::theme::mark_dropdown_menu_open_this_pass(ui.ctx());
         ui.spacing_mut().item_spacing.y = 0.0;
         add_contents(ui);
     });
+    crate::theme::track_dropdown_menu_bar(ui);
     let resp = inner_resp.response.on_hover_text(tooltip);
     let is_open = !modal_open && (menu_open || inner_resp.inner.is_some());
     let rad = CornerRadius::same(pal.control_radius);
