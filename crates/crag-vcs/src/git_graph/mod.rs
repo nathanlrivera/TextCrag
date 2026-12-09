@@ -1,5 +1,12 @@
 //! Interactive Git Commit Graph lane layout engine (`Alt+4` Git Panel).
 
+mod path_history;
+
+pub(crate) use path_history::query_path_history;
+pub use path_history::{
+    HistoryBranchScope, HistoryTargetKind, PathHistoryEntry, PathHistoryPage, PathHistoryQuery,
+};
+
 use crate::error::{GitCliError, VcsError, VcsResult};
 use crate::git_cli::{apply_no_window, run_git_text};
 use std::collections::HashMap;
@@ -238,7 +245,7 @@ pub(crate) fn build_commit_graph(
     Ok(state.rows)
 }
 
-struct GraphLaneState<'a> {
+pub(super) struct GraphLaneState<'a> {
     active_lanes: Vec<Option<String>>,
     lane_colors: Vec<usize>,
     next_color: usize,
@@ -246,11 +253,11 @@ struct GraphLaneState<'a> {
     text_q: &'a str,
     author_q: &'a str,
     path_q: &'a str,
-    rows: Vec<CommitGraphRow>,
+    pub(super) rows: Vec<CommitGraphRow>,
 }
 
 impl<'a> GraphLaneState<'a> {
-    fn new(
+    pub(super) fn new(
         ref_map: &'a HashMap<String, Vec<RefBadge>>,
         text_q: &'a str,
         author_q: &'a str,
@@ -268,7 +275,7 @@ impl<'a> GraphLaneState<'a> {
         }
     }
 
-    fn push_commit(&mut self, commit: ParsedCommit) {
+    pub(super) fn push_commit(&mut self, commit: ParsedCommit) {
         let short_oid: String = commit.oid.chars().take(7).collect();
 
         let matches_filter = (self.text_q.is_empty()
@@ -472,7 +479,7 @@ pub(crate) fn parse_log_records(raw: &str) -> Vec<ParsedCommit> {
     raw.split('\x1e').filter_map(parse_one_log_record).collect()
 }
 
-fn collect_ref_badges(workdir: &Path) -> (HashMap<String, Vec<RefBadge>>, bool, bool) {
+pub(super) fn collect_ref_badges(workdir: &Path) -> (HashMap<String, Vec<RefBadge>>, bool, bool) {
     let mut map: HashMap<String, Vec<RefBadge>> = HashMap::new();
     let mut has_head = false;
     let mut has_refs = false;

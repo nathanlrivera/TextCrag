@@ -111,6 +111,18 @@ impl TextCragApp {
                     }
                 }
             }
+            ActionId::GitShowHistory => {
+                if let Some(path) = self
+                    .active_buffer_id()
+                    .and_then(|bid| self.workspace.vfs.get(bid))
+                    .and_then(|b| b.path.clone())
+                {
+                    self.open_path_history(&path, false);
+                } else {
+                    self.runtime.status_msg =
+                        "Save the file inside a Git repository to view its history".into();
+                }
+            }
             ActionId::GitStashChanges => {
                 if self.vcs.git.is_some() {
                     self.close_transient_popups();
@@ -134,6 +146,7 @@ impl TextCragApp {
                             self.workers.bump_git_repo_gen();
                             self.vcs.blame_cache.clear();
                             self.vcs.blame_versions.clear();
+                            self.panels.git_log_pane.clear_history_tabs();
                             self.refresh_git_state();
                             self.runtime.status_msg =
                                 format!("Initialized Git repository in {}", root.display());

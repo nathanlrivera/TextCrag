@@ -76,6 +76,7 @@ fn show_tab_bar_interactions_and_context_menu() {
                             diff_tabs: &diffs,
                             merge_tabs: &merges,
                             vcs_statuses: &vcs,
+                            git_workdir: None,
                             keymap: None,
                             pal: &pal,
                         },
@@ -93,6 +94,7 @@ fn show_tab_bar_interactions_and_context_menu() {
                             diff_tabs: &diffs,
                             merge_tabs: &merges,
                             vcs_statuses: &vcs,
+                            git_workdir: None,
                             keymap: None,
                             pal: &pal,
                         },
@@ -127,6 +129,7 @@ fn show_tab_bar_interactions_and_context_menu() {
                                 diff_tabs: &diffs,
                                 merge_tabs: &merges,
                                 vcs_statuses: &vcs,
+                                git_workdir: None,
                                 keymap: None,
                                 pal: &pal,
                             },
@@ -317,6 +320,7 @@ fn show_tab_bar_clean_merge_stale_merge_and_drag_reorder_lifecycle() {
                             diff_tabs: &diffs,
                             merge_tabs: &merges,
                             vcs_statuses: &vcs,
+                            git_workdir: None,
                             keymap: None,
                             pal: &pal,
                         },
@@ -363,6 +367,7 @@ fn show_tab_bar_clean_merge_stale_merge_and_drag_reorder_lifecycle() {
                             diff_tabs: &diffs,
                             merge_tabs: &merges,
                             vcs_statuses: &vcs,
+                            git_workdir: None,
                             keymap: None,
                             pal: &pal,
                         },
@@ -529,6 +534,7 @@ fn tab_strip_scrolls_newly_activated_tab_into_view() {
                             diff_tabs: &diffs,
                             merge_tabs: &merges,
                             vcs_statuses: &vcs,
+                            git_workdir: None,
                             keymap: None,
                             pal: &pal,
                         },
@@ -592,6 +598,7 @@ fn tab_context_menu_omits_hardcoded_ctrl_f4() {
                         diff_tabs: &diffs,
                         merge_tabs: &merges,
                         vcs_statuses: &vcs,
+                        git_workdir: None,
                         keymap: None,
                         pal: &pal,
                     },
@@ -654,6 +661,7 @@ fn tab_bar_high_contrast_keeps_close_visible_hover_no_flicker_and_non_top_left_c
                         diff_tabs: &diffs,
                         merge_tabs: &merges,
                         vcs_statuses: &vcs,
+                        git_workdir: None,
                         keymap: None,
                         pal: &hc_pal,
                     },
@@ -737,6 +745,7 @@ fn tab_bar_high_contrast_keeps_close_visible_hover_no_flicker_and_non_top_left_c
                         diff_tabs: &diffs,
                         merge_tabs: &merges,
                         vcs_statuses: &vcs,
+                        git_workdir: None,
                         keymap: None,
                         pal: &dark_pal,
                     },
@@ -775,6 +784,7 @@ fn tab_bar_high_contrast_keeps_close_visible_hover_no_flicker_and_non_top_left_c
                         diff_tabs: &diffs,
                         merge_tabs: &merges,
                         vcs_statuses: &vcs,
+                        git_workdir: None,
                         keymap: None,
                         pal: &dark_pal,
                     },
@@ -915,6 +925,7 @@ fn tab_context_menu_displays_live_keymap_shortcut_platform_close_others_and_corn
                         diff_tabs: &diffs,
                         merge_tabs: &merges,
                         vcs_statuses: &vcs,
+                        git_workdir: None,
                         keymap: Some(&km),
                         pal: &pal,
                     },
@@ -938,4 +949,101 @@ fn tab_context_menu_displays_live_keymap_shortcut_platform_close_others_and_corn
         find_text_rect(&f_menu.shapes, expected_others).is_some(),
         "Tab context menu Close Other Tabs row must show '{expected_others}'"
     );
+}
+
+#[test]
+fn tab_context_menu_shows_git_history_only_for_in_repo_file_tabs() {
+    let ctx = crate::theme::test_egui_ctx();
+    let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 500.0));
+    let pal = ThemePalette::for_theme(ThemeKind::GraphiteSlate, 15.0);
+    let keymap =
+        crag_core::KeymapRegistry::from_preset(crag_core::KeymapPreset::Standard, &HashMap::new());
+    let repo_dir = PathBuf::from(if cfg!(windows) { r"C:\repo" } else { "/repo" });
+    let external_path = PathBuf::from(if cfg!(windows) {
+        r"C:\outside\ext.rs"
+    } else {
+        "/outside/ext.rs"
+    });
+
+    let mut vfs = WorkspaceVfs::default();
+    let b_in_repo = vfs.new_untitled("in_repo.rs", "fn a() {}\n");
+    if let Some(buf) = vfs.get_mut(b_in_repo) {
+        buf.path = Some(repo_dir.join("src").join("in_repo.rs"));
+    }
+    let b_untitled = vfs.new_untitled("untitled.txt", "hello\n");
+    let b_external = vfs.new_untitled("ext.rs", "fn b() {}\n");
+    if let Some(buf) = vfs.get_mut(b_external) {
+        buf.path = Some(external_path);
+    }
+
+    let mut diffs = HashMap::new();
+    let d1 = DiffTabId(77);
+    diffs.insert(d1, make_diff("Diff: in_repo.rs", false));
+    let merges = HashMap::new();
+    let vcs = HashMap::new();
+
+    let mut group = TabGroup::new(1);
+    group.open_or_focus(b_in_repo, 1, 10, &vfs, &diffs, &merges);
+    group.open_or_focus(b_untitled, 2, 10, &vfs, &diffs, &merges);
+    group.open_or_focus(b_external, 3, 10, &vfs, &diffs, &merges);
+    group.open_or_focus_diff(d1, 4, 10, &vfs, &diffs, &merges);
+
+    let run = |events: Vec<Event>| -> (TabBarAction, egui::FullOutput) {
+        let mut act = TabBarAction::default();
+        let out = ctx.run(
+            RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            },
+            |c| {
+                egui::CentralPanel::default().show(c, |ui| {
+                    act = show_tab_bar(
+                        ui,
+                        &TabBarContext {
+                            group: &group,
+                            is_active_group: true,
+                            is_top_left: true,
+                            is_top_right: true,
+                            show_dirty_asterisk: true,
+                            vfs: &vfs,
+                            cached_languages: &HashMap::new(),
+                            diff_tabs: &diffs,
+                            merge_tabs: &merges,
+                            vcs_statuses: &vcs,
+                            git_workdir: Some(&repo_dir),
+                            keymap: Some(&keymap),
+                            pal: &pal,
+                        },
+                    );
+                });
+            },
+        );
+        (act, out)
+    };
+
+    let (_, f0) = run(vec![]);
+
+    // 1. In-repo file tab shows and emits `Show Git History` for tab 0.
+    let in_repo_pos = find_text_rect(&f0.shapes, "in_repo.rs").unwrap().center();
+    let _ = run(crate::test_support::right_click_at(in_repo_pos));
+    let (_, f_menu_repo) = run(vec![]);
+    let hist_pos = find_text_rect(&f_menu_repo.shapes, "Show Git History")
+        .expect("in-repo file tab must offer Show Git History")
+        .center();
+    let (act_hist, _) = run(crate::test_support::click_at(hist_pos));
+    assert_eq!(act_hist.show_git_history, Some(0));
+
+    // 2. Untitled, external, and diff tabs must hide `Show Git History`.
+    for tab_label in ["untitled.txt", "ext.rs", "Diff: in_repo.rs"] {
+        let pos = find_text_rect(&f0.shapes, tab_label)
+            .unwrap_or_else(|| panic!("missing tab '{tab_label}'"))
+            .center();
+        let _ = run(crate::test_support::right_click_at(pos));
+        let (_, f_menu) = run(vec![]);
+        assert!(
+            find_text_rect(&f_menu.shapes, "Show Git History").is_none(),
+            "tab '{tab_label}' must NOT offer Show Git History"
+        );
+    }
 }

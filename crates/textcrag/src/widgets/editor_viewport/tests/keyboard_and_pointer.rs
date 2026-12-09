@@ -34,6 +34,7 @@ fn editor_viewport_keyboard_editing_navigation_escape_and_readonly() {
                     gutter_hunks: &[],
                     blame_lines: &[],
                     diff_overlay: None,
+                    can_show_git_history: false,
                     is_focused: true,
                     allow_input: true,
                     compact_embed: false,
@@ -213,6 +214,7 @@ fn editor_viewport_pointer_clicks_drags_rect_select_and_scroll() {
                     gutter_hunks: &[],
                     blame_lines: &[],
                     diff_overlay: None,
+                    can_show_git_history: false,
                     is_focused: true,
                     allow_input: true,
                     compact_embed: false,
@@ -414,6 +416,7 @@ fn editor_viewport_blocks_alt_and_ctrl_stray_text_but_preserves_altgr_and_plain_
                     gutter_hunks: &[],
                     blame_lines: &[],
                     diff_overlay: None,
+                    can_show_git_history: false,
                     is_focused: true,
                     allow_input: true,
                     compact_embed: false,
@@ -507,6 +510,7 @@ fn regression_context_menu_uses_active_keymap_registry_shortcuts() {
                     gutter_hunks: &[],
                     blame_lines: &[],
                     diff_overlay: None,
+                    can_show_git_history: false,
                     is_focused: true,
                     allow_input: true,
                     compact_embed: false,
@@ -557,6 +561,7 @@ fn regression_mouse_wheel_scroll_clamp_matches_frame_clamp_0_4() {
                     gutter_hunks: &[],
                     blame_lines: &[],
                     diff_overlay: None,
+                    can_show_git_history: false,
                     is_focused: true,
                     allow_input: true,
                     compact_embed: false,
@@ -870,6 +875,7 @@ fn regression_right_gutter_scrollbar_matches_max_scroll_y_without_snap_back() {
                     gutter_hunks: &[],
                     blame_lines: &[],
                     diff_overlay: None,
+                    can_show_git_history: false,
                     is_focused: true,
                     allow_input: true,
                     compact_embed: false,
@@ -951,4 +957,121 @@ fn ensure_caret_visible_in_view_does_not_oscillate_in_short_viewport() {
         (s2 - s1).abs() < 0.01,
         "ensure_caret_visible_in_view must not oscillate in a short viewport: s1={s1}, s2={s2}"
     );
+}
+
+#[test]
+fn context_menu_git_submenu_shows_history_only_when_allowed() {
+    let ctx = crate::test_support::make_ctx();
+    let cfg = AppConfig::default();
+    let pal = test_pal(false);
+    let keymap = test_keymap();
+    let mut buf = TextBuffer::from_str(BufferId(942), "hist.rs", "fn main() {}\n");
+    let snap = analyze_document(LanguageId::Rust, &buf.text(), buf.version);
+    let mut view = EditorViewState::default();
+
+    let run_vp = |events: Vec<Event>,
+                  t: f64,
+                  can_show_git_history: bool,
+                  buf: &mut TextBuffer,
+                  view: &mut EditorViewState| {
+        let mut outcome = EditorViewportOutcome::default();
+        let out = ctx.run(raw(events, t), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let vp = EditorViewportContext {
+                    cfg: &cfg,
+                    keymap,
+                    pal: &pal,
+                    snap: &snap,
+                    gutter_hunks: &[],
+                    blame_lines: &[],
+                    diff_overlay: None,
+                    can_show_git_history,
+                    is_focused: true,
+                    allow_input: true,
+                    compact_embed: false,
+                };
+                outcome = show_editor_viewport(ui, "ctx_git_history", buf, view, &vp);
+            });
+        });
+        (out, outcome)
+    };
+
+    // When can_show_git_history == true: right click -> hover `Git` -> click `Show History`
+    let _ = run_vp(vec![], 1.0, true, &mut buf, &mut view);
+    let _ = run_vp(
+        click_evs(
+            Pos2::new(260.0, 60.0),
+            PointerButton::Secondary,
+            Modifiers::NONE,
+        ),
+        1.1,
+        true,
+        &mut buf,
+        &mut view,
+    );
+    let (out_menu, _) = run_vp(vec![], 1.2, true, &mut buf, &mut view);
+    let mut texts = Vec::new();
+    collect_texts(&out_menu.shapes, &mut texts);
+    let git_pos = crate::test_support::find_exact_pos(&out_menu, "Git")
+        .expect("Editor context menu should have Git submenu");
+    let (out_sub1, _) = run_vp(
+        vec![Event::PointerMoved(git_pos)],
+        1.3,
+        true,
+        &mut buf,
+        &mut view,
+    );
+    let out_sub = if crate::test_support::find_text_pos(&out_sub1, "Show History").is_some() {
+        out_sub1
+    } else {
+        run_vp(vec![], 1.35, true, &mut buf, &mut view).0
+    };
+    let hist_pos = crate::test_support::find_text_pos(&out_sub, "Show History")
+        .expect("Git submenu should include Show History when can_show_git_history is true");
+    let (_, click_out) = run_vp(
+        click_evs(hist_pos, PointerButton::Primary, Modifiers::NONE),
+        1.4,
+        true,
+        &mut buf,
+        &mut view,
+    );
+    assert!(
+        click_out
+            .dispatched_actions
+            .contains(&ActionId::GitShowHistory),
+        "Clicking Show History in editor context menu must dispatch ActionId::GitShowHistory"
+    );
+
+    // When can_show_git_history == false: opening Git submenu hides Show History.
+    let _ = run_vp(vec![], 2.0, false, &mut buf, &mut view);
+    let _ = run_vp(
+        click_evs(
+            Pos2::new(260.0, 60.0),
+            PointerButton::Secondary,
+            Modifiers::NONE,
+        ),
+        2.1,
+        false,
+        &mut buf,
+        &mut view,
+    );
+    let (out_menu2, _) = run_vp(vec![], 2.2, false, &mut buf, &mut view);
+    if let Some(git_pos2) = crate::test_support::find_exact_pos(&out_menu2, "Git") {
+        let (out_sub2a, _) = run_vp(
+            vec![Event::PointerMoved(git_pos2)],
+            2.3,
+            false,
+            &mut buf,
+            &mut view,
+        );
+        let out_sub2 = if crate::test_support::find_text_pos(&out_sub2a, "Blame").is_some() {
+            out_sub2a
+        } else {
+            run_vp(vec![], 2.35, false, &mut buf, &mut view).0
+        };
+        assert!(
+            crate::test_support::find_text_pos(&out_sub2, "Show History").is_none(),
+            "Show History must be hidden when can_show_git_history is false"
+        );
+    }
 }

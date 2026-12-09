@@ -11,6 +11,7 @@ mod focus_and_repaints;
 mod follow_tail_autosave;
 mod follow_tail_worker_bounds;
 mod git_branches_stash_and_merge;
+mod git_path_history;
 mod git_workflow_and_commit;
 mod harness;
 mod modal_keyboard_isolation;

@@ -141,6 +141,7 @@ define_actions! {
     NextVcsChange => ("Next Change", "Git", false),
     PrevVcsChange => ("Previous Change", "Git", false),
     GitShowBlame => ("Show Blame", "Git", true),
+    GitShowHistory => ("Show History", "Git", false),
     GitBranchesPopup => ("Branches...", "Git", false),
     GitStashChanges => ("Stash Changes...", "Git", false),
     GitUnstashChanges => ("Unstash Changes...", "Git", false),

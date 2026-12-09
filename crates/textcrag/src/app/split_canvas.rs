@@ -355,6 +355,7 @@ fn render_leaf_group(
                     diff_tabs: &deps.diff_merge.diff_tabs,
                     merge_tabs: &deps.diff_merge.merge_tabs,
                     vcs_statuses: &deps.vcs.vcs_statuses,
+                    git_workdir: deps.vcs.git.as_ref().map(crag_vcs::GitWorkspace::workdir),
                     keymap: Some(deps.keymap),
                     pal,
                 },
@@ -526,8 +527,12 @@ fn render_buffer_tab(
         }
     }
 
+    let git_workdir = deps.vcs.git.as_ref().map(crag_vcs::GitWorkspace::workdir);
     let mut ev_out = EditorViewportOutcome::default();
     if let Some(buf) = deps.vfs.get_mut(bid) {
+        let can_show_git_history = git_workdir
+            .zip(buf.path.as_deref())
+            .is_some_and(|(w, p)| crag_core::is_path_inside_git_workdir(p, w));
         let vp_ctx = EditorViewportContext {
             cfg: deps.cfg,
             keymap: deps.keymap,
@@ -539,6 +544,7 @@ fn render_buffer_tab(
             is_focused,
             allow_input: !deps.any_modal_open,
             compact_embed: false,
+            can_show_git_history,
         };
         ev_out = show_editor_viewport(ui, ("ed_vp", gid, bid.0), buf, view, &vp_ctx);
     }
@@ -962,6 +968,20 @@ impl TextCragApp {
                     dispatched.push(ActionId::CompareWithClipboard);
                     mutated = true;
                 }
+                if let Some(idx) = ta.show_git_history {
+                    let target_path = self
+                        .workspace
+                        .splits
+                        .find_group(gid)
+                        .and_then(|g| g.tabs.get(idx))
+                        .and_then(crate::widgets::tabs_and_splits::EditorTab::buffer_id)
+                        .and_then(|bid| self.workspace.vfs.get(bid))
+                        .and_then(|b| b.path.clone());
+                    if let Some(path) = target_path {
+                        self.open_path_history(&path, false);
+                        mutated = true;
+                    }
+                }
                 mutated
             }
             SplitUiAction::FocusGroup(gid) => {
@@ -1193,6 +1213,8 @@ impl TextCragApp {
             }
             SplitUiAction::JumpCommitOid(oid) => {
                 self.panels.open_bottom_tw = Some(ToolWindowId::GitLog);
+                self.panels.git_log_pane.active_tab =
+                    crate::tool_windows::git_log_pane::GitPaneTab::Log;
                 self.panels.git_log_pane.selected_oid = Some(oid.clone());
                 self.refresh_git_state();
                 if let Some(pos) = self

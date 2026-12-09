@@ -1084,6 +1084,7 @@ impl DiffTabState {
                     is_focused: left_focused,
                     allow_input: left_focused,
                     compact_embed: true,
+                    can_show_git_history: false,
                 };
                 show_editor_viewport(
                     &mut l_ui,
@@ -1119,6 +1120,7 @@ impl DiffTabState {
                     is_focused: right_focused,
                     allow_input: right_focused,
                     compact_embed: true,
+                    can_show_git_history: false,
                 };
                 show_editor_viewport(
                     &mut r_ui,

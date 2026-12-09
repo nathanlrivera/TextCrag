@@ -413,7 +413,7 @@ fn has_windows_drive_prefix(path: &str) -> bool {
     bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
-pub(super) fn validate_repo_rel_path(rel_path: &str) -> VcsResult<String> {
+pub(crate) fn validate_repo_rel_path(rel_path: &str) -> VcsResult<String> {
     let rel_norm = rel_path.replace('\\', "/");
     if rel_norm.is_empty()
         || rel_norm.bytes().any(|b| b < 0x20)

@@ -5,22 +5,26 @@
 //! - Right-pane Commit Details & virtualized Changed Files list (`Ctrl+D` opens Diff)
 //! - Context menu: Checkout Revision, New Branch, New Tag, Cherry-Pick, Revert, Reset (Soft/Mixed/Hard)
 
+mod history_ui;
 mod model;
 #[cfg(test)]
 mod tests;
 
 use self::model::{
-    clamp_selected_idx, commit_body, incoming_edge_color, lane_has_incoming_edge,
+    clamp_selected_idx, commit_body, prev_incoming_edge_color, prev_lane_has_incoming_edge,
     row_has_straight_dot_edge, short_oid, step_selection, CommitMetaCache,
 };
+pub(crate) use self::model::{GitPaneTab, HistoryTabState};
 use crate::popups::code_popups::{paint_modal_footer, ModalDialog};
 use crate::theme::{dialog_button, font_ui_medium, paint_list_row_bg, ThemePalette};
 use crate::widgets::icons::{icon_button, paint_file_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator, menu_submenu};
 use crag_syntax::LanguageId;
-use crag_vcs::{CommitGraphRow, FileVcsStatus, GitResetMode, LogFilter, RefKind};
+use crag_vcs::{
+    CommitGraphRow, FileVcsStatus, GitResetMode, HistoryTargetKind, LogFilter, RefKind,
+};
 use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Ui};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Persistent UI state for the `Git` panel.
 #[derive(Debug, Default)]
@@ -31,6 +35,9 @@ pub(crate) struct GitLogPaneState {
     pub(crate) selected_idx: usize,
     pub(crate) selected_oid: Option<String>,
     pub(crate) selected_commit_files: Vec<(String, FileVcsStatus)>,
+    pub(crate) active_tab: GitPaneTab,
+    pub(crate) history_tabs: Vec<HistoryTabState>,
+    next_history_tab_id: u64,
     pub(crate) modal_new_branch_oid: Option<String>,
     pub(crate) modal_new_tag_oid: Option<String>,
     pub(crate) modal_input: String,
@@ -52,6 +59,14 @@ pub(crate) struct GitLogAction {
     pub(crate) cherry_pick: Option<String>,
     pub(crate) revert_commit: Option<String>,
     pub(crate) reset_to: Option<(String, GitResetMode)>,
+    pub(crate) load_history_tab: Option<u64>,
+    pub(crate) select_history_commit: Option<(u64, String)>,
+    pub(crate) open_history_file_diff: Option<(u64, String, String)>,
+    pub(crate) compare_history_with_local: Option<(u64, String, String)>,
+    pub(crate) compare_history_commits: Option<(u64, String, String, String, String)>,
+    pub(crate) open_history_revision: Option<(u64, String, String)>,
+    pub(crate) open_history_commit_file_diff: Option<(u64, String, String)>,
+    pub(crate) copy_revision_hash: Option<String>,
 }
 
 /// Text labels for a single-input ref creation modal (New Branch / New Tag).
@@ -86,6 +101,66 @@ impl GitLogPaneState {
         self.modal_new_branch_oid.is_some() || self.modal_new_tag_oid.is_some()
     }
 
+    /// Opens an existing History sub-tab for `(rel_path, target_kind)` or creates a new one,
+    /// activates it, bumps its generation, and returns its tab ID.
+    pub(crate) fn open_or_focus_history_tab(
+        &mut self,
+        abs_path: PathBuf,
+        rel_path: String,
+        target_kind: HistoryTargetKind,
+    ) -> u64 {
+        if let Some(existing) = self
+            .history_tabs
+            .iter_mut()
+            .find(|t| t.rel_path == rel_path && t.target_kind == target_kind)
+        {
+            existing.abs_path = abs_path;
+            existing.bump_gen_and_mark_loading();
+            let id = existing.id;
+            self.active_tab = GitPaneTab::History(id);
+            return id;
+        }
+        let id = self.next_history_tab_id.max(1);
+        self.next_history_tab_id = id + 1;
+        let tab = HistoryTabState::new(id, abs_path, rel_path, target_kind);
+        self.history_tabs.push(tab);
+        self.active_tab = GitPaneTab::History(id);
+        id
+    }
+
+    /// Closes the History sub-tab matching `tab_id`, activating a neighbor or `Log`.
+    pub(crate) fn close_history_tab(&mut self, tab_id: u64) {
+        let Some(pos) = self.history_tabs.iter().position(|t| t.id == tab_id) else {
+            return;
+        };
+        self.history_tabs.remove(pos);
+        if self.active_tab == GitPaneTab::History(tab_id) {
+            if self.history_tabs.is_empty() {
+                self.active_tab = GitPaneTab::Log;
+            } else if pos > 0 {
+                self.active_tab = GitPaneTab::History(self.history_tabs[pos - 1].id);
+            } else {
+                self.active_tab = GitPaneTab::History(self.history_tabs[0].id);
+            }
+        }
+    }
+
+    /// Looks up a History sub-tab by ID.
+    pub(crate) fn history_tab(&self, tab_id: u64) -> Option<&HistoryTabState> {
+        self.history_tabs.iter().find(|t| t.id == tab_id)
+    }
+
+    /// Looks up a mutable History sub-tab by ID.
+    pub(crate) fn history_tab_mut(&mut self, tab_id: u64) -> Option<&mut HistoryTabState> {
+        self.history_tabs.iter_mut().find(|t| t.id == tab_id)
+    }
+
+    /// Closes all History sub-tabs and restores `Log` as the active tab.
+    pub(crate) fn clear_history_tabs(&mut self) {
+        self.history_tabs.clear();
+        self.active_tab = GitPaneTab::Log;
+    }
+
     /// Renders the `Git` panel and returns any triggered actions.
     #[cfg(test)]
     pub(super) fn show(&mut self, ui: &mut Ui, focused: bool, pal: &ThemePalette) -> GitLogAction {
@@ -106,6 +181,19 @@ impl GitLogPaneState {
         }
         let modal_open =
             modal_open || self.has_open_modal() || crate::theme::background_blocked_by_modal(ui);
+
+        if !self.history_tabs.is_empty() {
+            self.render_sub_tab_strip(ui, focused, modal_open, pal);
+        }
+
+        if let GitPaneTab::History(tab_id) = self.active_tab {
+            if self.history_tab(tab_id).is_some() {
+                self.render_history_tab(ui, tab_id, focused, modal_open, pal, &mut act);
+                self.render_ref_modals(ui.ctx(), pal, &mut act);
+                return act;
+            }
+            self.active_tab = GitPaneTab::Log;
+        }
 
         self.render_filter_toolbar(ui, modal_open, pal, &mut act);
 
@@ -402,15 +490,9 @@ impl GitLogPaneState {
                                     pal,
                                 );
 
+                                let prev_row = idx.checked_sub(1).and_then(|p| self.rows.get(p));
                                 let row = &self.rows[idx];
-                                Self::paint_graph_lanes(
-                                    ui,
-                                    &self.rows,
-                                    idx,
-                                    rect,
-                                    lane_spacing,
-                                    pal,
-                                );
+                                Self::paint_graph_lanes(ui, prev_row, row, rect, lane_spacing, pal);
 
                                 // Measure Author & Date first so ref badges and summary share
                                 // a hard right stop bound and never overlap metadata or bleed
@@ -550,19 +632,18 @@ impl GitLogPaneState {
         });
     }
 
-    fn paint_graph_lanes(
+    pub(super) fn paint_graph_lanes(
         ui: &Ui,
-        rows: &[CommitGraphRow],
-        idx: usize,
+        prev_row: Option<&CommitGraphRow>,
+        row: &CommitGraphRow,
         rect: Rect,
         lane_spacing: f32,
         pal: &ThemePalette,
     ) {
-        let row = &rows[idx];
         let graph_x0 = rect.min.x + 16.0;
         let mid_y = rect.center().y;
         if !row_has_straight_dot_edge(row) {
-            if let Some(prev_color_idx) = incoming_edge_color(rows, idx, row.lane) {
+            if let Some(prev_color_idx) = prev_incoming_edge_color(prev_row, row.lane) {
                 let x_dot = graph_x0 + row.lane as f32 * lane_spacing;
                 let prev_col = ThemePalette::graph_lane_color(prev_color_idx);
                 ui.painter().line_segment(
@@ -576,7 +657,7 @@ impl GitLogPaneState {
             let x_to = graph_x0 + e.to_lane as f32 * lane_spacing;
             let col = ThemePalette::graph_lane_color(e.color_idx);
             if e.from_lane == e.to_lane {
-                let y_start = if lane_has_incoming_edge(rows, idx, e.from_lane) {
+                let y_start = if prev_lane_has_incoming_edge(prev_row, e.from_lane) {
                     rect.min.y
                 } else {
                     mid_y
@@ -611,7 +692,7 @@ impl GitLogPaneState {
         );
     }
 
-    fn paint_ref_badges(
+    pub(super) fn paint_ref_badges(
         ui: &Ui,
         row: &CommitGraphRow,
         rect: Rect,

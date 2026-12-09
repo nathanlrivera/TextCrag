@@ -130,3 +130,62 @@ pub(crate) fn remap_renamed_path(path: &Path, old_c: &Path, new_c: &Path) -> Opt
     }
     path.strip_prefix(old_c).ok().map(|rel| new_c.join(rel))
 }
+
+fn components_equal(a: Component<'_>, b: Component<'_>) -> bool {
+    #[cfg(windows)]
+    {
+        match (a, b) {
+            (Component::Prefix(pa), Component::Prefix(pb)) => {
+                pa.as_os_str().to_string_lossy().to_lowercase()
+                    == pb.as_os_str().to_string_lossy().to_lowercase()
+            }
+            (Component::Normal(na), Component::Normal(nb)) => {
+                na.to_string_lossy().to_lowercase() == nb.to_string_lossy().to_lowercase()
+            }
+            _ => a == b,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
+/// Returns `true` when `path` equals `workdir` or is lexically underneath `workdir`
+/// (comparing components case-insensitively on Windows), without performing OS syscalls.
+/// Returns `false` if `workdir` is empty or if the relative suffix contains a `.git` segment.
+pub fn is_path_inside_git_workdir(path: &Path, workdir: &Path) -> bool {
+    if path.as_os_str().is_empty() || workdir.as_os_str().is_empty() {
+        return false;
+    }
+    let norm_path = lexical_normalize_path(path);
+    let norm_workdir = lexical_normalize_path(workdir);
+    let mut p_comps = norm_path.components();
+    let mut had_workdir_comp = false;
+    for wc in norm_workdir.components() {
+        had_workdir_comp = true;
+        let Some(pc) = p_comps.next() else {
+            return false;
+        };
+        if !components_equal(pc, wc) {
+            return false;
+        }
+    }
+    if !had_workdir_comp {
+        return false;
+    }
+    for rem in p_comps {
+        match rem {
+            Component::ParentDir => return false,
+            Component::Normal(seg) => {
+                let s = seg.to_string_lossy();
+                let trimmed = s.trim_end_matches(['.', ' ']);
+                if trimmed.eq_ignore_ascii_case(".git") {
+                    return false;
+                }
+            }
+            Component::Prefix(_) | Component::RootDir | Component::CurDir => {}
+        }
+    }
+    true
+}

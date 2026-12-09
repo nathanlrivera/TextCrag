@@ -164,6 +164,7 @@ const GIT_CURRENT_FILE_SUBMENU: &[MenuEntry] = &[
     MenuEntry::Action("Show Diff", ActionId::CompareFiles),
     MenuEntry::Action("Revert Lines", ActionId::GitRevertLines),
     MenuEntry::Action("Show Blame", ActionId::GitShowBlame),
+    MenuEntry::Action("Show History", ActionId::GitShowHistory),
     MenuEntry::Separator,
     MenuEntry::Action("Next Change", ActionId::NextVcsChange),
     MenuEntry::Action("Previous Change", ActionId::PrevVcsChange),

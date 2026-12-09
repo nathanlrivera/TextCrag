@@ -15,6 +15,7 @@ fn file_op_modals_confirm_and_cancel_all_variants() {
     let tctx = ProjectTreeContext {
         focused: true,
         project_root: Some(root),
+        git_workdir: None,
         vcs_statuses: &vcs,
         compact_dirs: true,
         keymap: test_keymap(),
@@ -256,6 +257,7 @@ fn project_tree_file_op_refuses_overwrite_and_keyboard_navigation() {
     let tctx = ProjectTreeContext {
         focused: true,
         project_root: Some(root),
+        git_workdir: None,
         vcs_statuses: &vcs,
         compact_dirs: true,
         keymap: test_keymap(),
@@ -362,6 +364,7 @@ fn project_tree_modals_error_display_clear_noop_and_fs_failure_paths() {
     let tctx = ProjectTreeContext {
         focused: true,
         project_root: Some(root),
+        git_workdir: None,
         vcs_statuses: &vcs,
         compact_dirs: false,
         keymap: test_keymap(),
@@ -559,6 +562,7 @@ fn rename_and_move_update_selection_for_f5_copy() {
     let tctx = ProjectTreeContext {
         focused: true,
         project_root: Some(root),
+        git_workdir: None,
         vcs_statuses: &vcs,
         compact_dirs: false,
         keymap: test_keymap(),
@@ -684,6 +688,7 @@ fn confirm_delete_skips_file_read_and_prunes_deleted_subtree_and_toolbar_clears_
     let tctx = ProjectTreeContext {
         focused: true,
         project_root: Some(root),
+        git_workdir: None,
         vcs_statuses: &vcs,
         compact_dirs: false,
         keymap: test_keymap(),
@@ -752,6 +757,7 @@ fn confirm_delete_directory_symlink_removes_only_symlink_preserving_target() {
     let tctx = ProjectTreeContext {
         focused: true,
         project_root: Some(root),
+        git_workdir: None,
         vcs_statuses: &vcs,
         compact_dirs: false,
         keymap: test_keymap(),
@@ -806,6 +812,7 @@ fn project_tree_read_dir_preserves_symlink_path_on_delete_and_blocks_dangling_cl
     let tctx = ProjectTreeContext {
         focused: true,
         project_root: Some(&root),
+        git_workdir: None,
         vcs_statuses: &vcs,
         compact_dirs: false,
         keymap: test_keymap(),

@@ -16,7 +16,8 @@ use crag_core::{
 use crag_syntax::{IncrementalTreeCache, LanguageId, SyntaxSnapshot};
 use crag_vcs::{
     compute_gutter_hunks, BlameLine, BranchInfo, ChangedFileEntry, CommitGraphRow, DiffOptions,
-    FileVcsStatus, GitWorkspace, GutterHunk, LogFilter, PartialCommitFile, StashEntry, VcsError,
+    FileVcsStatus, GitWorkspace, GutterHunk, LogFilter, PartialCommitFile, PathHistoryPage,
+    PathHistoryQuery, StashEntry, VcsError,
 };
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use parking_lot::Mutex;
@@ -209,6 +210,21 @@ pub(super) enum GitJob {
         selected_idx: usize,
         selected_oid: Option<String>,
     },
+    LoadPathHistory {
+        repo_gen: u64,
+        tab_id: u64,
+        history_gen: u64,
+        git: GitWorkspace,
+        query: PathHistoryQuery,
+        selected_oid: Option<String>,
+    },
+    HistoryCommitFiles {
+        repo_gen: u64,
+        tab_id: u64,
+        history_gen: u64,
+        git: GitWorkspace,
+        oid: String,
+    },
 }
 
 /// Completed Git worker result delivered back to the UI thread.
@@ -275,6 +291,22 @@ pub(super) enum GitResult {
         rows: Vec<CommitGraphRow>,
         selected_commit_oid: Option<String>,
         selected_commit_files: Option<Vec<(String, FileVcsStatus)>>,
+    },
+    PathHistoryLoaded {
+        repo_gen: u64,
+        tab_id: u64,
+        history_gen: u64,
+        page: PathHistoryPage,
+        selected_commit_oid: Option<String>,
+        selected_commit_files: Option<Vec<(String, FileVcsStatus)>>,
+        error: Option<String>,
+    },
+    HistoryCommitFilesLoaded {
+        repo_gen: u64,
+        tab_id: u64,
+        history_gen: u64,
+        oid: String,
+        files: Vec<(String, FileVcsStatus)>,
     },
 }
 
@@ -624,6 +656,58 @@ pub(super) fn execute_git_job(job: GitJob) -> GitResult {
                 selected_commit_files,
             }
         }
+        GitJob::LoadPathHistory {
+            repo_gen,
+            tab_id,
+            history_gen,
+            git,
+            query,
+            selected_oid,
+        } => match git.path_history(&query) {
+            Ok(page) => {
+                let target_row = selected_oid
+                    .as_deref()
+                    .and_then(|oid| page.entries.iter().find(|e| e.commit.oid == oid))
+                    .or_else(|| page.entries.first());
+                let selected_commit_oid = target_row.map(|e| e.commit.oid.clone());
+                let selected_commit_files =
+                    target_row.and_then(|e| git.commit_changed_files(&e.commit.oid).ok());
+                GitResult::PathHistoryLoaded {
+                    repo_gen,
+                    tab_id,
+                    history_gen,
+                    page,
+                    selected_commit_oid,
+                    selected_commit_files,
+                    error: None,
+                }
+            }
+            Err(err) => GitResult::PathHistoryLoaded {
+                repo_gen,
+                tab_id,
+                history_gen,
+                page: PathHistoryPage::default(),
+                selected_commit_oid: None,
+                selected_commit_files: None,
+                error: Some(err.to_string()),
+            },
+        },
+        GitJob::HistoryCommitFiles {
+            repo_gen,
+            tab_id,
+            history_gen,
+            git,
+            oid,
+        } => {
+            let files = git.commit_changed_files(&oid).unwrap_or_default();
+            GitResult::HistoryCommitFilesLoaded {
+                repo_gen,
+                tab_id,
+                history_gen,
+                oid,
+                files,
+            }
+        }
     }
 }
 
@@ -709,6 +793,10 @@ fn coalesce_git_batch(first: GitJob, rx: &Receiver<GitJob>) -> (Vec<GitJob>, usi
     let mut latest_push_preview: Option<GitJob> = None;
     let mut latest_stash_list: Option<GitJob> = None;
     let mut latest_filter_graph: Option<GitJob> = None;
+    let mut history_order: Vec<u64> = Vec::new();
+    let mut histories: HashMap<u64, GitJob> = HashMap::new();
+    let mut history_files_order: Vec<u64> = Vec::new();
+    let mut history_files: HashMap<u64, GitJob> = HashMap::new();
     let mut ordered_mutations: Vec<GitJob> = Vec::new();
 
     for job in raw {
@@ -749,6 +837,42 @@ fn coalesce_git_batch(first: GitJob, rx: &Receiver<GitJob>) -> (Vec<GitJob>, usi
             GitJob::PushPreview { .. } => latest_push_preview = Some(job),
             GitJob::StashList { .. } => latest_stash_list = Some(job),
             GitJob::FilterGraph { .. } => latest_filter_graph = Some(job),
+            GitJob::LoadPathHistory {
+                tab_id,
+                history_gen,
+                ..
+            } => {
+                if let Some(existing) = histories.get_mut(&tab_id) {
+                    let prev_gen = match existing {
+                        GitJob::LoadPathHistory { history_gen: g, .. } => *g,
+                        _ => 0,
+                    };
+                    if history_gen >= prev_gen {
+                        *existing = job;
+                    }
+                } else {
+                    history_order.push(tab_id);
+                    histories.insert(tab_id, job);
+                }
+            }
+            GitJob::HistoryCommitFiles {
+                tab_id,
+                history_gen,
+                ..
+            } => {
+                if let Some(existing) = history_files.get_mut(&tab_id) {
+                    let prev_gen = match existing {
+                        GitJob::HistoryCommitFiles { history_gen: g, .. } => *g,
+                        _ => 0,
+                    };
+                    if history_gen >= prev_gen {
+                        *existing = job;
+                    }
+                } else {
+                    history_files_order.push(tab_id);
+                    history_files.insert(tab_id, job);
+                }
+            }
             GitJob::Commit { .. }
             | GitJob::Fetch { .. }
             | GitJob::Pull { .. }
@@ -766,6 +890,16 @@ fn coalesce_git_batch(first: GitJob, rx: &Receiver<GitJob>) -> (Vec<GitJob>, usi
     }
     if let Some(filter_job) = latest_filter_graph {
         out.push(filter_job);
+    }
+    for tab_id in history_order {
+        if let Some(job) = histories.remove(&tab_id) {
+            out.push(job);
+        }
+    }
+    for tab_id in history_files_order {
+        if let Some(job) = history_files.remove(&tab_id) {
+            out.push(job);
+        }
     }
     for bid in gutter_order {
         if let Some(job) = gutters.remove(&bid) {
@@ -1445,7 +1579,9 @@ impl BackgroundWorkers {
             | GitJob::Fetch { .. }
             | GitJob::Pull { .. }
             | GitJob::Push { .. }
-            | GitJob::FilterGraph { .. } => {}
+            | GitJob::FilterGraph { .. }
+            | GitJob::LoadPathHistory { .. }
+            | GitJob::HistoryCommitFiles { .. } => {}
         }
         let repaint = Arc::clone(&self.repaint_ctx);
         let worker = self
@@ -1598,7 +1734,9 @@ impl BackgroundWorkers {
                     | GitResult::PushPreviewLoaded { .. }
                     | GitResult::StashListLoaded { .. }
                     | GitResult::NetworkFinished { .. }
-                    | GitResult::GraphFiltered { .. } => {}
+                    | GitResult::GraphFiltered { .. }
+                    | GitResult::PathHistoryLoaded { .. }
+                    | GitResult::HistoryCommitFilesLoaded { .. } => {}
                 }
                 out.push(res);
             }

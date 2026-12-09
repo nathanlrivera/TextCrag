@@ -200,6 +200,7 @@ pub(crate) fn render_find_preview(
         is_focused: false,
         allow_input: false,
         compact_embed: true,
+        can_show_git_history: false,
     };
     let _ = show_editor_viewport(ui, id_salt, buf, &mut state.view, &vp_ctx);
     true

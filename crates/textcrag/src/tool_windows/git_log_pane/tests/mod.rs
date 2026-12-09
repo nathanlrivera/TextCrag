@@ -1,7 +1,9 @@
-use super::model::format_commit_timestamp;
+use super::model::{format_commit_timestamp, incoming_edge_color, lane_has_incoming_edge};
 use super::*;
 use crag_core::ThemeKind;
 use crag_vcs::{GraphEdge, RefBadge};
+
+mod history_tabs;
 
 fn find_text_pos(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Pos2> {
     fn walk(shape: &egui::Shape, needle: &str) -> Option<Pos2> {

@@ -938,7 +938,9 @@ impl TextCragApp {
                         }
                     }
                     if sb_act.toggle_read_only {
-                        if let Some(b) = self.workspace.vfs.get_mut(bid) {
+                        if self.workspace.ephemeral_buffers.contains(&bid) {
+                            self.runtime.status_msg = "Git revision buffers are read-only".into();
+                        } else if let Some(b) = self.workspace.vfs.get_mut(bid) {
                             b.read_only = !b.read_only;
                         }
                     }

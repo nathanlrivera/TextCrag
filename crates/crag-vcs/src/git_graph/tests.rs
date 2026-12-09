@@ -16,6 +16,31 @@ fn make_blob(dir: &Path, content: &[u8]) -> String {
     String::from_utf8_lossy(&out).trim().to_string()
 }
 
+fn build_tree(dir: &Path, entries: &[(&str, &str)]) -> String {
+    let mut tree_input = String::new();
+    let mut sub_builders: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    for (path, oid) in entries {
+        if let Some((sub_dir, rest)) = path.split_once('/') {
+            sub_builders
+                .entry(sub_dir.to_string())
+                .or_default()
+                .push((rest.to_string(), (*oid).to_string()));
+        } else {
+            let _ = writeln!(tree_input, "100644 blob {oid}\t{path}");
+        }
+    }
+    for (sub_dir, sub_entries) in sub_builders {
+        let sub_refs: Vec<(&str, &str)> = sub_entries
+            .iter()
+            .map(|(p, o)| (p.as_str(), o.as_str()))
+            .collect();
+        let sub_oid = build_tree(dir, &sub_refs);
+        let _ = writeln!(tree_input, "040000 tree {sub_oid}\t{sub_dir}");
+    }
+    let tree_out = run_git_with_stdin(dir, ["mktree"], tree_input.as_bytes()).unwrap();
+    String::from_utf8_lossy(&tree_out).trim().to_string()
+}
+
 fn make_commit(
     dir: &Path,
     ref_name: Option<&str>,
@@ -25,31 +50,12 @@ fn make_commit(
     files: &[(&str, &str)],
     parents: &[&str],
 ) -> String {
-    let mut root_entries: Vec<String> = Vec::new();
-    let mut sub_builders: HashMap<String, Vec<(String, String)>> = HashMap::new();
-    for (path, content) in files {
-        let blob_oid = make_blob(dir, content.as_bytes());
-        if let Some((sub_dir, file)) = path.split_once('/') {
-            sub_builders
-                .entry(sub_dir.to_string())
-                .or_default()
-                .push((file.to_string(), blob_oid));
-        } else {
-            root_entries.push(format!("100644 blob {blob_oid}\t{path}\n"));
-        }
-    }
-    for (sub_dir, entries) in sub_builders {
-        let mut sub_input = String::new();
-        for (file, blob_oid) in entries {
-            let _ = writeln!(sub_input, "100644 blob {blob_oid}\t{file}");
-        }
-        let sub_out = run_git_with_stdin(dir, ["mktree"], sub_input.as_bytes()).unwrap();
-        let sub_oid = String::from_utf8_lossy(&sub_out).trim().to_string();
-        root_entries.push(format!("040000 tree {sub_oid}\t{sub_dir}\n"));
-    }
-    let tree_input = root_entries.concat();
-    let tree_out = run_git_with_stdin(dir, ["mktree"], tree_input.as_bytes()).unwrap();
-    let tree_oid = String::from_utf8_lossy(&tree_out).trim().to_string();
+    let blobs: Vec<(&str, String)> = files
+        .iter()
+        .map(|(path, content)| (*path, make_blob(dir, content.as_bytes())))
+        .collect();
+    let tree_entries: Vec<(&str, &str)> = blobs.iter().map(|(p, o)| (*p, o.as_str())).collect();
+    let tree_oid = build_tree(dir, &tree_entries);
 
     let date = format!("@{timestamp} +0000");
     let mut args = vec!["commit-tree", tree_oid.as_str()];
@@ -616,4 +622,318 @@ fn path_filter_includes_merge_commit_and_non_repo_errors() {
 
     let non_repo = tempfile::tempdir().unwrap();
     assert!(build_commit_graph(non_repo.path(), &LogFilter::default(), 10).is_err());
+}
+
+#[test]
+fn file_history_follows_multi_step_renames_and_reads_historical_blobs() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    let ws = crate::GitWorkspace::discover(dir.path()).unwrap();
+
+    // Unborn repository returns empty history cleanly.
+    let empty_page = ws
+        .path_history(&PathHistoryQuery {
+            rel_path: "a.rs".into(),
+            target_kind: HistoryTargetKind::File,
+            branch_scope: HistoryBranchScope::Head,
+            follow_renames: true,
+            limit: 50,
+        })
+        .unwrap();
+    assert!(empty_page.entries.is_empty());
+    assert!(!empty_page.has_more);
+
+    let c1 = make_commit(
+        dir.path(),
+        Some("HEAD"),
+        ("Alice", "alice@example.com"),
+        100,
+        "add a.rs",
+        &[("a.rs", "fn v1() {}\n")],
+        &[],
+    );
+    let c2 = make_commit(
+        dir.path(),
+        Some("HEAD"),
+        ("Alice", "alice@example.com"),
+        200,
+        "rename a -> b",
+        &[("b.rs", "fn v1() {}\n")],
+        &[&c1],
+    );
+    let c3 = make_commit(
+        dir.path(),
+        Some("HEAD"),
+        ("Bob", "bob@example.com"),
+        300,
+        "edit b.rs",
+        &[("b.rs", "fn v1() {}\nfn v2() {}\n")],
+        &[&c2],
+    );
+    let c4 = make_commit(
+        dir.path(),
+        Some("HEAD"),
+        ("Alice", "alice@example.com"),
+        400,
+        "rename b -> c",
+        &[("c.rs", "fn v1() {}\nfn v2() {}\n// v3\n")],
+        &[&c3],
+    );
+    run_git_stdout(dir.path(), ["update-ref", "refs/heads/main", &c4]).unwrap();
+
+    let page = ws
+        .path_history(&PathHistoryQuery {
+            rel_path: "c.rs".into(),
+            target_kind: HistoryTargetKind::File,
+            branch_scope: HistoryBranchScope::Head,
+            follow_renames: true,
+            limit: 50,
+        })
+        .unwrap();
+    assert!(!page.show_graph_lanes);
+    assert!(!page.has_more);
+    assert_eq!(page.entries.len(), 4);
+
+    assert_eq!(page.entries[0].commit.oid, c4);
+    assert_eq!(page.entries[0].path_at_commit, "c.rs");
+    assert_eq!(page.entries[0].renamed_from.as_deref(), Some("b.rs"));
+    assert_eq!(
+        page.entries[0].file_status,
+        Some(crate::FileVcsStatus::Renamed)
+    );
+
+    assert_eq!(page.entries[1].commit.oid, c3);
+    assert_eq!(page.entries[1].path_at_commit, "b.rs");
+    assert_eq!(page.entries[1].renamed_from, None);
+    assert_eq!(
+        page.entries[1].file_status,
+        Some(crate::FileVcsStatus::Modified)
+    );
+
+    assert_eq!(page.entries[2].commit.oid, c2);
+    assert_eq!(page.entries[2].path_at_commit, "b.rs");
+    assert_eq!(page.entries[2].renamed_from.as_deref(), Some("a.rs"));
+    assert_eq!(
+        page.entries[2].file_status,
+        Some(crate::FileVcsStatus::Renamed)
+    );
+
+    assert_eq!(page.entries[3].commit.oid, c1);
+    assert_eq!(page.entries[3].path_at_commit, "a.rs");
+    assert_eq!(page.entries[3].renamed_from, None);
+    assert_eq!(
+        page.entries[3].file_status,
+        Some(crate::FileVcsStatus::Added)
+    );
+
+    assert_eq!(
+        ws.read_file_at_commit(&c1, "a.rs").unwrap().as_deref(),
+        Some("fn v1() {}\n")
+    );
+    assert_eq!(ws.read_file_at_commit(&c1, "c.rs").unwrap(), None);
+    assert_eq!(
+        ws.read_file_at_commit(&c4, "c.rs").unwrap().as_deref(),
+        Some("fn v1() {}\nfn v2() {}\n// v3\n")
+    );
+
+    // Without follow_renames, only commits touching `c.rs` directly are returned.
+    let no_follow = ws
+        .path_history(&PathHistoryQuery {
+            rel_path: "c.rs".into(),
+            target_kind: HistoryTargetKind::File,
+            branch_scope: HistoryBranchScope::Head,
+            follow_renames: false,
+            limit: 50,
+        })
+        .unwrap();
+    assert!(no_follow.show_graph_lanes);
+    assert_eq!(no_follow.entries.len(), 1);
+    assert_eq!(no_follow.entries[0].commit.oid, c4);
+}
+
+#[test]
+fn file_history_all_branches_and_directory_scoping_and_pagination() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    let ws = crate::GitWorkspace::discover(dir.path()).unwrap();
+
+    let c1 = make_commit(
+        dir.path(),
+        None,
+        ("Alice", "alice@example.com"),
+        100,
+        "init files",
+        &[
+            ("src/lib.rs", "1\n"),
+            ("src_other/lib.rs", "other\n"),
+            ("other/src/lib.rs", "nested_other\n"),
+        ],
+        &[],
+    );
+    let c_noise = make_commit(
+        dir.path(),
+        None,
+        ("Alice", "alice@example.com"),
+        150,
+        "touch sibling dirs only",
+        &[
+            ("src/lib.rs", "1\n"),
+            ("src_other/lib.rs", "other2\n"),
+            ("other/src/lib.rs", "nested_other2\n"),
+        ],
+        &[&c1],
+    );
+    let c_main = make_commit(
+        dir.path(),
+        None,
+        ("Alice", "alice@example.com"),
+        200,
+        "main edits src/lib.rs",
+        &[
+            ("src/lib.rs", "main2\n"),
+            ("src_other/lib.rs", "other2\n"),
+            ("other/src/lib.rs", "nested_other2\n"),
+        ],
+        &[&c_noise],
+    );
+    let c_feat = make_commit(
+        dir.path(),
+        None,
+        ("Bob", "bob@example.com"),
+        250,
+        "feat edits src/lib.rs",
+        &[
+            ("src/lib.rs", "feat2\n"),
+            ("src_other/lib.rs", "other2\n"),
+            ("other/src/lib.rs", "nested_other2\n"),
+        ],
+        &[&c_noise],
+    );
+    let c_dir_extra = make_commit(
+        dir.path(),
+        None,
+        ("Alice", "alice@example.com"),
+        300,
+        "main adds src/mod.rs",
+        &[
+            ("src/lib.rs", "main2\n"),
+            ("src/mod.rs", "pub fn x() {}\n"),
+            ("src_other/lib.rs", "other2\n"),
+            ("other/src/lib.rs", "nested_other2\n"),
+        ],
+        &[&c_main],
+    );
+    run_git_stdout(dir.path(), ["update-ref", "refs/heads/main", &c_dir_extra]).unwrap();
+    run_git_stdout(dir.path(), ["update-ref", "refs/heads/feat", &c_feat]).unwrap();
+    run_git_stdout(dir.path(), ["symbolic-ref", "HEAD", "refs/heads/main"]).unwrap();
+
+    // File history across All branches shows both main and feat commits with graph lanes.
+    let all_file = ws
+        .path_history(&PathHistoryQuery {
+            rel_path: "src/lib.rs".into(),
+            target_kind: HistoryTargetKind::File,
+            branch_scope: HistoryBranchScope::All,
+            follow_renames: true,
+            limit: 50,
+        })
+        .unwrap();
+    assert!(all_file.show_graph_lanes);
+    let oids: Vec<&str> = all_file
+        .entries
+        .iter()
+        .map(|e| e.commit.oid.as_str())
+        .collect();
+    assert_eq!(oids.len(), 3);
+    assert!(oids.contains(&c1.as_str()));
+    assert!(oids.contains(&c_main.as_str()));
+    assert!(oids.contains(&c_feat.as_str()));
+    assert!(!oids.contains(&c_noise.as_str()));
+
+    // Directory history for `src` strictly excludes sibling `src_other/` and `other/src/` commit `c_noise`.
+    let dir_page1 = ws
+        .path_history(&PathHistoryQuery {
+            rel_path: "src".into(),
+            target_kind: HistoryTargetKind::Directory,
+            branch_scope: HistoryBranchScope::Head,
+            follow_renames: false,
+            limit: 2,
+        })
+        .unwrap();
+    assert!(dir_page1.has_more);
+    assert_eq!(dir_page1.entries.len(), 2);
+    assert_eq!(dir_page1.entries[0].commit.oid, c_dir_extra);
+    assert_eq!(dir_page1.entries[1].commit.oid, c_main);
+
+    let dir_full = ws
+        .path_history(&PathHistoryQuery {
+            rel_path: "src".into(),
+            target_kind: HistoryTargetKind::Directory,
+            branch_scope: HistoryBranchScope::Head,
+            follow_renames: false,
+            limit: 10,
+        })
+        .unwrap();
+    assert!(!dir_full.has_more);
+    assert_eq!(
+        dir_full
+            .entries
+            .iter()
+            .map(|e| e.commit.oid.as_str())
+            .collect::<Vec<_>>(),
+        vec![c_dir_extra.as_str(), c_main.as_str(), c1.as_str()]
+    );
+
+    // Repo root directory (`rel_path == ""`) includes all commits including `c_noise`.
+    let root_dir = ws
+        .path_history(&PathHistoryQuery {
+            rel_path: String::new(),
+            target_kind: HistoryTargetKind::Directory,
+            branch_scope: HistoryBranchScope::Head,
+            follow_renames: false,
+            limit: 10,
+        })
+        .unwrap();
+    assert_eq!(root_dir.entries.len(), 4);
+
+    // Untracked / nonexistent path returns empty cleanly.
+    let untracked = ws
+        .path_history(&PathHistoryQuery {
+            rel_path: "does_not_exist.rs".into(),
+            target_kind: HistoryTargetKind::File,
+            branch_scope: HistoryBranchScope::Head,
+            follow_renames: true,
+            limit: 10,
+        })
+        .unwrap();
+    assert!(untracked.entries.is_empty());
+    assert!(!untracked.has_more);
+
+    // Invalid paths must be rejected.
+    assert!(ws
+        .path_history(&PathHistoryQuery {
+            rel_path: "../escape.rs".into(),
+            target_kind: HistoryTargetKind::File,
+            branch_scope: HistoryBranchScope::Head,
+            follow_renames: true,
+            limit: 10,
+        })
+        .is_err());
+    assert!(ws
+        .path_history(&PathHistoryQuery {
+            rel_path: ".git/config".into(),
+            target_kind: HistoryTargetKind::File,
+            branch_scope: HistoryBranchScope::Head,
+            follow_renames: true,
+            limit: 10,
+        })
+        .is_err());
+    assert!(ws
+        .path_history(&PathHistoryQuery {
+            rel_path: String::new(),
+            target_kind: HistoryTargetKind::File,
+            branch_scope: HistoryBranchScope::Head,
+            follow_renames: true,
+            limit: 10,
+        })
+        .is_err());
 }

@@ -50,7 +50,7 @@ pub use history::{NavHistory, NavLocation};
 pub use keymap::{
     all_actions, ActionId, ActionMeta, KeyChord, KeyCode, KeyContext, KeymapRegistry, Modifiers,
 };
-pub use path_utils::{canonicalize_loose, paths_resolve_to_same_file};
+pub use path_utils::{canonicalize_loose, is_path_inside_git_workdir, paths_resolve_to_same_file};
 pub use session::{
     SessionBuffer, SessionDiskBaseline, SessionSplitNode, SessionState, SessionTab,
     SessionTabGroup, SESSION_SCHEMA_VERSION,

@@ -164,6 +164,7 @@ impl TextCragApp {
                     &ProjectTreeContext {
                         focused: body_focused,
                         project_root: self.workspace.project_root.as_deref(),
+                        git_workdir: self.vcs.git.as_ref().map(crag_vcs::GitWorkspace::workdir),
                         vcs_statuses: &self.vcs.vcs_statuses,
                         compact_dirs: self.cfg.compact_folders,
                         keymap: &self.keymap,
@@ -494,6 +495,9 @@ impl TextCragApp {
                 self.open_compare_files(&p, &other);
             }
         }
+        if let Some((p, is_dir)) = act.show_git_history {
+            self.open_path_history(&p, is_dir);
+        }
         if let Some((old_p, new_p)) = act.renamed_file {
             self.workspace.vfs.rename_path(&old_p, &new_p);
             let stale_syntax_ids: Vec<BufferId> = self
@@ -562,48 +566,38 @@ impl TextCragApp {
                 .iter()
                 .map(|(r, _)| r.clone())
                 .collect();
-            let series_idx = rel_paths.iter().position(|r| r == &rel).unwrap_or(0);
-            let diff_data = self
-                .vcs
-                .git
-                .as_ref()
-                .and_then(|git| git.commit_file_diff_details(&oid, &rel).ok());
-            if let Some(d_info) = diff_data {
-                let short_oid = &oid[..7.min(oid.len())];
-                let fname = Path::new(&rel)
-                    .file_name()
-                    .map_or_else(|| rel.clone(), |s| s.to_string_lossy().into_owned());
-                let (left_label, tooltip) = super::diff_ops::helpers::commit_diff_pane_labels(
-                    short_oid,
-                    &rel,
-                    d_info.old_path.as_deref(),
-                    d_info.is_merge_first_parent,
-                );
-                let did = self.open_diff_tab(DiffTabSpec {
-                    dedup_key: Some(format!("commit:{oid}:{rel}")),
-                    tab_title: format!("Diff: {fname} ({short_oid})"),
-                    tooltip,
-                    left: DiffPaneSpec {
-                        label: left_label,
-                        text: &d_info.old_text,
-                        editable: false,
-                    },
-                    right: DiffPaneSpec {
-                        label: short_oid.to_string(),
-                        text: &d_info.new_text,
-                        editable: false,
-                    },
-                    target_right_path: None,
-                });
-                if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
-                    d.syntax_path_hint = Some(PathBuf::from(&rel));
-                    d.nav_series = Some(DiffFileSeries::Commit {
-                        oid: oid.clone(),
-                        rel_paths,
-                        index: series_idx,
-                    });
-                }
-            }
+            self.open_commit_file_diff_tab(&oid, &rel, rel_paths);
+        }
+        if let Some(tab_id) = act.load_history_tab {
+            self.request_history_tab_load(tab_id);
+        }
+        if let Some((tab_id, oid)) = act.select_history_commit {
+            self.request_history_commit_files(tab_id, oid);
+        }
+        if let Some(oid) = act.copy_revision_hash {
+            self.sync_clipboard_push(ClipboardPayload::plain(oid.clone()));
+            self.runtime.status_msg = format!("Copied commit hash {}", &oid[..7.min(oid.len())]);
+        }
+        if let Some((tab_id, oid, rel)) = act.open_history_file_diff {
+            dispatched.retain(|a| *a != ActionId::CompareFiles);
+            self.open_history_commit_file_diff_tab(tab_id, &oid, &rel);
+        }
+        if let Some((tab_id, oid, rel)) = act.open_history_commit_file_diff {
+            dispatched.retain(|a| *a != ActionId::CompareFiles);
+            self.open_history_commit_file_diff_tab(tab_id, &oid, &rel);
+        }
+        if let Some((tab_id, oid, path_at_commit)) = act.compare_history_with_local {
+            dispatched.retain(|a| *a != ActionId::CompareFiles);
+            self.open_compare_history_with_local(tab_id, &oid, &path_at_commit);
+        }
+        if let Some((_tab_id, older_oid, older_path, newer_oid, newer_path)) =
+            act.compare_history_commits
+        {
+            dispatched.retain(|a| *a != ActionId::CompareFiles);
+            self.open_compare_history_commits(&older_oid, &older_path, &newer_oid, &newer_path);
+        }
+        if let Some((_tab_id, oid, path_at_commit)) = act.open_history_revision {
+            self.open_history_revision_tab(&oid, &path_at_commit);
         }
         if let Some(oid) = act.checkout_revision {
             if let Some(ref git) = self.vcs.git {
@@ -672,6 +666,236 @@ impl TextCragApp {
                 self.refresh_git_state();
             }
         }
+    }
+
+    pub(super) fn open_commit_file_diff_tab(
+        &mut self,
+        oid: &str,
+        rel: &str,
+        rel_paths: Vec<String>,
+    ) {
+        let series_idx = rel_paths.iter().position(|r| r == rel).unwrap_or(0);
+        let diff_data = self
+            .vcs
+            .git
+            .as_ref()
+            .and_then(|git| git.commit_file_diff_details(oid, rel).ok());
+        if let Some(d_info) = diff_data {
+            let short_oid = &oid[..7.min(oid.len())];
+            let fname = Path::new(rel)
+                .file_name()
+                .map_or_else(|| rel.to_string(), |s| s.to_string_lossy().into_owned());
+            let (left_label, tooltip) = super::diff_ops::helpers::commit_diff_pane_labels(
+                short_oid,
+                rel,
+                d_info.old_path.as_deref(),
+                d_info.is_merge_first_parent,
+            );
+            let did = self.open_diff_tab(DiffTabSpec {
+                dedup_key: Some(format!("commit:{oid}:{rel}")),
+                tab_title: format!("Diff: {fname} ({short_oid})"),
+                tooltip,
+                left: DiffPaneSpec {
+                    label: left_label,
+                    text: &d_info.old_text,
+                    editable: false,
+                },
+                right: DiffPaneSpec {
+                    label: short_oid.to_string(),
+                    text: &d_info.new_text,
+                    editable: false,
+                },
+                target_right_path: None,
+            });
+            if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
+                d.syntax_path_hint = Some(PathBuf::from(rel));
+                d.nav_series = Some(DiffFileSeries::Commit {
+                    oid: oid.to_string(),
+                    rel_paths,
+                    index: series_idx,
+                });
+            }
+        }
+    }
+
+    pub(super) fn open_history_commit_file_diff_tab(&mut self, tab_id: u64, oid: &str, rel: &str) {
+        let rel_paths: Vec<String> = self
+            .panels
+            .git_log_pane
+            .history_tab_mut(tab_id)
+            .map_or_else(Vec::new, |tab| {
+                tab.ensure_display_files()
+                    .iter()
+                    .map(|f| f.rel_path.clone())
+                    .collect()
+            });
+        self.open_commit_file_diff_tab(oid, rel, rel_paths);
+    }
+
+    fn open_compare_history_with_local(&mut self, tab_id: u64, oid: &str, path_at_commit: &str) {
+        let Some((abs_path, tab_rel)) = self
+            .panels
+            .git_log_pane
+            .history_tab(tab_id)
+            .map(|t| (t.abs_path.clone(), t.rel_path.clone()))
+        else {
+            return;
+        };
+        let Some(git) = self.vcs.git.as_ref() else {
+            return;
+        };
+        let left_text = match git.read_file_at_commit(oid, path_at_commit) {
+            Ok(opt) => opt.unwrap_or_default(),
+            Err(err) => {
+                self.runtime.status_msg = format!("Failed reading commit blob: {err}");
+                return;
+            }
+        };
+        let right_text = self.snapshot_target_text(&abs_path).unwrap_or_default();
+        let short_oid = &oid[..7.min(oid.len())];
+        let fname = abs_path
+            .file_name()
+            .map_or_else(|| tab_rel.clone(), |s| s.to_string_lossy().into_owned());
+        let left_label = if path_at_commit != tab_rel {
+            format!("{short_oid} ({path_at_commit})")
+        } else {
+            short_oid.to_string()
+        };
+        let dedup_key = format!(
+            "commit_local:{oid}:{path_at_commit}:{}",
+            crag_core::canonicalize_loose(&abs_path).display()
+        );
+        let did = self.open_diff_tab(DiffTabSpec {
+            dedup_key: Some(dedup_key),
+            tab_title: format!("Diff: {fname} ({short_oid} vs Local)"),
+            tooltip: format!(
+                "Git History — {path_at_commit} ({short_oid}) vs {}",
+                abs_path.display()
+            ),
+            left: DiffPaneSpec {
+                label: left_label,
+                text: &left_text,
+                editable: false,
+            },
+            right: DiffPaneSpec {
+                label: fname,
+                text: &right_text,
+                editable: true,
+            },
+            target_right_path: Some(abs_path.clone()),
+        });
+        if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
+            d.syntax_path_hint = Some(abs_path);
+        }
+    }
+
+    fn open_compare_history_commits(
+        &mut self,
+        older_oid: &str,
+        older_path: &str,
+        newer_oid: &str,
+        newer_path: &str,
+    ) {
+        let Some(git) = self.vcs.git.as_ref() else {
+            return;
+        };
+        let older_text = match git.read_file_at_commit(older_oid, older_path) {
+            Ok(opt) => opt.unwrap_or_default(),
+            Err(err) => {
+                self.runtime.status_msg = format!("Failed reading older commit blob: {err}");
+                return;
+            }
+        };
+        let newer_text = match git.read_file_at_commit(newer_oid, newer_path) {
+            Ok(opt) => opt.unwrap_or_default(),
+            Err(err) => {
+                self.runtime.status_msg = format!("Failed reading newer commit blob: {err}");
+                return;
+            }
+        };
+        let s_old = &older_oid[..7.min(older_oid.len())];
+        let s_new = &newer_oid[..7.min(newer_oid.len())];
+        let fname = Path::new(newer_path).file_name().map_or_else(
+            || newer_path.to_string(),
+            |s| s.to_string_lossy().into_owned(),
+        );
+        let renamed = older_path != newer_path;
+        let left_label = if renamed {
+            format!("{s_old} ({older_path})")
+        } else {
+            s_old.to_string()
+        };
+        let right_label = if renamed {
+            format!("{s_new} ({newer_path})")
+        } else {
+            s_new.to_string()
+        };
+        let did = self.open_diff_tab(DiffTabSpec {
+            dedup_key: Some(format!(
+                "commit_cmp:{older_oid}:{older_path}:{newer_oid}:{newer_path}"
+            )),
+            tab_title: format!("Diff: {fname} ({s_old}..{s_new})"),
+            tooltip: format!("Compare {older_path} ({s_old}) vs {newer_path} ({s_new})"),
+            left: DiffPaneSpec {
+                label: left_label,
+                text: &older_text,
+                editable: false,
+            },
+            right: DiffPaneSpec {
+                label: right_label,
+                text: &newer_text,
+                editable: false,
+            },
+            target_right_path: None,
+        });
+        if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
+            d.syntax_path_hint = Some(PathBuf::from(newer_path));
+        }
+    }
+
+    fn open_history_revision_tab(&mut self, oid: &str, path_at_commit: &str) {
+        let short_oid = &oid[..7.min(oid.len())];
+        let key = (oid.to_string(), path_at_commit.to_string());
+        if let Some(&existing_bid) = self.vcs.revision_buffers.get(&key) {
+            if self.workspace.vfs.get(existing_bid).is_some() {
+                if let Some(gid) = self.workspace.splits.find_group_with_buffer(existing_bid) {
+                    self.workspace.active_group_id = gid;
+                }
+                self.open_buffer_in_active_group(existing_bid);
+                return;
+            }
+            self.vcs.revision_buffers.remove(&key);
+        }
+        let Some(git) = self.vcs.git.as_ref() else {
+            return;
+        };
+        let text = match git.read_file_at_commit(oid, path_at_commit) {
+            Ok(Some(txt)) => txt,
+            Ok(None) => {
+                self.runtime.status_msg =
+                    format!("File '{path_at_commit}' does not exist in commit {short_oid}");
+                return;
+            }
+            Err(err) => {
+                self.runtime.status_msg = format!("Failed loading revision: {err}");
+                return;
+            }
+        };
+        let fname = Path::new(path_at_commit).file_name().map_or_else(
+            || path_at_commit.to_string(),
+            |s| s.to_string_lossy().into_owned(),
+        );
+        let title = format!("{fname} ({short_oid})");
+        let bid = self.workspace.vfs.new_untitled(title, &text);
+        if let Some(buf) = self.workspace.vfs.get_mut(bid) {
+            buf.read_only = true;
+            buf.language_override =
+                crag_syntax::LanguageId::detect_from_path(Path::new(path_at_commit))
+                    .map(|l| l.display_name().to_string());
+        }
+        self.workspace.ephemeral_buffers.insert(bid);
+        self.vcs.revision_buffers.insert(key, bid);
+        self.open_buffer_in_active_group(bid);
     }
 
     pub(super) fn render_all_popups(

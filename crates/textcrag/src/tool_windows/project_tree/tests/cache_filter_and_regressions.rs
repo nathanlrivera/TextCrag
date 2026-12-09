@@ -21,6 +21,7 @@ fn project_tree_dir_cache_hits_and_invalidates_on_sort_and_mutations() {
     let tctx = ProjectTreeContext {
         focused: true,
         project_root: Some(root),
+        git_workdir: None,
         vcs_statuses: &vcs,
         compact_dirs: true,
         keymap: test_keymap(),
@@ -113,6 +114,7 @@ fn project_tree_sort_tiebreak_deep_filter_unfocused_dir_ctrl_clicks_and_root_men
         &ProjectTreeContext {
             focused: false,
             project_root: Some(&missing_root),
+            git_workdir: None,
             vcs_statuses: &vcs,
             compact_dirs: false,
             keymap: test_keymap(),
@@ -126,6 +128,7 @@ fn project_tree_sort_tiebreak_deep_filter_unfocused_dir_ctrl_clicks_and_root_men
         &ProjectTreeContext {
             focused: false,
             project_root: Some(Path::new("")),
+            git_workdir: None,
             vcs_statuses: &vcs,
             compact_dirs: false,
             keymap: test_keymap(),
@@ -136,6 +139,7 @@ fn project_tree_sort_tiebreak_deep_filter_unfocused_dir_ctrl_clicks_and_root_men
     let tctx = ProjectTreeContext {
         focused: true,
         project_root: Some(root),
+        git_workdir: None,
         vcs_statuses: &vcs,
         compact_dirs: false,
         keymap: test_keymap(),
@@ -275,6 +279,7 @@ fn arrow_right_expands_and_descends_with_explicit_case_alias_project_root() {
         let tctx = ProjectTreeContext {
             focused: true,
             project_root: Some(&alias_root),
+            git_workdir: None,
             vcs_statuses: &vcs,
             compact_dirs: false,
             keymap: test_keymap(),
@@ -443,6 +448,7 @@ fn right_click_unselected_file_shows_single_file_context_menu_on_frame_one_and_u
     let tctx = ProjectTreeContext {
         focused: true,
         project_root: Some(root),
+        git_workdir: None,
         vcs_statuses: &vcs,
         compact_dirs: false,
         keymap: &custom_km,

@@ -17,6 +17,7 @@ fn project_tree_empty_state_when_no_folder_open() {
         &ProjectTreeContext {
             focused: false,
             project_root: None,
+            git_workdir: None,
             vcs_statuses: &vcs,
             compact_dirs: true,
             keymap: test_keymap(),
@@ -56,6 +57,7 @@ fn project_tree_compact_dirs_reveal_selection_compare_context_menus_and_shortcut
     let compact_ctx = ProjectTreeContext {
         focused: true,
         project_root: Some(root),
+        git_workdir: None,
         vcs_statuses: &vcs,
         compact_dirs: true,
         keymap: test_keymap(),
@@ -378,6 +380,7 @@ fn toolbar_icon_buttons_and_active_target_dir_paths() {
     let tctx = ProjectTreeContext {
         focused: true,
         project_root: Some(root),
+        git_workdir: None,
         vcs_statuses: &vcs,
         compact_dirs: true,
         keymap: test_keymap(),
@@ -412,6 +415,7 @@ fn project_tree_keyboard_navigation_arrows_enter_and_empty_selection_guards() {
     let no_root_ctx = ProjectTreeContext {
         focused: true,
         project_root: None,
+        git_workdir: None,
         vcs_statuses: &vcs,
         compact_dirs: false,
         keymap: test_keymap(),
@@ -458,6 +462,7 @@ fn project_tree_keyboard_navigation_arrows_enter_and_empty_selection_guards() {
     let tctx = ProjectTreeContext {
         focused: true,
         project_root: Some(root),
+        git_workdir: None,
         vcs_statuses: &vcs,
         compact_dirs: false,
         keymap: test_keymap(),
@@ -625,6 +630,7 @@ fn large_tree_virtualizes_rows_and_scrolls_selected_into_view() {
     let tctx = ProjectTreeContext {
         focused: true,
         project_root: Some(root),
+        git_workdir: None,
         vcs_statuses: &vcs,
         compact_dirs: false,
         keymap: test_keymap(),
@@ -670,5 +676,119 @@ fn large_tree_virtualizes_rows_and_scrolls_selected_into_view() {
     assert!(
         revealed,
         "selecting off-screen row via nav_scroll_needed must scroll f_215.txt into view"
+    );
+}
+
+#[test]
+fn project_tree_context_menu_git_show_history_for_file_dir_root_and_non_repo() {
+    let ctx = make_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::GraphiteSlate, 15.0);
+    let tmp = TestTempDir::new("pt_history");
+    let root = crag_core::canonicalize_loose(tmp.path());
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let main_rs = src.join("main.rs");
+    fs::write(&main_rs, "fn main() {}\n").unwrap();
+    let vcs: HashMap<PathBuf, FileVcsStatus> = HashMap::new();
+
+    let mut st = ProjectTreeState::default();
+    st.reveal_file(&root, &main_rs);
+    let root_name = root
+        .file_name()
+        .map_or_default(|s| s.to_string_lossy().to_string());
+
+    let repo_ctx = ProjectTreeContext {
+        focused: true,
+        project_root: Some(&root),
+        git_workdir: Some(&root),
+        vcs_statuses: &vcs,
+        compact_dirs: false,
+        keymap: test_keymap(),
+        pal: &pal,
+    };
+
+    let trigger_show_history =
+        |label: &str, st: &mut ProjectTreeState| -> Option<(PathBuf, bool)> {
+            let (out0, _) = run_tree_frame(&ctx, raw_with(vec![]), st, &repo_ctx);
+            let target_pos = find_text_pos(&out0, label).expect("target tree row visible");
+            let _ = run_tree_frame(
+                &ctx,
+                raw_with(click_at(
+                    target_pos,
+                    egui::PointerButton::Secondary,
+                    egui::Modifiers::NONE,
+                )),
+                st,
+                &repo_ctx,
+            );
+            let (out_menu, _) = run_tree_frame(&ctx, raw_with(vec![]), st, &repo_ctx);
+            let git_pos = find_text_pos(&out_menu, "Git")?;
+            let (out_sub1, _) = run_tree_frame(
+                &ctx,
+                raw_with(vec![egui::Event::PointerMoved(git_pos)]),
+                st,
+                &repo_ctx,
+            );
+            let (out_sub, _) = if find_text_pos(&out_sub1, "Show History").is_some() {
+                (out_sub1, ProjectTreeOutcome::default())
+            } else {
+                run_tree_frame(&ctx, raw_with(vec![]), st, &repo_ctx)
+            };
+            let hist_pos = find_text_pos(&out_sub, "Show History")
+                .expect("Show History item inside Git submenu");
+            let (_, outcome) = run_tree_frame(
+                &ctx,
+                raw_with(click_at(
+                    hist_pos,
+                    egui::PointerButton::Primary,
+                    egui::Modifiers::NONE,
+                )),
+                st,
+                &repo_ctx,
+            );
+            outcome.show_git_history
+        };
+
+    // File row
+    assert_eq!(
+        trigger_show_history("main.rs", &mut st),
+        Some((crag_core::canonicalize_loose(&main_rs), false))
+    );
+    // Nested directory row
+    assert_eq!(
+        trigger_show_history("src", &mut st),
+        Some((crag_core::canonicalize_loose(&src), true))
+    );
+    // Root directory row (depth == 0)
+    assert_eq!(
+        trigger_show_history(&root_name, &mut st),
+        Some((crag_core::canonicalize_loose(&root), true))
+    );
+
+    // Outside a Git repo (`git_workdir: None`) -> Git submenu is completely hidden.
+    let no_repo_ctx = ProjectTreeContext {
+        git_workdir: None,
+        ..repo_ctx
+    };
+    let (out0, _) = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &no_repo_ctx);
+    let file_pos = find_text_pos(&out0, "main.rs").unwrap();
+    let _ = run_tree_frame(
+        &ctx,
+        raw_with(click_at(
+            file_pos,
+            egui::PointerButton::Secondary,
+            egui::Modifiers::NONE,
+        )),
+        &mut st,
+        &no_repo_ctx,
+    );
+    let (out_no_repo, _) = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &no_repo_ctx);
+    assert!(
+        find_text_pos(&out_no_repo, "Show History").is_none(),
+        "Show History must not appear outside a Git repository"
+    );
+    assert!(
+        find_text_pos(&out_no_repo, "Git").is_none(),
+        "Git submenu must not appear when git_workdir is None"
     );
 }

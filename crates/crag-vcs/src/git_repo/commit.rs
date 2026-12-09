@@ -462,6 +462,17 @@ impl GitWorkspace {
         Ok((d.old_text, d.new_text))
     }
 
+    /// Reads the UTF-8/auto-decoded text content of `rel_path` at commit `oid_hex`, or `Ok(None)`
+    /// if the file did not exist in that commit's tree.
+    pub fn read_file_at_commit(&self, oid_hex: &str, rel_path: &str) -> VcsResult<Option<String>> {
+        let spec = format!("{oid_hex}^{{commit}}");
+        let full_oid = run_git_text(&self.workdir, ["rev-parse", "--verify", &spec])?
+            .trim()
+            .to_string();
+        let rel_norm = validate_repo_rel_path(rel_path)?;
+        Ok(read_commit_blob(&self.workdir, &full_oid, &rel_norm))
+    }
+
     /// Reverts `rel_path` in both the Git index and working tree to match `HEAD` using Git's
     /// native checkout/index rules (preserving raw encodings, CRLF/LF filters, and file modes).
     ///

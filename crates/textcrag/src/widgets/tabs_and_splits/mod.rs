@@ -13,7 +13,7 @@ use crag_syntax::LanguageId;
 use crag_vcs::FileVcsStatus;
 use egui::{FontId, PointerButton, Pos2, Rect, Sense, Stroke, Ui};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -498,6 +498,10 @@ impl SplitNode {
         self.contains_kind(TabKind::Diff(did))
     }
 
+    pub(crate) fn find_group_with_buffer(&self, bid: BufferId) -> Option<u64> {
+        self.find_group_with_kind(TabKind::Buffer(bid))
+    }
+
     pub(crate) fn find_group_with_diff(&self, did: DiffTabId) -> Option<u64> {
         self.find_group_with_kind(TabKind::Diff(did))
     }
@@ -587,6 +591,7 @@ pub(crate) struct TabBarAction {
     pub(crate) split_down: bool,
     pub(crate) compare_file_with_editor: bool,
     pub(crate) compare_with_clipboard: bool,
+    pub(crate) show_git_history: Option<usize>,
 }
 
 /// Borrowed inputs for rendering an editor tab strip.
@@ -601,6 +606,7 @@ pub(crate) struct TabBarContext<'a> {
     pub(crate) diff_tabs: &'a HashMap<DiffTabId, DiffTabState>,
     pub(crate) merge_tabs: &'a HashMap<MergeTabId, MergeTabState>,
     pub(crate) vcs_statuses: &'a HashMap<PathBuf, FileVcsStatus>,
+    pub(crate) git_workdir: Option<&'a Path>,
     pub(crate) keymap: Option<&'a crag_core::KeymapRegistry>,
     pub(crate) pal: &'a ThemePalette,
 }
@@ -632,6 +638,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
         tab_lang: Option<LanguageId>,
         tooltip_opt: Option<String>,
         is_diff_tab: bool,
+        can_show_git_history: bool,
         galley: Arc<egui::Galley>,
         tab_w: f32,
     }
@@ -674,14 +681,20 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
 
             for (idx, tab) in group.tabs.iter().enumerate() {
                 let is_active = idx == group.active_index;
-                let (mut label, is_dirty, text_col, tab_lang, tooltip_opt, is_diff_tab) =
+                let (
+                    mut label,
+                    is_dirty,
+                    text_col,
+                    tab_lang,
+                    tooltip_opt,
+                    is_diff_tab,
+                    can_show_git_history,
+                ) =
                     match tab.kind {
                         TabKind::Buffer(bid) => {
                             let Some(buf) = vfs.get(bid) else { continue };
-                            let eff_path = buf
-                                .path
-                                .as_deref()
-                                .unwrap_or_else(|| std::path::Path::new(&buf.title));
+                            let eff_path =
+                                buf.path.as_deref().unwrap_or_else(|| Path::new(&buf.title));
                             let lang = buf
                                 .language_override
                                 .as_deref()
@@ -713,6 +726,9 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                             } else {
                                 pal.text_muted
                             };
+                            let can_history = ctx.git_workdir.zip(buf.path.as_deref()).is_some_and(
+                                |(workdir, p)| crag_core::is_path_inside_git_workdir(p, workdir),
+                            );
                             (
                                 buf.title.clone(),
                                 dirty,
@@ -720,6 +736,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                                 Some(lang),
                                 None::<String>,
                                 false,
+                                can_history,
                             )
                         }
                         TabKind::Diff(did) => {
@@ -739,6 +756,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                                 None,
                                 Some(diff.tooltip.clone()),
                                 true,
+                                false,
                             )
                         }
                         TabKind::Merge(mid) => {
@@ -761,6 +779,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                                 None,
                                 Some(merge.tooltip.clone()),
                                 true,
+                                false,
                             )
                         }
                     };
@@ -802,6 +821,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                     tab_lang,
                     tooltip_opt,
                     is_diff_tab,
+                    can_show_git_history,
                     galley,
                     tab_w,
                 });
@@ -848,6 +868,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                         let tab_lang = ptab.tab_lang;
                         let tooltip_opt = ptab.tooltip_opt;
                         let is_diff_tab = ptab.is_diff_tab;
+                        let can_show_git_history = ptab.can_show_git_history;
                         let galley = ptab.galley;
                         let tab_w = ptab.tab_w;
                         let (rect, resp) = ui
@@ -1080,6 +1101,16 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                                     act.activate_tab = Some(idx);
                                     act.compare_with_clipboard = true;
                                     ui.close_menu();
+                                }
+                                if can_show_git_history {
+                                    let history_sc = ctx.keymap.map_or_default(|km| {
+                                        km.shortcut_label(crag_core::ActionId::GitShowHistory)
+                                    });
+                                    menu_separator(ui, pal);
+                                    if menu_row(ui, None, "Show Git History", &history_sc, pal) {
+                                        act.show_git_history = Some(idx);
+                                        ui.close_menu();
+                                    }
                                 }
                             }
                         });

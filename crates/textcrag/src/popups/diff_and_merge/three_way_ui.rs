@@ -375,6 +375,7 @@ impl MergeTabState {
                 is_focused: false,
                 allow_input: false,
                 compact_embed: true,
+                can_show_git_history: false,
             };
             let lo = show_editor_viewport(
                 &mut lu,
@@ -410,6 +411,7 @@ impl MergeTabState {
                 is_focused,
                 allow_input: true,
                 compact_embed: true,
+                can_show_git_history: false,
             };
             let co = show_editor_viewport(
                 &mut cu,
@@ -448,6 +450,7 @@ impl MergeTabState {
                 is_focused: false,
                 allow_input: false,
                 compact_embed: true,
+                can_show_git_history: false,
             };
             let ro = show_editor_viewport(
                 &mut ru,

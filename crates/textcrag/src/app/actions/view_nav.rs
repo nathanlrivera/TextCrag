@@ -314,7 +314,9 @@ impl TextCragApp {
             }
             ActionId::ToggleActiveFileReadOnly => {
                 if let Some(bid) = self.active_buffer_id() {
-                    if let Some(b) = self.workspace.vfs.get_mut(bid) {
+                    if self.workspace.ephemeral_buffers.contains(&bid) {
+                        self.runtime.status_msg = "Git revision buffers are read-only".into();
+                    } else if let Some(b) = self.workspace.vfs.get_mut(bid) {
                         b.read_only = !b.read_only;
                         self.runtime.status_msg = if b.read_only {
                             "Marked file Read-Only".into()

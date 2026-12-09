@@ -32,7 +32,7 @@ use crag_core::{
     KeymapRegistry, SaveBatchResult, TextBuffer,
 };
 use crag_syntax::{LanguageId, SyntaxSnapshot};
-use crag_vcs::{CommitGraphRow, FileVcsStatus, GitWorkspace};
+use crag_vcs::{CommitGraphRow, FileVcsStatus, GitWorkspace, HistoryTargetKind};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -1001,6 +1001,84 @@ impl TextCragApp {
                     true,
                 );
             }
+            GitResult::PathHistoryLoaded {
+                repo_gen,
+                tab_id,
+                history_gen,
+                page,
+                selected_commit_oid,
+                selected_commit_files,
+                error,
+            } => {
+                if repo_gen != self.workers.git_repo_gen() {
+                    return;
+                }
+                let mut open_pending_diff: Option<(String, String)> = None;
+                let missing_oid = {
+                    let Some(tab) = self.panels.git_log_pane.history_tab_mut(tab_id) else {
+                        return;
+                    };
+                    if tab.history_gen != history_gen {
+                        return;
+                    }
+                    let missing = tab.apply_loaded_page(
+                        page,
+                        selected_commit_oid,
+                        selected_commit_files,
+                        error,
+                    );
+                    if missing.is_none() {
+                        if let Some(pending_oid) = tab.pending_open_diff_oid.clone() {
+                            if tab.selected_oid.as_deref() == Some(pending_oid.as_str())
+                                && !tab.selected_commit_files.is_empty()
+                            {
+                                tab.pending_open_diff_oid = None;
+                                if let Some(first) = tab.ensure_display_files().first() {
+                                    open_pending_diff = Some((pending_oid, first.rel_path.clone()));
+                                }
+                            }
+                        }
+                    }
+                    missing
+                };
+                if let Some(oid) = missing_oid {
+                    self.request_history_commit_files(tab_id, oid);
+                } else if let Some((oid, rel)) = open_pending_diff {
+                    self.open_history_commit_file_diff_tab(tab_id, &oid, &rel);
+                }
+            }
+            GitResult::HistoryCommitFilesLoaded {
+                repo_gen,
+                tab_id,
+                history_gen,
+                oid,
+                files,
+            } => {
+                if repo_gen != self.workers.git_repo_gen() {
+                    return;
+                }
+                let mut open_pending_diff: Option<(String, String)> = None;
+                {
+                    let Some(tab) = self.panels.git_log_pane.history_tab_mut(tab_id) else {
+                        return;
+                    };
+                    if tab.history_gen != history_gen
+                        || tab.selected_oid.as_deref() != Some(oid.as_str())
+                    {
+                        return;
+                    }
+                    tab.set_selected_commit_files(files);
+                    if tab.pending_open_diff_oid.as_deref() == Some(oid.as_str()) {
+                        tab.pending_open_diff_oid = None;
+                        if let Some(first) = tab.ensure_display_files().first() {
+                            open_pending_diff = Some((oid, first.rel_path.clone()));
+                        }
+                    }
+                }
+                if let Some((oid, rel)) = open_pending_diff {
+                    self.open_history_commit_file_diff_tab(tab_id, &oid, &rel);
+                }
+            }
         }
     }
 
@@ -1057,6 +1135,16 @@ impl TextCragApp {
         };
         if let Some(res) = self.workers.submit_git(job) {
             self.apply_git_result(res);
+        }
+        let history_tab_ids: Vec<u64> = self
+            .panels
+            .git_log_pane
+            .history_tabs
+            .iter()
+            .map(|t| t.id)
+            .collect();
+        for tab_id in history_tab_ids {
+            self.request_history_tab_load(tab_id);
         }
     }
 
@@ -1256,6 +1344,81 @@ impl TextCragApp {
         }
     }
 
+    pub(super) fn open_path_history(&mut self, abs_path: &Path, is_dir: bool) {
+        let Some(git) = self.vcs.git.clone() else {
+            self.runtime.status_msg = "Not inside a Git repository".into();
+            return;
+        };
+        let Some(rel_path) = git.repo_rel_path(abs_path) else {
+            self.runtime.status_msg = "Path is outside the active Git repository".into();
+            return;
+        };
+        let canon_abs = crag_core::canonicalize_loose(abs_path);
+        let kind = if is_dir {
+            HistoryTargetKind::Directory
+        } else {
+            HistoryTargetKind::File
+        };
+        let tab_id = self
+            .panels
+            .git_log_pane
+            .open_or_focus_history_tab(canon_abs, rel_path, kind);
+        self.panels.open_bottom_tw = Some(ToolWindowId::GitLog);
+        self.panels.focus = FocusTarget::ToolWindow(ToolWindowId::GitLog);
+        self.request_history_tab_load(tab_id);
+    }
+
+    pub(super) fn request_history_tab_load(&mut self, tab_id: u64) {
+        let Some(git) = self.vcs.git.clone() else {
+            return;
+        };
+        let Some((history_gen, query, selected_oid)) =
+            self.panels.git_log_pane.history_tab_mut(tab_id).map(|tab| {
+                let history_gen = tab.bump_gen_and_mark_loading();
+                let query = tab.build_query();
+                let selected_oid = tab.selected_oid.clone();
+                (history_gen, query, selected_oid)
+            })
+        else {
+            return;
+        };
+        let job = GitJob::LoadPathHistory {
+            repo_gen: self.workers.git_repo_gen(),
+            tab_id,
+            history_gen,
+            git,
+            query,
+            selected_oid,
+        };
+        if let Some(res) = self.workers.submit_git(job) {
+            self.apply_git_result(res);
+        }
+    }
+
+    pub(super) fn request_history_commit_files(&mut self, tab_id: u64, oid: String) {
+        let Some(git) = self.vcs.git.clone() else {
+            return;
+        };
+        let Some(history_gen) = self
+            .panels
+            .git_log_pane
+            .history_tab(tab_id)
+            .map(|tab| tab.history_gen)
+        else {
+            return;
+        };
+        let job = GitJob::HistoryCommitFiles {
+            repo_gen: self.workers.git_repo_gen(),
+            tab_id,
+            history_gen,
+            git,
+            oid,
+        };
+        if let Some(res) = self.workers.submit_git(job) {
+            self.apply_git_result(res);
+        }
+    }
+
     pub(crate) fn active_buffer_id(&self) -> Option<BufferId> {
         self.workspace.active_buffer_id()
     }
@@ -1299,6 +1462,7 @@ impl TextCragApp {
 
     pub(super) fn evict_buffer_and_caches(&mut self, bid: BufferId) {
         self.workspace.vfs.remove_buffer(bid);
+        self.workspace.ephemeral_buffers.remove(&bid);
         self.syntax.invalidate_buffer(bid);
         self.vcs.invalidate_buffer(bid);
         self.workers.clear_syntax_pending(bid);
@@ -1900,6 +2064,7 @@ impl TextCragApp {
                 }
                 self.syntax.invalidate_buffer(bid);
                 self.vcs.invalidate_buffer(bid);
+                self.workspace.ephemeral_buffers.remove(&bid);
                 self.workers.clear_syntax_pending(bid);
                 self.workers.clear_gutter_pending(bid);
                 self.request_syntax_refresh(bid);
@@ -2034,11 +2199,14 @@ impl TextCragApp {
 
     pub(super) fn tab_needs_close_confirm(&self, kind: TabKind) -> bool {
         match kind {
-            TabKind::Buffer(bid) => window_guard::is_last_dirty_buffer_reference(
-                self.workspace.splits.count_tabs_for_buffer(bid),
-                1,
-                self.workspace.vfs.get(bid),
-            ),
+            TabKind::Buffer(bid) => {
+                !self.workspace.ephemeral_buffers.contains(&bid)
+                    && window_guard::is_last_dirty_buffer_reference(
+                        self.workspace.splits.count_tabs_for_buffer(bid),
+                        1,
+                        self.workspace.vfs.get(bid),
+                    )
+            }
             TabKind::Diff(did) => self
                 .diff_merge
                 .diff_tabs
@@ -2136,11 +2304,12 @@ impl TextCragApp {
         }
         let buf_close_counts = window_guard::collect_closing_buffer_counts(&g.tabs, tab_indices);
         buf_close_counts.into_iter().any(|(bid, close_cnt)| {
-            window_guard::is_last_dirty_buffer_reference(
-                self.workspace.splits.count_tabs_for_buffer(bid),
-                close_cnt,
-                self.workspace.vfs.get(bid),
-            )
+            !self.workspace.ephemeral_buffers.contains(&bid)
+                && window_guard::is_last_dirty_buffer_reference(
+                    self.workspace.splits.count_tabs_for_buffer(bid),
+                    close_cnt,
+                    self.workspace.vfs.get(bid),
+                )
         })
     }
 
@@ -2287,7 +2456,9 @@ impl TextCragApp {
     #[cfg(any(target_os = "macos", test))]
     pub(super) fn has_dirty_buffers_for_exit(&self) -> bool {
         self.workspace.vfs.iter().any(|(&bid, b)| {
-            window_guard::buffer_is_dirty_for_close(b) && self.workspace.splits.contains_buffer(bid)
+            !self.workspace.ephemeral_buffers.contains(&bid)
+                && window_guard::buffer_is_dirty_for_close(b)
+                && self.workspace.splits.contains_buffer(bid)
         })
     }
 
@@ -2296,7 +2467,8 @@ impl TextCragApp {
             .vfs
             .iter()
             .filter(|(&bid, b)| {
-                window_guard::buffer_is_dirty_for_close(b)
+                !self.workspace.ephemeral_buffers.contains(&bid)
+                    && window_guard::buffer_is_dirty_for_close(b)
                     && self.workspace.splits.contains_buffer(bid)
             })
             .map(|(&bid, _)| bid)

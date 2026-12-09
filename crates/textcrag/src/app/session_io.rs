@@ -10,7 +10,7 @@ use crag_core::{
     BufferId, Caret, CaretSet, Hash128, SessionBuffer, SessionDiskBaseline, SessionSplitNode,
     SessionState, SessionTab, SessionTabGroup, TextBuffer, WorkspaceVfs, SESSION_SCHEMA_VERSION,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Serializes a split tree and its referenced open buffers into a Hot-Exit payload.
 #[cfg(test)]
@@ -18,15 +18,18 @@ pub(super) fn serialize_split_tree(
     node: &SplitNode,
     vfs: &WorkspaceVfs,
 ) -> (SessionSplitNode, Vec<SessionBuffer>) {
-    serialize_split_tree_with_options(node, vfs, false)
+    let empty = HashSet::new();
+    serialize_split_tree_with_options(node, vfs, false, &empty)
 }
 
 /// Serializes a split tree and its referenced open buffers into a Hot-Exit payload,
-/// optionally stripping unsaved edits and untitled drafts when discarding on exit.
+/// optionally stripping unsaved edits and untitled drafts when discarding on exit,
+/// and skipping transient/ephemeral buffers in `excluded_buffers`.
 pub(super) fn serialize_split_tree_with_options(
     node: &SplitNode,
     vfs: &WorkspaceVfs,
     discard_dirty: bool,
+    excluded_buffers: &HashSet<BufferId>,
 ) -> (SessionSplitNode, Vec<SessionBuffer>) {
     let mut id_map: HashMap<BufferId, u64> = HashMap::new();
     let mut buffers: Vec<SessionBuffer> = Vec::new();
@@ -36,6 +39,7 @@ pub(super) fn serialize_split_tree_with_options(
         node: &SplitNode,
         vfs: &WorkspaceVfs,
         discard_dirty: bool,
+        excluded_buffers: &HashSet<BufferId>,
         id_map: &mut HashMap<BufferId, u64>,
         buffers: &mut Vec<SessionBuffer>,
         next_sbid: &mut u64,
@@ -48,6 +52,9 @@ pub(super) fn serialize_split_tree_with_options(
                     let Some(bid) = t.buffer_id() else {
                         continue;
                     };
+                    if excluded_buffers.contains(&bid) {
+                        continue;
+                    }
                     let Some(buf) = vfs.get(bid) else {
                         continue;
                     };
@@ -125,6 +132,7 @@ pub(super) fn serialize_split_tree_with_options(
                     left,
                     vfs,
                     discard_dirty,
+                    excluded_buffers,
                     id_map,
                     buffers,
                     next_sbid,
@@ -133,6 +141,7 @@ pub(super) fn serialize_split_tree_with_options(
                     right,
                     vfs,
                     discard_dirty,
+                    excluded_buffers,
                     id_map,
                     buffers,
                     next_sbid,
@@ -145,6 +154,7 @@ pub(super) fn serialize_split_tree_with_options(
         node,
         vfs,
         discard_dirty,
+        excluded_buffers,
         &mut id_map,
         &mut buffers,
         &mut next_sbid,
@@ -267,6 +277,7 @@ impl TextCragApp {
             &self.workspace.splits,
             &self.workspace.vfs,
             discard_dirty,
+            &self.workspace.ephemeral_buffers,
         );
         SessionState {
             version: SESSION_SCHEMA_VERSION,
@@ -418,6 +429,7 @@ impl TextCragApp {
         fn hash_node(
             node: &SplitNode,
             vfs: &WorkspaceVfs,
+            excluded_buffers: &HashSet<BufferId>,
             id_map: &mut HashMap<BufferId, u64>,
             next_sbid: &mut u64,
             h: &mut Hash128,
@@ -432,6 +444,9 @@ impl TextCragApp {
                         let Some(bid) = t.buffer_id() else {
                             continue;
                         };
+                        if excluded_buffers.contains(&bid) {
+                            continue;
+                        }
                         let Some(buf) = vfs.get(bid) else {
                             continue;
                         };
@@ -511,8 +526,8 @@ impl TextCragApp {
                     h.update_u64(2);
                     h.update_u64(u64::from(*horizontal));
                     h.update_u64(u64::from(ratio.to_bits()));
-                    hash_node(left, vfs, id_map, next_sbid, h);
-                    hash_node(right, vfs, id_map, next_sbid, h);
+                    hash_node(left, vfs, excluded_buffers, id_map, next_sbid, h);
+                    hash_node(right, vfs, excluded_buffers, id_map, next_sbid, h);
                 }
             }
         }
@@ -526,6 +541,7 @@ impl TextCragApp {
         hash_node(
             &self.workspace.splits,
             &self.workspace.vfs,
+            &self.workspace.ephemeral_buffers,
             &mut id_map,
             &mut next_sbid,
             &mut h,

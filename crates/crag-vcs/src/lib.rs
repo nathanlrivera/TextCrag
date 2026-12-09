@@ -15,7 +15,10 @@ pub use diff_engine::{
     DiffIgnoreMode, DiffOptions, DocumentDiff, GutterHunk, HunkKind, HunkSelection, InlineSpan,
 };
 pub use error::{GitCliError, VcsError, VcsResult};
-pub use git_graph::{CommitGraphRow, GraphEdge, LogFilter, RefBadge, RefKind};
+pub use git_graph::{
+    CommitGraphRow, GraphEdge, HistoryBranchScope, HistoryTargetKind, LogFilter, PathHistoryEntry,
+    PathHistoryPage, PathHistoryQuery, RefBadge, RefKind,
+};
 pub use git_repo::{
     BlameLine, BranchInfo, ChangedFileEntry, CommitFileDiff, FileVcsStatus, GitResetMode,
     GitWorkspace, PartialCommitFile, StashEntry, WorkingTreeSnapshot, MAX_CHANGED_FILE_DIFF_BYTES,

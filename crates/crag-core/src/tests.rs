@@ -357,3 +357,63 @@ fn multicaret_cut_duplicate_and_batch_comment_regressions() {
     assert!(toggle_line_comment(&mut b_buf, &mut b_carets, "REM "));
     assert_eq!(b_buf.text(), "echo hi\n");
 }
+
+#[test]
+fn path_inside_git_workdir_handles_roots_siblings_git_dir_and_windows_case() {
+    use std::path::Path;
+
+    let root = if cfg!(windows) {
+        Path::new(r"C:\Repos\TextCrag")
+    } else {
+        Path::new("/repos/TextCrag")
+    };
+
+    assert!(is_path_inside_git_workdir(root, root));
+    assert!(is_path_inside_git_workdir(
+        &root.join("src").join("main.rs"),
+        root
+    ));
+    assert!(is_path_inside_git_workdir(&root.join("src"), root));
+
+    // Sibling prefix trap must be false
+    let sibling = if cfg!(windows) {
+        Path::new(r"C:\Repos\TextCrag2\src\main.rs")
+    } else {
+        Path::new("/repos/TextCrag2/src/main.rs")
+    };
+    assert!(!is_path_inside_git_workdir(sibling, root));
+
+    // Traversal outside root must be false
+    assert!(!is_path_inside_git_workdir(
+        &root.join("..").join("Other").join("a.rs"),
+        root
+    ));
+
+    // `.git` and case/trailing-dot variants must be rejected
+    assert!(!is_path_inside_git_workdir(
+        &root.join(".git").join("config"),
+        root
+    ));
+    assert!(!is_path_inside_git_workdir(
+        &root.join(".GIT").join("HEAD"),
+        root
+    ));
+    assert!(!is_path_inside_git_workdir(&root.join(".git"), root));
+    assert!(!is_path_inside_git_workdir(&root.join(".git."), root));
+
+    // Empty paths must be false
+    assert!(!is_path_inside_git_workdir(Path::new(""), root));
+    assert!(!is_path_inside_git_workdir(root, Path::new("")));
+
+    #[cfg(windows)]
+    {
+        assert!(is_path_inside_git_workdir(
+            Path::new(r"c:\repos\textcrag\Src\Main.rs"),
+            Path::new(r"C:\Repos\TextCrag")
+        ));
+        assert!(is_path_inside_git_workdir(
+            Path::new(r"\\?\C:\Repos\TextCrag\src\lib.rs"),
+            Path::new(r"C:\Repos\TextCrag")
+        ));
+    }
+}

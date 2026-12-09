@@ -96,6 +96,7 @@ pub(crate) struct WorkspaceState {
     pub(crate) tab_tick: u64,
     pub(crate) nav_history: NavHistory,
     pub(crate) closed_tab_carets: HashMap<PathBuf, (usize, usize)>,
+    pub(crate) ephemeral_buffers: HashSet<BufferId>,
     pub(crate) workspace_index: WorkspaceIndex,
 }
 
@@ -110,6 +111,7 @@ impl Default for WorkspaceState {
             tab_tick: 1,
             nav_history: NavHistory::default(),
             closed_tab_carets: HashMap::new(),
+            ephemeral_buffers: HashSet::new(),
             workspace_index: WorkspaceIndex::new(),
         }
     }
@@ -284,6 +286,7 @@ pub(crate) struct VcsState {
     pub(crate) staged_hunks_cache: HashMap<BufferId, Arc<HashSet<usize>>>,
     pub(crate) blame_cache: HashMap<PathBuf, Arc<[BlameLine]>>,
     pub(crate) blame_versions: HashMap<PathBuf, (u64, u64)>,
+    pub(crate) revision_buffers: HashMap<(String, String), BufferId>,
 }
 
 impl VcsState {
@@ -301,6 +304,7 @@ impl VcsState {
         self.git = None;
         self.cached_branch = None;
         self.vcs_statuses.clear();
+        self.revision_buffers.clear();
         self.invalidate_for_repo_change();
     }
 
@@ -308,6 +312,7 @@ impl VcsState {
     pub(super) fn invalidate_buffer(&mut self, bid: BufferId) {
         self.gutter_hunk_cache.remove(&bid);
         self.staged_hunks_cache.remove(&bid);
+        self.revision_buffers.retain(|_, v| *v != bid);
     }
 }
 
@@ -396,6 +401,7 @@ impl PanelDockState {
         self.git_log_pane.modal_new_branch_oid = None;
         self.git_log_pane.modal_new_tag_oid = None;
         self.git_log_pane.modal_input.clear();
+        self.git_log_pane.clear_history_tabs();
     }
 
     /// Resets project- and repository-scoped UI caches across all docked tool windows.

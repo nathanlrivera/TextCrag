@@ -732,6 +732,9 @@ pub(super) fn show_editor_context_menu(
             emit(ui, None, "Show Diff", ActionId::CompareFiles, out);
             emit(ui, None, "Revert Lines", ActionId::GitRevertLines, out);
             emit(ui, None, "Show Blame", ActionId::GitShowBlame, out);
+            if ctx_data.can_show_git_history {
+                emit(ui, None, "Show History", ActionId::GitShowHistory, out);
+            }
         });
         emit(
             ui,

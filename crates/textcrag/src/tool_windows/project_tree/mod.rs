@@ -12,7 +12,7 @@ pub(crate) use modals::FileOpModal;
 use self::model::{file_name_lossy, TreeModel, TreeNavKey, TreeRow};
 use crate::theme::{font_ui_medium, paint_list_row_bg, ThemePalette};
 use crate::widgets::icons::{paint_file_icon, paint_icon, UiIcon};
-use crate::widgets::menu_and_bars::{menu_row, menu_separator};
+use crate::widgets::menu_and_bars::{menu_row, menu_separator, menu_submenu};
 use crate::widgets::quick_filter::QuickFilterState;
 use crag_core::{ActionId, KeymapRegistry};
 use crag_vcs::FileVcsStatus;
@@ -41,6 +41,7 @@ pub(crate) struct ProjectTreeOutcome {
     pub(crate) compare_files: Option<(PathBuf, PathBuf)>,
     pub(crate) compare_with_editor: Option<PathBuf>,
     pub(crate) compare_with_picker: Option<PathBuf>,
+    pub(crate) show_git_history: Option<(PathBuf, bool)>,
     pub(crate) created_file: Option<PathBuf>,
     pub(crate) renamed_file: Option<(PathBuf, PathBuf)>,
     pub(crate) deleted_file: Option<(PathBuf, String)>,
@@ -53,6 +54,7 @@ pub(crate) struct ProjectTreeOutcome {
 pub(crate) struct ProjectTreeContext<'a> {
     pub(crate) focused: bool,
     pub(crate) project_root: Option<&'a Path>,
+    pub(crate) git_workdir: Option<&'a Path>,
     pub(crate) vcs_statuses: &'a HashMap<PathBuf, FileVcsStatus>,
     pub(crate) compact_dirs: bool,
     pub(crate) keymap: &'a KeymapRegistry,
@@ -338,7 +340,7 @@ impl ProjectTreeState {
                     let row = &self.model.visible_rows()[idx];
                     let is_sel = canon_selected.contains(&row.path);
                     let action = if row.is_dir {
-                        Self::paint_dir_row(ui, row, is_sel, nav_scroll_needed, ctx)
+                        Self::paint_dir_row(ui, row, is_sel, nav_scroll_needed, ctx, outcome)
                     } else {
                         Self::paint_file_row(
                             ui,
@@ -419,6 +421,7 @@ impl ProjectTreeState {
         is_sel: bool,
         nav_scroll_needed: bool,
         ctx: &ProjectTreeContext<'_>,
+        outcome: &mut ProjectTreeOutcome,
     ) -> RowAction {
         let pal = ctx.pal;
         let focused = ctx.focused;
@@ -539,6 +542,19 @@ impl ProjectTreeState {
                     });
                     ui.close_menu();
                 }
+            }
+            if ctx
+                .git_workdir
+                .is_some_and(|w| crag_core::is_path_inside_git_workdir(&row.path, w))
+            {
+                menu_separator(ui, pal);
+                let hist_sc = ctx.keymap.shortcut_label(ActionId::GitShowHistory);
+                menu_submenu(ui, "Git", pal, |ui| {
+                    if menu_row(ui, None, "Show History", &hist_sc, pal) {
+                        outcome.show_git_history = Some((row.path.clone(), true));
+                        ui.close_menu();
+                    }
+                });
             }
         });
         action
@@ -690,6 +706,20 @@ impl ProjectTreeState {
                     target: row.path.clone(),
                 });
                 ui.close_menu();
+            }
+            if menu_selected.len() <= 1
+                && ctx
+                    .git_workdir
+                    .is_some_and(|w| crag_core::is_path_inside_git_workdir(&row.path, w))
+            {
+                menu_separator(ui, pal);
+                let hist_sc = ctx.keymap.shortcut_label(ActionId::GitShowHistory);
+                menu_submenu(ui, "Git", pal, |ui| {
+                    if menu_row(ui, None, "Show History", &hist_sc, pal) {
+                        outcome.show_git_history = Some((row.path.clone(), false));
+                        ui.close_menu();
+                    }
+                });
             }
         });
         action

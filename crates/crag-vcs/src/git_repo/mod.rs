@@ -9,6 +9,7 @@ mod hunk_staging;
 mod plumbing;
 
 pub use commit::CommitFileDiff;
+pub(crate) use plumbing::validate_repo_rel_path;
 
 use crate::diff_engine::{
     compute_diff_with_options, DiffHighlightMode, DiffHunk, DiffIgnoreMode, DiffOptions, HunkKind,
@@ -437,6 +438,17 @@ impl GitWorkspace {
         }
         out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
         out
+    }
+
+    pub fn repo_rel_path(&self, abs_path: &Path) -> Option<String> {
+        self.to_rel_path(abs_path)
+    }
+
+    pub fn path_history(
+        &self,
+        query: &crate::git_graph::PathHistoryQuery,
+    ) -> VcsResult<crate::git_graph::PathHistoryPage> {
+        crate::git_graph::query_path_history(&self.workdir, query)
     }
 
     pub(super) fn to_rel_path(&self, abs_path: &Path) -> Option<String> {

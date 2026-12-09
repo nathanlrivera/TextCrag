@@ -257,6 +257,7 @@ pub(crate) struct EditorViewportContext<'a> {
     pub(crate) is_focused: bool,
     pub(crate) allow_input: bool,
     pub(crate) compact_embed: bool,
+    pub(crate) can_show_git_history: bool,
 }
 
 #[derive(Default)]
