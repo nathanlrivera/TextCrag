@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-09
+
+Per-file and directory Git commit history tabs, Commit Hash column in Git Log and History, Win32 multi-monitor DPI drag stability fixes, and streamlined editing with subword navigation, Expand/Shrink Selection, and Smart Join Lines removed.
+
+### Added
+
+- **Git File & Directory Commit History:** Added closable per-file and per-directory **History** sub-tabs inside the **Git** tool window (`Alt+3`), accessible from the Project Tree, editor tab bar, editor context menu, and **Git → Show History**, with optional `--follow` rename tracking, branch scope filtering (`HEAD`, `All`, or specific branch), paginated loading, commit-graph lanes, two-commit comparison, and target-highlighted commit details.
+- **Commit Hash Column in Git Log & History:** Added a right-aligned 7-character short commit hash column to both the **Git Log** and **History** commit lists with graceful width degradation on narrow panes.
+
+### Changed
+
+- **Crag Classic (Windows/Linux) Close Tab Shortcut:** Replaced `Ctrl+F4` with `Ctrl+W` for **Close Tab** in `Crag Classic (Windows/Linux)`, and updated the first-launch Keymap Picker card to highlight **Delete Line** (`Ctrl+Y` / `Cmd+Backspace`).
+
+### Removed
+
+- **Subword Navigation, Expand/Shrink Selection & Smart Join Lines:** Removed editor subword (`camelCase` / `snake_case`) caret navigation (preserving standard whole-word navigation and Search All / Quick Filter fuzzy subword-initial matching), AST-aware **Expand Selection** / **Shrink Selection** (along with unused `AstRange` snapshot plumbing), and **Smart Join Lines**.
+
+### Fixed
+
+- **Win32 Multi-Monitor DPI Drag Stability & Theme Fallback:** Added a Win32 `WM_DPICHANGED` / `WM_WINDOWPOSCHANGING` drag-guard subclass and active drag/resize geometry-sync pause to prevent cross-monitor DPI drag resize loops on Windows, pinned active `egui` theme styles across both dark and light slots to avoid style fallback and redundant native theme refreshes, and gated `win_dwm` helper types for non-Windows Clippy parity alongside aligned async test timeouts.
+
 ## [1.2.0] - 2026-12-08
 
 Native macOS AppKit menu bar and unified titlebar integration, automated Apple Silicon `.app`/`.dmg` release packaging, inline diff/merge editing fixes, modal focus isolation, and broad performance and safety hardening across the workspace.
@@ -103,7 +124,8 @@ Initial MIT-licensed open-source release of **TextCrag**, a fast, native Rust co
 - **Six-Crate Rust Workspace:** Modular `crag-core`, `crag-lang`, `crag-syntax`, `crag-search`, `crag-vcs`, and `textcrag` crates targeting Windows, Linux (X11 & Wayland), and macOS, verified in GitHub Actions CI (`cargo fmt`, `cargo clippy`, workspace tests, and headless `--self-test`).
 - **Automated Release Packaging & Attribution:** Windows x64 static-CRT (`+crt-static`) GitHub Release workflow and deterministic packager (`scripts/package_release.py`) producing the clean Git source archive, binary ZIP with provenance verification, and `SHA256SUMS.txt`, alongside `cargo-deny` policy checks and full target-scoped third-party license bundles (`cargo-about`, SIL OFL 1.1 font licenses, adapted Tree-sitter highlight query notices, `regex-syntax` Unicode Data Files notice, Tree-sitter Unicode/ICU notice, and Rust standard-library notices).
 
-[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/nathanlrivera/TextCrag/releases/tag/v1.0.0

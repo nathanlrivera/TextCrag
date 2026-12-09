@@ -39,7 +39,7 @@
 - **Review agent edits with precision:** Inspect working-tree diffs, browse an interactive Commit Graph, stage or commit individual lines and hunks, roll back gutter hunks, and resolve 3-way merge conflicts—or register it globally as `git difftool` / `git mergetool` with `textcrag --install-git-tools`.
 - **Safe alongside external edits:** External-change conflict detection and explicit save by default keep open buffers predictable while coding agents or CLI tools modify files on disk.
 - **Self-contained native binary:** A single Rust executable (`egui`/`eframe`) with bundled IBM Plex and Noto symbol/emoji fallback fonts plus syntax highlighting for 42 languages & formats—no Electron, no Node runtime, no heavy LSP/symbol indexing (lightweight file-path indexing only), and no plugin setup required.
-- **Built for logs, JSON, and surgical tweaks:** Open multi-megabyte logs cleanly, tail and filter log lines on the fly, format/minify/sort JSON without losing key order or numeric precision, jump straight to `file:line:col`, and run multi-cursor or AST-aware edits.
+- **Built for logs, JSON, and surgical tweaks:** Open multi-megabyte logs cleanly, tail and filter log lines on the fly, format/minify/sort JSON without losing key order or numeric precision, jump straight to `file:line:col`, and make fast multi-cursor edits.
 - **Familiar and portable:** Pick a keymap preset on first launch (VS Code / Sublime Text style or Crag Classic for Windows/Linux/macOS), inherit `.editorconfig`, or drop a `textcrag.portable` file next to the binary for single-folder portability.
 
 ---
@@ -88,7 +88,7 @@ textcrag --install-git-tools       # Register globally as git difftool & mergeto
 
 ### Git, Diff & 3-Way Merge
 - **Standalone Diff & Merge Tool:** 2-way intra-line diff with hunk apply/rollback and a dedicated 3-way merge conflict resolver—launchable directly from the CLI or via `git difftool` / `git mergetool`.
-- **Git UI Integration:** Powered by your system `git` CLI (`git` on `PATH`), featuring an interactive Commit Graph lane layout, branch/stash workflows, inline blame, gutter-hunk rollback, and partial line/hunk staging and committing.
+- **Git UI Integration:** Powered by your system `git` CLI (`git` on `PATH`), featuring an interactive Commit Graph lane layout with short commit hashes, per-file and directory commit history, branch/stash workflows, inline blame, gutter-hunk rollback, and partial line/hunk staging and committing.
 
 <p align="center">
   <img src="docs/screenshots/diff-and-commit.png" alt="TextCrag side-by-side intra-line diff and Commit pane for partial hunk review" width="900">
