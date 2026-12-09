@@ -91,11 +91,8 @@ pub(crate) const EDIT_TOP_ENTRIES: &[MenuEntry] = &[
 
 pub(crate) const EDIT_BOTTOM_ENTRIES: &[MenuEntry] = &[
     MenuEntry::Action("Select All", ActionId::SelectAll),
-    MenuEntry::Action("Expand Selection", ActionId::ExpandSelection),
-    MenuEntry::Action("Shrink Selection", ActionId::ShrinkSelection),
     MenuEntry::Separator,
     MenuEntry::Action("Toggle Case", ActionId::ToggleCase),
-    MenuEntry::Action("Join Lines", ActionId::SmartJoinLines),
     MenuEntry::Action(
         "Duplicate Line or Selection",
         ActionId::DuplicateLineOrSelection,
@@ -534,14 +531,6 @@ fn show_view_menu(ui: &mut Ui, ctx: &MenuBarContext<'_>, alt_held: bool, out: &m
                 cfg.show_indent_guides,
                 "Show Indent Guides",
                 ActionId::ToggleIndentGuides,
-                out,
-            );
-            toggle_item(
-                ui,
-                ctx,
-                cfg.subword_navigation,
-                "Use Subword Navigation",
-                ActionId::ToggleSubwordNavigation,
                 out,
             );
             menu_separator(ui, pal);

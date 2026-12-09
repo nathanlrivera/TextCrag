@@ -1,9 +1,8 @@
 //! Unified Tree-sitter CST snapshot extraction:
-//! - Full `&str` extraction (`extract_snapshot_from_str`) for direct `analyze_document` callers,
-//!   including full `ast_ranges`.
+//! - Full `&str` extraction (`extract_snapshot_from_str`) for direct `analyze_document` callers.
 //! - Incremental `&Rope` extraction (`extract_initial_from_rope`, `build_incremental_snapshot`)
 //!   that shares `Arc<Vec<HighlightSpan>>` lines, prunes single-line subtrees when collecting CST
-//!   folds, and reuses cached `#region` markers without full-file `ast_ranges` allocation.
+//!   folds, and reuses cached `#region` markers.
 
 use super::queries::{highlight_tree_rope, highlight_tree_str};
 use super::spans::{
@@ -12,8 +11,8 @@ use super::spans::{
 };
 use crag_core::ropey::{Rope, RopeSlice};
 use crag_lang::{
-    build_region_folds_from_markers, extract_region_folds, parse_region_marker_line, AstRange,
-    FoldKind, FoldRegion, HighlightSpan, LanguageId, RegionMarkerKind, SyntaxSnapshot,
+    build_region_folds_from_markers, extract_region_folds, parse_region_marker_line, FoldKind,
+    FoldRegion, HighlightSpan, LanguageId, RegionMarkerKind, SyntaxSnapshot,
 };
 use std::sync::Arc;
 use tree_sitter::{Node, Tree};
@@ -88,9 +87,8 @@ pub(super) fn extract_snapshot_from_str(
         is_analyzed: true,
         lines: wrap_lines_arc(raw_lines),
         folds: Vec::new(),
-        ast_ranges: Vec::new(),
     };
-    collect_ast_and_folds(tree, &mut snap);
+    collect_cst_folds(tree, &mut snap.folds);
     extract_region_folds(text, &mut snap.folds);
     snap.folds.sort_by_key(|f| (f.start_line, f.end_line));
     snap.folds.dedup_by_key(|f| f.start_line);
@@ -133,7 +131,6 @@ pub(super) fn build_incremental_snapshot(
         is_analyzed: true,
         lines,
         folds,
-        ast_ranges: Vec::new(),
     }
 }
 
@@ -158,36 +155,6 @@ fn collect_cst_folds(tree: &Tree, folds: &mut Vec<FoldRegion>) {
             descend = false;
         } else {
             break;
-        }
-    }
-}
-
-fn collect_ast_and_folds(tree: &Tree, snap: &mut SyntaxSnapshot) {
-    let root = tree.root_node();
-    let mut stack: Vec<Node> = vec![root];
-
-    while let Some(node) = stack.pop() {
-        let kind = node.kind();
-        let start_byte = node.start_byte();
-        let end_byte = node.end_byte();
-
-        // 1. AST Ranges for Extend/Shrink Selection (`Ctrl+W`)
-        if node.is_named() && end_byte > start_byte {
-            snap.ast_ranges.push(AstRange {
-                start_byte: u32::try_from(start_byte).unwrap_or(u32::MAX),
-                end_byte: u32::try_from(end_byte).unwrap_or(u32::MAX),
-            });
-        }
-
-        // 2. Fold Regions (skip root CST node, e.g. Python's top-level `module`)
-        maybe_push_fold(node, kind, &mut snap.folds);
-
-        // Push children in reverse order so traversal is left-to-right
-        let count = node.child_count();
-        for i in (0..count).rev() {
-            if let Some(ch) = node.child(i) {
-                stack.push(ch);
-            }
         }
     }
 }

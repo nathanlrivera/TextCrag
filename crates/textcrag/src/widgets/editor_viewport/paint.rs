@@ -410,7 +410,7 @@ pub(super) fn paint_editor_canvas(
 
     // Identifier under caret for automatic occurrence highlighting
     let ident_under_caret: Option<String> = if cfg.highlight_identifier_under_caret {
-        word_range_at(&buf.rope, primary_char, false).and_then(|(s, e)| {
+        word_range_at(&buf.rope, primary_char).and_then(|(s, e)| {
             let w = buf.rope.slice(s..e).to_string();
             if w.len() >= 2 {
                 Some(w)

@@ -62,16 +62,15 @@ Initial MIT-licensed open-source release of **TextCrag**, a fast, native Rust co
 #### Core Editor, Buffers & Data Safety
 
 - **Rope-Backed Buffers & Large-File Support:** UTF-8 rope buffers (`ropey`) with buffered streaming file loads, automatic large-file mode (viewport-only syntax highlighting above `2 MiB`), read-only hex preview for binary files, and live **Follow Log Tail** streaming with truncation and log-rotation detection.
-- **Multi-Caret & Line Editing:** Multiple carets (`Add Next Match to Selection`, `Skip Last Occurrence`, `Select All Matches`, and `Column Selection Mode`), subword (`CamelCase` / `snake_case`) navigation, line and selection transforms (duplicate, move up/down, delete, toggle case, toggle line comments, sort A–Z / Z–A, deduplicate, reverse, convert indents to spaces/tabs), bracket and block-boundary navigation, and coalesced undo/redo transactions.
+- **Multi-Caret & Line Editing:** Multiple carets (`Add Next Match to Selection`, `Skip Last Occurrence`, `Select All Matches`, and `Column Selection Mode`), line and selection transforms (duplicate, move up/down, delete, toggle case, toggle line comments, sort A–Z / Z–A, deduplicate, reverse, convert indents to spaces/tabs), bracket and block-boundary navigation, and coalesced undo/redo transactions.
 - **Encodings, Line Endings & `.editorconfig`:** Automatic detection and transcoding across 11 encodings (`UTF-8`, `UTF-8 BOM`, `UTF-16 LE`, `UTF-16 BE`, `Windows-1252`, `ISO-8859-1`, `Windows-1251`, `Shift_JIS`, `GB18030`, `EUC-KR`, and `Big5`), `LF` / `CRLF` / `CR` line-ending detection and conversion, pre-save lossy-encoding guards, and `.editorconfig` inheritance.
 - **Safe-by-Default Persistence & Hot-Exit:** Explicit save by default (with opt-in focus-loss and idle Auto-Save), checked atomic writes that detect external disk modifications and protect read-only files, external-change conflict resolution, and Hot-Exit session persistence (`session.json`) restoring splits, tabs, carets, scroll positions, folds, language overrides, and unsaved drafts with external-change baselines.
 
 #### Languages, Syntax & JSON Tools
 
-- **42 Built-In Languages & Formats:** Syntax highlighting, file badges, line-comment metadata, and code folding (syntax regions, `#region` markers, and manual fold/unfold):
+- **42 Built-In Languages & Formats:** Syntax highlighting, file badges, line-comment metadata, per-buffer manual language override, and code folding (syntax regions, `#region` markers, and manual fold/unfold):
   - *25 Tree-sitter grammars:* Rust, C#, C, C++, Go, Java, Kotlin, Swift, Scala, Dart, Python, Ruby, JavaScript, TypeScript, TSX, PHP, Lua, Zig, Elixir, R, HCL / Terraform, HTML, CSS, JSON, and Shell / Bash.
   - *17 pure-Rust structural highlighters:* SQL, PowerShell, Shader (HLSL / GLSL / WGSL), CMake, Makefile, Dockerfile, Protocol Buffers, GraphQL, Batch / CMD, Diff / Patch, Markdown, XML, YAML, TOML, INI / Config, CSV / TSV, and Plain Text / Log.
-- **Structural Editing:** AST-aware **Expand Selection** / **Shrink Selection**, **Smart Join Lines**, and per-buffer manual language override.
 - **Lossless JSON Tools:** **Format JSON**, **Minify JSON**, and **Sort JSON Keys** (preserving key order when formatting and arbitrary numeric precision), plus **Copy JSON Path at Caret** and **Fold / Unfold JSON Container at Caret**.
 
 #### Search, Replace & Log Filtering

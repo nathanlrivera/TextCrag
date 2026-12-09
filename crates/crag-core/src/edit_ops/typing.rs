@@ -2,9 +2,9 @@
 
 use crate::buffer::TextBuffer;
 use crate::caret::CaretSet;
-use crate::subword::{next_word_boundary, prev_word_boundary};
 use crate::undo::{TextEdit, UndoGroupKind};
 use crate::unicode_layout::{next_grapheme_char_idx, prev_grapheme_char_idx};
+use crate::word::{next_word_boundary, prev_word_boundary};
 
 fn auto_close_pair(c: char) -> Option<char> {
     match c {
@@ -134,7 +134,6 @@ pub fn insert_text(
         new_carets[idx].anchor = a;
         new_carets[idx].head = h;
         new_carets[idx].preferred_col = None;
-        new_carets[idx].expand_stack.clear();
         cumulative_shift += delta;
     }
 
@@ -376,14 +375,14 @@ pub fn delete_forward(buf: &mut TextBuffer, carets: &mut CaretSet) -> bool {
     ok
 }
 
-pub fn delete_word_backward(buf: &mut TextBuffer, carets: &mut CaretSet, subword: bool) -> bool {
+pub fn delete_word_backward(buf: &mut TextBuffer, carets: &mut CaretSet) -> bool {
     if buf.read_only {
         return false;
     }
     let before = carets.clone();
     for c in carets.as_mut_slice() {
         if c.is_empty() {
-            let target = prev_word_boundary(&buf.rope, c.head, subword);
+            let target = prev_word_boundary(&buf.rope, c.head);
             c.anchor = c.head;
             c.head = target;
         }
@@ -399,14 +398,14 @@ pub fn delete_word_backward(buf: &mut TextBuffer, carets: &mut CaretSet, subword
     ok
 }
 
-pub fn delete_word_forward(buf: &mut TextBuffer, carets: &mut CaretSet, subword: bool) -> bool {
+pub fn delete_word_forward(buf: &mut TextBuffer, carets: &mut CaretSet) -> bool {
     if buf.read_only {
         return false;
     }
     let before = carets.clone();
     for c in carets.as_mut_slice() {
         if c.is_empty() {
-            let target = next_word_boundary(&buf.rope, c.head, subword);
+            let target = next_word_boundary(&buf.rope, c.head);
             c.anchor = c.head;
             c.head = target;
         }

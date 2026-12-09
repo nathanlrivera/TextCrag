@@ -61,7 +61,6 @@ float4 MainPS(VSOut inp) : SV_Target {
     assert!(has_token(&snap, TokenKind::Annotation));
     assert!(has_token(&snap, TokenKind::FunctionDecl));
     assert!(!snap.folds.is_empty());
-    assert!(!snap.ast_ranges.is_empty());
 }
 
 #[test]
@@ -186,7 +185,6 @@ service Greeter {
     assert!(has_token(&snap, TokenKind::Type));
     assert!(has_token(&snap, TokenKind::Class));
     assert!(snap.folds.len() >= 3);
-    assert!(snap.ast_ranges.len() >= 3);
 }
 
 #[test]
@@ -326,7 +324,6 @@ fn xml_analyzer_covers_comments_pi_tags_folds_outline_and_diagnostics() {
     assert!(line_has(&snap, 6, TokenKind::String));
 
     assert!(!snap.folds.is_empty());
-    assert!(!snap.ast_ranges.is_empty());
 }
 
 #[test]
@@ -734,16 +731,6 @@ fn xml_cdata_mismatched_close_recovery_and_accurate_ast_end_byte() {
         .folds
         .iter()
         .any(|f| f.start_line == 0 && f.end_line == 6 && f.placeholder == "<root...>"));
-    // Accurate AstRange.end_byte for `<a>1</a>` (must end at `</a>`, NOT at end of `<b>2</b>`)
-    let a_start = src.find("<a>").unwrap() as u32;
-    let a_end = (src.find("</a>").unwrap() + 4) as u32;
-    assert!(
-        snap.ast_ranges
-            .iter()
-            .any(|r| r.start_byte == a_start && r.end_byte == a_end),
-        "expected exact <a>1</a> range ({a_start}..{a_end}), got {:?}",
-        snap.ast_ranges
-    );
 }
 
 #[test]

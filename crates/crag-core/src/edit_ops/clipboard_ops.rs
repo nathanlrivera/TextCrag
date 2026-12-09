@@ -326,3 +326,40 @@ pub fn paste_payload_smart(
 
     paste_payload(buf, carets, payload, false)
 }
+
+/// Finds the enclosing quoted string literal on the caret's line: `(open_quote_char_idx, close_quote_char_idx, quote_char)`.
+pub fn enclosing_string_on_line(
+    buf: &TextBuffer,
+    caret_pos: usize,
+) -> Option<(usize, usize, char)> {
+    let (line_idx, col) = buf.char_to_line_col(caret_pos);
+    let line = buf.line_text_no_nl(line_idx);
+    let chars: Vec<char> = line.chars().collect();
+    let line_start = buf.rope.line_to_char(line_idx);
+
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if matches!(ch, '"' | '\'' | '`') {
+            let start = i;
+            let quote = ch;
+            i += 1;
+            let mut escaped = false;
+            while i < chars.len() {
+                if escaped {
+                    escaped = false;
+                } else if chars[i] == '\\' && quote != '`' {
+                    escaped = true;
+                } else if chars[i] == quote {
+                    if col >= start && col <= i {
+                        return Some((line_start + start, line_start + i, quote));
+                    }
+                    break;
+                }
+                i += 1;
+            }
+        }
+        i += 1;
+    }
+    None
+}

@@ -3,9 +3,9 @@
 use super::typing::insert_text;
 use crate::buffer::{IndentStyle, TextBuffer};
 use crate::caret::{adjust_carets_for_reverse_edits, Caret, CaretSet};
-use crate::subword::word_range_at;
 use crate::undo::{TextEdit, UndoGroupKind};
 use crate::unicode_layout::tab_advance;
+use crate::word::word_range_at;
 use std::collections::HashSet;
 
 fn collect_spanned_lines(buf: &TextBuffer, carets: &CaretSet) -> Vec<usize> {
@@ -38,7 +38,7 @@ pub fn toggle_case(buf: &mut TextBuffer, carets: &mut CaretSet) -> bool {
 
     for i in (0..new_carets.len()).rev() {
         let (start, end) = if new_carets[i].is_empty() {
-            match word_range_at(&buf.rope, new_carets[i].head, false) {
+            match word_range_at(&buf.rope, new_carets[i].head) {
                 Some(r) => r,
                 None => {
                     deltas.push((0, new_carets[i].anchor, new_carets[i].head));
@@ -82,7 +82,6 @@ pub fn toggle_case(buf: &mut TextBuffer, carets: &mut CaretSet) -> bool {
     for (idx, (delta, rel_a, rel_h)) in deltas.into_iter().enumerate() {
         new_carets[idx].anchor = (rel_a as isize + shift).max(0) as usize;
         new_carets[idx].head = (rel_h as isize + shift).max(0) as usize;
-        new_carets[idx].expand_stack.clear();
         shift += delta;
     }
     let after = CaretSet::from_carets(new_carets, carets.primary_index(), carets.column_mode);

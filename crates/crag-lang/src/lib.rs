@@ -7,6 +7,6 @@ mod types;
 pub use language::{CommentTokens, FileBadge, LanguageId};
 pub use types::{
     build_region_folds_from_markers, extract_region_folds, extract_region_folds_from_rope,
-    parse_region_marker_line, AstRange, FoldKind, FoldRegion, HighlightSpan, RegionMarkerKind,
+    parse_region_marker_line, FoldKind, FoldRegion, HighlightSpan, RegionMarkerKind,
     SyntaxSnapshot, TokenKind,
 };

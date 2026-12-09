@@ -96,7 +96,7 @@ textcrag --install-git-tools       # Register globally as git difftool & mergeto
 
 ### Fast Editing & Large Files
 - **Built for Huge Files:** Rope-backed buffers (`ropey`) with buffered streaming file reads, viewport-only syntax highlighting above `2 MiB`, read-only hex preview for binary files, and automatic encoding detection/transcoding.
-- **42 Languages & Formats:** Syntax highlighting and code folding across 42 languages and formats (25 via Tree-sitter grammars, 17 via built-in pure-Rust structural highlighters including Plain Text / Log), plus multi-cursor editing, subword navigation, AST-aware Expand/Shrink Selection, and Smart Join Lines.
+- **42 Languages & Formats:** Syntax highlighting and code folding across 42 languages and formats (25 via Tree-sitter grammars, 17 via built-in pure-Rust structural highlighters including Plain Text / Log), plus multi-cursor editing.
 - **Safe Alongside External Tools:** External-change conflict detection, explicit save by default (auto-save is opt-in), Hot-Exit session restore, and automatic `.editorconfig` inheritance.
 
 ### Search, Logs & JSON Wrangling
@@ -253,9 +253,9 @@ Redistributors of TextCrag binaries must preserve TextCrag's MIT copyright and p
 
 | Crate | Responsibility |
 | --- | --- |
-| [`crates/crag-core`](crates/crag-core) | Rope VFS, multi-caret ops, subword navigation, undo/redo, `.editorconfig`, keymaps, config, and session state |
+| [`crates/crag-core`](crates/crag-core) | Rope VFS, multi-caret ops, undo/redo, `.editorconfig`, keymaps, config, and session state |
 | [`crates/crag-lang`](crates/crag-lang) | Lightweight 42-language registry, comment/badge metadata, and syntax snapshot types (no Tree-sitter dependency) |
-| [`crates/crag-syntax`](crates/crag-syntax) | Syntax highlighting (25 Tree-sitter grammars + 17 pure-Rust highlighters), AST actions, JSON formatting, fuzzy matching, and file-path workspace index |
+| [`crates/crag-syntax`](crates/crag-syntax) | Syntax highlighting (25 Tree-sitter grammars + 17 pure-Rust highlighters), JSON formatting, fuzzy matching, and file-path workspace index |
 | [`crates/crag-search`](crates/crag-search) | In-file search/replace, parallel multi-file search/replace, and log filtering |
 | [`crates/crag-vcs`](crates/crag-vcs) | System `git` CLI workspace ops, commit graph layout, 2-way intra-line diff, and 3-way merge engine |
 | [`crates/textcrag`](crates/textcrag) | Desktop `egui`/`eframe` UI, tool windows, popups, themes, branding, and CLI entry point |

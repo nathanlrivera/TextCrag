@@ -233,6 +233,14 @@ fn presets_maintain_bijection_and_expected_labels() {
     assert_eq!(win.shortcut_label(ActionId::ExpandRegion), "Ctrl++");
     assert_eq!(win.shortcut_label(ActionId::AboutTextCrag), "");
     assert_eq!(
+        win.lookup(KeyChord::new(Modifiers::CTRL, KeyCode::W)),
+        Some(ActionId::CloseTab)
+    );
+    assert_eq!(
+        win.lookup(KeyChord::new(Modifiers::CTRL, KeyCode::F4)),
+        None
+    );
+    assert_eq!(
         win.lookup_in_context(
             KeyContext::Editor,
             KeyChord::new(Modifiers::CTRL, KeyCode::D)
@@ -397,6 +405,14 @@ fn custom_overrides_unbind_multi_chord_and_rebind_conflict_eviction() {
     overrides.insert("SearchAll".into(), "Ctrl+Alt+P; Ctrl+,".into());
     overrides.insert("DeleteLine".into(), String::new());
     overrides.insert("AboutTextCrag".into(), "Invalid+Chord".into());
+    for removed in [
+        "ExpandSelection",
+        "ShrinkSelection",
+        "SmartJoinLines",
+        "ToggleSubwordNavigation",
+    ] {
+        overrides.insert(removed.into(), "Ctrl+Q".into());
+    }
 
     let mut reg = KeymapRegistry::from_preset(KeymapPreset::ClassicIdeWindowsLinux, &overrides);
     let ctrl_s = KeyChord::new(Modifiers::CTRL, KeyCode::S);
@@ -427,6 +443,8 @@ fn custom_overrides_unbind_multi_chord_and_rebind_conflict_eviction() {
     assert_eq!(reg.lookup(KeyChord::new(Modifiers::CTRL, KeyCode::Y)), None);
     // Invalid override ignored
     assert_eq!(reg.shortcut_for(ActionId::AboutTextCrag), None);
+    // Removed action overrides are ignored cleanly
+    assert_eq!(reg.lookup(KeyChord::new(Modifiers::CTRL, KeyCode::Q)), None);
 
     // Rebinding an action to the exact same chord keeps bijection intact
     reg.bind(ActionId::GotoFile, ctrl_s);

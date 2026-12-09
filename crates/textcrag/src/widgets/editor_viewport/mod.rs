@@ -642,9 +642,7 @@ pub(crate) fn show_editor_viewport(
                 {
                     let (line_idx, col, _) = hit_test(pos);
                     let char_pos = buf.line_col_to_char(line_idx, col);
-                    if let Some((ws, we)) =
-                        word_range_at(&buf.rope, char_pos, cfg.subword_navigation)
-                    {
+                    if let Some((ws, we)) = word_range_at(&buf.rope, char_pos) {
                         let col_mode = view.carets.column_mode;
                         view.carets =
                             CaretSet::from_carets(vec![Caret::selection(ws, we)], 0, col_mode);

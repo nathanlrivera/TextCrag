@@ -193,7 +193,6 @@ pub struct AppConfig {
     pub hard_wrap_column: usize,
     pub show_hard_wrap_guide: bool,
     pub smart_keys: bool,
-    pub subword_navigation: bool,
     pub highlight_identifier_under_caret: bool,
 
     // Keymap
@@ -244,7 +243,6 @@ impl Default for AppConfig {
             hard_wrap_column: 120,
             show_hard_wrap_guide: true,
             smart_keys: true,
-            subword_navigation: false,
             highlight_identifier_under_caret: true,
 
             keymap_preset: KeymapPreset::platform_default(),

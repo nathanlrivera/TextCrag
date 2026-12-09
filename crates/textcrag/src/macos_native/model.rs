@@ -115,7 +115,6 @@ pub(crate) struct MacMenuSyncView<'a> {
     pub(crate) show_whitespaces: bool,
     pub(crate) show_line_numbers: bool,
     pub(crate) show_indent_guides: bool,
-    pub(crate) subword_navigation: bool,
     pub(crate) follow_tail: bool,
     pub(crate) is_fullscreen: bool,
     pub(crate) exit_app_unbound: bool,
@@ -146,7 +145,6 @@ impl<'a> MacMenuSyncView<'a> {
             show_whitespaces: cfg.show_whitespaces,
             show_line_numbers: cfg.show_line_numbers,
             show_indent_guides: cfg.show_indent_guides,
-            subword_navigation: cfg.subword_navigation,
             follow_tail: active_buf.is_some_and(|b| b.follow_tail),
             is_fullscreen,
             exit_app_unbound: is_exit_app_explicitly_unbound(cfg),
@@ -174,7 +172,6 @@ pub(crate) struct MacMenuSyncKey {
     pub(crate) show_whitespaces: bool,
     pub(crate) show_line_numbers: bool,
     pub(crate) show_indent_guides: bool,
-    pub(crate) subword_navigation: bool,
     pub(crate) follow_tail: bool,
     pub(crate) is_fullscreen: bool,
     pub(crate) exit_app_unbound: bool,
@@ -196,7 +193,6 @@ impl MacMenuSyncKey {
             && self.show_whitespaces == view.show_whitespaces
             && self.show_line_numbers == view.show_line_numbers
             && self.show_indent_guides == view.show_indent_guides
-            && self.subword_navigation == view.subword_navigation
             && self.follow_tail == view.follow_tail
             && self.is_fullscreen == view.is_fullscreen
             && self.exit_app_unbound == view.exit_app_unbound
@@ -219,7 +215,6 @@ impl MacMenuSyncKey {
             show_whitespaces: view.show_whitespaces,
             show_line_numbers: view.show_line_numbers,
             show_indent_guides: view.show_indent_guides,
-            subword_navigation: view.subword_navigation,
             follow_tail: view.follow_tail,
             is_fullscreen: view.is_fullscreen,
             exit_app_unbound: view.exit_app_unbound,
@@ -889,12 +884,6 @@ pub(crate) fn build_macos_menu_bar_spec(
                 ActionId::ToggleIndentGuides,
                 keymap,
                 key.show_indent_guides,
-            ),
-            action_item(
-                "Use Subword Navigation",
-                ActionId::ToggleSubwordNavigation,
-                keymap,
-                key.subword_navigation,
             ),
             MacMenuItemSpec::Separator,
             action_item(

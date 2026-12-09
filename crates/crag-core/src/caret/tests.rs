@@ -8,29 +8,23 @@ fn caret_point_selection_and_mutations() {
     assert!(p.is_empty());
     assert_eq!(p.range(), (5, 5));
 
-    p.expand_stack.push((2, 8));
     p.set_head(10, true);
     assert_eq!(p.anchor, 5);
     assert_eq!(p.head, 10);
     assert!(!p.is_empty());
     assert_eq!(p.range(), (5, 10));
-    assert!(p.expand_stack.is_empty());
 
-    p.expand_stack.push((0, 10));
     p.set_head(3, false);
     assert_eq!(p.anchor, 3);
     assert_eq!(p.head, 3);
     assert!(p.is_empty());
-    assert!(p.expand_stack.is_empty());
 
     let mut back = Caret::selection(12, 4);
     assert_eq!(back.start(), 4);
     assert_eq!(back.end(), 12);
     assert_eq!(back.range(), (4, 12));
-    back.expand_stack.push((4, 12));
     back.collapse_to(7);
     assert_eq!(back.range(), (7, 7));
-    assert!(back.expand_stack.is_empty());
 }
 
 #[test]

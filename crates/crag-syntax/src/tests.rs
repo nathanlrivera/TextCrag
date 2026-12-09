@@ -1,5 +1,5 @@
 use super::*;
-use crag_core::{BufferId, CaretSet, IndentStyle, TextBuffer};
+use crag_core::IndentStyle;
 
 #[test]
 fn all_target_languages_highlight_and_parse_cleanly() {
@@ -302,50 +302,6 @@ fn all_target_languages_highlight_and_parse_cleanly() {
         LanguageId::detect(Some(Path::new("go.mod")), ""),
         LanguageId::IniConf
     );
-}
-
-#[test]
-fn extend_and_shrink_selection_uses_ast() {
-    let code = "fn calc() {\n    let myValue = \"hello world\";\n}\n";
-    let buf = TextBuffer::from_str(BufferId(1), "a.rs", code);
-    let snap = analyze_document(LanguageId::Rust, code, 0);
-    // Caret on 'V' of `myValue`
-    let pos = code.find("Value").unwrap();
-    let mut carets = CaretSet::single(pos);
-
-    assert!(extend_selection(&buf, &mut carets, &snap));
-    let (s1, e1) = carets.primary().range();
-    assert_eq!(&code[s1..e1], "Value"); // Subword first!
-
-    assert!(extend_selection(&buf, &mut carets, &snap));
-    let (s2, e2) = carets.primary().range();
-    assert_eq!(&code[s2..e2], "myValue"); // Full identifier next!
-
-    assert!(extend_selection(&buf, &mut carets, &snap));
-    let (s3, e3) = carets.primary().range();
-    assert!(e3 - s3 > e2 - s2); // Enclosing AST statement
-
-    // Shrink back step-by-step
-    assert!(shrink_selection(&mut carets));
-    assert_eq!(carets.primary().range(), (s2, e2));
-    assert!(shrink_selection(&mut carets));
-    assert_eq!(carets.primary().range(), (s1, e1));
-}
-
-#[test]
-fn smart_join_merges_strings() {
-    let mut buf = TextBuffer::from_str(
-        BufferId(1),
-        "a.js",
-        "const s = \"hello \" +\n    \"world\";",
-    );
-    let mut carets = CaretSet::single(0);
-    assert!(smart_join_lines(
-        &mut buf,
-        &mut carets,
-        LanguageId::JavaScript
-    ));
-    assert_eq!(buf.text(), "const s = \"hello world\";");
 }
 
 #[test]

@@ -14,9 +14,6 @@ pub struct Caret {
     pub anchor: usize,
     /// Preferred visual column preserved when moving vertically across shorter lines.
     pub preferred_col: Option<usize>,
-    /// Exact selection history stack for `Ctrl+W` / `Ctrl+Shift+W` Extend/Shrink Selection.
-    #[serde(skip)]
-    pub expand_stack: Vec<(usize, usize)>,
 }
 
 impl Caret {
@@ -25,7 +22,6 @@ impl Caret {
             head: pos,
             anchor: pos,
             preferred_col: None,
-            expand_stack: Vec::new(),
         }
     }
 
@@ -34,7 +30,6 @@ impl Caret {
             head,
             anchor,
             preferred_col: None,
-            expand_stack: Vec::new(),
         }
     }
 
@@ -61,7 +56,6 @@ impl Caret {
     pub fn collapse_to(&mut self, pos: usize) {
         self.head = pos;
         self.anchor = pos;
-        self.expand_stack.clear();
     }
 
     pub fn set_head(&mut self, pos: usize, extend: bool) {
@@ -69,7 +63,6 @@ impl Caret {
         if !extend {
             self.anchor = pos;
         }
-        self.expand_stack.clear();
     }
 }
 

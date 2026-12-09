@@ -6,15 +6,15 @@ use crate::app::TextCragApp;
 use crate::widgets::editor_viewport::{editor_line_height, jump_find_match};
 use crag_core::edit_ops::{
     add_next_occurrence, convert_indents_to_spaces, convert_indents_to_tabs, copy_payload,
-    cut_payload, delete_duplicate_lines, delete_line, duplicate_line_or_selection, move_lines,
-    paste_payload_smart, reverse_lines, select_all_occurrences, sort_lines_asc, sort_lines_desc,
-    start_new_line, toggle_case, toggle_line_comment, unselect_occurrence,
+    cut_payload, delete_duplicate_lines, delete_line, duplicate_line_or_selection,
+    enclosing_string_on_line, move_lines, paste_payload_smart, reverse_lines,
+    select_all_occurrences, sort_lines_asc, sort_lines_desc, start_new_line, toggle_case,
+    toggle_line_comment, unselect_occurrence,
 };
 use crag_core::{word_range_at, ActionId, BufferId, Caret, CaretSet, ClipboardPayload};
 use crag_search::compute_replace_in_files;
 use crag_syntax::{
-    enclosing_string_on_line, extend_selection_with_ast, format_json, json_fold_range_at_byte,
-    json_path_at_byte, minify_json, shrink_selection, smart_join_lines, sort_json_keys_pretty,
+    format_json, json_fold_range_at_byte, json_path_at_byte, minify_json, sort_json_keys_pretty,
     FoldKind, FoldRegion,
 };
 use std::collections::{HashMap, HashSet};
@@ -91,26 +91,6 @@ impl TextCragApp {
                     );
                 });
             }
-            ActionId::ExpandSelection => {
-                if let Some(bid) = self.active_buffer_id() {
-                    self.ensure_syntax_fresh(bid);
-                    let snap = self.syntax.syntax_cache.get(&bid).cloned();
-                    let tree_cache = self.workers.tree_cache_arc();
-                    if let Some(snap) = snap {
-                        self.with_active_editor(|buf, tab, _, _| {
-                            extend_selection_with_ast(buf, &mut tab.view.carets, &snap, |s, e| {
-                                tree_cache
-                                    .lock()
-                                    .enclosing_ast_ranges(bid, snap.language, buf.version, s..e)
-                                    .unwrap_or_default()
-                            });
-                        });
-                    }
-                }
-            }
-            ActionId::ShrinkSelection => self.with_active_editor(|_, tab, _, _| {
-                shrink_selection(&mut tab.view.carets);
-            }),
             ActionId::DuplicateLineOrSelection => {
                 self.with_active_text_view(TextViewOp::BufferEdit, |buf, view, _, _| {
                     duplicate_line_or_selection(buf, &mut view.carets);
@@ -129,11 +109,6 @@ impl TextCragApp {
             ActionId::MoveLineDown => {
                 self.with_active_text_view(TextViewOp::BufferEdit, |buf, view, _, _| {
                     move_lines(buf, &mut view.carets, false);
-                });
-            }
-            ActionId::SmartJoinLines => {
-                self.with_active_text_view(TextViewOp::BufferEdit, |buf, view, lang, _| {
-                    smart_join_lines(buf, &mut view.carets, lang);
                 });
             }
             ActionId::StartNewLineBelow => {
@@ -478,7 +453,7 @@ impl TextCragApp {
                     if !p.is_empty() {
                         let (s, e) = p.range();
                         init_q = Some(buf.rope.slice(s..e).to_string());
-                    } else if let Some((ws, we)) = word_range_at(&buf.rope, p.head, false) {
+                    } else if let Some((ws, we)) = word_range_at(&buf.rope, p.head) {
                         init_q = Some(buf.rope.slice(ws..we).to_string());
                     }
                 });

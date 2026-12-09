@@ -90,6 +90,7 @@ fn toml_deserialization_unknown_enum_values_fallback_to_default() {
         theme = "DeletedFutureTheme"
         keymap_preset = "NonExistentKeymap"
         open_files_single_click = false
+        subword_navigation = true
     "#;
     let cfg: AppConfig = toml::from_str(raw).unwrap();
     assert_eq!(cfg.theme, ThemeKind::BasaltMonolith);

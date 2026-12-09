@@ -1,15 +1,15 @@
 use super::*;
 use crate::edit_ops::*;
-use crate::subword::next_word_boundary;
+use crate::word::next_word_boundary;
 use std::collections::HashMap;
 
 #[test]
-fn subword_boundaries() {
-    let r = ropey::Rope::from_str("HTTPServerRequest_id2Name");
+fn whole_word_boundaries() {
+    let r = ropey::Rope::from_str("HTTPServerRequest_id2Name + foo_bar");
     let mut stops = vec![0];
     let mut p = 0;
     while p < r.len_chars() {
-        let n = next_word_boundary(&r, p, true);
+        let n = next_word_boundary(&r, p);
         assert!(n > p);
         stops.push(n);
         p = n;
@@ -20,7 +20,7 @@ fn subword_boundaries() {
         .collect();
     assert_eq!(
         words,
-        vec!["HTTP", "Server", "Request", "_", "id", "2", "Name"]
+        vec!["HTTPServerRequest_id2Name", " ", "+", " ", "foo_bar"]
     );
 }
 
@@ -153,11 +153,11 @@ fn keymap_presets_bind_expected_chords() {
     let win = KeymapRegistry::from_preset(KeymapPreset::ClassicIdeWindowsLinux, &empty);
     assert_eq!(
         win.lookup(KeyChord::new(Modifiers::CTRL, KeyCode::W)),
-        Some(ActionId::ExpandSelection)
+        Some(ActionId::CloseTab)
     );
     assert_eq!(
         win.lookup(KeyChord::new(Modifiers::CTRL, KeyCode::F4)),
-        Some(ActionId::CloseTab)
+        None
     );
     assert_eq!(
         win.lookup(KeyChord::new(Modifiers::CTRL, KeyCode::D)),
@@ -176,10 +176,6 @@ fn keymap_presets_bind_expected_chords() {
     assert_eq!(
         mac.lookup(KeyChord::new(Modifiers::CMD, KeyCode::W)),
         Some(ActionId::CloseTab)
-    );
-    assert_eq!(
-        mac.lookup(KeyChord::new(Modifiers::ALT, KeyCode::Up)),
-        Some(ActionId::ExpandSelection)
     );
 
     let std = KeymapRegistry::from_preset(KeymapPreset::Standard, &empty);
@@ -268,13 +264,11 @@ fn canonical_settings_toml_variants_deserialize_cleanly() {
     let raw = r#"
         theme = "GraphiteSlate"
         keymap_preset = "Standard"
-        subword_navigation = true
         compact_folders = false
     "#;
     let cfg: AppConfig = toml::from_str(raw).expect("settings.toml should deserialize");
     assert_eq!(cfg.theme, ThemeKind::GraphiteSlate);
     assert_eq!(cfg.keymap_preset, KeymapPreset::Standard);
-    assert!(cfg.subword_navigation);
     assert!(!cfg.compact_folders);
 
     let light_raw = r#"

@@ -295,10 +295,6 @@ impl TextCragApp {
                 self.cfg.soft_wrap = !self.cfg.soft_wrap;
                 self.save_config();
             }
-            ActionId::ToggleSubwordNavigation => {
-                self.cfg.subword_navigation = !self.cfg.subword_navigation;
-                self.save_config();
-            }
             ActionId::ToggleIndentGuides => {
                 self.cfg.show_indent_guides = !self.cfg.show_indent_guides;
                 self.save_config();

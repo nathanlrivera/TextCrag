@@ -75,7 +75,6 @@ fn syntax_snapshot_token_at() {
     assert_eq!(snap.token_at(0, 4), TokenKind::Keyword);
     assert_eq!(snap.token_at(0, 10), TokenKind::Normal);
     assert_eq!(snap.token_at(99, 0), TokenKind::Normal);
-    assert_eq!(size_of::<AstRange>(), 8);
 
     // Multi-span binary search edge cases
     Arc::make_mut(&mut snap.lines[1]).push(HighlightSpan {

@@ -65,11 +65,6 @@ impl<'a> LineScanner<'a> {
     }
 
     #[inline]
-    pub(super) fn byte_pos(&self) -> usize {
-        self.byte_pos
-    }
-
-    #[inline]
     pub(super) fn rest(&self) -> &'a str {
         &self.src[self.byte_pos..]
     }

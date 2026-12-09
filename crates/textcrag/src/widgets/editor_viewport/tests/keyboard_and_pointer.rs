@@ -608,7 +608,6 @@ fn macos_editor_navigation_and_deletion_shortcuts() {
 
     let ctx = crate::theme::test_egui_ctx();
     let cfg = AppConfig {
-        subword_navigation: false,
         smart_keys: false,
         ..AppConfig::default()
     };

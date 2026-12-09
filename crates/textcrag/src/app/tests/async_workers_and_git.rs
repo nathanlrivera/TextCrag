@@ -165,7 +165,9 @@ fn large_file_guards_and_incremental_treesitter_worker_edits_and_undo() {
         .get(&big_bid)
         .expect("large-file empty snap");
     assert!(
-        big_snap.ast_ranges.is_empty() && big_snap.lines.iter().all(|s| s.is_empty()),
+        !big_snap.is_analyzed
+            && big_snap.folds.is_empty()
+            && big_snap.lines.iter().all(|s| s.is_empty()),
         "ensure_syntax_fresh must store empty snapshot on large files"
     );
     let (_, big_hunks) = app
@@ -220,24 +222,6 @@ fn large_file_guards_and_incremental_treesitter_worker_edits_and_undo() {
     );
     assert_eq!(after_edit.lines, fresh_edit.lines);
     assert_eq!(after_edit.folds, fresh_edit.folds);
-    assert!(
-        after_edit.ast_ranges.is_empty(),
-        "incremental Tree-sitter snapshots should serve AST ranges on demand instead of eagerly flattening all nodes"
-    );
-    let buf_text = app.workspace.vfs.get(inc_bid).unwrap().text();
-    let bonus_byte = buf_text.find("bonus").unwrap();
-    let on_demand = app
-        .workers
-        .tree_cache_arc()
-        .lock()
-        .enclosing_ast_ranges(
-            inc_bid,
-            LanguageId::Rust,
-            app.workspace.vfs.get(inc_bid).unwrap().version,
-            bonus_byte..(bonus_byte + 5),
-        )
-        .unwrap();
-    assert!(!on_demand.is_empty());
 
     // Undo restores identical syntax spans
     assert!(app

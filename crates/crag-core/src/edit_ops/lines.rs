@@ -101,7 +101,6 @@ pub fn duplicate_line_or_selection(buf: &mut TextBuffer, carets: &mut CaretSet) 
                 let new_pos = shift_before + insert_pos + 1 + col;
                 new_carets[idx].anchor = new_pos;
                 new_carets[idx].head = new_pos;
-                new_carets[idx].expand_stack.clear();
             }
             CaretTarget::InlineSel {
                 end,
@@ -111,7 +110,6 @@ pub fn duplicate_line_or_selection(buf: &mut TextBuffer, carets: &mut CaretSet) 
                 let shift_before = shift_by_order[edit_order];
                 new_carets[idx].anchor = shift_before + end;
                 new_carets[idx].head = shift_before + end + sel_len;
-                new_carets[idx].expand_stack.clear();
             }
         }
     }

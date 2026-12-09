@@ -3,19 +3,13 @@
 use super::MoveDir;
 use crate::buffer::TextBuffer;
 use crate::caret::CaretSet;
-use crate::subword::{next_word_boundary, prev_word_boundary};
 use crate::unicode_layout::{
     char_col_to_visual_col, next_grapheme_char_idx, prev_grapheme_char_idx, visual_col_to_char_col,
 };
+use crate::word::{next_word_boundary, prev_word_boundary};
 
-/// Moves all carets in `dir`, optionally extending selections and honoring subword boundaries.
-pub fn move_carets(
-    buf: &TextBuffer,
-    carets: &mut CaretSet,
-    dir: MoveDir,
-    extend: bool,
-    subword: bool,
-) {
+/// Moves all carets in `dir`, optionally extending selections.
+pub fn move_carets(buf: &TextBuffer, carets: &mut CaretSet, dir: MoveDir, extend: bool) {
     let max_char = buf.rope.len_chars();
     let total_lines = buf.rope.len_lines();
     let tab_w = buf.indent_style.width();
@@ -51,11 +45,11 @@ pub fn move_carets(
             }
             MoveDir::WordLeft => {
                 c.preferred_col = None;
-                prev_word_boundary(&buf.rope, c.head, subword)
+                prev_word_boundary(&buf.rope, c.head)
             }
             MoveDir::WordRight => {
                 c.preferred_col = None;
-                next_word_boundary(&buf.rope, c.head, subword)
+                next_word_boundary(&buf.rope, c.head)
             }
             MoveDir::Up => {
                 let pcol = *c.preferred_col.get_or_insert_with(cur_vcol);

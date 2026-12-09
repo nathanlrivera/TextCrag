@@ -16,7 +16,6 @@ fn view_toggle_actions_persist_config_to_disk() {
             keymap_onboarded: true,
             show_whitespaces: false,
             soft_wrap: false,
-            subword_navigation: false,
             show_indent_guides: false,
             show_navigation_bar: false,
             ..AppConfig::default()
@@ -34,9 +33,6 @@ fn view_toggle_actions_persist_config_to_disk() {
 
     app.execute_action(&ctx, ActionId::ToggleSoftWrap);
     assert!(AppConfig::load_from_path(&cfg_path).soft_wrap);
-
-    app.execute_action(&ctx, ActionId::ToggleSubwordNavigation);
-    assert!(AppConfig::load_from_path(&cfg_path).subword_navigation);
 
     app.execute_action(&ctx, ActionId::ToggleIndentGuides);
     assert!(AppConfig::load_from_path(&cfg_path).show_indent_guides);

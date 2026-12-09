@@ -537,13 +537,8 @@ fn app_mod_startup_large_file_save_errors_and_session_restore_edge_cases() {
         .insert(bid, Arc::new(HashSet::from([0])));
     app.request_syntax_refresh(bid);
     app.request_gutter_hunks_refresh(bid);
-    assert!(app
-        .syntax
-        .syntax_cache
-        .get(&bid)
-        .unwrap()
-        .ast_ranges
-        .is_empty());
+    let snap = app.syntax.syntax_cache.get(&bid).unwrap();
+    assert!(!snap.is_analyzed && snap.folds.is_empty() && snap.lines.iter().all(|s| s.is_empty()));
     assert!(app.vcs.gutter_hunk_cache.get(&bid).unwrap().1.is_empty());
     assert!(!app.vcs.staged_hunks_cache.contains_key(&bid));
 

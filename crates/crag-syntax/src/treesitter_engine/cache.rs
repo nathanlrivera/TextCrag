@@ -7,7 +7,7 @@ use super::walk::{
 };
 use crag_core::ropey::Rope;
 use crag_core::{BufferId, ByteEdit};
-use crag_lang::{AstRange, HighlightSpan, LanguageId, RegionMarkerKind, SyntaxSnapshot};
+use crag_lang::{HighlightSpan, LanguageId, RegionMarkerKind, SyntaxSnapshot};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -272,56 +272,6 @@ impl IncrementalTreeCache {
         } else {
             SyntaxSnapshot::empty(lang, version, rope.len_lines().max(1))
         }
-    }
-
-    /// Queries enclosing named CST node byte ranges on demand from the cached parse tree
-    /// for `bid`, avoiding eager full-file `ast_ranges` flattening on every edit.
-    pub fn enclosing_ast_ranges(
-        &self,
-        bid: BufferId,
-        lang: LanguageId,
-        version: u64,
-        byte_range: Range<usize>,
-    ) -> Option<Vec<AstRange>> {
-        let entry = self.trees.get(&bid)?;
-        if entry.lang != lang || entry.version != version {
-            return None;
-        }
-        let root = entry.tree.root_node();
-        let root_end = root.end_byte();
-        let start = byte_range.start.min(root_end);
-        let end = byte_range.end.min(root_end).max(start);
-
-        let mut out = Vec::new();
-        let mut collect_ancestors = |mut cur: Option<tree_sitter::Node<'_>>| {
-            while let Some(node) = cur {
-                if node.is_named() {
-                    let ns = node.start_byte();
-                    let ne = node.end_byte();
-                    if ns <= start && ne >= end && ne > ns {
-                        let range = AstRange {
-                            start_byte: u32::try_from(ns).unwrap_or(u32::MAX),
-                            end_byte: u32::try_from(ne).unwrap_or(u32::MAX),
-                        };
-                        if !out.contains(&range) {
-                            out.push(range);
-                        }
-                    }
-                }
-                cur = node.parent();
-            }
-        };
-
-        collect_ancestors(root.named_descendant_for_byte_range(start, end));
-        if start == end {
-            if start > 0 {
-                collect_ancestors(root.named_descendant_for_byte_range(start - 1, start));
-            }
-            if start < root_end {
-                collect_ancestors(root.named_descendant_for_byte_range(start, start + 1));
-            }
-        }
-        Some(out)
     }
 
     /// Highlights a byte range directly against the cached CST for `bid` using a

@@ -66,7 +66,7 @@ impl SettingsSection {
                 "appearance theme basalt monolith graphite slate limestone light high contrast ui font size scale zoom navigation status bar compact project tree"
             }
             SettingsSection::EditorGeneral => {
-                "editor general smart keys subword camelcase snakecase soft wrap highlight"
+                "editor general smart keys soft wrap highlight"
             }
             SettingsSection::EditorTabs => {
                 "editor tabs tab limit lru mark modified indicator asterisk dot"
@@ -724,16 +724,6 @@ fn show_editor_general_section(ui: &mut egui::Ui, cfg: &mut AppConfig, q: &str) 
             "Smart Keys (auto-pair brackets/quotes, surround selection, smart backspace)",
         )
         .changed()
-    {
-        changed = true;
-    }
-    if matches_filter(q, "editor general subword navigation camelcase snakecase")
-        && ui
-            .checkbox(
-                &mut cfg.subword_navigation,
-                "Use subword navigation (camelCase / snake_case)",
-            )
-            .changed()
     {
         changed = true;
     }

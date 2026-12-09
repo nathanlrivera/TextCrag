@@ -2,8 +2,8 @@
 
 use crate::buffer::TextBuffer;
 use crate::caret::{Caret, CaretSet};
-use crate::subword::word_range_at;
 use crate::unicode_layout::visual_col_to_char_col;
+use crate::word::word_range_at;
 use ropey::Rope;
 use std::collections::HashSet;
 use std::ops::ControlFlow;
@@ -96,7 +96,7 @@ fn for_each_match_in_rope_range(
 pub fn add_next_occurrence(buf: &TextBuffer, carets: &mut CaretSet) -> bool {
     let primary = carets.primary();
     if primary.is_empty() {
-        if let Some((s, e)) = word_range_at(&buf.rope, primary.head, false) {
+        if let Some((s, e)) = word_range_at(&buf.rope, primary.head) {
             carets.primary_mut().anchor = s;
             carets.primary_mut().head = e;
             return true;

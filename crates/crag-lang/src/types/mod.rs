@@ -215,12 +215,6 @@ pub struct FoldRegion {
     pub placeholder: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AstRange {
-    pub start_byte: u32,
-    pub end_byte: u32,
-}
-
 #[derive(Debug, Clone)]
 pub struct SyntaxSnapshot {
     pub language: LanguageId,
@@ -229,7 +223,6 @@ pub struct SyntaxSnapshot {
     pub is_analyzed: bool,
     pub lines: Vec<Arc<Vec<HighlightSpan>>>,
     pub folds: Vec<FoldRegion>,
-    pub ast_ranges: Vec<AstRange>,
 }
 
 impl SyntaxSnapshot {
@@ -253,7 +246,6 @@ impl SyntaxSnapshot {
             is_analyzed: false,
             lines: vec![Self::empty_line(); line_count.max(1)],
             folds: Vec::new(),
-            ast_ranges: Vec::new(),
         }
     }
 

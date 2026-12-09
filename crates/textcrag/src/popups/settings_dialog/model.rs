@@ -42,7 +42,6 @@ impl SettingsDraft {
             && a.hard_wrap_column == b.hard_wrap_column
             && a.show_hard_wrap_guide == b.show_hard_wrap_guide
             && a.smart_keys == b.smart_keys
-            && a.subword_navigation == b.subword_navigation
             && a.highlight_identifier_under_caret == b.highlight_identifier_under_caret
             && a.keymap_preset == b.keymap_preset
             && a.custom_shortcuts == b.custom_shortcuts

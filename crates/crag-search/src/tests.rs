@@ -13,7 +13,6 @@ pub(crate) fn mock_analyze_document(lang: LanguageId, text: &str, version: u64) 
         is_analyzed: true,
         lines: Vec::new(),
         folds: Vec::new(),
-        ast_ranges: Vec::new(),
     };
     let mut in_block_comment = false;
     let mut in_string = false;

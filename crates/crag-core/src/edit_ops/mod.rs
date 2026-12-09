@@ -14,7 +14,7 @@ mod tests;
 use clipboard_ops::json_escape_string;
 #[cfg(test)]
 pub(crate) use clipboard_ops::paste_payload;
-pub use clipboard_ops::{copy_payload, cut_payload, paste_payload_smart};
+pub use clipboard_ops::{copy_payload, cut_payload, enclosing_string_on_line, paste_payload_smart};
 pub use lines::{delete_line, duplicate_line_or_selection, move_lines, start_new_line};
 pub use multicaret::{
     add_next_occurrence, rectangular_select, select_all_occurrences, unselect_occurrence,

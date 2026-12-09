@@ -1,21 +1,15 @@
 //! `crag-syntax` — Self-contained 42-language Tree-sitter & structural highlighting engine,
-//! lossless JSON formatters, structural actions (Expand/Shrink Selection, Smart Join),
-//! subword fuzzy matching, and background workspace file index (Search All).
+//! lossless JSON formatters, subword fuzzy matching, and background workspace file index (Search All).
 
-mod ast_actions;
 mod custom_langs;
 mod format;
 mod fuzzy;
 mod treesitter_engine;
 mod workspace_index;
 
-pub use ast_actions::{
-    enclosing_string_on_line, extend_selection, extend_selection_with_ast, shrink_selection,
-    smart_join_lines,
-};
 pub use crag_lang::{
-    AstRange, CommentTokens, FileBadge, FoldKind, FoldRegion, HighlightSpan, LanguageId,
-    SyntaxSnapshot, TokenKind,
+    CommentTokens, FileBadge, FoldKind, FoldRegion, HighlightSpan, LanguageId, SyntaxSnapshot,
+    TokenKind,
 };
 pub use format::{
     format_json, json_fold_range_at_byte, json_path_at_byte, minify_json, sort_json_keys_pretty,

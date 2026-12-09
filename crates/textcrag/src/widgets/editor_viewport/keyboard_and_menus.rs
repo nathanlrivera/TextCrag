@@ -176,7 +176,7 @@ fn move_carets_visual_vertical(
         d if d < 0 => MoveDir::PageUp(d.unsigned_abs()),
         d => MoveDir::PageDown(d.unsigned_abs()),
     };
-    move_carets(buf, carets, dir, extend, false);
+    move_carets(buf, carets, dir, extend);
 }
 
 fn snap_carets_to_visible_lines(
@@ -227,7 +227,6 @@ fn move_carets_doc_boundary(
     carets: &mut CaretSet,
     to_end: bool,
     extend: bool,
-    subword_navigation: bool,
     visible_lines: &VisibleLines,
 ) {
     if is_filtered_or_folded(visible_lines) {
@@ -261,7 +260,7 @@ fn move_carets_doc_boundary(
         } else {
             MoveDir::DocStart
         };
-        move_carets(buf, carets, dir, extend, subword_navigation);
+        move_carets(buf, carets, dir, extend);
     }
 }
 
@@ -359,13 +358,7 @@ pub(super) fn handle_editor_keyboard_for_platform(
                             } else {
                                 MoveDir::Left
                             };
-                            move_carets(
-                                buf,
-                                &mut view.carets,
-                                dir,
-                                modifiers.shift,
-                                cfg.subword_navigation,
-                            );
+                            move_carets(buf, &mut view.carets, dir, modifiers.shift);
                             snap_carets_to_visible_lines(
                                 buf,
                                 &mut view.carets,
@@ -394,13 +387,7 @@ pub(super) fn handle_editor_keyboard_for_platform(
                             } else {
                                 MoveDir::Right
                             };
-                            move_carets(
-                                buf,
-                                &mut view.carets,
-                                dir,
-                                modifiers.shift,
-                                cfg.subword_navigation,
-                            );
+                            move_carets(buf, &mut view.carets, dir, modifiers.shift);
                             snap_carets_to_visible_lines(
                                 buf,
                                 &mut view.carets,
@@ -421,7 +408,6 @@ pub(super) fn handle_editor_keyboard_for_platform(
                                 &mut view.carets,
                                 false,
                                 modifiers.shift,
-                                cfg.subword_navigation,
                                 kctx.visible_lines,
                             );
                             outcome.caret_moved = true;
@@ -449,7 +435,6 @@ pub(super) fn handle_editor_keyboard_for_platform(
                                 &mut view.carets,
                                 true,
                                 modifiers.shift,
-                                cfg.subword_navigation,
                                 kctx.visible_lines,
                             );
                             outcome.caret_moved = true;
@@ -475,7 +460,6 @@ pub(super) fn handle_editor_keyboard_for_platform(
                                     &mut view.carets,
                                     false,
                                     modifiers.shift,
-                                    cfg.subword_navigation,
                                     kctx.visible_lines,
                                 );
                             } else {
@@ -484,7 +468,6 @@ pub(super) fn handle_editor_keyboard_for_platform(
                                     &mut view.carets,
                                     MoveDir::LineStart,
                                     modifiers.shift,
-                                    cfg.subword_navigation,
                                 );
                             }
                             outcome.caret_moved = true;
@@ -496,7 +479,6 @@ pub(super) fn handle_editor_keyboard_for_platform(
                                     &mut view.carets,
                                     true,
                                     modifiers.shift,
-                                    cfg.subword_navigation,
                                     kctx.visible_lines,
                                 );
                             } else {
@@ -505,7 +487,6 @@ pub(super) fn handle_editor_keyboard_for_platform(
                                     &mut view.carets,
                                     MoveDir::LineEnd,
                                     modifiers.shift,
-                                    cfg.subword_navigation,
                                 );
                             }
                             outcome.caret_moved = true;
@@ -573,16 +554,12 @@ pub(super) fn handle_editor_keyboard_for_platform(
                                 if modifiers.mac_cmd {
                                     delete_to_line_start(buf, &mut view.carets)
                                 } else if modifiers.alt {
-                                    delete_word_backward(
-                                        buf,
-                                        &mut view.carets,
-                                        cfg.subword_navigation,
-                                    )
+                                    delete_word_backward(buf, &mut view.carets)
                                 } else {
                                     backspace(buf, &mut view.carets, cfg.smart_keys)
                                 }
                             } else if modifiers.ctrl {
-                                delete_word_backward(buf, &mut view.carets, cfg.subword_navigation)
+                                delete_word_backward(buf, &mut view.carets)
                             } else {
                                 backspace(buf, &mut view.carets, cfg.smart_keys)
                             };
@@ -599,16 +576,12 @@ pub(super) fn handle_editor_keyboard_for_platform(
                         {
                             let ok = if is_macos {
                                 if modifiers.alt {
-                                    delete_word_forward(
-                                        buf,
-                                        &mut view.carets,
-                                        cfg.subword_navigation,
-                                    )
+                                    delete_word_forward(buf, &mut view.carets)
                                 } else {
                                     delete_forward(buf, &mut view.carets)
                                 }
                             } else if modifiers.ctrl {
-                                delete_word_forward(buf, &mut view.carets, cfg.subword_navigation)
+                                delete_word_forward(buf, &mut view.carets)
                             } else {
                                 delete_forward(buf, &mut view.carets)
                             };

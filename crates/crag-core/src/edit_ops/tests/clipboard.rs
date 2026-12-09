@@ -154,3 +154,28 @@ fn paste_normalizes_crlf_per_caret_lines_and_smart_pastes_cr_only_multiline() {
     assert_eq!(b2.text(), "    foo\n    bar");
     assert!(!b2.text().contains('\r'));
 }
+
+#[test]
+fn enclosing_string_on_line_handles_quotes_escapes_and_backticks() {
+    let code = "let a = \"hi \\\"there\\\"\"; let b = 'x'; let c = `raw\\`;";
+    let b = buf(code);
+
+    let p_a = code.find("there").unwrap();
+    let (oa, ca, qa) = enclosing_string_on_line(&b, p_a).unwrap();
+    assert_eq!(qa, '"');
+    assert_eq!(&code[oa..=ca], "\"hi \\\"there\\\"\"");
+
+    let p_b = code.find("'x'").unwrap() + 1;
+    let (ob, cb, qb) = enclosing_string_on_line(&b, p_b).unwrap();
+    assert_eq!(qb, '\'');
+    assert_eq!(&code[ob..=cb], "'x'");
+
+    // Backtick strings do not treat `\` as an escape
+    let p_c = code.find("raw").unwrap();
+    let (oc, cc, qc) = enclosing_string_on_line(&b, p_c).unwrap();
+    assert_eq!(qc, '`');
+    assert_eq!(&code[oc..=cc], "`raw\\`");
+
+    // Outside any string -> None
+    assert!(enclosing_string_on_line(&b, 0).is_none());
+}

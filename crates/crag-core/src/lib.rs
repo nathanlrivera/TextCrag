@@ -1,4 +1,4 @@
-//! `crag-core` — Rope VFS, multi-caret editing, subword navigation, undo/redo, `.editorconfig`,
+//! `crag-core` — Rope VFS, multi-caret editing, undo/redo, `.editorconfig`,
 //! navigation history, clipboard history, keymaps, and persistent preferences.
 
 mod buffer;
@@ -11,10 +11,10 @@ mod history;
 mod keymap;
 mod path_utils;
 mod session;
-mod subword;
 mod undo;
 mod unicode_layout;
 mod vfs;
+mod word;
 
 #[cfg(test)]
 mod tests;
@@ -55,7 +55,6 @@ pub use session::{
     SessionBuffer, SessionDiskBaseline, SessionSplitNode, SessionState, SessionTab,
     SessionTabGroup, SESSION_SCHEMA_VERSION,
 };
-pub use subword::word_range_at;
 pub use undo::{ByteEdit, TextEdit, UndoGroupKind};
 pub use unicode_layout::{
     byte_offset_to_visual_col, char_col_to_visual_col, for_each_grapheme_cell,
@@ -63,3 +62,4 @@ pub use unicode_layout::{
     wrap_line_segments, WrappedSegment,
 };
 pub use vfs::{BufferConflict, SaveBatchResult, SavedEvent, WorkspaceVfs};
+pub use word::word_range_at;

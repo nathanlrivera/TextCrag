@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "Tree-sitter and structural highlighting, AST actions, JSON formatting, and workspace file index for TextCrag"
+description = "Tree-sitter and structural highlighting, JSON formatting, fuzzy matching, and workspace file index for TextCrag"
 publish = false
 
 [dependencies]

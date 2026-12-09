@@ -1684,12 +1684,12 @@ impl TextCragApp {
                 let (std_desc, classic_desc) = if cfg!(target_os = "macos") {
                     (
                         "Cmd+P Go to File · Cmd+Shift+P Command Palette · Cmd+D Next Occurrence · Cmd+W Close Tab",
-                        "Cmd+E Search All · Opt+Up Expand Selection · Cmd+D Duplicate Line · Cmd+, Settings",
+                        "Cmd+E Search All · Cmd+Backspace Delete Line · Cmd+D Duplicate Line · Cmd+, Settings",
                     )
                 } else {
                     (
                         "Ctrl+P Go to File · Ctrl+Shift+P Command Palette · Ctrl+D Next Occurrence · Ctrl+W Close Tab",
-                        "Ctrl+E Search All · Ctrl+W Expand Selection · Ctrl+D Duplicate Line · Ctrl+Alt+S Settings",
+                        "Ctrl+E Search All · Ctrl+Y Delete Line · Ctrl+D Duplicate Line · Ctrl+Alt+S Settings",
                     )
                 };
                 let cards = [

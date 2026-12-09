@@ -1,16 +1,14 @@
 //! Schema, IDL, and query language analyzers: Protocol Buffers, `GraphQL`, and SQL.
 
 use super::scanner::{push_span, LineScanner};
-use crate::treesitter_engine::compute_line_starts;
-use crag_lang::{AstRange, FoldKind, FoldRegion, LanguageId, SyntaxSnapshot, TokenKind};
+use crag_lang::{FoldKind, FoldRegion, LanguageId, SyntaxSnapshot, TokenKind};
 
 /// Protocol Buffers (`.proto`) analyzer with `message`/`service`/`rpc`/`enum` outline & brace folds.
 pub(super) fn analyze_protobuf(text: &str, version: u64) -> SyntaxSnapshot {
     let lines_vec: Vec<&str> = text.split('\n').collect();
-    let line_starts = compute_line_starts(text);
     let mut snap = SyntaxSnapshot::empty(LanguageId::Protobuf, version, lines_vec.len());
     let mut in_block_comment = false;
-    let mut brace_stack: Vec<(usize, usize)> = Vec::new();
+    let mut brace_stack: Vec<usize> = Vec::new();
 
     for (idx, &line) in lines_vec.iter().enumerate() {
         let mut sc = LineScanner::new(line);
@@ -40,25 +38,18 @@ pub(super) fn analyze_protobuf(text: &str, version: u64) -> SyntaxSnapshot {
                 continue;
             }
             if ch == '{' {
-                brace_stack.push((idx, *line_starts.get(idx).unwrap_or(&0)));
+                brace_stack.push(idx);
                 let _ = sc.bump();
                 continue;
             }
             if ch == '}' {
-                if let Some((start_l, start_b)) = brace_stack.pop() {
+                if let Some(start_l) = brace_stack.pop() {
                     if idx > start_l {
                         snap.folds.push(FoldRegion {
                             start_line: start_l,
                             end_line: idx,
                             kind: FoldKind::Block,
                             placeholder: "{...}".into(),
-                        });
-                        snap.ast_ranges.push(AstRange {
-                            start_byte: u32::try_from(start_b).unwrap_or(u32::MAX),
-                            end_byte: u32::try_from(
-                                *line_starts.get(idx + 1).unwrap_or(&text.len()),
-                            )
-                            .unwrap_or(u32::MAX),
                         });
                     }
                 }

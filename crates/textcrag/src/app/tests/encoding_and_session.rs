@@ -446,7 +446,7 @@ fn followed_log_close_save_and_bomless_utf16_save() {
 
     // 1. Bug #11 full UI flow: Follow Tail ON, Auto-Save OFF, edit line 1, append externally,
     // poll frame -> NO "File changed on disk" conflict banner, both edits visible, tab dirty,
-    // Ctrl+F4 -> Save writes BOTH line 1 local draft AND externally appended line to disk!
+    // Ctrl+W -> Save writes BOTH line 1 local draft AND externally appended line to disk!
     let log_path = tmp.path().join("app.log");
     std::fs::write(&log_path, "first\r\nsecond\r\n").unwrap();
 
@@ -486,7 +486,7 @@ fn followed_log_close_save_and_bomless_utf16_save() {
     );
     assert!(app.workspace.vfs.get(log_bid).unwrap().is_dirty());
 
-    // Press Ctrl+F4 (CloseTab) -> Unsaved Changes modal -> click Save
+    // Press Ctrl+W (CloseTab) -> Unsaved Changes modal -> click Save
     app.execute_action(&ctx, ActionId::CloseTab);
     assert!(
         app.modals.pending_close.is_some(),
@@ -503,7 +503,7 @@ fn followed_log_close_save_and_bomless_utf16_save() {
         "Save on close must preserve both the local line-1 edit and externally appended line"
     );
 
-    // 1b. Immediate Ctrl+F4 -> Save BEFORE any poll frame runs after external append
+    // 1b. Immediate Ctrl+W -> Save BEFORE any poll frame runs after external append
     let log2 = tmp.path().join("immediate.log");
     std::fs::write(&log2, "alpha\r\n").unwrap();
     app.open_file_at(&log2, Some(0), Some(5));

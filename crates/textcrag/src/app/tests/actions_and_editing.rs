@@ -159,7 +159,6 @@ fn every_action_id_file_tabs_tool_windows_and_toggles() {
 
     exec!(ActionId::ToggleShowWhitespaces);
     exec!(ActionId::ToggleSoftWrap);
-    exec!(ActionId::ToggleSubwordNavigation);
     exec!(ActionId::ToggleIndentGuides);
     exec!(ActionId::ToggleNavigationBar);
     exec!(ActionId::ToggleFollowTail);
@@ -291,13 +290,10 @@ fn editing_multi_caret_folding_formatting_navigation_and_search_actions() {
     app.execute_action(&ctx, ActionId::Undo);
 
     // Selection, line ops, case, indents
-    app.execute_action(&ctx, ActionId::ExpandSelection);
-    app.execute_action(&ctx, ActionId::ShrinkSelection);
     app.execute_action(&ctx, ActionId::DuplicateLineOrSelection);
     app.execute_action(&ctx, ActionId::DeleteLine);
     app.execute_action(&ctx, ActionId::MoveLineDown);
     app.execute_action(&ctx, ActionId::MoveLineUp);
-    app.execute_action(&ctx, ActionId::SmartJoinLines);
     app.execute_action(&ctx, ActionId::StartNewLineBelow);
     app.execute_action(&ctx, ActionId::ToggleCase);
     app.execute_action(&ctx, ActionId::SelectAll);

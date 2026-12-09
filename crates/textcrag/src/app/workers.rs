@@ -1271,10 +1271,6 @@ impl BackgroundWorkers {
         }
     }
 
-    pub(super) fn tree_cache_arc(&self) -> Arc<Mutex<IncrementalTreeCache>> {
-        Arc::clone(&self.tree_cache)
-    }
-
     pub(super) fn git_refresh_gen(&self) -> u64 {
         self.git_refresh_gen
     }

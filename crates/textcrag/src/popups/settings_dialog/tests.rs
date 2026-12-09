@@ -220,12 +220,7 @@ fn settings_dialog_all_six_sections_toggles_apply_cancel_and_ok() {
     let f_gen = ctx.run(raw(vec![]), |ctx| {
         changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;
     });
-    for needle in [
-        "Smart Keys",
-        "subword navigation",
-        "Soft-wrap lines",
-        "Highlight usages",
-    ] {
+    for needle in ["Smart Keys", "Soft-wrap lines", "Highlight usages"] {
         if let Some(p) = find_text(&f_gen, needle) {
             let _ = ctx.run(raw(click_evs(p)), |ctx| {
                 changed = dlg.show(ctx, &mut cfg, &mut keymap, &pal).changed;

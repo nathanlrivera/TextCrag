@@ -1,4 +1,4 @@
-use super::spans::push_multiline_span;
+use super::spans::{compute_line_starts, push_multiline_span};
 use super::*;
 use crag_core::ropey::Rope;
 use crag_core::BufferId;
@@ -514,24 +514,6 @@ fn incremental_tree_cache_matches_fresh_parse_across_edits_undo_and_lang_switch(
         "// region Core\nfn alpha(x: i32) -> i32 {\n    let msg = \"hello 日本語\";\n    x + 1\n}\n// endregion\n",
     );
 
-    let assert_enclosing_matches =
-        |cache: &IncrementalTreeCache, buf: &TextBuffer, fresh: &SyntaxSnapshot, probe: usize| {
-            let mut got = cache
-                .enclosing_ast_ranges(bid, LanguageId::Rust, buf.version, probe..probe)
-                .unwrap();
-            let mut expected: Vec<_> = fresh
-                .ast_ranges
-                .iter()
-                .copied()
-                .filter(|r| (r.start_byte as usize) <= probe && (r.end_byte as usize) >= probe)
-                .collect();
-            got.sort_by_key(|r| (r.start_byte, r.end_byte));
-            got.dedup();
-            expected.sort_by_key(|r| (r.start_byte, r.end_byte));
-            expected.dedup();
-            assert_eq!(got, expected);
-        };
-
     // 1. Initial parse
     let (base, edits, reset) = buf.take_pending_syntax_edits();
     let snap1 = cache.analyze_rope(RopeAnalyzeParams {
@@ -546,8 +528,6 @@ fn incremental_tree_cache_matches_fresh_parse_across_edits_undo_and_lang_switch(
     let fresh1 = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
     assert_eq!(snap1.lines, fresh1.lines);
     assert_eq!(snap1.folds, fresh1.folds);
-    assert!(snap1.ast_ranges.is_empty());
-    assert_enclosing_matches(&cache, &buf, &fresh1, buf.text().find("x + 1").unwrap());
 
     // 2. Multi-line insert edit
     let pos = buf.text().find("x + 1").unwrap();
@@ -576,8 +556,6 @@ fn incremental_tree_cache_matches_fresh_parse_across_edits_undo_and_lang_switch(
     let fresh2 = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
     assert_eq!(snap2.lines, fresh2.lines);
     assert_eq!(snap2.folds, fresh2.folds);
-    assert!(snap2.ast_ranges.is_empty());
-    assert_enclosing_matches(&cache, &buf, &fresh2, buf.text().find("let y").unwrap());
 
     // 3. Delete edit
     let del_start = buf
@@ -607,8 +585,6 @@ fn incremental_tree_cache_matches_fresh_parse_across_edits_undo_and_lang_switch(
     let fresh3 = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
     assert_eq!(snap3.lines, fresh3.lines);
     assert_eq!(snap3.folds, fresh3.folds);
-    assert!(snap3.ast_ranges.is_empty());
-    assert_enclosing_matches(&cache, &buf, &fresh3, buf.text().find("x + 1").unwrap());
 
     // 4. Undo edit
     assert!(buf.undo(&mut carets));
@@ -626,8 +602,6 @@ fn incremental_tree_cache_matches_fresh_parse_across_edits_undo_and_lang_switch(
     let fresh4 = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
     assert_eq!(snap4.lines, fresh4.lines);
     assert_eq!(snap4.folds, fresh4.folds);
-    assert!(snap4.ast_ranges.is_empty());
-    assert_enclosing_matches(&cache, &buf, &fresh4, buf.text().find("let y").unwrap());
 
     // 5. Language switch (Tree-sitter -> Tree-sitter and -> custom)
     let py_rope = Rope::from_str("def greet():\n    return \"hi\"\n");
@@ -765,7 +739,6 @@ fn incremental_tree_cache_reparses_fresh_when_version_changes_with_empty_edits()
     let fresh2 = analyze_with_tree_sitter(LanguageId::Rust, &rope2.to_string(), 2).unwrap();
     assert_eq!(snap2.lines, fresh2.lines);
     assert_eq!(snap2.folds, fresh2.folds);
-    assert!(snap2.ast_ranges.is_empty());
 }
 
 #[test]
@@ -947,7 +920,6 @@ fn incremental_line_highlighting_matches_fresh_parse_on_large_rust_file() {
         let fresh = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
         assert_eq!(inc.lines, fresh.lines);
         assert_eq!(inc.folds, fresh.folds);
-        assert!(inc.ast_ranges.is_empty());
     };
 
     // Initial full parse
@@ -1203,55 +1175,6 @@ fn keep_bottom() -> i32 {
     let fresh6 = crate::analyze_document(LanguageId::Rust, &buf.text(), buf.version);
     assert_eq!(snap6.lines, fresh6.lines);
     assert_eq!(snap6.folds, fresh6.folds);
-}
-
-#[test]
-fn on_demand_enclosing_ast_ranges_expands_selection_past_20000_nodes() {
-    use crag_core::{CaretSet, TextBuffer};
-    use std::fmt::Write as _;
-
-    // Construct a Rust file with >20,000 named CST nodes and expand selection at the very bottom.
-    let mut src = String::from("fn huge() {\n");
-    for i in 0..3_200 {
-        let _ = writeln!(src, "    let v_{i} = ({i} + 1) * 2;");
-    }
-    src.push_str("    let tail_result = compute(alpha_val, beta_val);\n}\n");
-
-    let bid = BufferId(902);
-    let buf = TextBuffer::from_str(bid, "huge.rs", &src);
-    let mut cache = IncrementalTreeCache::new();
-    let snap = cache.analyze_rope(RopeAnalyzeParams {
-        bid,
-        lang: LanguageId::Rust,
-        rope: &buf.rope,
-        version: buf.version,
-        base_version: 0,
-        edits: &[],
-        reset_tree: true,
-    });
-    assert!(snap.ast_ranges.is_empty());
-
-    let caret_byte = src.find("alpha_val").unwrap() + 2;
-    let caret_char = buf.rope.byte_to_char(caret_byte);
-    let mut carets = CaretSet::single(caret_char);
-
-    let mut seen = Vec::new();
-    for _ in 0..10 {
-        if !crate::extend_selection_with_ast(&buf, &mut carets, &snap, |s, e| {
-            cache
-                .enclosing_ast_ranges(bid, LanguageId::Rust, buf.version, s..e)
-                .unwrap_or_default()
-        }) {
-            break;
-        }
-        let (s, e) = carets.primary().range();
-        seen.push(buf.rope.slice(s..e).to_string());
-    }
-
-    assert!(
-        seen.iter().any(|s| s == "compute(alpha_val, beta_val)"),
-        "expected on-demand AST expansion to include call expression past 20,000 nodes, got: {seen:?}"
-    );
 }
 
 #[test]

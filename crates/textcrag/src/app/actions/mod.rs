@@ -198,22 +198,21 @@ impl TextCragApp {
             CommandPalette, CompareFileWithEditor, CompareFiles, CompareWithClipboard,
             ConvertIndentsToSpaces, ConvertIndentsToTabs, Copy, CopyJsonPath, CopyPathReference,
             Cut, DeleteDuplicateLines, DeleteLine, DuplicateLineOrSelection, ExitApp, ExpandAll,
-            ExpandRegion, ExpandSelection, ExportFilteredLinesToNewTab, FindInFile, FindInFiles,
-            FindNext, FindPrev, FocusEditor, FocusNextSplit, FoldJsonAtCaret, FormatJson,
-            GitBranchesPopup, GitCommit, GitFetch, GitInitRepo, GitPull, GitPush, GitRevertLines,
-            GitShowBlame, GitShowHistory, GitStashChanges, GitUnstashChanges, GotoFile, GotoLine,
-            LastEditLocation, MinifyJson, MoveLineDown, MoveLineUp, MoveToCodeBlockEnd,
-            MoveToCodeBlockStart, MoveToMatchingBrace, NavigateBack, NavigateForward, NewDirectory,
-            NewFile, NextBookmark, NextTab, NextVcsChange, OpenFile, OpenFolder,
-            OpenKeymapReference, Paste, PrevBookmark, PrevTab, PrevVcsChange, Redo,
-            ReloadAllFromDisk, ReopenClosedTab, ReplaceInFile, ReplaceInFiles, ResetUiZoom,
-            ReverseLines, Save, SaveAll, SaveAs, SearchAll, SelectAll, SelectAllOccurrences,
-            Settings, ShrinkSelection, SmartJoinLines, SortJsonKeys, SortLinesAsc, SortLinesDesc,
-            SplitDown, SplitRight, StartNewLineBelow, ToggleActiveFileReadOnly, ToggleAutoSave,
-            ToggleBookmark, ToggleCase, ToggleColumnSelectionMode, ToggleCommitPanel,
-            ToggleFindPanel, ToggleFollowTail, ToggleGitPanel, ToggleIndentGuides,
-            ToggleLineComment, ToggleLineNumbers, ToggleNavigationBar, ToggleProjectPanel,
-            ToggleShowWhitespaces, ToggleSoftWrap, ToggleStatusBar, ToggleSubwordNavigation, Undo,
+            ExpandRegion, ExportFilteredLinesToNewTab, FindInFile, FindInFiles, FindNext, FindPrev,
+            FocusEditor, FocusNextSplit, FoldJsonAtCaret, FormatJson, GitBranchesPopup, GitCommit,
+            GitFetch, GitInitRepo, GitPull, GitPush, GitRevertLines, GitShowBlame, GitShowHistory,
+            GitStashChanges, GitUnstashChanges, GotoFile, GotoLine, LastEditLocation, MinifyJson,
+            MoveLineDown, MoveLineUp, MoveToCodeBlockEnd, MoveToCodeBlockStart,
+            MoveToMatchingBrace, NavigateBack, NavigateForward, NewDirectory, NewFile,
+            NextBookmark, NextTab, NextVcsChange, OpenFile, OpenFolder, OpenKeymapReference, Paste,
+            PrevBookmark, PrevTab, PrevVcsChange, Redo, ReloadAllFromDisk, ReopenClosedTab,
+            ReplaceInFile, ReplaceInFiles, ResetUiZoom, ReverseLines, Save, SaveAll, SaveAs,
+            SearchAll, SelectAll, SelectAllOccurrences, Settings, SortJsonKeys, SortLinesAsc,
+            SortLinesDesc, SplitDown, SplitRight, StartNewLineBelow, ToggleActiveFileReadOnly,
+            ToggleAutoSave, ToggleBookmark, ToggleCase, ToggleColumnSelectionMode,
+            ToggleCommitPanel, ToggleFindPanel, ToggleFollowTail, ToggleGitPanel,
+            ToggleIndentGuides, ToggleLineComment, ToggleLineNumbers, ToggleNavigationBar,
+            ToggleProjectPanel, ToggleShowWhitespaces, ToggleSoftWrap, ToggleStatusBar, Undo,
             UnselectOccurrence, Unsplit, ZoomInUi, ZoomOutUi,
         };
 
@@ -230,13 +229,10 @@ impl TextCragApp {
             | Paste
             | CopyPathReference
             | SelectAll
-            | ExpandSelection
-            | ShrinkSelection
             | DuplicateLineOrSelection
             | DeleteLine
             | MoveLineUp
             | MoveLineDown
-            | SmartJoinLines
             | StartNewLineBelow
             | ToggleCase
             | ToggleLineComment
@@ -305,7 +301,6 @@ impl TextCragApp {
             | ToggleAutoSave
             | ToggleShowWhitespaces
             | ToggleSoftWrap
-            | ToggleSubwordNavigation
             | ToggleIndentGuides
             | ToggleNavigationBar
             | ToggleFollowTail

@@ -351,7 +351,7 @@ fn delete_duplicate_lines_keeps_selection_bounded_before_untouched_line() {
     let mut c = CaretSet::single(0);
     // Simulate Shift+Down three times: selects "red\nred\nblue\n", ending right before KEEP
     for _ in 0..3 {
-        move_carets(&b, &mut c, MoveDir::Down, true, false);
+        move_carets(&b, &mut c, MoveDir::Down, true);
     }
     assert_eq!(c.primary().range(), (0, 13));
     assert!(delete_duplicate_lines(&mut b, &mut c));

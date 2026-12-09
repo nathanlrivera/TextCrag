@@ -152,8 +152,8 @@ fn backspace_delete_forward_and_word_deletes() {
     let mut c = CaretSet::single(2);
     assert!(!backspace(&mut ro, &mut c, true));
     assert!(!delete_forward(&mut ro, &mut c));
-    assert!(!delete_word_backward(&mut ro, &mut c, false));
-    assert!(!delete_word_forward(&mut ro, &mut c, false));
+    assert!(!delete_word_backward(&mut ro, &mut c));
+    assert!(!delete_word_forward(&mut ro, &mut c));
 
     // Backspace at 0 -> false
     let mut b = buf("abc");
@@ -206,24 +206,24 @@ fn backspace_delete_forward_and_word_deletes() {
     assert!(delete_forward(&mut b, &mut c));
     assert_eq!(b.text(), "b");
 
-    // delete_word_backward & delete_word_forward (subword true/false)
-    let mut b = buf("camelCaseWord");
-    let mut c = CaretSet::single(13);
-    assert!(delete_word_backward(&mut b, &mut c, true));
-    assert_eq!(b.text(), "camelCase");
+    // delete_word_backward & delete_word_forward (whole-word)
+    let mut b = buf("alpha beta gamma");
+    let mut c = CaretSet::single(16);
+    assert!(delete_word_backward(&mut b, &mut c));
+    assert_eq!(b.text(), "alpha beta ");
     c = CaretSet::single(0);
-    assert!(delete_word_forward(&mut b, &mut c, true));
-    assert_eq!(b.text(), "Case");
+    assert!(delete_word_forward(&mut b, &mut c));
+    assert_eq!(b.text(), " beta ");
 
     // Regression: multiple carets inside same word must normalize and not panic
     let mut b = buf("hello");
     let mut c = CaretSet::from_carets(vec![Caret::point(2), Caret::point(4)], 0, false);
-    assert!(delete_word_backward(&mut b, &mut c, false));
+    assert!(delete_word_backward(&mut b, &mut c));
     assert_eq!(b.text(), "o");
 
     let mut b = buf("hello");
     let mut c = CaretSet::from_carets(vec![Caret::point(1), Caret::point(3)], 0, false);
-    assert!(delete_word_forward(&mut b, &mut c, false));
+    assert!(delete_word_forward(&mut b, &mut c));
     assert_eq!(b.text(), "h");
 
     // delete_to_line_start: mid-line, col 0 no-op, selection, multi-caret with col 0, and undo
@@ -247,61 +247,61 @@ fn backspace_delete_forward_and_word_deletes() {
 }
 
 #[test]
-fn move_carets_all_directions_extend_subword_and_smart_home() {
+fn move_carets_all_directions_extend_word_and_smart_home() {
     let b = buf("  helloWorld\nshort\n    🚀日本語 line\nend");
     let mut c = CaretSet::single(0);
 
     // Smart Home toggles between first non-ws (col 2) and col 0
-    move_carets(&b, &mut c, MoveDir::LineStart, false, false);
+    move_carets(&b, &mut c, MoveDir::LineStart, false);
     assert_eq!(c.primary().head, 2);
-    move_carets(&b, &mut c, MoveDir::LineStart, false, false);
+    move_carets(&b, &mut c, MoveDir::LineStart, false);
     assert_eq!(c.primary().head, 0);
 
-    // WordRight with subword=true and extend=true
-    move_carets(&b, &mut c, MoveDir::WordRight, false, true); // skips "  " -> 2
+    // WordRight with extend=true moves across whole identifier word
+    move_carets(&b, &mut c, MoveDir::WordRight, false); // skips "  " -> 2
     assert_eq!(c.primary().head, 2);
-    move_carets(&b, &mut c, MoveDir::WordRight, true, true); // selects "hello" -> 2..7
-    assert_eq!(c.primary().range(), (2, 7));
+    move_carets(&b, &mut c, MoveDir::WordRight, true); // selects "helloWorld" -> 2..12
+    assert_eq!(c.primary().range(), (2, 12));
 
     // Left without extend collapses selection to start; Right without extend collapses to end
-    move_carets(&b, &mut c, MoveDir::Right, false, false);
-    assert_eq!(c.primary().range(), (7, 7));
-    move_carets(&b, &mut c, MoveDir::WordLeft, true, true);
-    assert_eq!(c.primary().range(), (2, 7));
-    move_carets(&b, &mut c, MoveDir::Left, false, false);
+    move_carets(&b, &mut c, MoveDir::Right, false);
+    assert_eq!(c.primary().range(), (12, 12));
+    move_carets(&b, &mut c, MoveDir::WordLeft, true);
+    assert_eq!(c.primary().range(), (2, 12));
+    move_carets(&b, &mut c, MoveDir::Left, false);
     assert_eq!(c.primary().range(), (2, 2));
 
     // Left / Right char stepping
-    move_carets(&b, &mut c, MoveDir::Left, false, false);
+    move_carets(&b, &mut c, MoveDir::Left, false);
     assert_eq!(c.primary().head, 1);
-    move_carets(&b, &mut c, MoveDir::Right, false, false);
+    move_carets(&b, &mut c, MoveDir::Right, false);
     assert_eq!(c.primary().head, 2);
 
     // LineEnd & preferred_col preserved across shorter line on Down/Up
-    move_carets(&b, &mut c, MoveDir::LineEnd, false, false);
+    move_carets(&b, &mut c, MoveDir::LineEnd, false);
     assert_eq!(b.char_to_line_col(c.primary().head), (0, 12));
-    move_carets(&b, &mut c, MoveDir::Down, false, false);
+    move_carets(&b, &mut c, MoveDir::Down, false);
     assert_eq!(b.char_to_line_col(c.primary().head), (1, 5)); // clamped to "short"
-    move_carets(&b, &mut c, MoveDir::Down, false, false);
+    move_carets(&b, &mut c, MoveDir::Down, false);
     assert_eq!(b.char_to_line_col(c.primary().head), (2, 8)); // preferred visual col 12 -> char 8 across 🚀日本語!
-    move_carets(&b, &mut c, MoveDir::Up, false, false);
+    move_carets(&b, &mut c, MoveDir::Up, false);
     assert_eq!(b.char_to_line_col(c.primary().head), (1, 5));
-    move_carets(&b, &mut c, MoveDir::Up, false, false);
+    move_carets(&b, &mut c, MoveDir::Up, false);
     assert_eq!(b.char_to_line_col(c.primary().head), (0, 12));
     // Up on line 0 goes to 0
-    move_carets(&b, &mut c, MoveDir::Up, false, false);
+    move_carets(&b, &mut c, MoveDir::Up, false);
     assert_eq!(c.primary().head, 0);
 
     // PageDown / PageUp / DocEnd / DocStart / Down on last line
-    move_carets(&b, &mut c, MoveDir::PageDown(2), false, false);
+    move_carets(&b, &mut c, MoveDir::PageDown(2), false);
     assert_eq!(b.char_to_line_col(c.primary().head).0, 2);
-    move_carets(&b, &mut c, MoveDir::PageUp(0), false, false); // n.max(1)
+    move_carets(&b, &mut c, MoveDir::PageUp(0), false); // n.max(1)
     assert_eq!(b.char_to_line_col(c.primary().head).0, 1);
-    move_carets(&b, &mut c, MoveDir::DocEnd, false, false);
+    move_carets(&b, &mut c, MoveDir::DocEnd, false);
     assert_eq!(c.primary().head, b.len_chars());
-    move_carets(&b, &mut c, MoveDir::Down, false, false);
+    move_carets(&b, &mut c, MoveDir::Down, false);
     assert_eq!(c.primary().head, b.len_chars());
-    move_carets(&b, &mut c, MoveDir::DocStart, false, false);
+    move_carets(&b, &mut c, MoveDir::DocStart, false);
     assert_eq!(c.primary().head, 0);
 }
 
@@ -310,13 +310,13 @@ fn grapheme_stepping_deletion_and_tabbed_rectangular_select() {
     // ZWJ family emoji + combining acute accent
     let mut b = buf("a👨\u{200D}👩\u{200D}👧\u{200D}👦e\u{0301}z");
     let mut c = CaretSet::single(0);
-    move_carets(&b, &mut c, MoveDir::Right, false, false);
+    move_carets(&b, &mut c, MoveDir::Right, false);
     assert_eq!(c.primary().head, 1);
-    move_carets(&b, &mut c, MoveDir::Right, false, false);
+    move_carets(&b, &mut c, MoveDir::Right, false);
     assert_eq!(c.primary().head, 8); // jumped entire ZWJ family
-    move_carets(&b, &mut c, MoveDir::Right, false, false);
+    move_carets(&b, &mut c, MoveDir::Right, false);
     assert_eq!(c.primary().head, 10); // jumped e + combining acute
-    move_carets(&b, &mut c, MoveDir::Left, false, false);
+    move_carets(&b, &mut c, MoveDir::Left, false);
     assert_eq!(c.primary().head, 8);
 
     // Delete forward removes full combining grapheme cluster `e\u{0301}`
@@ -341,7 +341,7 @@ fn grapheme_stepping_deletion_and_tabbed_rectangular_select() {
 fn delete_word_backward_and_forward_undo_restores_point_caret() {
     let mut b = buf("alpha beta gamma");
     let mut c = CaretSet::single(10); // right after "beta"
-    assert!(delete_word_backward(&mut b, &mut c, false));
+    assert!(delete_word_backward(&mut b, &mut c));
     assert_eq!(b.text(), "alpha  gamma");
     assert!(b.undo(&mut c));
     assert_eq!(b.text(), "alpha beta gamma");
@@ -349,7 +349,7 @@ fn delete_word_backward_and_forward_undo_restores_point_caret() {
     assert_eq!(c.primary().head, 10);
 
     let mut c2 = CaretSet::single(6); // right before "beta"
-    assert!(delete_word_forward(&mut b, &mut c2, false));
+    assert!(delete_word_forward(&mut b, &mut c2));
     assert_eq!(b.text(), "alpha  gamma");
     assert!(b.undo(&mut c2));
     assert_eq!(b.text(), "alpha beta gamma");

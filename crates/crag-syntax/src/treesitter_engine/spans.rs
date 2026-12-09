@@ -5,7 +5,7 @@ use crag_core::ropey::Rope;
 use crag_lang::{HighlightSpan, TokenKind};
 use std::collections::BinaryHeap;
 
-pub(crate) fn compute_line_starts(text: &str) -> Vec<usize> {
+pub(super) fn compute_line_starts(text: &str) -> Vec<usize> {
     let mut starts = vec![0];
     for (i, b) in text.bytes().enumerate() {
         if b == b'\n' {
