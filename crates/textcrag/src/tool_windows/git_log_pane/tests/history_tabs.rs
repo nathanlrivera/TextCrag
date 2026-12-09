@@ -629,3 +629,162 @@ fn file_history_keyboard_ctrl_d_compares_selected_pair_or_opens_diff() {
         ))
     );
 }
+
+#[test]
+fn history_tabs_render_aligned_hash_column_and_hover_tooltip() {
+    let ctx = make_ctx();
+    ctx.style_mut(|s| s.interaction.tooltip_delay = 0.0);
+    let mut state = GitLogPaneState::default();
+
+    let oid_new = "aaaa111111111111111111111111111111111111";
+    let oid_old = "bbbb222222222222222222222222222222222222";
+
+    let mut e_new = sample_history_entry(
+        oid_new,
+        "latest file update",
+        "src/lib.rs",
+        None,
+        Some(FileVcsStatus::Modified),
+        1_700_000_200,
+        Some("main"),
+    );
+    e_new.commit.author = "Ada Lovelace".into();
+    let mut e_old = sample_history_entry(
+        oid_old,
+        "initial lib commit",
+        "src/lib.rs",
+        None,
+        Some(FileVcsStatus::Added),
+        1_700_000_100,
+        None,
+    );
+    e_old.commit.author = "Bo".into();
+
+    // 1. File History (linear graph lanes off): aligned right-side hashes + full OID tooltip + Ctrl-click
+    let file_tab_id = state.open_or_focus_history_tab(
+        PathBuf::from("/repo/src/lib.rs"),
+        "src/lib.rs".to_string(),
+        HistoryTargetKind::File,
+    );
+    state
+        .history_tab_mut(file_tab_id)
+        .unwrap()
+        .apply_loaded_page(
+            PathHistoryPage {
+                entries: vec![e_new.clone(), e_old.clone()],
+                has_more: false,
+                show_graph_lanes: false,
+            },
+            None,
+            None,
+            None,
+        );
+
+    let (out_file, _) = render_pane(&ctx, &mut state, true, vec![]);
+    let mut f_texts = Vec::new();
+    collect_text_rects(&out_file.shapes, &mut f_texts);
+    let find_left = |texts: &[(String, Rect)], needle: &str| -> Rect {
+        texts
+            .iter()
+            .find(|(t, r)| r.max.x < 710.0 && r.min.y > 60.0 && t.contains(needle))
+            .map_or_else(|| panic!("expected left-pane text '{needle}'"), |(_, r)| *r)
+    };
+
+    let fh0 = find_left(&f_texts, "aaaa111");
+    let fh1 = find_left(&f_texts, "bbbb222");
+    let fm0 = find_left(&f_texts, "Ada Lovelace");
+    let fm1 = find_left(&f_texts, "Bo  ");
+    let fs0 = find_left(&f_texts, "latest file update");
+
+    assert!((fh0.min.x - fh1.min.x).abs() < 0.5);
+    assert!(fh0.min.x >= fm0.max.x + 8.0 && fh1.min.x >= fm1.max.x + 8.0);
+
+    // Hovering summary does not trigger full SHA tooltip; hovering hash cell does.
+    let (out_sum_hover, _) = render_pane(
+        &ctx,
+        &mut state,
+        true,
+        vec![Event::PointerMoved(fs0.center())],
+    );
+    assert!(find_exact_pos(&out_sum_hover, oid_new).is_none());
+
+    let _ = render_pane(
+        &ctx,
+        &mut state,
+        true,
+        vec![Event::PointerMoved(fh0.center())],
+    );
+    let (out_hash_hover, _) = render_pane(
+        &ctx,
+        &mut state,
+        true,
+        vec![Event::PointerMoved(fh0.center())],
+    );
+    assert!(
+        find_exact_pos(&out_hash_hover, oid_new).is_some(),
+        "hovering File History hash cell must show full OID tooltip"
+    );
+
+    // Ctrl-click over the second hash still triggers two-commit comparison selection.
+    let _ = render_pane(
+        &ctx,
+        &mut state,
+        true,
+        click_with_mods(fh1.center(), PointerButton::Primary, Modifiers::CTRL),
+    );
+    assert!(state
+        .history_tab(file_tab_id)
+        .unwrap()
+        .selected_compare_pair()
+        .is_some());
+
+    // 2. Directory History (lane graph enabled): aligned hash column + hover tooltip.
+    let dir_tab_id = state.open_or_focus_history_tab(
+        PathBuf::from("/repo/src"),
+        "src".to_string(),
+        HistoryTargetKind::Directory,
+    );
+    state
+        .history_tab_mut(dir_tab_id)
+        .unwrap()
+        .apply_loaded_page(
+            PathHistoryPage {
+                entries: vec![e_new, e_old],
+                has_more: false,
+                show_graph_lanes: true,
+            },
+            None,
+            None,
+            None,
+        );
+
+    let dir_ctx = make_ctx();
+    dir_ctx.style_mut(|s| s.interaction.tooltip_delay = 0.0);
+    let (out_dir, _) = render_pane(&dir_ctx, &mut state, true, vec![]);
+    let mut d_texts = Vec::new();
+    collect_text_rects(&out_dir.shapes, &mut d_texts);
+    let dh0 = find_left(&d_texts, "aaaa111");
+    let dh1 = find_left(&d_texts, "bbbb222");
+    let dm0 = find_left(&d_texts, "Ada Lovelace");
+    assert!((dh0.min.x - dh1.min.x).abs() < 0.5);
+    assert!(dh0.min.x >= dm0.max.x + 8.0);
+
+    let _ = render_pane(
+        &dir_ctx,
+        &mut state,
+        true,
+        vec![Event::PointerMoved(dh1.center())],
+    );
+    let (out_dir_hover, _) = render_pane(
+        &dir_ctx,
+        &mut state,
+        true,
+        vec![Event::PointerMoved(dh1.center())],
+    );
+    let mut hover_texts = Vec::new();
+    collect_text_rects(&out_dir_hover.shapes, &mut hover_texts);
+    assert!(
+        find_exact_pos(&out_dir_hover, oid_old).is_some(),
+        "hovering Directory History hash cell must show full OID tooltip; texts={hover_texts:?}"
+    );
+}

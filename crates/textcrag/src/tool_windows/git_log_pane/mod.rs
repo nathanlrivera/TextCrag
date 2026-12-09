@@ -11,8 +11,9 @@ mod model;
 mod tests;
 
 use self::model::{
-    clamp_selected_idx, commit_body, prev_incoming_edge_color, prev_lane_has_incoming_edge,
-    row_has_straight_dot_edge, short_oid, step_selection, CommitMetaCache,
+    clamp_selected_idx, commit_body, compute_commit_row_columns, display_short_oid,
+    prev_incoming_edge_color, prev_lane_has_incoming_edge, row_has_straight_dot_edge, short_oid,
+    step_selection, CommitMetaCache,
 };
 pub(crate) use self::model::{GitPaneTab, HistoryTabState};
 use crate::popups::code_popups::{paint_modal_footer, ModalDialog};
@@ -46,6 +47,15 @@ pub(crate) struct GitLogPaneState {
     nav_scroll_needed: bool,
 }
 
+/// Right-side commit row metadata and short hash inputs for shared row painting.
+pub(super) struct CommitRowRightMeta<'a> {
+    pub(super) meta_txt: &'a str,
+    pub(super) short_hash: &'a str,
+    pub(super) hash_col_w: f32,
+    pub(super) is_sel: bool,
+    pub(super) focused: bool,
+}
+
 /// Actions emitted by a single frame of [`GitLogPaneState::show`].
 #[derive(Debug, Default)]
 pub(crate) struct GitLogAction {
@@ -76,6 +86,21 @@ struct RefModalSpec {
     subtitle_prefix: &'static str,
     hint_text: &'static str,
     confirm_label: &'static str,
+}
+
+fn layout_single_line_ellipsized(
+    painter: &egui::Painter,
+    text: &str,
+    font_id: FontId,
+    color: Color32,
+    max_width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_string(),
+        egui::TextFormat::simple(font_id, color),
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_width.max(1.0));
+    painter.layout_job(job)
 }
 
 fn ref_badge_accent(kind: RefKind, pal: &ThemePalette) -> Color32 {
@@ -449,6 +474,8 @@ impl GitLogPaneState {
         let row_h = (pal.m.row_h + 4.0).round();
         let lane_spacing = (14.0 * pal.m.scale).round();
         let nav_scroll_needed = self.nav_scroll_needed;
+        let modal_open = self.has_open_modal() || crate::theme::app_modal_open_this_pass(ui.ctx());
+        let hash_col_w = Self::measure_hash_col_width(ui, pal);
 
         ui.vertical(|ui| {
             ui.set_width(left_w);
@@ -494,17 +521,20 @@ impl GitLogPaneState {
                                 let row = &self.rows[idx];
                                 Self::paint_graph_lanes(ui, prev_row, row, rect, lane_spacing, pal);
 
-                                // Measure Author & Date first so ref badges and summary share
-                                // a hard right stop bound and never overlap metadata or bleed
-                                // into Commit Details.
                                 let meta_txt = self.meta_cache.meta_for(idx, row);
-                                let meta_galley = ui.painter().layout_no_wrap(
-                                    meta_txt.to_string(),
-                                    FontId::proportional(pal.m.font_xs),
-                                    pal.row_muted_fg(is_sel, focused),
+                                let short_hash = display_short_oid(row);
+                                let (content_max_x, hash_rect) = Self::paint_row_meta_and_hash(
+                                    ui,
+                                    rect,
+                                    CommitRowRightMeta {
+                                        meta_txt,
+                                        short_hash,
+                                        hash_col_w,
+                                        is_sel,
+                                        focused,
+                                    },
+                                    pal,
                                 );
-                                let meta_min_x = rect.max.x - 14.0 - meta_galley.size().x;
-                                let content_max_x = (meta_min_x - 10.0).min(rect.max.x - 10.0);
                                 let cur_x = Self::paint_ref_badges(
                                     ui,
                                     row,
@@ -516,17 +546,6 @@ impl GitLogPaneState {
                                 );
 
                                 let mid_y = rect.center().y;
-                                ui.painter()
-                                    .with_clip_rect(rect.intersect(ui.clip_rect()))
-                                    .galley(
-                                        Pos2::new(
-                                            meta_min_x,
-                                            (mid_y - meta_galley.size().y * 0.5).round(),
-                                        ),
-                                        meta_galley,
-                                        Color32::TRANSPARENT,
-                                    );
-
                                 let clip_max_x = content_max_x.max(cur_x);
                                 if clip_max_x > cur_x + 4.0 {
                                     let summary_clip = Rect::from_min_max(
@@ -548,15 +567,16 @@ impl GitLogPaneState {
                                     );
                                 }
 
-                                let modal_open = self.has_open_modal()
-                                    || crate::theme::app_modal_open_this_pass(ui.ctx());
+                                let oid_clone = row.oid.clone();
                                 if !modal_open && resp.clicked() {
                                     self.selected_idx = idx;
-                                    self.selected_oid = Some(row.oid.clone());
-                                    act.select_commit_oid = Some(row.oid.clone());
+                                    self.selected_oid = Some(oid_clone.clone());
+                                    act.select_commit_oid = Some(oid_clone.clone());
                                 }
 
-                                let oid_clone = row.oid.clone();
+                                let resp = Self::attach_hash_hover_tooltip(
+                                    ui, resp, hash_rect, &oid_clone, modal_open,
+                                );
                                 resp.context_menu(|ui| {
                                     if modal_open {
                                         ui.close_menu();
@@ -625,11 +645,108 @@ impl GitLogPaneState {
                                             }
                                         },
                                     );
+                                    menu_separator(ui, pal);
+                                    if menu_row(ui, None, "Copy Revision Hash", "", pal) {
+                                        act.copy_revision_hash = Some(oid_clone.clone());
+                                        ui.close_menu();
+                                    }
                                 });
                             }
                         });
                 });
         });
+    }
+
+    pub(super) fn measure_hash_col_width(ui: &Ui, pal: &ThemePalette) -> f32 {
+        ui.painter()
+            .layout_no_wrap(
+                "0000000".to_string(),
+                FontId::monospace(pal.m.font_xs),
+                Color32::TRANSPARENT,
+            )
+            .size()
+            .x
+            .ceil()
+    }
+
+    pub(super) fn paint_row_meta_and_hash(
+        ui: &Ui,
+        rect: Rect,
+        spec: CommitRowRightMeta<'_>,
+        pal: &ThemePalette,
+    ) -> (f32, Option<Rect>) {
+        let muted = pal.row_muted_fg(spec.is_sel, spec.focused);
+        let meta_galley = ui.painter().layout_no_wrap(
+            spec.meta_txt.to_string(),
+            FontId::proportional(pal.m.font_xs),
+            muted,
+        );
+        let cols = compute_commit_row_columns(
+            rect.min.x,
+            rect.max.x,
+            meta_galley.size().x,
+            spec.hash_col_w,
+        );
+        let mid_y = rect.center().y;
+        let row_clip = rect.intersect(ui.clip_rect());
+
+        if let Some((meta_min_x, _)) = cols.meta_x {
+            ui.painter().with_clip_rect(row_clip).galley(
+                Pos2::new(meta_min_x, (mid_y - meta_galley.size().y * 0.5).round()),
+                meta_galley,
+                Color32::TRANSPARENT,
+            );
+        }
+
+        let hash_rect = cols.hash_x.map(|(hash_min_x, hash_max_x)| {
+            let hr = Rect::from_min_max(
+                Pos2::new(hash_min_x, rect.min.y),
+                Pos2::new(hash_max_x, rect.max.y),
+            );
+            if !spec.short_hash.is_empty() {
+                let hash_galley = ui.painter().layout_no_wrap(
+                    spec.short_hash.to_string(),
+                    FontId::monospace(pal.m.font_xs),
+                    muted,
+                );
+                let hash_clip = hr.intersect(ui.clip_rect());
+                ui.painter().with_clip_rect(hash_clip).galley(
+                    Pos2::new(hash_min_x, (mid_y - hash_galley.size().y * 0.5).round()),
+                    hash_galley,
+                    Color32::TRANSPARENT,
+                );
+            }
+            hr
+        });
+
+        (cols.content_max_x, hash_rect)
+    }
+
+    pub(super) fn attach_hash_hover_tooltip(
+        ui: &Ui,
+        resp: egui::Response,
+        hash_rect: Option<Rect>,
+        full_oid: &str,
+        modal_open: bool,
+    ) -> egui::Response {
+        let Some(hr) = hash_rect else {
+            return resp;
+        };
+        if modal_open
+            || full_oid.is_empty()
+            || !resp.hovered()
+            || crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
+        {
+            return resp;
+        }
+        let pointer_in_hash = ui
+            .input(|i| i.pointer.hover_pos())
+            .is_some_and(|pos| hr.contains(pos));
+        if pointer_in_hash {
+            resp.on_hover_text_at_pointer(full_oid)
+        } else {
+            resp
+        }
     }
 
     pub(super) fn paint_graph_lanes(
@@ -761,6 +878,17 @@ impl GitLogPaneState {
                     break;
                 }
                 let bw = natural_w.min(avail);
+                let g = if natural_w > avail {
+                    layout_single_line_ellipsized(
+                        &badge_painter,
+                        &badge.name,
+                        FontId::proportional(pal.m.font_xs),
+                        fg,
+                        (bw - 12.0).max(1.0),
+                    )
+                } else {
+                    g
+                };
                 let br =
                     Rect::from_min_size(Pos2::new(cur_x, mid_y - bh * 0.5), egui::vec2(bw, bh));
                 badge_painter.rect_filled(br, CornerRadius::same(3), accent);
@@ -830,6 +958,17 @@ impl GitLogPaneState {
                     break;
                 }
                 let bw = natural_w.min(avail);
+                let g = if natural_w > avail {
+                    layout_single_line_ellipsized(
+                        &badge_painter,
+                        &badge.name,
+                        font_ui_medium(pal.m.font_xs),
+                        pal.text_primary,
+                        (bw - (8.0 + dot_r * 2.0 + 12.0)).max(1.0),
+                    )
+                } else {
+                    g
+                };
                 let br = Rect::from_min_size(
                     Pos2::new(cur_x, (mid_y - bh * 0.5).round()),
                     egui::vec2(bw, bh),

@@ -1,4 +1,7 @@
-use super::model::{format_commit_timestamp, incoming_edge_color, lane_has_incoming_edge};
+use super::model::{
+    compute_commit_row_columns, display_short_oid, format_commit_timestamp, incoming_edge_color,
+    lane_has_incoming_edge, CommitRowColumns,
+};
 use super::*;
 use crag_core::ThemeKind;
 use crag_vcs::{GraphEdge, RefBadge};
@@ -751,4 +754,142 @@ fn git_log_ref_badges_respect_author_date_bound_and_hc_remote_contrast() {
             );
         }
     }
+}
+
+#[test]
+fn commit_row_column_layout_and_short_oid_bounds() {
+    // 1. Standard width places Hash far right, Author+Date to its left, Summary strictly left of Author+Date
+    assert_eq!(
+        compute_commit_row_columns(0.0, 600.0, 180.0, 50.0),
+        CommitRowColumns {
+            content_max_x: 334.0,
+            meta_x: Some((344.0, 524.0)),
+            hash_x: Some((536.0, 586.0)),
+        }
+    );
+
+    // 2. Narrow width drops Author+Date first while preserving Hash + minimum Summary room
+    assert_eq!(
+        compute_commit_row_columns(0.0, 260.0, 180.0, 50.0),
+        CommitRowColumns {
+            content_max_x: 186.0,
+            meta_x: None,
+            hash_x: Some((196.0, 246.0)),
+        }
+    );
+
+    // 3. Extremely narrow width drops both right columns cleanly
+    assert_eq!(
+        compute_commit_row_columns(0.0, 130.0, 180.0, 50.0),
+        CommitRowColumns {
+            content_max_x: 120.0,
+            meta_x: None,
+            hash_x: None,
+        }
+    );
+
+    // 4. display_short_oid falls back to oid and clamps to 7 chars safely
+    let mut rows = sample_graph_rows();
+    rows[0].short_oid = "abcdef123456".into();
+    assert_eq!(display_short_oid(&rows[0]), "abcdef1");
+
+    rows[0].short_oid.clear();
+    rows[0].oid = "9876543210fedcba".into();
+    assert_eq!(display_short_oid(&rows[0]), "9876543");
+
+    rows[0].oid = "éßçåøπ∆Ω".into();
+    assert_eq!(display_short_oid(&rows[0]), "éßçåøπ∆");
+}
+
+#[test]
+fn git_log_hash_column_alignment_hover_tooltip_and_copy_menu() {
+    let ctx = crate::test_support::make_ctx();
+    ctx.style_mut(|s| s.interaction.tooltip_delay = 0.0);
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 14.0);
+    let mut rows = sample_graph_rows();
+    rows[0].author = "Ada Lovelace".into();
+    rows[1].author = "Bo".into();
+    let full_oid0 = rows[0].oid.clone();
+    let full_oid1 = rows[1].oid.clone();
+
+    let mut st = GitLogPaneState {
+        rows,
+        selected_idx: 0,
+        ..GitLogPaneState::default()
+    };
+
+    let render =
+        |st: &mut GitLogPaneState, events: Vec<egui::Event>| -> (egui::FullOutput, GitLogAction) {
+            let mut act = GitLogAction::default();
+            let out = ctx.run(
+                crate::test_support::raw_input_sized(1100.0, 620.0, events),
+                |c| {
+                    egui::CentralPanel::default().show(c, |ui| {
+                        act = st.show(ui, true, &pal);
+                    });
+                },
+            );
+            (out, act)
+        };
+
+    let (out0, _) = render(&mut st, vec![]);
+    let mut texts = Vec::new();
+    crate::test_support::collect_text_rects(&out0.shapes, &mut texts);
+
+    let find_left = |needle: &str| -> Rect {
+        texts
+            .iter()
+            .find(|(t, r)| r.max.x < 715.0 && t.contains(needle))
+            .map_or_else(|| panic!("expected left-pane text '{needle}'"), |(_, r)| *r)
+    };
+
+    let hash0 = find_left("1111111");
+    let hash1 = find_left("2222222");
+    let meta0 = find_left("Ada Lovelace");
+    let meta1 = find_left("Bo  ");
+    let sum0 = find_left("Merge feature into main");
+
+    // Same vertical column edge across rows despite different author lengths, strictly right of Author+Date
+    assert!(
+        (hash0.min.x - hash1.min.x).abs() < 0.5,
+        "hash column must align vertically: row0={hash0:?}, row1={hash1:?}"
+    );
+    assert!(
+        hash0.min.x >= meta0.max.x + 8.0 && hash1.min.x >= meta1.max.x + 8.0,
+        "hash column must sit strictly right of Author+Date"
+    );
+
+    // Hovering summary does not display full 40-char SHA tooltip
+    let (out_hover_sum, _) = render(&mut st, vec![egui::Event::PointerMoved(sum0.center())]);
+    assert!(
+        crate::test_support::find_text_rect(&out_hover_sum, &full_oid0).is_none(),
+        "hovering summary must not trigger full hash tooltip"
+    );
+
+    // Hovering hash cell renders full 40-char SHA tooltip
+    let _ = render(&mut st, vec![egui::Event::PointerMoved(hash0.center())]);
+    let (out_hover_hash, _) = render(&mut st, vec![egui::Event::PointerMoved(hash0.center())]);
+    assert!(
+        crate::test_support::find_text_rect(&out_hover_hash, &full_oid0).is_some(),
+        "hovering hash cell must display full commit SHA tooltip"
+    );
+
+    // Clicking hash area still selects row 1 cleanly
+    let (_, act_sel) = render(&mut st, crate::test_support::click_at(hash1.center()));
+    assert_eq!(st.selected_idx, 1);
+    assert_eq!(
+        act_sel.select_commit_oid.as_deref(),
+        Some(full_oid1.as_str())
+    );
+
+    // Right-clicking main Log row offers `Copy Revision Hash` and emits full OID
+    let _ = render(&mut st, crate::test_support::right_click_at(hash0.center()));
+    let (out_menu, _) = render(&mut st, vec![]);
+    let copy_pos = crate::test_support::find_exact_pos(&out_menu, "Copy Revision Hash")
+        .expect("Log context menu must include Copy Revision Hash");
+    let (_, act_copy) = render(&mut st, crate::test_support::click_at(copy_pos));
+    assert_eq!(
+        act_copy.copy_revision_hash.as_deref(),
+        Some(full_oid0.as_str())
+    );
 }

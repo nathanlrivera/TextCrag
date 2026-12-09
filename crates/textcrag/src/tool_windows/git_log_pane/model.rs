@@ -447,6 +447,66 @@ pub(crate) fn short_oid(oid: &str) -> &str {
     }
 }
 
+/// Returns the normalized short commit hash (at most 7 Unicode scalar values) for list display.
+pub(crate) fn display_short_oid(row: &CommitGraphRow) -> &str {
+    let raw = if row.short_oid.is_empty() {
+        row.oid.as_str()
+    } else {
+        row.short_oid.as_str()
+    };
+    short_oid(raw)
+}
+
+/// Horizontal column bounds computed for a single commit list row.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct CommitRowColumns {
+    pub(crate) content_max_x: f32,
+    pub(crate) meta_x: Option<(f32, f32)>,
+    pub(crate) hash_x: Option<(f32, f32)>,
+}
+
+/// Computes non-overlapping right-side `Author  Date` and `Hash` column bounds for a commit row,
+/// dropping `Author  Date` first and then `Hash` when the row is too narrow.
+pub(crate) fn compute_commit_row_columns(
+    row_min_x: f32,
+    row_max_x: f32,
+    meta_w: f32,
+    hash_col_w: f32,
+) -> CommitRowColumns {
+    const RIGHT_PAD: f32 = 14.0;
+    const HASH_GAP: f32 = 12.0;
+    const CONTENT_GAP: f32 = 10.0;
+    const MIN_CONTENT_W: f32 = 80.0;
+
+    let min_meta_bound = row_min_x + MIN_CONTENT_W + CONTENT_GAP;
+    let hash_max_x = row_max_x - RIGHT_PAD;
+    let hash_min_x = hash_max_x - hash_col_w;
+
+    if hash_col_w <= 0.0 || hash_min_x < min_meta_bound {
+        return CommitRowColumns {
+            content_max_x: (row_max_x - CONTENT_GAP).max(row_min_x),
+            meta_x: None,
+            hash_x: None,
+        };
+    }
+
+    let meta_max_x = hash_min_x - HASH_GAP;
+    let meta_min_x = meta_max_x - meta_w;
+    if meta_w > 0.0 && meta_min_x >= min_meta_bound {
+        CommitRowColumns {
+            content_max_x: (meta_min_x - CONTENT_GAP).min(row_max_x - CONTENT_GAP),
+            meta_x: Some((meta_min_x, meta_max_x)),
+            hash_x: Some((hash_min_x, hash_max_x)),
+        }
+    } else {
+        CommitRowColumns {
+            content_max_x: (hash_min_x - CONTENT_GAP).min(row_max_x - CONTENT_GAP),
+            meta_x: None,
+            hash_x: Some((hash_min_x, hash_max_x)),
+        }
+    }
+}
+
 /// Extracts the commit message body after the first newline, trimmed.
 pub(crate) fn commit_body(message: &str) -> &str {
     message.split_once('\n').map_or("", |(_, rest)| rest.trim())

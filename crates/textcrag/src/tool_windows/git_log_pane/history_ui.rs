@@ -1,8 +1,10 @@
 //! Closable History sub-tab strip, file/directory history commit list, and
 //! target-highlighted Commit Details pane inside the `Git` tool window (`Alt+3`).
 
-use super::model::{commit_body, GitPaneTab, HistoryTabState, HISTORY_PAGE_SIZE};
-use super::{GitLogAction, GitLogPaneState};
+use super::model::{
+    commit_body, display_short_oid, GitPaneTab, HistoryTabState, HISTORY_PAGE_SIZE,
+};
+use super::{CommitRowRightMeta, GitLogAction, GitLogPaneState};
 use crate::theme::{compact_button, font_ui_medium, paint_list_row_bg, ThemePalette};
 use crate::widgets::icons::{icon_button, paint_file_icon, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator};
@@ -644,6 +646,7 @@ fn render_history_commit_list(
     let nav_scroll_needed = tab.nav_scroll_needed;
     let row_h = (pal.m.row_h + 4.0).round();
     let lane_spacing = (14.0 * pal.m.scale).round();
+    let hash_col_w = GitLogPaneState::measure_hash_col_width(ui, pal);
 
     tab.meta_cache.sync_len(tab.entries.len());
     let entries_len = tab.entries.len();
@@ -760,13 +763,20 @@ fn render_history_commit_list(
                             }
 
                             let meta_txt = tab.meta_cache.meta_for(idx, &entry.commit);
-                            let meta_galley = ui.painter().layout_no_wrap(
-                                meta_txt.to_string(),
-                                FontId::proportional(pal.m.font_xs),
-                                pal.row_muted_fg(is_sel, focused),
-                            );
-                            let meta_min_x = rect.max.x - 14.0 - meta_galley.size().x;
-                            let content_max_x = (meta_min_x - 10.0).min(rect.max.x - 10.0);
+                            let short_hash = display_short_oid(&entry.commit);
+                            let (content_max_x, hash_rect) =
+                                GitLogPaneState::paint_row_meta_and_hash(
+                                    ui,
+                                    rect,
+                                    CommitRowRightMeta {
+                                        meta_txt,
+                                        short_hash,
+                                        hash_col_w,
+                                        is_sel,
+                                        focused,
+                                    },
+                                    pal,
+                                );
                             let mut cur_x = GitLogPaneState::paint_ref_badges(
                                 ui,
                                 &entry.commit,
@@ -783,17 +793,6 @@ fn render_history_commit_list(
                             }
 
                             let mid_y = rect.center().y;
-                            ui.painter()
-                                .with_clip_rect(rect.intersect(ui.clip_rect()))
-                                .galley(
-                                    Pos2::new(
-                                        meta_min_x,
-                                        (mid_y - meta_galley.size().y * 0.5).round(),
-                                    ),
-                                    meta_galley,
-                                    Color32::TRANSPARENT,
-                                );
-
                             let clip_max_x = content_max_x.max(cur_x);
                             if clip_max_x > cur_x + 4.0 {
                                 let summary_clip = Rect::from_min_max(
@@ -857,6 +856,9 @@ fn render_history_commit_list(
                             let oid_clone = entry.commit.oid.clone();
                             let path_clone = entry.path_at_commit.clone();
                             let file_status = entry.file_status;
+                            let resp = GitLogPaneState::attach_hash_hover_tooltip(
+                                ui, resp, hash_rect, &oid_clone, modal_open,
+                            );
                             resp.context_menu(|ui| {
                                 if modal_open {
                                     ui.close_menu();
