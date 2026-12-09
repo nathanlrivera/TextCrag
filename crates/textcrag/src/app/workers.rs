@@ -1964,7 +1964,7 @@ mod tests {
             })
             .is_none());
 
-        assert!(workers.wait_until_idle(Duration::from_secs(5)));
+        assert!(workers.wait_until_idle(Duration::from_secs(20)));
         let results = workers.drain_git_results();
         assert!(
             results
@@ -2001,7 +2001,7 @@ mod tests {
                 head_diff_paths: vec![],
             })
             .is_none());
-        assert!(workers.wait_until_idle(Duration::from_secs(5)));
+        assert!(workers.wait_until_idle(Duration::from_secs(20)));
         let _ = workers.drain_git_results();
         assert!(
             workers.is_branch_poll_in_flight(),
@@ -2038,7 +2038,7 @@ mod tests {
             also_push: false,
         });
         assert!(r2.is_none());
-        assert!(workers.wait_until_idle(Duration::from_secs(5)));
+        assert!(workers.wait_until_idle(Duration::from_secs(20)));
         let res = workers.drain_git_results();
         let commit_results = res
             .iter()

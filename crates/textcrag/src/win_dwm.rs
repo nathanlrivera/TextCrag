@@ -4,6 +4,7 @@
 //! parent-console attachment for CLI output under `windows_subsystem = "windows"`.
 
 /// Win32-compatible `RECT` layout (`left`, `top`, `right`, `bottom`).
+#[cfg(any(target_os = "windows", test))]
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct WinRect {
@@ -13,6 +14,7 @@ pub(crate) struct WinRect {
     pub(crate) bottom: i32,
 }
 
+#[cfg(any(target_os = "windows", test))]
 impl WinRect {
     /// Returns `true` when `right > left` and `bottom > top` (negative multi-monitor coordinates are valid).
     pub(crate) const fn is_valid(self) -> bool {
@@ -28,17 +30,21 @@ impl WinRect {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
 pub(crate) const SWP_NOSIZE: u32 = 0x0001;
+#[cfg(any(target_os = "windows", test))]
 pub(crate) const SWP_NOMOVE: u32 = 0x0002;
 
 /// Pure state machine tracking Win32 modal drag/resize loops (`WM_ENTERSIZEMOVE`..`WM_EXITSIZEMOVE`)
 /// and the OS-suggested rectangle across `WM_DPICHANGED` -> `WM_WINDOWPOSCHANGING`.
+#[cfg(any(target_os = "windows", test))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DpiDragGuardState {
     pub(crate) in_size_move: bool,
     pub(crate) pending_dpi_suggested_rect: Option<WinRect>,
 }
 
+#[cfg(any(target_os = "windows", test))]
 impl DpiDragGuardState {
     pub(crate) fn on_enter_size_move(&mut self) {
         self.in_size_move = true;

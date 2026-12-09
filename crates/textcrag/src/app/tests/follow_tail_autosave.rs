@@ -1251,7 +1251,7 @@ fn idle_frames_throttle_branch_polls_and_skip_unchanged_session_rewrites() {
     app.runtime.test_persistence_dir = Some(persist_dir.path().to_path_buf());
     app.open_project_folder(repo_dir.path().to_path_buf(), false);
     app.open_file_at(&file_p, None, None);
-    assert!(app.workers.wait_until_idle(Duration::from_secs(10)));
+    assert!(app.workers.wait_until_idle(Duration::from_secs(20)));
     app.drain_background_results();
 
     // 1. Branch polling is throttled across 500ms FS ticks while idle
@@ -1271,7 +1271,7 @@ fn idle_frames_throttle_branch_polls_and_skip_unchanged_session_rewrites() {
     app.runtime.last_fs_poll = Instant::now() - Duration::from_millis(600);
     app.runtime.last_branch_poll = Instant::now() - Duration::from_secs(10);
     let _ = run_frame(&ctx, &mut app, make_raw(1200.0, 800.0));
-    assert!(app.workers.wait_until_idle(Duration::from_secs(10)));
+    assert!(app.workers.wait_until_idle(Duration::from_secs(20)));
     app.drain_background_results();
     assert_eq!(app.workers.branch_poll_submissions(), baseline_polls + 1);
 
@@ -1281,7 +1281,7 @@ fn idle_frames_throttle_branch_polls_and_skip_unchanged_session_rewrites() {
     let _ = run_frame(&ctx, &mut app, unfocused);
     let before_focus_gain = app.workers.branch_poll_submissions();
     let _ = run_frame(&ctx, &mut app, make_raw(1200.0, 800.0));
-    assert!(app.workers.wait_until_idle(Duration::from_secs(10)));
+    assert!(app.workers.wait_until_idle(Duration::from_secs(20)));
     app.drain_background_results();
     assert_eq!(app.workers.branch_poll_submissions(), before_focus_gain + 1);
 

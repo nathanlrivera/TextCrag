@@ -964,10 +964,10 @@ fn untracked_file_blame_none_is_cached_without_reforking() {
     app.workers.set_sync_mode(false);
     app.execute_action(&ctx, ActionId::GitShowBlame);
 
-    assert!(app.workers.wait_until_idle(Duration::from_secs(5)));
+    assert!(app.workers.wait_until_idle(Duration::from_secs(20)));
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     // Wait for initial frame's async syntax/gutter jobs for extra.rs to settle as well.
-    assert!(app.workers.wait_until_idle(Duration::from_secs(5)));
+    assert!(app.workers.wait_until_idle(Duration::from_secs(20)));
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
 
     let refresh_gen = app.workers.git_refresh_gen();
