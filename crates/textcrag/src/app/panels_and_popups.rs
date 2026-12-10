@@ -346,6 +346,7 @@ impl TextCragApp {
                             index: series_idx,
                         });
                     }
+                    self.attach_working_tree_image_diff(did, &target_abs);
                 }
                 if let Some(rel) = act.resolve_conflict {
                     let loaded = self
@@ -516,6 +517,23 @@ impl TextCragApp {
                 self.syntax.invalidate_buffer(bid);
                 self.workers.clear_syntax_pending(bid);
                 self.invalidate_find_bars_for_buffer(bid);
+            }
+            let stale_img_ids: Vec<BufferId> = self
+                .workspace
+                .vfs
+                .iter()
+                .filter(|(&bid, buf)| {
+                    self.workspace
+                        .image_cache
+                        .entries
+                        .get(&bid)
+                        .is_some_and(|e| e.key.path != buf.path)
+                })
+                .map(|(&bid, _)| bid)
+                .collect();
+            for bid in stale_img_ids {
+                self.workspace.image_cache.invalidate_decoded_only(bid);
+                self.workers.clear_image_pending_for_buffer(bid);
             }
             self.rename_diff_and_merge_paths(&old_p, &new_p);
             self.workspace.nav_history.rename_path(&old_p, &new_p);
@@ -715,6 +733,7 @@ impl TextCragApp {
                     index: series_idx,
                 });
             }
+            self.attach_commit_image_diff(did, oid, rel);
         }
     }
 
@@ -785,7 +804,40 @@ impl TextCragApp {
             target_right_path: Some(abs_path.clone()),
         });
         if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
-            d.syntax_path_hint = Some(abs_path);
+            d.syntax_path_hint = Some(abs_path.clone());
+        }
+        if let Some(fmt) = crate::widgets::image_viewer::detect_image_format_from_path(&abs_path)
+            .or_else(|| {
+                crate::widgets::image_viewer::detect_image_format_from_path(Path::new(
+                    path_at_commit,
+                ))
+            })
+        {
+            let is_svg = fmt.is_svg();
+            let left_src = match self
+                .vcs
+                .git
+                .as_ref()
+                .and_then(|g| g.read_raw_file_at_commit(oid, path_at_commit).ok())
+                .flatten()
+            {
+                Some(bytes) => crate::popups::diff_and_merge::ImageDiffSideSource::RawBytes {
+                    bytes: std::sync::Arc::from(bytes),
+                    path_hint: Some(PathBuf::from(path_at_commit)),
+                    format_hint: Some(fmt),
+                },
+                None => crate::popups::diff_and_merge::ImageDiffSideSource::Missing,
+            };
+            let right_src = if is_svg {
+                crate::popups::diff_and_merge::ImageDiffSideSource::LiveSvgBuffer {
+                    path_hint: Some(abs_path),
+                }
+            } else if abs_path.is_file() {
+                crate::popups::diff_and_merge::ImageDiffSideSource::DiskPath(abs_path)
+            } else {
+                crate::popups::diff_and_merge::ImageDiffSideSource::Missing
+            };
+            self.attach_image_diff_sources(did, is_svg, left_src, right_src);
         }
     }
 
@@ -851,6 +903,45 @@ impl TextCragApp {
         if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
             d.syntax_path_hint = Some(PathBuf::from(newer_path));
         }
+        if let Some(fmt) =
+            crate::widgets::image_viewer::detect_image_format_from_path(Path::new(newer_path))
+                .or_else(|| {
+                    crate::widgets::image_viewer::detect_image_format_from_path(Path::new(
+                        older_path,
+                    ))
+                })
+        {
+            let is_svg = fmt.is_svg();
+            let left_src = match self
+                .vcs
+                .git
+                .as_ref()
+                .and_then(|g| g.read_raw_file_at_commit(older_oid, older_path).ok())
+                .flatten()
+            {
+                Some(bytes) => crate::popups::diff_and_merge::ImageDiffSideSource::RawBytes {
+                    bytes: std::sync::Arc::from(bytes),
+                    path_hint: Some(PathBuf::from(older_path)),
+                    format_hint: Some(fmt),
+                },
+                None => crate::popups::diff_and_merge::ImageDiffSideSource::Missing,
+            };
+            let right_src = match self
+                .vcs
+                .git
+                .as_ref()
+                .and_then(|g| g.read_raw_file_at_commit(newer_oid, newer_path).ok())
+                .flatten()
+            {
+                Some(bytes) => crate::popups::diff_and_merge::ImageDiffSideSource::RawBytes {
+                    bytes: std::sync::Arc::from(bytes),
+                    path_hint: Some(PathBuf::from(newer_path)),
+                    format_hint: Some(fmt),
+                },
+                None => crate::popups::diff_and_merge::ImageDiffSideSource::Missing,
+            };
+            self.attach_image_diff_sources(did, is_svg, left_src, right_src);
+        }
     }
 
     fn open_history_revision_tab(&mut self, oid: &str, path_at_commit: &str) {
@@ -869,16 +960,33 @@ impl TextCragApp {
         let Some(git) = self.vcs.git.as_ref() else {
             return;
         };
-        let text = match git.read_file_at_commit(oid, path_at_commit) {
-            Ok(Some(txt)) => txt,
-            Ok(None) => {
-                self.runtime.status_msg =
-                    format!("File '{path_at_commit}' does not exist in commit {short_oid}");
-                return;
+        let img_fmt =
+            crate::widgets::image_viewer::detect_image_format_from_path(Path::new(path_at_commit));
+        let (text, raw_image_bytes) = if let Some(fmt) = img_fmt.filter(|f| f.is_raster()) {
+            match git.read_raw_file_at_commit(oid, path_at_commit) {
+                Ok(Some(bytes)) => (String::new(), Some((fmt, bytes))),
+                Ok(None) => {
+                    self.runtime.status_msg =
+                        format!("File '{path_at_commit}' does not exist in commit {short_oid}");
+                    return;
+                }
+                Err(err) => {
+                    self.runtime.status_msg = format!("Failed loading revision: {err}");
+                    return;
+                }
             }
-            Err(err) => {
-                self.runtime.status_msg = format!("Failed loading revision: {err}");
-                return;
+        } else {
+            match git.read_file_at_commit(oid, path_at_commit) {
+                Ok(Some(txt)) => (txt, None),
+                Ok(None) => {
+                    self.runtime.status_msg =
+                        format!("File '{path_at_commit}' does not exist in commit {short_oid}");
+                    return;
+                }
+                Err(err) => {
+                    self.runtime.status_msg = format!("Failed loading revision: {err}");
+                    return;
+                }
             }
         };
         let fname = Path::new(path_at_commit).file_name().map_or_else(
@@ -889,9 +997,18 @@ impl TextCragApp {
         let bid = self.workspace.vfs.new_untitled(title, &text);
         if let Some(buf) = self.workspace.vfs.get_mut(bid) {
             buf.read_only = true;
-            buf.language_override =
-                crag_syntax::LanguageId::detect_from_path(Path::new(path_at_commit))
-                    .map(|l| l.display_name().to_string());
+            if let Some((fmt, bytes)) = raw_image_bytes {
+                buf.is_binary = true;
+                buf.disk_len = bytes.len() as u64;
+                self.workspace
+                    .image_cache
+                    .in_memory_bytes
+                    .insert(bid, (fmt, std::sync::Arc::from(bytes)));
+            } else {
+                buf.language_override =
+                    crag_syntax::LanguageId::detect_from_path(Path::new(path_at_commit))
+                        .map(|l| l.display_name().to_string());
+            }
         }
         self.workspace.ephemeral_buffers.insert(bid);
         self.vcs.revision_buffers.insert(key, bid);

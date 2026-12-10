@@ -6,7 +6,7 @@ use super::model::{
 };
 use super::{CommitRowRightMeta, GitLogAction, GitLogPaneState};
 use crate::theme::{compact_button, font_ui_medium, paint_list_row_bg, ThemePalette};
-use crate::widgets::icons::{icon_button, paint_file_icon, paint_icon, UiIcon};
+use crate::widgets::icons::{icon_button, paint_file_or_image_icon, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator};
 use crag_syntax::LanguageId;
 use crag_vcs::{FileVcsStatus, HistoryBranchScope, HistoryTargetKind};
@@ -160,8 +160,16 @@ impl GitLogPaneState {
                                     pal.folder_color,
                                 );
                             } else {
-                                let lang = LanguageId::detect(Some(Path::new(&tab.rel_path)), "");
-                                paint_file_icon(ui.painter(), ic_c, icon_sz, lang, pal);
+                                let rel_p = Path::new(&tab.rel_path);
+                                let lang = LanguageId::detect(Some(rel_p), "");
+                                paint_file_or_image_icon(
+                                    ui.painter(),
+                                    ic_c,
+                                    icon_sz,
+                                    Some(rel_p),
+                                    lang,
+                                    pal,
+                                );
                             }
                             ui.painter().galley(
                                 Pos2::new(
@@ -333,8 +341,16 @@ fn render_history_toolbar(
                         pal.folder_color,
                     );
                 } else {
-                    let lang = LanguageId::detect(Some(Path::new(&tab.rel_path)), "");
-                    paint_file_icon(ui.painter(), ic_r.center(), ic_sz, lang, pal);
+                    let rel_p = Path::new(&tab.rel_path);
+                    let lang = LanguageId::detect(Some(rel_p), "");
+                    paint_file_or_image_icon(
+                        ui.painter(),
+                        ic_r.center(),
+                        ic_sz,
+                        Some(rel_p),
+                        lang,
+                        pal,
+                    );
                 }
 
                 let controls_reserve = if tab.target_kind == HistoryTargetKind::File {
@@ -1167,12 +1183,14 @@ fn render_history_commit_details(
                         ui.painter()
                             .rect_filled(bar_r, CornerRadius::same(1), pal.tab_underline);
                     }
-                    let lang = LanguageId::detect(Some(Path::new(&f.rel_path)), "");
+                    let rel_p = Path::new(&f.rel_path);
+                    let lang = LanguageId::detect(Some(rel_p), "");
                     let ic_c = Pos2::new(fr.min.x + 16.0 + pal.m.icon_sz * 0.5, fr.center().y);
-                    paint_file_icon(
+                    paint_file_or_image_icon(
                         ui.painter(),
                         ic_c,
                         (pal.m.icon_sz - 1.0).max(13.0),
+                        Some(rel_p),
                         lang,
                         pal,
                     );

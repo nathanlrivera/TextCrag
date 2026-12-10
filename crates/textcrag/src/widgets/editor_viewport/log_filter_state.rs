@@ -462,7 +462,13 @@ pub(super) fn render_large_or_log_banner(
     );
 }
 
-pub(super) fn render_binary_file_banner(ui: &mut Ui, buf: &TextBuffer, pal: &ThemePalette) {
+pub(super) fn render_binary_file_banner(
+    ui: &mut Ui,
+    buf: &TextBuffer,
+    view: &mut EditorViewState,
+    allow_input: bool,
+    pal: &ThemePalette,
+) {
     let banner_resp = egui::Frame::NONE
         .fill(pal.editor_bg)
         .inner_margin(egui::Margin::symmetric(14, 10))
@@ -488,6 +494,12 @@ pub(super) fn render_binary_file_banner(ui: &mut Ui, buf: &TextBuffer, pal: &The
                     .size(pal.m.font_sm)
                     .color(pal.warn_color),
                 );
+                if view.image_view.show_hex_fallback
+                    && compact_button(ui, "Back to Image", false, pal).clicked()
+                    && allow_input
+                {
+                    view.image_view.show_hex_fallback = false;
+                }
             });
         });
     let br = banner_resp.response.rect;

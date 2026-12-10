@@ -3,7 +3,8 @@
 //! and central editor split canvas.
 
 use super::split_canvas::{
-    collect_active_buffer_tabs, render_split_node, SplitCanvasDeps, SplitRenderCtx,
+    collect_active_buffer_tabs, collect_active_diff_tabs, collect_active_image_tabs,
+    render_split_node, SplitCanvasDeps, SplitRenderCtx,
 };
 use super::window_guard::{
     evaluate_focus_loss_autosave, should_prompt_on_exit, should_sync_window_geometry,
@@ -22,7 +23,7 @@ use crate::widgets::icons::{paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{
     macos_titlebar_height, show_macos_titlebar, show_menu_bar, show_navigation_bar,
     show_status_bar, MacTitlebarContext, MacTitlebarOutput, MenuBarContext, MenuBarOutput,
-    StatusBarAction, StatusBarContext,
+    StatusBarAction, StatusBarContext, StatusBarImageInfo,
 };
 use crate::widgets::stripe::{vertical_stripe_button, ToolWindowId};
 use crate::widgets::tabs_and_splits::TabKind;
@@ -564,7 +565,9 @@ impl TextCragApp {
             if !reloaded.is_empty() {
                 for bid in reloaded {
                     self.syntax.invalidate_buffer(bid);
+                    self.workspace.image_cache.invalidate_decoded_only(bid);
                     self.workers.clear_syntax_pending(bid);
+                    self.workers.clear_image_pending_for_buffer(bid);
                     self.invalidate_find_bars_for_buffer(bid);
                     self.request_syntax_refresh(bid);
                 }
@@ -871,18 +874,67 @@ impl TextCragApp {
                 .frame(egui::Frame::NONE.fill(pal.chrome_bg))
                 .show(ctx, |ui| {
                     let active_buf = active_bid.and_then(|id| self.workspace.vfs.get(id));
-                    let active_carets = self
+                    let active_tab = self
                         .workspace
                         .splits
                         .find_group(self.workspace.active_group_id)
-                        .and_then(|g| g.active_tab())
-                        .map(|t| &t.view.carets);
+                        .and_then(|g| g.active_tab());
+                    let active_carets = active_tab.map(|t| &t.view.carets);
+                    let active_image_info =
+                        active_bid
+                            .zip(active_buf)
+                            .zip(active_tab)
+                            .and_then(|((bid, buf), tab)| {
+                                let fmt = self
+                                    .workspace
+                                    .image_cache
+                                    .detect_buffer_image_format(bid, buf)?;
+                                let pure_preview = if fmt.is_svg() {
+                                    tab.view.image_view.svg_mode
+                                        == crate::widgets::image_viewer::SvgViewMode::Preview
+                                } else {
+                                    !tab.view.image_view.show_hex_fallback
+                                };
+                                if !pure_preview {
+                                    return None;
+                                }
+                                let (dimensions, frame_count, file_size_bytes) = self
+                                    .workspace
+                                    .image_cache
+                                    .entries
+                                    .get(&bid)
+                                    .and_then(|e| match &e.state {
+                                        crate::widgets::image_viewer::ImageLoadState::Ready(
+                                            asset,
+                                        ) => Some((
+                                            Some((asset.natural_width, asset.natural_height)),
+                                            asset.frames.len(),
+                                            Some(asset.file_size_bytes),
+                                        )),
+                                        _ => None,
+                                    })
+                                    .unwrap_or((
+                                        None,
+                                        1,
+                                        (buf.disk_len > 0).then_some(buf.disk_len),
+                                    ));
+                                Some(StatusBarImageInfo {
+                                    format_label: fmt.badge_label(),
+                                    dimensions,
+                                    frame_count,
+                                    file_size_bytes,
+                                    zoom_pct: (tab.view.image_view.last_effective_zoom * 100.0)
+                                        .round()
+                                        as u32,
+                                })
+                            });
                     sb_act = show_status_bar(
                         ui,
                         &StatusBarContext {
                             status_msg: &self.runtime.status_msg,
                             active_buf,
                             active_lang,
+                            active_image_info,
                             carets: active_carets,
                             git_branch: self.vcs.cached_branch.as_deref(),
                             indexing,
@@ -1394,6 +1446,59 @@ impl TextCragApp {
                         }
                     }
 
+                    let mut active_img_tabs = Vec::new();
+                    collect_active_image_tabs(&self.workspace.splits, &mut active_img_tabs);
+                    let ppp = ctx.pixels_per_point().max(1.0);
+                    for (bid, svg_mode, show_hex_fallback, last_zoom) in active_img_tabs {
+                        let fmt_opt = self.workspace.vfs.get(bid).and_then(|b| {
+                            self.workspace
+                                .image_cache
+                                .detect_buffer_image_format(bid, b)
+                        });
+                        if let Some(fmt) = fmt_opt {
+                            let wants_image = if fmt.is_svg() {
+                                svg_mode != crate::widgets::image_viewer::SvgViewMode::Code
+                            } else {
+                                !show_hex_fallback
+                            };
+                            if wants_image {
+                                let svg_max_side = if fmt.is_svg() {
+                                    let (nw, nh) = self
+                                        .workspace
+                                        .image_cache
+                                        .entries
+                                        .get(&bid)
+                                        .and_then(|e| match &e.state {
+                                            crate::widgets::image_viewer::ImageLoadState::Ready(
+                                                a,
+                                            ) => Some((
+                                                a.natural_width.max(1) as f32,
+                                                a.natural_height.max(1) as f32,
+                                            )),
+                                            _ => None,
+                                        })
+                                        .unwrap_or((
+                                            crate::widgets::image_viewer::DEFAULT_SVG_RASTER_MAX_SIDE
+                                                as f32,
+                                            crate::widgets::image_viewer::DEFAULT_SVG_RASTER_MAX_SIDE
+                                                as f32,
+                                        ));
+                                    crate::widgets::image_viewer::quantize_svg_raster_max_side(
+                                        nw, nh, last_zoom, ppp,
+                                    )
+                                } else {
+                                    0
+                                };
+                                self.request_buffer_image_refresh(bid, svg_max_side);
+                            }
+                        }
+                    }
+                    let mut active_diff_tabs = Vec::new();
+                    collect_active_diff_tabs(&self.workspace.splits, &mut active_diff_tabs);
+                    for did in active_diff_tabs {
+                        self.request_diff_image_refreshes(did, ppp);
+                    }
+
                     let avail = ui.available_rect_before_wrap();
                     self.commit_unfocused_diff_inline_edits(ctx);
                     self.request_diff_tab_staged_hunks_refresh();
@@ -1408,6 +1513,7 @@ impl TextCragApp {
                             cfg: &self.cfg,
                             keymap: &self.keymap,
                             vfs: &mut self.workspace.vfs,
+                            image_cache: &mut self.workspace.image_cache,
                             active_group_id: self.workspace.active_group_id,
                             nav_history: &mut self.workspace.nav_history,
                             syntax: &self.syntax,
@@ -1415,6 +1521,7 @@ impl TextCragApp {
                             diff_merge: &mut self.diff_merge,
                             focus: self.panels.focus,
                             any_modal_open,
+                            window_focused: self.runtime.currently_focused,
                             in_memory_mode: self.runtime.in_memory_mode,
                         };
                         render_split_node(

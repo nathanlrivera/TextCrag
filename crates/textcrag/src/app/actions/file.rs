@@ -46,6 +46,8 @@ impl TextCragApp {
                 self.workers.bump_git_repo_gen();
                 self.workers.bump_git_refresh_gen();
                 self.workers.clear_syntax_trees();
+                self.workspace.image_cache.clear_decoded();
+                self.workers.clear_all_image_pending();
                 self.panels.clear_project_ui_state();
                 self.modals.clear_git_dialogs_for_project_close();
                 self.modals.find_in_files.cancel_in_flight();

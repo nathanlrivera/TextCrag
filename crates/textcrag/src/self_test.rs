@@ -530,6 +530,42 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
         "Native titlebar should render right-aligned 'Search All...' chip"
     );
 
+    // Verify native image & SVG decoding end-to-end inside headless UI frames.
+    let ico_path = root.join("self_test_icon.ico");
+    std::fs::write(&ico_path, encode_brand_ico(&[16]))
+        .map_err(|e| format!("Failed to write self-test ICO: {e}"))?;
+    app.open_file_at(&ico_path, None, None);
+    let ico_bid = app
+        .active_buffer_id()
+        .ok_or_else(|| "Expected active buffer for self-test ICO".to_string())?;
+    let _ = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    ensure!(
+        matches!(
+            app.workspace.image_cache.entries.get(&ico_bid).map(|e| &e.state),
+            Some(crate::widgets::image_viewer::ImageLoadState::Ready(a)) if a.natural_width == 16 && a.natural_height == 16
+        ),
+        "Self-test ICO image should decode to Ready 16x16"
+    );
+
+    let svg_path = root.join("self_test_badge.svg");
+    std::fs::write(
+        &svg_path,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"32\"><rect width=\"64\" height=\"32\" fill=\"#4a88c7\"/></svg>",
+    )
+    .map_err(|e| format!("Failed to write self-test SVG: {e}"))?;
+    app.open_file_at(&svg_path, None, None);
+    let svg_bid = app
+        .active_buffer_id()
+        .ok_or_else(|| "Expected active buffer for self-test SVG".to_string())?;
+    let _ = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    ensure!(
+        matches!(
+            app.workspace.image_cache.entries.get(&svg_bid).map(|e| &e.state),
+            Some(crate::widgets::image_viewer::ImageLoadState::Ready(a)) if a.natural_width == 64 && a.natural_height == 32
+        ),
+        "Self-test SVG image should decode to Ready 64x32"
+    );
+
     // Verify symbol & emoji glyph coverage on embedded Proportional and Monospace fonts.
     let prop_font = egui::FontId::proportional(crag_core::AppConfig::default().ui_font_size);
     let mono_font = egui::FontId::monospace(14.0);

@@ -1,11 +1,14 @@
 //! Recursive split-tree canvas rendering (horizontal/vertical draggable dividers, tab groups,
 //! document viewports, empty-editor watermark) and deferred UI action application for [`TextCragApp`].
 
-use super::state::{DiffMergeRegistry, SyntaxCacheState, VcsState};
+use super::state::{DiffMergeRegistry, ImageCacheState, SyntaxCacheState, VcsState};
 use super::{FocusTarget, TextCragApp};
 use crate::theme::ThemePalette;
 use crate::widgets::editor_viewport::{
     show_editor_viewport, EditorViewState, EditorViewportContext, EditorViewportOutcome,
+};
+use crate::widgets::image_viewer::{
+    show_image_viewer, show_svg_code_header, ImageLoadState, ImageViewerCtx, SvgViewMode,
 };
 use crate::widgets::stripe::ToolWindowId;
 use crate::widgets::tabs_and_splits::{
@@ -47,6 +50,7 @@ pub(super) enum SplitUiAction {
     StepDiffSeries(DiffTabId, isize),
     ExportFilteredLogToTab(BufferId, Arc<Vec<usize>>),
     ToggleFollowTail(BufferId),
+    CopyImage(Arc<egui::ColorImage>),
 }
 
 /// Per-frame mutable context threaded through recursive split-tree rendering.
@@ -61,6 +65,7 @@ pub(super) struct SplitCanvasDeps<'a> {
     pub(super) cfg: &'a AppConfig,
     pub(super) keymap: &'a KeymapRegistry,
     pub(super) vfs: &'a mut WorkspaceVfs,
+    pub(super) image_cache: &'a mut ImageCacheState,
     pub(super) active_group_id: u64,
     pub(super) nav_history: &'a mut NavHistory,
     pub(super) syntax: &'a SyntaxCacheState,
@@ -68,7 +73,52 @@ pub(super) struct SplitCanvasDeps<'a> {
     pub(super) diff_merge: &'a mut DiffMergeRegistry,
     pub(super) focus: FocusTarget,
     pub(super) any_modal_open: bool,
+    pub(super) window_focused: bool,
     pub(super) in_memory_mode: bool,
+}
+
+/// Collects `(buffer_id, svg_mode, show_hex_fallback, last_effective_zoom)` for active buffer tabs
+/// across all leaf groups so background image/SVG decode requests run before mutably borrowing `splits`.
+pub(super) fn collect_active_image_tabs(
+    node: &SplitNode,
+    out: &mut Vec<(BufferId, SvgViewMode, bool, f32)>,
+) {
+    match node {
+        SplitNode::Branch { left, right, .. } => {
+            collect_active_image_tabs(left, out);
+            collect_active_image_tabs(right, out);
+        }
+        SplitNode::Leaf(group) => {
+            if let Some(tab) = group.active_tab() {
+                if let TabKind::Buffer(bid) = tab.kind {
+                    out.push((
+                        bid,
+                        tab.view.image_view.svg_mode,
+                        tab.view.image_view.show_hex_fallback,
+                        tab.view.image_view.last_effective_zoom,
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// Collects active [`DiffTabId`]s across all leaf groups so visual image diff decodes run before
+/// mutably borrowing `splits`.
+pub(super) fn collect_active_diff_tabs(node: &SplitNode, out: &mut Vec<DiffTabId>) {
+    match node {
+        SplitNode::Branch { left, right, .. } => {
+            collect_active_diff_tabs(left, out);
+            collect_active_diff_tabs(right, out);
+        }
+        SplitNode::Leaf(group) => {
+            if let Some(tab) = group.active_tab() {
+                if let TabKind::Diff(did) = tab.kind {
+                    out.push(did);
+                }
+            }
+        }
+    }
 }
 
 /// Collects `(buffer_id, needs_fresh_syntax, show_blame)` for every currently active buffer tab
@@ -475,6 +525,215 @@ fn render_leaf_group(
 }
 
 fn render_buffer_tab(
+    ui: &mut Ui,
+    gid: u64,
+    bid: BufferId,
+    view: &mut EditorViewState,
+    is_active_group: bool,
+    deps: &mut SplitCanvasDeps<'_>,
+    sctx: &mut SplitRenderCtx<'_>,
+) {
+    let pal = sctx.pal;
+    let is_focused = is_active_group && deps.focus == FocusTarget::Editor && !deps.any_modal_open;
+    let img_fmt_opt = deps
+        .vfs
+        .get(bid)
+        .and_then(|b| deps.image_cache.detect_buffer_image_format(bid, b));
+
+    // Pure raster image viewer (unless user explicitly switched to Hex preview after an error)
+    if let Some(fmt) = img_fmt_opt {
+        if fmt.is_raster() && !view.image_view.show_hex_fallback {
+            let is_binary_fallback = deps.vfs.get(bid).is_some_and(|b| b.is_binary);
+            let fallback_loading = ImageLoadState::Loading;
+            let mut fallback_tex = None;
+            let (load_state, tex_slot) = match deps.image_cache.entries.get_mut(&bid) {
+                Some(entry) => (&entry.state, &mut entry.texture),
+                None => (&fallback_loading, &mut fallback_tex),
+            };
+            let iv_out = show_image_viewer(
+                ui,
+                load_state,
+                tex_slot,
+                &mut view.image_view,
+                &ImageViewerCtx {
+                    id_salt: ui.id().with(("img_vp", gid, bid.0)),
+                    format_hint: fmt,
+                    is_svg: false,
+                    is_binary_fallback_available: is_binary_fallback,
+                    is_focused,
+                    allow_input: !deps.any_modal_open,
+                    allow_animate: deps.window_focused && !deps.any_modal_open,
+                    pal,
+                },
+            );
+            if !deps.any_modal_open {
+                if iv_out.clicked_focus {
+                    sctx.actions.push(SplitUiAction::FocusGroup(gid));
+                }
+                if let Some(img) = iv_out.copy_image {
+                    sctx.actions.push(SplitUiAction::CopyImage(img));
+                }
+                if iv_out.switch_to_hex {
+                    view.image_view.show_hex_fallback = true;
+                }
+            }
+            return;
+        }
+        if fmt.is_svg() {
+            match view.image_view.svg_mode {
+                SvgViewMode::Preview => {
+                    let fallback_loading = ImageLoadState::Loading;
+                    let mut fallback_tex = None;
+                    let (load_state, tex_slot) = match deps.image_cache.entries.get_mut(&bid) {
+                        Some(entry) => (&entry.state, &mut entry.texture),
+                        None => (&fallback_loading, &mut fallback_tex),
+                    };
+                    let iv_out = show_image_viewer(
+                        ui,
+                        load_state,
+                        tex_slot,
+                        &mut view.image_view,
+                        &ImageViewerCtx {
+                            id_salt: ui.id().with(("svg_vp", gid, bid.0)),
+                            format_hint: fmt,
+                            is_svg: true,
+                            is_binary_fallback_available: false,
+                            is_focused,
+                            allow_input: !deps.any_modal_open,
+                            allow_animate: false,
+                            pal,
+                        },
+                    );
+                    if !deps.any_modal_open {
+                        if iv_out.clicked_focus {
+                            sctx.actions.push(SplitUiAction::FocusGroup(gid));
+                        }
+                        if let Some(img) = iv_out.copy_image {
+                            sctx.actions.push(SplitUiAction::CopyImage(img));
+                        }
+                    }
+                    return;
+                }
+                SvgViewMode::Code => {
+                    if show_svg_code_header(ui, &mut view.image_view, !deps.any_modal_open, pal) {
+                        sctx.actions.push(SplitUiAction::FocusGroup(gid));
+                    }
+                    // Fall through to standard `show_editor_viewport` below.
+                }
+                SvgViewMode::Split => {
+                    let full_r = ui.available_rect_before_wrap();
+                    let ratio = view.image_view.svg_split_ratio.clamp(0.15, 0.85);
+                    let split_x = (full_r.min.x + full_r.width() * ratio).round();
+                    let left_r = Rect::from_min_max(full_r.min, Pos2::new(split_x, full_r.max.y));
+                    let right_r =
+                        Rect::from_min_max(Pos2::new(split_x + 1.0, full_r.min.y), full_r.max);
+
+                    let mut left_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt(("svg_split_code", gid, bid.0))
+                            .max_rect(left_r)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    left_ui.set_clip_rect(left_r.intersect(ui.clip_rect()));
+                    left_ui.spacing_mut().item_spacing.y = 0.0;
+                    render_text_editor_buffer_tab(
+                        &mut left_ui,
+                        gid,
+                        bid,
+                        view,
+                        is_active_group,
+                        deps,
+                        sctx,
+                    );
+
+                    let hit_half = (4.0 * pal.m.scale).round().max(4.0);
+                    let hit = Rect::from_min_max(
+                        Pos2::new(split_x - hit_half, full_r.min.y),
+                        Pos2::new(split_x + hit_half, full_r.max.y),
+                    );
+                    let sep_resp = ui.interact(
+                        hit,
+                        ui.id().with(("svg_split_div", gid, bid.0)),
+                        egui::Sense::click_and_drag(),
+                    );
+                    let hot = !deps.any_modal_open && (sep_resp.hovered() || sep_resp.dragged());
+                    if hot {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    }
+                    if !deps.any_modal_open {
+                        if sep_resp.double_clicked() {
+                            view.image_view.svg_split_ratio = 0.5;
+                        } else if sep_resp.dragged() && full_r.width() > 40.0 {
+                            if let Some(pos) = sep_resp.interact_pointer_pos() {
+                                view.image_view.svg_split_ratio =
+                                    ((pos.x - full_r.min.x) / full_r.width()).clamp(0.15, 0.85);
+                            }
+                        }
+                    }
+                    ui.painter().line_segment(
+                        [
+                            Pos2::new(split_x + 0.5, full_r.min.y),
+                            Pos2::new(split_x + 0.5, full_r.max.y),
+                        ],
+                        Stroke::new(
+                            if hot { 3.0_f32 } else { 1.0_f32 },
+                            if hot {
+                                pal.tab_underline
+                            } else {
+                                pal.border_dark
+                            },
+                        ),
+                    );
+
+                    let mut right_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt(("svg_split_preview", gid, bid.0))
+                            .max_rect(right_r)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    right_ui.set_clip_rect(right_r.intersect(ui.clip_rect()));
+                    right_ui.spacing_mut().item_spacing.y = 0.0;
+                    let fallback_loading = ImageLoadState::Loading;
+                    let mut fallback_tex = None;
+                    let (load_state, tex_slot) = match deps.image_cache.entries.get_mut(&bid) {
+                        Some(entry) => (&entry.state, &mut entry.texture),
+                        None => (&fallback_loading, &mut fallback_tex),
+                    };
+                    let iv_out = show_image_viewer(
+                        &mut right_ui,
+                        load_state,
+                        tex_slot,
+                        &mut view.image_view,
+                        &ImageViewerCtx {
+                            id_salt: ui.id().with(("svg_vp", gid, bid.0)),
+                            format_hint: fmt,
+                            is_svg: true,
+                            is_binary_fallback_available: false,
+                            is_focused: false,
+                            allow_input: !deps.any_modal_open,
+                            allow_animate: false,
+                            pal,
+                        },
+                    );
+                    if !deps.any_modal_open {
+                        if iv_out.clicked_focus {
+                            sctx.actions.push(SplitUiAction::FocusGroup(gid));
+                        }
+                        if let Some(img) = iv_out.copy_image {
+                            sctx.actions.push(SplitUiAction::CopyImage(img));
+                        }
+                    }
+                    let _ = ui.allocate_rect(full_r, egui::Sense::hover());
+                    return;
+                }
+            }
+        }
+    }
+
+    render_text_editor_buffer_tab(ui, gid, bid, view, is_active_group, deps, sctx);
+}
+
+fn render_text_editor_buffer_tab(
     ui: &mut Ui,
     gid: u64,
     bid: BufferId,
@@ -1259,6 +1518,10 @@ impl TextCragApp {
             }
             SplitUiAction::ToggleFollowTail(bid) => {
                 self.toggle_follow_tail_for_buffer(bid);
+                true
+            }
+            SplitUiAction::CopyImage(img) => {
+                self.copy_color_image_to_clipboard(&img);
                 true
             }
             SplitUiAction::DispatchActions(acts) => {

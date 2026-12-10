@@ -11,7 +11,7 @@ pub(crate) use modals::FileOpModal;
 
 use self::model::{file_name_lossy, TreeModel, TreeNavKey, TreeRow};
 use crate::theme::{font_ui_medium, paint_list_row_bg, ThemePalette};
-use crate::widgets::icons::{paint_file_icon, paint_icon, UiIcon};
+use crate::widgets::icons::{paint_file_or_image_icon, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator, menu_submenu};
 use crate::widgets::quick_filter::QuickFilterState;
 use crag_core::{ActionId, KeymapRegistry};
@@ -595,12 +595,13 @@ impl ProjectTreeState {
             pal,
         );
 
-        // Crisp folded-corner file icon aligned with directory icon column
+        // Crisp file or image icon aligned with directory icon column
         let icon_x = rect.min.x + 16.0 + indent + (16.0 * pal.m.scale).round();
-        paint_file_icon(
+        paint_file_or_image_icon(
             ui.painter(),
             egui::pos2(icon_x, rect.center().y),
             (pal.m.icon_sz - 1.0).max(13.0),
+            Some(&row.path),
             row.lang
                 .unwrap_or_else(|| crag_syntax::LanguageId::detect(Some(&row.path), "")),
             pal,

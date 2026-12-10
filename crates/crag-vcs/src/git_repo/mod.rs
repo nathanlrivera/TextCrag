@@ -8,7 +8,7 @@ mod history_and_remote;
 mod hunk_staging;
 mod plumbing;
 
-pub use commit::CommitFileDiff;
+pub use commit::{CommitFileDiff, CommitFileRawDiff};
 pub(crate) use plumbing::validate_repo_rel_path;
 
 use crate::diff_engine::{
@@ -18,8 +18,8 @@ use crate::error::VcsResult;
 use crate::git_cli::{git_path, run_git_stdout, run_git_text};
 use plumbing::{
     read_head_blob, read_head_blobs_batched, read_index_blob, read_porcelain_entries,
-    read_raw_head_blob, read_working_file_bounded, read_working_head_blob, BatchHeadBlob,
-    BoundedFileContent,
+    read_raw_head_blob, read_working_file_bounded, read_working_head_blob,
+    resolve_head_rel_for_staged_path, BatchHeadBlob, BoundedFileContent,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -248,6 +248,16 @@ impl GitWorkspace {
         }
         let rel = self.to_rel_path(abs_path)?;
         read_raw_head_blob(&self.workdir, &rel)
+    }
+
+    /// Returns raw `HEAD` bytes for `abs_path`, resolving staged renames back to their original `HEAD` path.
+    pub fn head_file_raw_bytes(&self, abs_path: &Path) -> Option<Vec<u8>> {
+        if !self.is_valid_worktree() {
+            return None;
+        }
+        let rel = self.to_rel_path(abs_path)?;
+        let head_rel = resolve_head_rel_for_staged_path(&self.workdir, &rel);
+        read_raw_head_blob(&self.workdir, &head_rel)
     }
 
     /// Returns the `HEAD` blob for `abs_path` converted to working-tree representation via

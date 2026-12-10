@@ -10,7 +10,7 @@ mod tests;
 pub(crate) use model::{CommitStagingModel, TriState};
 
 use crate::theme::{compact_button, font_ui_medium, paint_list_row_bg, ThemePalette};
-use crate::widgets::icons::{icon_button, paint_file_icon, paint_icon, UiIcon};
+use crate::widgets::icons::{icon_button, paint_file_or_image_icon, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator};
 use crag_core::{ActionId, KeymapRegistry};
 use crag_syntax::LanguageId;
@@ -886,10 +886,11 @@ impl CommitPaneState {
             let ic_sz = (pal.m.icon_sz - 1.0).max(13.0);
             let ic_cx = cb_rect.max.x + 8.0 + ic_sz * 0.5;
             let lang = LanguageId::detect(Some(&f.abs_path), "");
-            paint_file_icon(
+            paint_file_or_image_icon(
                 ui.painter(),
                 Pos2::new(ic_cx, row_r.center().y),
                 ic_sz,
+                Some(&f.abs_path),
                 lang,
                 pal,
             );

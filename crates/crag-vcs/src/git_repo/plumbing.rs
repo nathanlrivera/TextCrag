@@ -393,11 +393,16 @@ pub(super) fn read_head_blobs_batched(
     out
 }
 
-pub(super) fn read_commit_blob(workdir: &Path, rev: &str, rel_path: &str) -> Option<String> {
+pub(super) fn read_raw_commit_blob(workdir: &Path, rev: &str, rel_path: &str) -> Option<Vec<u8>> {
     let rel_norm = rel_path.replace('\\', "/");
     let spec = format!("{rev}:{rel_norm}");
     let out = run_git_raw(workdir, ["cat-file", "blob", &spec], None).ok()?;
-    out.status.success().then(|| decode_blob_text(&out.stdout))
+    out.status.success().then_some(out.stdout)
+}
+
+pub(super) fn read_commit_blob(workdir: &Path, rev: &str, rel_path: &str) -> Option<String> {
+    let raw = read_raw_commit_blob(workdir, rev, rel_path)?;
+    Some(decode_blob_text(&raw))
 }
 
 pub(super) fn read_blob_by_oid(workdir: &Path, oid: &str) -> Option<Vec<u8>> {

@@ -1269,6 +1269,15 @@ pub(crate) const BUILTIN_EDITOR_FONT_LABEL: &str = "IBM Plex Mono (Built-in)";
 /// Builds the verified cross-platform set of 5 embedded fonts:
 /// `IBM Plex Sans` (Regular + Medium proportional UI), `IBM Plex Mono` (built-in default code font),
 /// `Noto Sans Symbols 2` (geometric & technical symbols), and `Noto Emoji` (monochrome emoji).
+pub(crate) const IBM_PLEX_SANS_REGULAR_BYTES: &[u8] =
+    include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf");
+pub(crate) const IBM_PLEX_SANS_MEDIUM_BYTES: &[u8] =
+    include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf");
+pub(crate) const IBM_PLEX_MONO_REGULAR_BYTES: &[u8] =
+    include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf");
+pub(crate) const NOTO_SANS_SYMBOLS_2_BYTES: &[u8] =
+    include_bytes!("../assets/fonts/NotoSansSymbols2-Regular.ttf");
+
 pub(crate) fn embedded_font_definitions() -> FontDefinitions {
     static BASE_FONTS: std::sync::OnceLock<FontDefinitions> = std::sync::OnceLock::new();
     BASE_FONTS
@@ -1277,26 +1286,24 @@ pub(crate) fn embedded_font_definitions() -> FontDefinitions {
 
             // Proportional UI font: bundled IBM Plex Sans Regular.
             let ui_font =
-                FontData::from_static(include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf"))
-                    .tweak(egui::FontTweak {
-                        scale: 1.0,
-                        y_offset_factor: 0.0,
-                        y_offset: 0.0,
-                        baseline_offset_factor: 0.0,
-                    });
+                FontData::from_static(IBM_PLEX_SANS_REGULAR_BYTES).tweak(egui::FontTweak {
+                    scale: 1.0,
+                    y_offset_factor: 0.0,
+                    y_offset: 0.0,
+                    baseline_offset_factor: 0.0,
+                });
             fonts
                 .font_data
                 .insert("ibm_plex_sans".to_owned(), Arc::new(ui_font));
 
             // Proportional UI Medium weight: bundled IBM Plex Sans Medium (500 weight).
             let ui_medium_font =
-                FontData::from_static(include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf"))
-                    .tweak(egui::FontTweak {
-                        scale: 1.0,
-                        y_offset_factor: 0.0,
-                        y_offset: 0.0,
-                        baseline_offset_factor: 0.0,
-                    });
+                FontData::from_static(IBM_PLEX_SANS_MEDIUM_BYTES).tweak(egui::FontTweak {
+                    scale: 1.0,
+                    y_offset_factor: 0.0,
+                    y_offset: 0.0,
+                    baseline_offset_factor: 0.0,
+                });
             fonts
                 .font_data
                 .insert("ibm_plex_sans_medium".to_owned(), Arc::new(ui_medium_font));
@@ -1305,11 +1312,10 @@ pub(crate) fn embedded_font_definitions() -> FontDefinitions {
             // IBM Plex Mono has taller internal leading above caps (0.327 em vs 0.275 em descent),
             // so -0.035 centers cap height optically inside row boxes while keeping descenders inside.
             let mono_font =
-                FontData::from_static(include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf"))
-                    .tweak(egui::FontTweak {
-                        y_offset_factor: -0.035,
-                        ..egui::FontTweak::default()
-                    });
+                FontData::from_static(IBM_PLEX_MONO_REGULAR_BYTES).tweak(egui::FontTweak {
+                    y_offset_factor: -0.035,
+                    ..egui::FontTweak::default()
+                });
             fonts
                 .font_data
                 .insert("ibm_plex_mono".to_owned(), Arc::new(mono_font));
@@ -1317,9 +1323,7 @@ pub(crate) fn embedded_font_definitions() -> FontDefinitions {
             // Cross-platform geometric & technical symbol fallback.
             fonts.font_data.insert(
                 "noto_sans_symbols_2".to_owned(),
-                Arc::new(FontData::from_static(include_bytes!(
-                    "../assets/fonts/NotoSansSymbols2-Regular.ttf"
-                ))),
+                Arc::new(FontData::from_static(NOTO_SANS_SYMBOLS_2_BYTES)),
             );
 
             // Cross-platform monochrome emoji fallback.

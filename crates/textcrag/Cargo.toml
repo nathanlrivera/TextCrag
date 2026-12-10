@@ -20,6 +20,8 @@ parking_lot.workspace = true
 egui.workspace = true
 eframe.workspace = true
 fontdb.workspace = true
+image.workspace = true
+resvg.workspace = true
 raw-window-handle.workspace = true
 rfd.workspace = true
 arboard.workspace = true
@@ -43,7 +45,6 @@ objc2-app-kit = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
-image = { version = "0.25", default-features = false, features = ["png"] }
 tempfile.workspace = true
 
 [lints]

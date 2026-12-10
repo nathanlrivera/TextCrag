@@ -1,5 +1,6 @@
 //! Shared test harness and modular test suites for [`super::GitWorkspace`].
 
+mod binary_blobs;
 mod branches_merge_ops;
 mod commit_and_partial;
 mod discovery_and_status;

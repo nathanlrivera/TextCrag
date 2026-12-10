@@ -15,6 +15,9 @@ use crate::tool_windows::commit_pane::CommitPaneState;
 use crate::tool_windows::find_results::FindResultsState;
 use crate::tool_windows::git_log_pane::GitLogPaneState;
 use crate::tool_windows::project_tree::ProjectTreeState;
+use crate::widgets::image_viewer::{
+    detect_image_format, CachedImageTexture, ImageFormatKind, ImageLoadState,
+};
 use crate::widgets::stripe::ToolWindowId;
 use crate::widgets::tabs_and_splits::{DiffTabId, MergeTabId, SplitNode, TabGroup, TabKind};
 
@@ -86,6 +89,57 @@ pub(crate) enum PendingEncodingAction {
     },
 }
 
+/// Explicit cache key for a decoded buffer image asset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BufferImageKey {
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) disk_len: u64,
+    pub(crate) buffer_version: u64,
+    pub(crate) svg_raster_max_side: u32,
+}
+
+/// Cached decode state & uploaded GPU texture slot for a single open image/SVG buffer.
+pub(crate) struct BufferImageEntry {
+    pub(crate) key: BufferImageKey,
+    pub(crate) state: ImageLoadState,
+    pub(crate) texture: Option<CachedImageTexture>,
+}
+
+/// Lifecycle-managed cache of decoded buffer images and in-memory revision image payloads.
+#[derive(Default)]
+pub(crate) struct ImageCacheState {
+    pub(crate) entries: HashMap<BufferId, BufferImageEntry>,
+    /// Raw bytes for ephemeral/in-memory image buffers (such as Git History revisions).
+    pub(crate) in_memory_bytes: HashMap<BufferId, (ImageFormatKind, Arc<[u8]>)>,
+}
+
+impl ImageCacheState {
+    pub(crate) fn detect_buffer_image_format(
+        &self,
+        bid: BufferId,
+        buf: &TextBuffer,
+    ) -> Option<ImageFormatKind> {
+        if let Some((fmt, _)) = self.in_memory_bytes.get(&bid) {
+            return Some(*fmt);
+        }
+        let path_hint = buf.path.as_deref().unwrap_or_else(|| Path::new(&buf.title));
+        detect_image_format(Some(path_hint), None)
+    }
+
+    pub(crate) fn invalidate_buffer(&mut self, bid: BufferId) {
+        self.entries.remove(&bid);
+        self.in_memory_bytes.remove(&bid);
+    }
+
+    pub(crate) fn invalidate_decoded_only(&mut self, bid: BufferId) {
+        self.entries.remove(&bid);
+    }
+
+    pub(crate) fn clear_decoded(&mut self) {
+        self.entries.clear();
+    }
+}
+
 /// Open buffers, project root, split/tab tree, navigation history, and workspace file index.
 pub(crate) struct WorkspaceState {
     pub(crate) vfs: WorkspaceVfs,
@@ -98,6 +152,7 @@ pub(crate) struct WorkspaceState {
     pub(crate) closed_tab_carets: HashMap<PathBuf, (usize, usize)>,
     pub(crate) ephemeral_buffers: HashSet<BufferId>,
     pub(crate) workspace_index: WorkspaceIndex,
+    pub(crate) image_cache: ImageCacheState,
 }
 
 impl Default for WorkspaceState {
@@ -113,6 +168,7 @@ impl Default for WorkspaceState {
             closed_tab_carets: HashMap::new(),
             ephemeral_buffers: HashSet::new(),
             workspace_index: WorkspaceIndex::new(),
+            image_cache: ImageCacheState::default(),
         }
     }
 }
@@ -553,6 +609,8 @@ pub(crate) struct RuntimeHostState {
     pub(crate) deferred_tail_autosave: HashMap<BufferId, DeferredTailAutoSave>,
     #[cfg(test)]
     pub(crate) test_persistence_dir: Option<PathBuf>,
+    #[cfg(test)]
+    pub(crate) last_copied_image_dims: Option<(usize, usize)>,
 }
 
 impl RuntimeHostState {
@@ -605,6 +663,8 @@ impl RuntimeHostState {
             deferred_tail_autosave: HashMap::new(),
             #[cfg(test)]
             test_persistence_dir: None,
+            #[cfg(test)]
+            last_copied_image_dims: None,
         }
     }
 }

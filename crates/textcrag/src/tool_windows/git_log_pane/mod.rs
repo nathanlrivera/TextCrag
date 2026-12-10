@@ -18,7 +18,7 @@ use self::model::{
 pub(crate) use self::model::{GitPaneTab, HistoryTabState};
 use crate::popups::code_popups::{paint_modal_footer, ModalDialog};
 use crate::theme::{dialog_button, font_ui_medium, paint_list_row_bg, ThemePalette};
-use crate::widgets::icons::{icon_button, paint_file_icon, UiIcon};
+use crate::widgets::icons::{icon_button, paint_file_or_image_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator, menu_submenu};
 use crag_syntax::LanguageId;
 use crag_vcs::{
@@ -1106,10 +1106,11 @@ impl GitLogPaneState {
                             let lang = LanguageId::detect(Some(Path::new(rel)), "");
                             let ic_c =
                                 Pos2::new(fr.min.x + 16.0 + pal.m.icon_sz * 0.5, fr.center().y);
-                            paint_file_icon(
+                            paint_file_or_image_icon(
                                 ui.painter(),
                                 ic_c,
                                 (pal.m.icon_sz - 1.0).max(13.0),
+                                Some(Path::new(rel)),
                                 lang,
                                 pal,
                             );

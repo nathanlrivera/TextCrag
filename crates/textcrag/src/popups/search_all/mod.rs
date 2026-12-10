@@ -9,7 +9,7 @@ use crate::popups::code_popups::clicked_outside_window;
 use crate::theme::{
     font_ui_medium, paint_list_row_bg, paint_modal_scrim, paint_shortcut_keycaps, ThemePalette,
 };
-use crate::widgets::icons::{icon_button, paint_file_icon, paint_icon, UiIcon};
+use crate::widgets::icons::{icon_button, paint_file_or_image_icon, paint_icon, UiIcon};
 use crag_core::{ActionId, AppConfig, KeymapPreset, KeymapRegistry, ThemeKind};
 use crag_syntax::{LanguageId, WorkspaceIndex};
 use egui::{Color32, CornerRadius, FontId, Key, Margin, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -524,10 +524,11 @@ fn render_result_row(
             path, display, sub, ..
         } => {
             let lang = LanguageId::detect(Some(path.as_path()), "");
-            paint_file_icon(
+            paint_file_or_image_icon(
                 ui.painter(),
                 Pos2::new(rect.min.x + 22.0, rect.center().y),
                 (pal.m.icon_sz - 1.0).max(13.0),
+                Some(path.as_path()),
                 lang,
                 pal,
             );

@@ -222,6 +222,7 @@ impl TextCragApp {
                 self.modals.search_all.open_with(SearchAllTab::Files);
             }
             ActionId::GotoLine => {
+                self.ensure_active_svg_code_visible();
                 let mut lc = (1, 1);
                 self.with_active_editor(|buf, tab, _, _| {
                     let (l, c) = buf.char_to_line_col(tab.view.carets.primary().head);

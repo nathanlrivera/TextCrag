@@ -334,6 +334,36 @@ impl DiffTabState {
         let modal_open = crate::theme::background_blocked_by_modal(ui);
         ui.spacing_mut().item_spacing.x = if compact_tb { 6.0 } else { 8.0 };
 
+        if let Some(ref mut im) = self.image_diff {
+            if im.is_svg {
+                let seg_h = (toolbar_h - 10.0).max(20.0);
+                if crate::widgets::image_viewer::toolbar_segment_button(
+                    ui,
+                    "Visual",
+                    im.visual_mode,
+                    "Switch to side-by-side visual SVG diff",
+                    seg_h,
+                    pal,
+                ) && !modal_open
+                {
+                    im.visual_mode = true;
+                    out.clicked_focus = true;
+                }
+                if crate::widgets::image_viewer::toolbar_segment_button(
+                    ui,
+                    "XML Diff",
+                    !im.visual_mode,
+                    "Side-by-side / Unified XML text diff",
+                    seg_h,
+                    pal,
+                ) && !modal_open
+                {
+                    im.visual_mode = false;
+                    out.clicked_focus = true;
+                }
+            }
+        }
+
         let count = self.cached_diff.changed_indices.len();
         let (ic_r, _) =
             ui.allocate_exact_size(Vec2::splat((pal.m.icon_sz - 1.0).max(14.0)), Sense::hover());
@@ -871,6 +901,10 @@ impl DiffTabState {
             pal,
         } = *render_ctx;
         let mut out = DiffTabOutput::default();
+        if self.is_visual_image_diff_active() {
+            self.show_visual_image_diff_in_tab(ui, render_ctx, &mut out);
+            return out;
+        }
         let modal_open = crate::theme::background_blocked_by_modal(ui);
         let cur_frame_nr = ui.ctx().cumulative_pass_nr();
         let pointer_gesture_active = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());

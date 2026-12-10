@@ -12,9 +12,9 @@ mod window_guard;
 mod workers;
 
 pub(crate) use state::{
-    DeferredTailAutoSave, DiffMergeRegistry, FocusTarget, ModalState, PanelDockState,
-    PendingCloseAction, PendingEncodingAction, PendingGitConfirm, RuntimeHostState,
-    SyntaxCacheState, VcsState, WorkspaceState,
+    BufferImageEntry, BufferImageKey, DeferredTailAutoSave, DiffMergeRegistry, FocusTarget,
+    ModalState, PanelDockState, PendingCloseAction, PendingEncodingAction, PendingGitConfirm,
+    RuntimeHostState, SyntaxCacheState, VcsState, WorkspaceState,
 };
 pub(crate) use workers::{BackgroundWorkers, CachedBufferLanguage};
 
@@ -38,7 +38,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use workers::{
-    execute_git_job, CommitOutcome, GitJob, GitResult, SyntaxInputKey, SyntaxJob, SyntaxResult,
+    execute_git_job, CommitOutcome, GitJob, GitResult, ImageDecodeJob, ImageDecodeResult,
+    ImageDecodeSource, ImageDecodeTarget, SyntaxInputKey, SyntaxJob, SyntaxResult,
 };
 
 fn absolutize_cli_path(path: &Path) -> PathBuf {
@@ -347,7 +348,7 @@ impl TextCragApp {
         self.drain_background_results();
     }
 
-    /// Drains all completed background syntax, Git, and Follow Tail results into UI caches.
+    /// Drains all completed background syntax, Git, Follow Tail, and image decode results into UI caches.
     pub(crate) fn drain_background_results(&mut self) {
         for res in self.workers.drain_syntax_results() {
             self.apply_syntax_result(res);
@@ -358,6 +359,380 @@ impl TextCragApp {
         for res in self.workers.drain_tail_results() {
             self.apply_tail_result(res);
         }
+        for res in self.workers.drain_image_results() {
+            self.apply_image_result(res);
+        }
+    }
+
+    fn apply_image_result(&mut self, res: ImageDecodeResult) {
+        if !self
+            .workers
+            .is_latest_image_result(res.target, res.request_gen)
+        {
+            return;
+        }
+        match res.target {
+            ImageDecodeTarget::Buffer(bid) => {
+                let Some(key) = res.buffer_key else {
+                    return;
+                };
+                let matches_buf = self.workspace.vfs.get(bid).is_some_and(|b| {
+                    b.path == key.path
+                        && b.disk_len == key.disk_len
+                        && b.version == key.buffer_version
+                });
+                if !matches_buf {
+                    return;
+                }
+                let state = match res.outcome {
+                    Ok(asset) => crate::widgets::image_viewer::ImageLoadState::Ready(asset),
+                    Err(err) => crate::widgets::image_viewer::ImageLoadState::Error(err),
+                };
+                let prev_tex = self
+                    .workspace
+                    .image_cache
+                    .entries
+                    .remove(&bid)
+                    .and_then(|e| e.texture);
+                self.workspace.image_cache.entries.insert(
+                    bid,
+                    BufferImageEntry {
+                        key,
+                        state,
+                        texture: prev_tex,
+                    },
+                );
+            }
+            ImageDecodeTarget::DiffSide { did, is_right } => {
+                if let Some(diff) = self.diff_merge.diff_tabs.get_mut(&did) {
+                    if let Some(ref mut im) = diff.image_diff {
+                        im.apply_decoded_side(is_right, res.diff_generation, res.outcome);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn request_diff_image_refreshes(&mut self, did: DiffTabId, ppp: f32) {
+        let mut jobs = Vec::new();
+        if let Some(diff) = self.diff_merge.diff_tabs.get_mut(&did) {
+            let left_ver = diff.left_buf.version;
+            let right_ver = diff.right_buf.version;
+            let Some(ref mut im) = diff.image_diff else {
+                return;
+            };
+            if !im.visual_mode {
+                return;
+            }
+            let diff_gen = im.generation;
+            let zoom = im.shared_view.last_effective_zoom;
+
+            for is_right in [false, true] {
+                let target = ImageDecodeTarget::DiffSide { did, is_right };
+                let (side, buf_ref, buf_ver) = if is_right {
+                    (&mut im.right, &diff.right_buf, right_ver)
+                } else {
+                    (&mut im.left, &diff.left_buf, left_ver)
+                };
+                match &side.source {
+                    crate::popups::diff_and_merge::ImageDiffSideSource::Missing => {}
+                    crate::popups::diff_and_merge::ImageDiffSideSource::LiveSvgBuffer {
+                        path_hint,
+                    } => {
+                        let (nw, nh) = side.ready_asset().map_or(
+                            (
+                                crate::widgets::image_viewer::DEFAULT_SVG_RASTER_MAX_SIDE as f32,
+                                crate::widgets::image_viewer::DEFAULT_SVG_RASTER_MAX_SIDE as f32,
+                            ),
+                            |a| {
+                                (
+                                    a.natural_width.max(1) as f32,
+                                    a.natural_height.max(1) as f32,
+                                )
+                            },
+                        );
+                        let max_side = crate::widgets::image_viewer::quantize_svg_raster_max_side(
+                            nw, nh, zoom, ppp,
+                        );
+                        if side.last_svg_version == buf_ver
+                            && side.last_svg_max_side == max_side
+                            && !matches!(
+                                side.state,
+                                crate::widgets::image_viewer::ImageLoadState::Loading
+                            )
+                        {
+                            continue;
+                        }
+                        if self.workers.is_image_pending(target)
+                            && side.last_svg_version == buf_ver
+                            && side.last_svg_max_side == max_side
+                        {
+                            continue;
+                        }
+                        side.last_svg_version = buf_ver;
+                        side.last_svg_max_side = max_side;
+                        jobs.push(ImageDecodeJob {
+                            target,
+                            request_gen: 0,
+                            buffer_key: None,
+                            diff_generation: diff_gen,
+                            source: ImageDecodeSource::SvgText {
+                                text: Arc::from(buf_ref.text()),
+                                path_hint: path_hint.clone(),
+                                raster_max_side: max_side,
+                            },
+                            load_system_fonts: !self.runtime.in_memory_mode,
+                        });
+                    }
+                    crate::popups::diff_and_merge::ImageDiffSideSource::DiskPath(path) => {
+                        let is_svg =
+                            crate::widgets::image_viewer::detect_image_format_from_path(path)
+                                .is_some_and(crate::widgets::image_viewer::ImageFormatKind::is_svg);
+                        let max_side = if is_svg {
+                            let (nw, nh) = side.ready_asset().map_or(
+                                (
+                                    crate::widgets::image_viewer::DEFAULT_SVG_RASTER_MAX_SIDE
+                                        as f32,
+                                    crate::widgets::image_viewer::DEFAULT_SVG_RASTER_MAX_SIDE
+                                        as f32,
+                                ),
+                                |a| {
+                                    (
+                                        a.natural_width.max(1) as f32,
+                                        a.natural_height.max(1) as f32,
+                                    )
+                                },
+                            );
+                            crate::widgets::image_viewer::quantize_svg_raster_max_side(
+                                nw, nh, zoom, ppp,
+                            )
+                        } else {
+                            0
+                        };
+                        let already_done = !matches!(
+                            side.state,
+                            crate::widgets::image_viewer::ImageLoadState::Loading
+                        ) && (!is_svg || side.last_svg_max_side == max_side);
+                        if already_done || self.workers.is_image_pending(target) {
+                            continue;
+                        }
+                        if is_svg {
+                            side.last_svg_max_side = max_side;
+                        }
+                        jobs.push(ImageDecodeJob {
+                            target,
+                            request_gen: 0,
+                            buffer_key: None,
+                            diff_generation: diff_gen,
+                            source: ImageDecodeSource::DiskPath {
+                                path: path.clone(),
+                                svg_raster_max_side: max_side,
+                            },
+                            load_system_fonts: !self.runtime.in_memory_mode,
+                        });
+                    }
+                    crate::popups::diff_and_merge::ImageDiffSideSource::RawBytes {
+                        bytes,
+                        path_hint,
+                        format_hint,
+                    } => {
+                        let is_svg = format_hint
+                            .is_some_and(crate::widgets::image_viewer::ImageFormatKind::is_svg)
+                            || path_hint.as_deref().is_some_and(|p| {
+                                crate::widgets::image_viewer::detect_image_format_from_path(p)
+                                    .is_some_and(
+                                        crate::widgets::image_viewer::ImageFormatKind::is_svg,
+                                    )
+                            });
+                        let max_side = if is_svg {
+                            let (nw, nh) = side.ready_asset().map_or(
+                                (
+                                    crate::widgets::image_viewer::DEFAULT_SVG_RASTER_MAX_SIDE
+                                        as f32,
+                                    crate::widgets::image_viewer::DEFAULT_SVG_RASTER_MAX_SIDE
+                                        as f32,
+                                ),
+                                |a| {
+                                    (
+                                        a.natural_width.max(1) as f32,
+                                        a.natural_height.max(1) as f32,
+                                    )
+                                },
+                            );
+                            crate::widgets::image_viewer::quantize_svg_raster_max_side(
+                                nw, nh, zoom, ppp,
+                            )
+                        } else {
+                            0
+                        };
+                        let already_done = !matches!(
+                            side.state,
+                            crate::widgets::image_viewer::ImageLoadState::Loading
+                        ) && (!is_svg || side.last_svg_max_side == max_side);
+                        if already_done || self.workers.is_image_pending(target) {
+                            continue;
+                        }
+                        if is_svg {
+                            side.last_svg_max_side = max_side;
+                        }
+                        jobs.push(ImageDecodeJob {
+                            target,
+                            request_gen: 0,
+                            buffer_key: None,
+                            diff_generation: diff_gen,
+                            source: ImageDecodeSource::RawBytes {
+                                bytes: Arc::clone(bytes),
+                                path_hint: path_hint.clone(),
+                                format_hint: *format_hint,
+                                svg_raster_max_side: max_side,
+                            },
+                            load_system_fonts: !self.runtime.in_memory_mode,
+                        });
+                    }
+                }
+            }
+        }
+        for job in jobs {
+            if let Some(res) = self.workers.submit_image_decode(job) {
+                self.apply_image_result(res);
+            }
+        }
+    }
+
+    pub(super) fn request_buffer_image_refresh(&mut self, bid: BufferId, svg_raster_max_side: u32) {
+        let Some(buf) = self.workspace.vfs.get(bid) else {
+            return;
+        };
+        let Some(fmt) = self
+            .workspace
+            .image_cache
+            .detect_buffer_image_format(bid, buf)
+        else {
+            return;
+        };
+        let target_max_side = if fmt.is_svg() {
+            svg_raster_max_side.clamp(64, 4096)
+        } else {
+            0
+        };
+        let key = BufferImageKey {
+            path: buf.path.clone(),
+            disk_len: buf.disk_len,
+            buffer_version: buf.version,
+            svg_raster_max_side: target_max_side,
+        };
+        if self
+            .workspace
+            .image_cache
+            .entries
+            .get(&bid)
+            .is_some_and(|e| {
+                e.key == key
+                    && !matches!(
+                        e.state,
+                        crate::widgets::image_viewer::ImageLoadState::Loading
+                    )
+            })
+        {
+            return;
+        }
+        let target = ImageDecodeTarget::Buffer(bid);
+        if self.workers.is_image_pending(target)
+            && self
+                .workspace
+                .image_cache
+                .entries
+                .get(&bid)
+                .is_some_and(|e| e.key == key)
+        {
+            return;
+        }
+
+        let source = if fmt.is_svg() {
+            ImageDecodeSource::SvgText {
+                text: Arc::from(buf.text()),
+                path_hint: buf.path.clone(),
+                raster_max_side: target_max_side,
+            }
+        } else if let Some((mem_fmt, bytes)) = self.workspace.image_cache.in_memory_bytes.get(&bid)
+        {
+            ImageDecodeSource::RawBytes {
+                bytes: Arc::clone(bytes),
+                path_hint: buf.path.clone(),
+                format_hint: Some(*mem_fmt),
+                svg_raster_max_side: target_max_side,
+            }
+        } else if let Some(path) = buf.path.clone() {
+            ImageDecodeSource::DiskPath {
+                path,
+                svg_raster_max_side: target_max_side,
+            }
+        } else {
+            return;
+        };
+
+        // Keep an existing Ready SVG image visible while a sharper zoom bucket decodes off-thread
+        // so zooming never flashes a loading placeholder.
+        let keep_ready_while_rerastering = fmt.is_svg()
+            && self
+                .workspace
+                .image_cache
+                .entries
+                .get(&bid)
+                .is_some_and(|e| {
+                    e.key.path == key.path
+                        && e.key.buffer_version == key.buffer_version
+                        && matches!(
+                            e.state,
+                            crate::widgets::image_viewer::ImageLoadState::Ready(_)
+                        )
+                });
+        if !keep_ready_while_rerastering {
+            self.workspace.image_cache.entries.insert(
+                bid,
+                BufferImageEntry {
+                    key: key.clone(),
+                    state: crate::widgets::image_viewer::ImageLoadState::Loading,
+                    texture: None,
+                },
+            );
+        } else if let Some(entry) = self.workspace.image_cache.entries.get_mut(&bid) {
+            entry.key = key.clone();
+        }
+
+        let job = ImageDecodeJob {
+            target,
+            request_gen: 0,
+            buffer_key: Some(key),
+            diff_generation: 0,
+            source,
+            load_system_fonts: !self.runtime.in_memory_mode,
+        };
+        if let Some(res) = self.workers.submit_image_decode(job) {
+            self.apply_image_result(res);
+        }
+    }
+
+    pub(super) fn copy_color_image_to_clipboard(&mut self, img: &egui::ColorImage) {
+        let width = img.size[0];
+        let height = img.size[1];
+        let rgba = crate::widgets::image_viewer::color_image_to_unmultiplied_rgba(img);
+        if let Some(ref mut cb) = self.runtime.system_clipboard {
+            let data = arboard::ImageData {
+                width,
+                height,
+                bytes: std::borrow::Cow::Owned(rgba),
+            };
+            if let Err(err) = cb.set_image(data) {
+                self.runtime.status_msg = format!("Failed to copy image: {err}");
+                return;
+            }
+        }
+        #[cfg(test)]
+        {
+            self.runtime.last_copied_image_dims = Some((width, height));
+        }
+        self.runtime.status_msg = format!("Copied image ({width} x {height}) to clipboard");
     }
 
     pub(super) fn toggle_follow_tail_for_buffer(&mut self, bid: BufferId) {
@@ -611,6 +986,8 @@ impl TextCragApp {
         self.syntax.clear_all();
         self.workers.clear_all_syntax_pending();
         self.workers.clear_syntax_trees();
+        self.workspace.image_cache.clear_decoded();
+        self.workers.clear_all_image_pending();
         self.workspace.invalidate_all_find_bars();
         n
     }
@@ -727,6 +1104,28 @@ impl TextCragApp {
                         .into_iter()
                         .map(|(p, head, working)| (p, (head, working)))
                         .collect();
+                    let image_head_refresh_targets: Vec<(DiffTabId, PathBuf)> = self
+                        .diff_merge
+                        .diff_tabs
+                        .iter()
+                        .filter_map(|(&did, diff)| {
+                            if diff.is_dirty()
+                                || !diff
+                                    .dedup_key
+                                    .as_deref()
+                                    .is_some_and(|k| k.starts_with("git_head:"))
+                            {
+                                return None;
+                            }
+                            let p = diff.target_right_path.as_ref()?;
+                            crate::widgets::image_viewer::detect_image_format_from_path(p)
+                                .map(|_| (did, p.clone()))
+                        })
+                        .collect();
+                    for (did, p) in image_head_refresh_targets {
+                        self.attach_working_tree_image_diff(did, &p);
+                    }
+
                     for diff in self.diff_merge.diff_tabs.values_mut() {
                         if !diff.is_dirty()
                             && diff
@@ -763,6 +1162,28 @@ impl TextCragApp {
                             }
                         }
                     }
+                }
+
+                let image_head_refresh_targets: Vec<(DiffTabId, PathBuf)> = self
+                    .diff_merge
+                    .diff_tabs
+                    .iter()
+                    .filter_map(|(&did, diff)| {
+                        if diff.is_dirty()
+                            || !diff
+                                .dedup_key
+                                .as_deref()
+                                .is_some_and(|k| k.starts_with("git_head:"))
+                        {
+                            return None;
+                        }
+                        let p = diff.target_right_path.as_ref()?;
+                        crate::widgets::image_viewer::detect_image_format_from_path(p)
+                            .map(|_| (did, p.clone()))
+                    })
+                    .collect();
+                for (did, p) in image_head_refresh_targets {
+                    self.attach_working_tree_image_diff(did, &p);
                 }
 
                 for diff in self.diff_merge.diff_tabs.values_mut() {
@@ -1463,12 +1884,14 @@ impl TextCragApp {
     pub(super) fn evict_buffer_and_caches(&mut self, bid: BufferId) {
         self.workspace.vfs.remove_buffer(bid);
         self.workspace.ephemeral_buffers.remove(&bid);
+        self.workspace.image_cache.invalidate_buffer(bid);
         self.syntax.invalidate_buffer(bid);
         self.vcs.invalidate_buffer(bid);
         self.workers.clear_syntax_pending(bid);
         self.workers.remove_syntax_tree(bid);
         self.workers.clear_gutter_pending(bid);
         self.workers.remove_tail_buffer(bid);
+        self.workers.clear_image_pending_for_buffer(bid);
         self.runtime.deferred_tail_autosave.remove(&bid);
     }
 
@@ -1526,8 +1949,10 @@ impl TextCragApp {
 
     pub(super) fn clamp_open_carets_and_invalidate(&mut self, bid: BufferId) {
         self.syntax.invalidate_buffer(bid);
+        self.workspace.image_cache.invalidate_decoded_only(bid);
         self.workers.clear_syntax_pending(bid);
         self.workers.remove_syntax_tree(bid);
+        self.workers.clear_image_pending_for_buffer(bid);
         self.workspace.invalidate_find_bars_for_buffer(bid);
         let Some(max_ch) = self.workspace.vfs.get(bid).map(TextBuffer::len_chars) else {
             return;
@@ -1604,6 +2029,12 @@ impl TextCragApp {
                 self.open_buffer_in_active_group(bid);
                 if let Some(l) = line {
                     let c = col.unwrap_or(0);
+                    let is_svg_buf = self.workspace.vfs.get(bid).is_some_and(|b| {
+                        self.workspace
+                            .image_cache
+                            .detect_buffer_image_format(bid, b)
+                            .is_some_and(crate::widgets::image_viewer::ImageFormatKind::is_svg)
+                    });
                     if let Some(buf) = self.workspace.vfs.get(bid) {
                         let ch = buf.line_col_to_char(l, c);
                         let lh = editor_line_height(&self.cfg);
@@ -1613,6 +2044,13 @@ impl TextCragApp {
                             .find_group_mut(self.workspace.active_group_id)
                             .and_then(|g| g.active_tab_mut())
                         {
+                            if is_svg_buf
+                                && tab.view.image_view.svg_mode
+                                    == crate::widgets::image_viewer::SvgViewMode::Preview
+                            {
+                                tab.view.image_view.svg_mode =
+                                    crate::widgets::image_viewer::SvgViewMode::Code;
+                            }
                             let col_mode = tab.view.carets.column_mode;
                             tab.view.carets =
                                 CaretSet::from_carets(vec![Caret::point(ch)], 0, col_mode);

@@ -6,11 +6,15 @@ use super::helpers::{
     remap_path_with_prefix, select_diff_target_side, step_series_index,
 };
 use crate::app::{FocusTarget, TextCragApp};
-use crate::popups::diff_and_merge::{DiffFileSeries, DiffPaneSpec, DiffTabSpec, DiffTabState};
+use crate::popups::diff_and_merge::{
+    DiffFileSeries, DiffImageState, DiffPaneSpec, DiffTabSpec, DiffTabState, ImageDiffSideSource,
+};
+use crate::widgets::image_viewer::{detect_image_format_from_path, ImageFormatKind};
 use crate::widgets::tabs_and_splits::DiffTabId;
 use crag_core::{CaretSet, TextBuffer};
 use crag_vcs::ThreeWayDocument;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 impl TextCragApp {
     /// Opens or focuses a two-way diff document tab described by `spec`, deduplicating by
@@ -100,12 +104,156 @@ impl TextCragApp {
 
     pub(in crate::app) fn gc_unused_diff_tabs(&mut self) {
         let splits = &self.workspace.splits;
-        self.diff_merge
+        let removed: Vec<DiffTabId> = self
+            .diff_merge
             .diff_tabs
-            .retain(|&did, _| splits.contains_diff_tab(did));
+            .keys()
+            .copied()
+            .filter(|&did| !splits.contains_diff_tab(did))
+            .collect();
+        for did in removed {
+            self.diff_merge.diff_tabs.remove(&did);
+            self.workers.clear_image_pending_for_diff(did);
+        }
         let tabs = &self.diff_merge.diff_tabs;
         self.workers
             .retain_diff_staged_pending(|did| tabs.contains_key(&did));
+    }
+
+    pub(in crate::app) fn attach_image_diff_sources(
+        &mut self,
+        did: DiffTabId,
+        is_svg: bool,
+        left: ImageDiffSideSource,
+        right: ImageDiffSideSource,
+    ) {
+        self.workers.clear_image_pending_for_diff(did);
+        if let Some(diff) = self.diff_merge.diff_tabs.get_mut(&did) {
+            if let Some(ref mut existing) = diff.image_diff {
+                existing.replace_sources(is_svg, left, right);
+            } else {
+                diff.image_diff = Some(DiffImageState::new(is_svg, left, right));
+            }
+        }
+    }
+
+    pub(in crate::app) fn attach_working_tree_image_diff(
+        &mut self,
+        did: DiffTabId,
+        abs_path: &Path,
+    ) {
+        let Some(fmt) = detect_image_format_from_path(abs_path) else {
+            return;
+        };
+        let is_svg = fmt.is_svg();
+        let left = if is_svg {
+            let has_head = self
+                .vcs
+                .git
+                .as_ref()
+                .and_then(|g| g.head_file_raw_bytes(abs_path))
+                .is_some();
+            if has_head {
+                ImageDiffSideSource::LiveSvgBuffer {
+                    path_hint: Some(abs_path.to_path_buf()),
+                }
+            } else {
+                ImageDiffSideSource::Missing
+            }
+        } else {
+            match self
+                .vcs
+                .git
+                .as_ref()
+                .and_then(|g| g.head_file_raw_bytes(abs_path))
+            {
+                Some(bytes) => ImageDiffSideSource::RawBytes {
+                    bytes: Arc::from(bytes),
+                    path_hint: Some(abs_path.to_path_buf()),
+                    format_hint: Some(fmt),
+                },
+                None => ImageDiffSideSource::Missing,
+            }
+        };
+        let right = if is_svg {
+            if abs_path.is_file() || self.workspace.vfs.id_for_path(abs_path).is_some() {
+                ImageDiffSideSource::LiveSvgBuffer {
+                    path_hint: Some(abs_path.to_path_buf()),
+                }
+            } else {
+                ImageDiffSideSource::Missing
+            }
+        } else if abs_path.is_file() {
+            ImageDiffSideSource::DiskPath(abs_path.to_path_buf())
+        } else {
+            ImageDiffSideSource::Missing
+        };
+        self.attach_image_diff_sources(did, is_svg, left, right);
+    }
+
+    pub(in crate::app) fn attach_commit_image_diff(
+        &mut self,
+        did: DiffTabId,
+        oid: &str,
+        rel_path: &str,
+    ) {
+        let Some(fmt) = detect_image_format_from_path(Path::new(rel_path)) else {
+            return;
+        };
+        let raw_opt = self
+            .vcs
+            .git
+            .as_ref()
+            .and_then(|g| g.commit_file_raw_diff_details(oid, rel_path).ok());
+        let Some(raw) = raw_opt else {
+            return;
+        };
+        let is_svg = fmt.is_svg();
+        let left_path_hint = raw.old_path.as_deref().map(PathBuf::from);
+        let right_path_hint = Some(PathBuf::from(rel_path));
+        let left = match raw.old_bytes {
+            Some(bytes) => ImageDiffSideSource::RawBytes {
+                bytes: Arc::from(bytes),
+                path_hint: left_path_hint,
+                format_hint: Some(fmt),
+            },
+            None => ImageDiffSideSource::Missing,
+        };
+        let right = match raw.new_bytes {
+            Some(bytes) => ImageDiffSideSource::RawBytes {
+                bytes: Arc::from(bytes),
+                path_hint: right_path_hint,
+                format_hint: Some(fmt),
+            },
+            None => ImageDiffSideSource::Missing,
+        };
+        self.attach_image_diff_sources(did, is_svg, left, right);
+    }
+
+    pub(in crate::app) fn attach_compare_paths_image_diff(
+        &mut self,
+        did: DiffTabId,
+        p1: &Path,
+        p2: &Path,
+    ) {
+        let f1 = detect_image_format_from_path(p1);
+        let f2 = detect_image_format_from_path(p2);
+        if f1.is_none() && f2.is_none() {
+            return;
+        }
+        let is_svg = f1 == Some(ImageFormatKind::Svg) && f2 == Some(ImageFormatKind::Svg);
+        let side_for = |p: &Path, f: Option<ImageFormatKind>| {
+            if f == Some(ImageFormatKind::Svg) {
+                ImageDiffSideSource::LiveSvgBuffer {
+                    path_hint: Some(p.to_path_buf()),
+                }
+            } else if p.is_file() {
+                ImageDiffSideSource::DiskPath(p.to_path_buf())
+            } else {
+                ImageDiffSideSource::Missing
+            }
+        };
+        self.attach_image_diff_sources(did, is_svg, side_for(p1, f1), side_for(p2, f2));
     }
 
     pub(in crate::app) fn apply_diff_changes(
@@ -516,6 +664,7 @@ impl TextCragApp {
             left_target_baseline,
             existed_dirty,
         );
+        self.attach_compare_paths_image_diff(did, p1, p2);
         did
     }
 
@@ -573,6 +722,14 @@ impl TextCragApp {
                     left_target_baseline,
                     existed_dirty,
                 );
+                if let Some(ref ed_p) = self
+                    .diff_merge
+                    .diff_tabs
+                    .get(&did)
+                    .and_then(|d| d.target_right_path.clone())
+                {
+                    self.attach_compare_paths_image_diff(did, other_path, ed_p);
+                }
                 return;
             }
         }
@@ -685,6 +842,29 @@ impl TextCragApp {
                 for p in paths.iter_mut() {
                     if let Some(np) = remap_path_with_prefix(p, &old_canon, &new_canon) {
                         *p = np;
+                    }
+                }
+            }
+            if let Some(ref mut im) = diff.image_diff {
+                for side in [&mut im.left, &mut im.right] {
+                    match &mut side.source {
+                        ImageDiffSideSource::DiskPath(p) => {
+                            if let Some(np) = remap_path_with_prefix(p, &old_canon, &new_canon) {
+                                *p = np;
+                                changed = true;
+                            }
+                        }
+                        ImageDiffSideSource::LiveSvgBuffer { path_hint }
+                        | ImageDiffSideSource::RawBytes { path_hint, .. } => {
+                            if let Some(ref p) = path_hint.clone() {
+                                if let Some(np) = remap_path_with_prefix(p, &old_canon, &new_canon)
+                                {
+                                    *path_hint = Some(np);
+                                    changed = true;
+                                }
+                            }
+                        }
+                        ImageDiffSideSource::Missing => {}
                     }
                 }
             }
@@ -832,6 +1012,14 @@ impl TextCragApp {
                         index: new_idx,
                     });
                 }
+                if let Some(target_p) = self
+                    .diff_merge
+                    .diff_tabs
+                    .get(&did)
+                    .and_then(|d| d.target_right_path.clone())
+                {
+                    self.attach_working_tree_image_diff(did, &target_p);
+                }
             }
             DiffFileSeries::Commit { oid, rel_paths, .. } => {
                 let rel = rel_paths[new_idx].clone();
@@ -876,11 +1064,12 @@ impl TextCragApp {
                         d.syntax_path_hint = Some(PathBuf::from(&rel));
                         d.pending_scroll_to_first_hunk = true;
                         d.nav_series = Some(DiffFileSeries::Commit {
-                            oid,
+                            oid: oid.clone(),
                             rel_paths,
                             index: new_idx,
                         });
                     }
+                    self.attach_commit_image_diff(did, &oid, &rel);
                 }
             }
         }

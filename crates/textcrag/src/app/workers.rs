@@ -7,7 +7,12 @@
 //! synchronously through the exact same execution and result-application pipeline, or tests
 //! can opt into real async threads via `BackgroundWorkers::set_sync_mode`.
 
+use super::state::BufferImageKey;
 use crate::popups::diff_and_merge::StagedHunkKey;
+use crate::widgets::image_viewer::{
+    decode_image_bytes, decode_image_from_path, decode_svg_bytes, DecodedImageAsset,
+    ImageFormatKind,
+};
 use crate::widgets::tabs_and_splits::DiffTabId;
 use crag_core::ropey::Rope;
 use crag_core::{
@@ -1149,8 +1154,172 @@ impl Drop for TailWorkerHandle {
     }
 }
 
-/// Manages background syntax, Git, and Follow Tail worker threads, request deduplication,
-/// and generation guards for [`super::TextCragApp`].
+/// Logical target of an off-thread image decode request (used for coalescing superseded jobs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum ImageDecodeTarget {
+    Buffer(BufferId),
+    DiffSide { did: DiffTabId, is_right: bool },
+}
+
+/// Input bytes or disk path decoded off the UI thread.
+#[derive(Debug, Clone)]
+pub(super) enum ImageDecodeSource {
+    DiskPath {
+        path: PathBuf,
+        svg_raster_max_side: u32,
+    },
+    RawBytes {
+        bytes: Arc<[u8]>,
+        path_hint: Option<PathBuf>,
+        format_hint: Option<ImageFormatKind>,
+        svg_raster_max_side: u32,
+    },
+    SvgText {
+        text: Arc<str>,
+        path_hint: Option<PathBuf>,
+        raster_max_side: u32,
+    },
+}
+
+/// Background image decode request.
+#[derive(Debug, Clone)]
+pub(super) struct ImageDecodeJob {
+    pub(super) target: ImageDecodeTarget,
+    pub(super) request_gen: u64,
+    pub(super) buffer_key: Option<BufferImageKey>,
+    pub(super) diff_generation: u64,
+    pub(super) source: ImageDecodeSource,
+    pub(super) load_system_fonts: bool,
+}
+
+/// Completed image decode result delivered back to the UI thread.
+#[derive(Debug)]
+pub(super) struct ImageDecodeResult {
+    pub(super) target: ImageDecodeTarget,
+    pub(super) request_gen: u64,
+    pub(super) buffer_key: Option<BufferImageKey>,
+    pub(super) diff_generation: u64,
+    pub(super) outcome: Result<Arc<DecodedImageAsset>, String>,
+}
+
+fn execute_image_decode_job(job: ImageDecodeJob) -> ImageDecodeResult {
+    let decoded = match job.source {
+        ImageDecodeSource::DiskPath {
+            path,
+            svg_raster_max_side,
+        } => decode_image_from_path(&path, svg_raster_max_side, job.load_system_fonts),
+        ImageDecodeSource::RawBytes {
+            bytes,
+            path_hint,
+            format_hint,
+            svg_raster_max_side,
+        } => decode_image_bytes(
+            &bytes,
+            path_hint.as_deref(),
+            format_hint,
+            svg_raster_max_side,
+            job.load_system_fonts,
+        ),
+        ImageDecodeSource::SvgText {
+            text,
+            path_hint,
+            raster_max_side,
+        } => decode_svg_bytes(
+            text.as_bytes(),
+            path_hint.as_deref(),
+            raster_max_side,
+            job.load_system_fonts,
+        ),
+    };
+    ImageDecodeResult {
+        target: job.target,
+        request_gen: job.request_gen,
+        buffer_key: job.buffer_key,
+        diff_generation: job.diff_generation,
+        outcome: decoded.map(Arc::new),
+    }
+}
+
+struct ImageWorkerHandle {
+    tx: Option<Sender<ImageDecodeJob>>,
+    rx: Receiver<ImageDecodeResult>,
+    in_flight: Arc<AtomicUsize>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl ImageWorkerHandle {
+    fn spawn(repaint_ctx: Arc<Mutex<Option<egui::Context>>>) -> Self {
+        let (job_tx, job_rx) = unbounded::<ImageDecodeJob>();
+        let (res_tx, res_rx) = unbounded::<ImageDecodeResult>();
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let in_flight_bg = Arc::clone(&in_flight);
+
+        let join = thread::Builder::new()
+            .name("textcrag-image-worker".into())
+            .spawn(move || {
+                while let Ok(first) = job_rx.recv() {
+                    let mut latest_by_target: HashMap<ImageDecodeTarget, ImageDecodeJob> =
+                        HashMap::new();
+                    let mut order: Vec<ImageDecodeTarget> = Vec::new();
+                    let mut dropped = 0usize;
+                    let mut push_job = |job: ImageDecodeJob| {
+                        let target = job.target;
+                        if latest_by_target.insert(target, job).is_some() {
+                            dropped += 1;
+                        } else {
+                            order.push(target);
+                        }
+                    };
+                    push_job(first);
+                    while let Ok(next) = job_rx.try_recv() {
+                        push_job(next);
+                    }
+                    if dropped > 0 {
+                        in_flight_bg.fetch_sub(dropped, Ordering::AcqRel);
+                    }
+                    for target in order {
+                        if let Some(job) = latest_by_target.remove(&target) {
+                            let res = execute_image_decode_job(job);
+                            let _ = res_tx.send(res);
+                            in_flight_bg.fetch_sub(1, Ordering::AcqRel);
+                            wake_ui(&repaint_ctx);
+                        }
+                    }
+                }
+            })
+            .ok();
+
+        Self {
+            tx: Some(job_tx),
+            rx: res_rx,
+            in_flight,
+            join,
+        }
+    }
+
+    fn send(&self, job: ImageDecodeJob) {
+        if let Some(ref tx) = self.tx {
+            self.in_flight.fetch_add(1, Ordering::AcqRel);
+            if tx.send(job).is_err() {
+                self.in_flight.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+    }
+}
+
+impl Drop for ImageWorkerHandle {
+    fn drop(&mut self) {
+        drop(self.tx.take());
+        if cfg!(test) {
+            if let Some(handle) = self.join.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
+/// Manages background syntax, Git, Follow Tail, and image-decode worker threads,
+/// request deduplication, and generation guards for [`super::TextCragApp`].
 pub(crate) struct BackgroundWorkers {
     sync_mode: bool,
     repaint_ctx: Arc<Mutex<Option<egui::Context>>>,
@@ -1158,6 +1327,10 @@ pub(crate) struct BackgroundWorkers {
     syntax: Option<SyntaxWorkerHandle>,
     git: Option<GitWorkerHandle>,
     tail: Option<TailWorkerHandle>,
+    image: Option<ImageWorkerHandle>,
+    pending_image: HashMap<ImageDecodeTarget, u64>,
+    latest_image_gen: HashMap<ImageDecodeTarget, u64>,
+    next_image_gen: u64,
     pending_syntax: HashMap<BufferId, (u64, SyntaxInputKey)>,
     latest_syntax_gen: HashMap<BufferId, u64>,
     next_syntax_gen: u64,
@@ -1202,6 +1375,10 @@ impl BackgroundWorkers {
             syntax: None,
             git: None,
             tail: None,
+            image: None,
+            pending_image: HashMap::new(),
+            latest_image_gen: HashMap::new(),
+            next_image_gen: 1,
             pending_syntax: HashMap::new(),
             latest_syntax_gen: HashMap::new(),
             next_syntax_gen: 1,
@@ -1251,6 +1428,8 @@ impl BackgroundWorkers {
             self.syntax = None;
             self.git = None;
             self.tail = None;
+            self.image = None;
+            self.pending_image.clear();
             self.pending_syntax.clear();
             self.pending_tail.clear();
             self.held_tail_outstanding.clear();
@@ -1506,7 +1685,85 @@ impl BackgroundWorkers {
             .tail
             .as_ref()
             .is_some_and(|w| w.in_flight.load(Ordering::Acquire) > 0);
-        syn_busy || git_busy || tail_busy
+        let img_busy = self
+            .image
+            .as_ref()
+            .is_some_and(|w| w.in_flight.load(Ordering::Acquire) > 0);
+        syn_busy || git_busy || tail_busy || img_busy
+    }
+
+    fn alloc_image_gen_for(&mut self, target: ImageDecodeTarget) -> u64 {
+        let gen = self.next_image_gen;
+        self.next_image_gen = self.next_image_gen.wrapping_add(1).max(1);
+        self.latest_image_gen.insert(target, gen);
+        gen
+    }
+
+    pub(super) fn is_latest_image_result(
+        &self,
+        target: ImageDecodeTarget,
+        request_gen: u64,
+    ) -> bool {
+        self.latest_image_gen.get(&target) == Some(&request_gen)
+    }
+
+    pub(super) fn is_image_pending(&self, target: ImageDecodeTarget) -> bool {
+        self.pending_image.contains_key(&target)
+    }
+
+    pub(super) fn clear_image_pending_for_buffer(&mut self, bid: BufferId) {
+        let target = ImageDecodeTarget::Buffer(bid);
+        self.pending_image.remove(&target);
+        let _ = self.alloc_image_gen_for(target);
+    }
+
+    pub(super) fn clear_image_pending_for_diff(&mut self, did: DiffTabId) {
+        for is_right in [false, true] {
+            let target = ImageDecodeTarget::DiffSide { did, is_right };
+            self.pending_image.remove(&target);
+            let _ = self.alloc_image_gen_for(target);
+        }
+    }
+
+    pub(super) fn clear_all_image_pending(&mut self) {
+        self.pending_image.clear();
+        let targets: Vec<ImageDecodeTarget> = self.latest_image_gen.keys().copied().collect();
+        for target in targets {
+            let _ = self.alloc_image_gen_for(target);
+        }
+    }
+
+    pub(super) fn submit_image_decode(
+        &mut self,
+        mut job: ImageDecodeJob,
+    ) -> Option<ImageDecodeResult> {
+        let target = job.target;
+        let gen = self.alloc_image_gen_for(target);
+        job.request_gen = gen;
+        if self.sync_mode {
+            self.pending_image.remove(&target);
+            return Some(execute_image_decode_job(job));
+        }
+        self.pending_image.insert(target, gen);
+        let repaint = Arc::clone(&self.repaint_ctx);
+        let worker = self
+            .image
+            .get_or_insert_with(|| ImageWorkerHandle::spawn(repaint));
+        worker.send(job);
+        None
+    }
+
+    pub(super) fn drain_image_results(&mut self) -> Vec<ImageDecodeResult> {
+        let mut out = Vec::new();
+        if let Some(ref worker) = self.image {
+            while let Ok(res) = worker.rx.try_recv() {
+                if self.pending_image.get(&res.target) == Some(&res.request_gen) {
+                    self.pending_image.remove(&res.target);
+                }
+                out.push(res);
+            }
+        }
+        out
     }
 
     pub(super) fn submit_syntax(&mut self, mut job: SyntaxJob) -> Option<SyntaxResult> {

@@ -6,7 +6,8 @@ use super::{
     status_bar_pill_button,
 };
 use crate::theme::{font_ui_medium, ThemePalette};
-use crate::widgets::icons::{paint_file_icon, paint_icon, UiIcon};
+use crate::widgets::icons::{paint_file_or_image_icon, paint_icon, UiIcon};
+use crate::widgets::image_viewer::format_byte_size;
 use crag_core::{AppConfig, CaretSet, FileEncoding, IndentStyle, LineEnding, TextBuffer};
 use crag_syntax::LanguageId;
 use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -196,10 +197,11 @@ pub(crate) fn show_navigation_bar(
                         .layout_no_wrap(seg.label.clone(), font, pal.text_bright);
                     let w = crumb_pad + ic_sz + 6.0 + g.size().x + crumb_pad;
                     let (r, _) = ui.allocate_exact_size(Vec2::new(w, crumb_h), Sense::hover());
-                    paint_file_icon(
+                    paint_file_or_image_icon(
                         ui.painter(),
                         Pos2::new(r.min.x + crumb_pad + ic_sz * 0.5, r.center().y),
                         ic_sz,
+                        Some(seg.path.as_path()),
                         lang,
                         pal,
                     );
@@ -221,11 +223,22 @@ pub(crate) fn show_navigation_bar(
     open_file_req
 }
 
+/// Read-only status-bar metadata shown when the active tab is displaying a pure image preview.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StatusBarImageInfo {
+    pub(crate) format_label: &'static str,
+    pub(crate) dimensions: Option<(u32, u32)>,
+    pub(crate) frame_count: usize,
+    pub(crate) file_size_bytes: Option<u64>,
+    pub(crate) zoom_pct: u32,
+}
+
 /// Borrowed inputs for rendering the footer status bar.
 pub(crate) struct StatusBarContext<'a> {
     pub(crate) status_msg: &'a str,
     pub(crate) active_buf: Option<&'a TextBuffer>,
     pub(crate) active_lang: Option<LanguageId>,
+    pub(crate) active_image_info: Option<StatusBarImageInfo>,
     pub(crate) carets: Option<&'a CaretSet>,
     pub(crate) git_branch: Option<&'a str>,
     pub(crate) indexing: bool,
@@ -415,7 +428,44 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
             paint_status_sep(ui, pal);
         }
 
-        if let Some(buf) = ctx.active_buf {
+        if let Some(img_info) = ctx.active_image_info {
+            let font = FontId::proportional(pal.m.font_sm);
+            ui.label(
+                egui::RichText::new(format!("{}%", img_info.zoom_pct))
+                    .font(font.clone())
+                    .color(pal.text_primary),
+            );
+            paint_status_sep(ui, pal);
+            if let Some(sz) = img_info.file_size_bytes {
+                ui.label(
+                    egui::RichText::new(format_byte_size(sz))
+                        .font(font.clone())
+                        .color(pal.text_muted),
+                );
+                paint_status_sep(ui, pal);
+            }
+            if img_info.frame_count > 1 {
+                ui.label(
+                    egui::RichText::new(format!("{} frames", img_info.frame_count))
+                        .font(font.clone())
+                        .color(pal.text_muted),
+                );
+                paint_status_sep(ui, pal);
+            }
+            if let Some((w, h)) = img_info.dimensions {
+                ui.label(
+                    egui::RichText::new(format!("{w} x {h} px"))
+                        .font(font.clone())
+                        .color(pal.text_primary),
+                );
+                paint_status_sep(ui, pal);
+            }
+            ui.label(
+                egui::RichText::new(img_info.format_label)
+                    .font(font_ui_medium(pal.m.font_sm))
+                    .color(pal.text_accent),
+            );
+        } else if let Some(buf) = ctx.active_buf {
             // Read-Only lock toggle (vector icon)
             let (lock_ic, lock_col, lock_tip) = if buf.read_only {
                 (

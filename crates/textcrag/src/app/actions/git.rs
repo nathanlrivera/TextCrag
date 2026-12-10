@@ -193,7 +193,7 @@ impl TextCragApp {
                                 text: &working,
                                 editable: true,
                             },
-                            target_right_path: Some(p),
+                            target_right_path: Some(p.clone()),
                         });
                         if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
                             if !d.is_dirty() {
@@ -208,6 +208,7 @@ impl TextCragApp {
                                 d.staged_hunk_ids_key = None;
                             }
                         }
+                        self.attach_working_tree_image_diff(did, &p);
                     } else {
                         let start_dir = self.active_start_dir();
                         if let Some(picked) = self.pick_file_dialog(start_dir.as_deref()) {

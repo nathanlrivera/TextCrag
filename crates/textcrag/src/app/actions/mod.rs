@@ -385,6 +385,90 @@ impl TextCragApp {
         }
     }
 
+    pub(super) fn active_pure_image_preview_frame(
+        &self,
+    ) -> Option<std::sync::Arc<egui::ColorImage>> {
+        let tab = self
+            .workspace
+            .splits
+            .find_group(self.workspace.active_group_id)
+            .and_then(|g| g.active_tab())?;
+        let bid = tab.buffer_id()?;
+        let buf = self.workspace.vfs.get(bid)?;
+        let fmt = self
+            .workspace
+            .image_cache
+            .detect_buffer_image_format(bid, buf)?;
+        let pure_preview = if fmt.is_svg() {
+            tab.view.image_view.svg_mode == crate::widgets::image_viewer::SvgViewMode::Preview
+        } else {
+            !tab.view.image_view.show_hex_fallback
+        };
+        if !pure_preview {
+            return None;
+        }
+        let entry = self.workspace.image_cache.entries.get(&bid)?;
+        let crate::widgets::image_viewer::ImageLoadState::Ready(ref asset) = entry.state else {
+            return None;
+        };
+        asset
+            .frame_image(tab.view.image_view.current_frame)
+            .cloned()
+    }
+
+    pub(super) fn is_active_buffer_pure_image_preview(&self) -> bool {
+        let Some(tab) = self
+            .workspace
+            .splits
+            .find_group(self.workspace.active_group_id)
+            .and_then(|g| g.active_tab())
+        else {
+            return false;
+        };
+        let Some(bid) = tab.buffer_id() else {
+            return false;
+        };
+        let Some(buf) = self.workspace.vfs.get(bid) else {
+            return false;
+        };
+        let Some(fmt) = self
+            .workspace
+            .image_cache
+            .detect_buffer_image_format(bid, buf)
+        else {
+            return false;
+        };
+        if fmt.is_svg() {
+            tab.view.image_view.svg_mode == crate::widgets::image_viewer::SvgViewMode::Preview
+        } else {
+            !tab.view.image_view.show_hex_fallback
+        }
+    }
+
+    pub(super) fn ensure_active_svg_code_visible(&mut self) {
+        let is_svg = self.active_buffer_id().is_some_and(|bid| {
+            self.workspace.vfs.get(bid).is_some_and(|b| {
+                self.workspace
+                    .image_cache
+                    .detect_buffer_image_format(bid, b)
+                    .is_some_and(crate::widgets::image_viewer::ImageFormatKind::is_svg)
+            })
+        });
+        if !is_svg {
+            return;
+        }
+        if let Some(tab) = self
+            .workspace
+            .splits
+            .find_group_mut(self.workspace.active_group_id)
+            .and_then(|g| g.active_tab_mut())
+        {
+            if tab.view.image_view.svg_mode == crate::widgets::image_viewer::SvgViewMode::Preview {
+                tab.view.image_view.svg_mode = crate::widgets::image_viewer::SvgViewMode::Code;
+            }
+        }
+    }
+
     pub(super) fn with_active_text_view<F>(&mut self, op: TextViewOp, f: F)
     where
         F: FnOnce(
@@ -402,6 +486,9 @@ impl TextCragApp {
             .map(|t| t.kind);
         match active_kind {
             Some(TabKind::Buffer(_)) => {
+                if self.is_active_buffer_pure_image_preview() {
+                    return;
+                }
                 self.with_active_editor_inner(
                     op == TextViewOp::BufferEdit,
                     |buf, tab, lang, cfg| {
@@ -424,7 +511,7 @@ impl TextCragApp {
             }
             Some(TabKind::Diff(did)) => {
                 if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
-                    if d.editing_unified_line.is_some() {
+                    if d.editing_unified_line.is_some() || d.is_visual_image_diff_active() {
                         return;
                     }
                     let mutates_buffer = op != TextViewOp::ReadOnly;

@@ -20,8 +20,9 @@ pub use git_graph::{
     PathHistoryPage, PathHistoryQuery, RefBadge, RefKind,
 };
 pub use git_repo::{
-    BlameLine, BranchInfo, ChangedFileEntry, CommitFileDiff, FileVcsStatus, GitResetMode,
-    GitWorkspace, PartialCommitFile, StashEntry, WorkingTreeSnapshot, MAX_CHANGED_FILE_DIFF_BYTES,
+    BlameLine, BranchInfo, ChangedFileEntry, CommitFileDiff, CommitFileRawDiff, FileVcsStatus,
+    GitResetMode, GitWorkspace, PartialCommitFile, StashEntry, WorkingTreeSnapshot,
+    MAX_CHANGED_FILE_DIFF_BYTES,
 };
 pub use merge3::{
     merge_non_overlapping_blobs, MergeRegion, MergeRegionKind, MergeResolution, ThreeWayDocument,

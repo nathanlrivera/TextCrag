@@ -3,10 +3,12 @@
 //! and square un-squished icon buttons across toolbars, headers, tabs, trees, and stripes.
 
 use crate::theme::ThemePalette;
+use crate::widgets::image_viewer::detect_image_format_from_path;
 use crag_syntax::LanguageId;
 use egui::{
     epaint::PathShape, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
 };
+use std::path::Path;
 
 #[cfg(test)]
 mod tests;
@@ -37,6 +39,8 @@ pub(crate) enum UiIcon {
     WarningTriangle,
     CollapseFold,
     JumpToSource,
+    Play,
+    Pause,
 }
 
 /// Paints a 1:1 square vector UI icon centered at `center` on a 16×16 grid.
@@ -329,6 +333,69 @@ pub(crate) fn paint_icon(painter: &Painter, center: Pos2, size: f32, icon: UiIco
                 s,
             ));
         }
+        UiIcon::Play => {
+            let tri = vec![p(-3.8, -5.0), p(5.2, 0.0), p(-3.8, 5.0)];
+            painter.add(Shape::convex_polygon(tri, color, Stroke::NONE));
+        }
+        UiIcon::Pause => {
+            let left_bar = Rect::from_min_max(p(-4.2, -4.8), p(-1.2, 4.8));
+            let right_bar = Rect::from_min_max(p(1.2, -4.8), p(4.2, 4.8));
+            painter.rect_filled(left_bar, 0.8, color);
+            painter.rect_filled(right_bar, 0.8, color);
+        }
+    }
+}
+
+/// Paints a 16×16 crisp landscape image-file icon with a subtle accent mountain silhouette.
+pub(crate) fn paint_image_file_icon(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    is_svg: bool,
+    pal: &ThemePalette,
+) {
+    let sz = size.round().max(13.0);
+    let c = Pos2::new(center.x.round(), center.y.round());
+    let u = sz / 16.0;
+    let p = |dx: f32, dy: f32| Pos2::new(c.x + dx * u, c.y + dy * u);
+
+    let accent = if is_svg {
+        Color32::from_rgb(232, 168, 72)
+    } else {
+        Color32::from_rgb(98, 186, 178)
+    };
+    let edge = pal.text_muted;
+    let thin = Stroke::new((1.15 * u).clamp(1.0, 1.6), edge);
+    let accent_stroke = Stroke::new((1.2 * u).clamp(1.0, 1.6), accent);
+
+    let frame = Rect::from_min_max(p(-5.8, -5.0), p(5.8, 5.0));
+    painter.rect_filled(frame, 1.2, accent.gamma_multiply(0.14));
+    painter.circle_filled(p(-2.4, -1.8), (1.3 * u).max(1.2), accent);
+    let mtn = vec![
+        p(-4.8, 3.8),
+        p(-1.2, 0.2),
+        p(1.0, 2.3),
+        p(3.0, -0.3),
+        p(4.8, 3.8),
+    ];
+    painter.add(PathShape::line(mtn, accent_stroke));
+    painter.rect_stroke(frame, 1.2, thin, egui::StrokeKind::Inside);
+}
+
+/// Paints an image-file icon when `path` has a recognized image extension, otherwise falls back
+/// to the standard language folded-page document icon.
+pub(crate) fn paint_file_or_image_icon(
+    painter: &Painter,
+    center: Pos2,
+    size: f32,
+    path: Option<&Path>,
+    lang: LanguageId,
+    pal: &ThemePalette,
+) {
+    if let Some(fmt) = path.and_then(detect_image_format_from_path) {
+        paint_image_file_icon(painter, center, size, fmt.is_svg(), pal);
+    } else {
+        paint_file_icon(painter, center, size, lang, pal);
     }
 }
 

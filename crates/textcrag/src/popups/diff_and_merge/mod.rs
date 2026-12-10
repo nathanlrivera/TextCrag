@@ -3,6 +3,7 @@
 //!   with straight-edged hunk connectors, intra-line word highlights, `⇥`/`⇤` apply arrows, `F7`/`Shift+F7`
 //! - 3-Way Merge Conflict Resolver (*Yours* | *Editable Result* | *Theirs*) with 1-click `Apply Non-Conflicting Changes`
 
+mod image_diff;
 mod paint;
 mod three_way_model;
 mod three_way_ui;
@@ -13,6 +14,7 @@ mod unified_ui;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use image_diff::{DiffImageState, ImageDiffSideSource};
 pub(crate) use three_way_model::{
     MergeDestinationWarning, MergeDestinationWarningKind, MergeTabState,
 };

@@ -33,6 +33,7 @@ use self::layout::{
 use self::log_filter_state::{render_binary_file_banner, render_large_or_log_banner};
 use self::paint::{paint_editor_canvas, CachedLargeSlice, EditorRowsPaintCtx};
 use crate::theme::ThemePalette;
+use crate::widgets::image_viewer::ImageViewState;
 use crag_core::edit_ops::rectangular_select;
 use crag_core::{word_range_at, ActionId, AppConfig, Caret, CaretSet, KeymapRegistry, TextBuffer};
 use crag_syntax::{FoldRegion, LanguageId, SyntaxSnapshot};
@@ -76,6 +77,7 @@ pub(crate) struct EditorViewState {
     pub(crate) show_blame: bool,
     pub(crate) active_vcs_popup_hunk: Option<usize>,
     pub(crate) staged_hunk_ids: Arc<HashSet<usize>>,
+    pub(crate) image_view: ImageViewState,
     drag_anchor_line_col: Option<(usize, usize)>,
     rect_dragging: bool,
     /// Active OS IME composition preedit text painted inline at the primary caret.
@@ -100,6 +102,7 @@ impl Default for EditorViewState {
             show_blame: false,
             active_vcs_popup_hunk: None,
             staged_hunk_ids: Arc::new(HashSet::new()),
+            image_view: ImageViewState::default(),
             drag_anchor_line_col: None,
             rect_dragging: false,
             ime_preedit: None,
@@ -390,7 +393,13 @@ pub(crate) fn show_editor_viewport(
 
     // 1a. Optional Binary File Read-Only Hex Preview Banner
     if !ctx_data.compact_embed && buf.is_binary {
-        render_binary_file_banner(ui, buf, pal);
+        render_binary_file_banner(
+            ui,
+            buf,
+            view,
+            !modal_open && (ctx_data.allow_input || ctx_data.is_focused),
+            pal,
+        );
     }
 
     // 1b. Optional Large File / Live Log Viewer & Regex Filter Banner

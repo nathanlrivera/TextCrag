@@ -2,6 +2,7 @@
 //!
 //! Everything in this module is independent of `egui::Context` / `egui::Ui` and directly unit-testable.
 
+use super::image_diff::DiffImageState;
 use super::SyntaxCacheEntry;
 use crate::theme::ThemePalette;
 use crate::widgets::editor_viewport::{build_visible_lines, DiffLineOverlay, EditorViewState};
@@ -848,6 +849,7 @@ pub(crate) struct DiffTabState {
     pub(super) fold_sync_scratch: Vec<(bool, bool)>,
     pub(super) unified_rows_cache: UnifiedRowCache,
     pub(super) unified_wrap_cache: UnifiedWrapCache,
+    pub(crate) image_diff: Option<DiffImageState>,
 }
 
 impl DiffTabState {
@@ -931,6 +933,7 @@ impl DiffTabState {
             fold_sync_scratch: Vec::new(),
             unified_rows_cache: UnifiedRowCache::default(),
             unified_wrap_cache: UnifiedWrapCache::default(),
+            image_diff: None,
         }
     }
 
@@ -1660,6 +1663,7 @@ impl DiffTabState {
             .as_deref()
             .and_then(|p| crag_core::DiskSnapshot::capture_from_path(p).ok().flatten());
         self.target_right_path = spec.target_right_path;
+        self.image_diff = None;
         self.saved_left_version = self.left_buf.version;
         self.saved_right_version = self.right_buf.version;
         self.base_left_text = self.left_buf.text();

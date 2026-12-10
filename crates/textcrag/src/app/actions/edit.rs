@@ -44,6 +44,10 @@ impl TextCragApp {
                 }
             }
             ActionId::Copy => {
+                if let Some(img) = self.active_pure_image_preview_frame() {
+                    self.copy_color_image_to_clipboard(&img);
+                    return;
+                }
                 let mut copied = None;
                 self.with_active_text_view(TextViewOp::ReadOnly, |buf, view, _, _| {
                     copied = Some(copy_payload(buf, &view.carets));
@@ -413,6 +417,7 @@ impl TextCragApp {
                 }
             }
             ActionId::FindInFile | ActionId::ReplaceInFile => {
+                self.ensure_active_svg_code_visible();
                 let replace = action == ActionId::ReplaceInFile;
                 let bid_opt = self.active_buffer_id();
                 if let Some(bid) = bid_opt {

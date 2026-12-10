@@ -14,6 +14,7 @@ mod git_branches_stash_and_merge;
 mod git_path_history;
 mod git_workflow_and_commit;
 mod harness;
+mod image_viewing;
 mod modal_keyboard_isolation;
 mod save_and_close;
 mod splits_tabs_and_bars;

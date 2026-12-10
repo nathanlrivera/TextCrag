@@ -6,7 +6,8 @@ use crate::app::CachedBufferLanguage;
 use crate::popups::diff_and_merge::{DiffTabState, MergeTabState};
 use crate::theme::{font_ui_medium, ThemePalette};
 use crate::widgets::editor_viewport::EditorViewState;
-use crate::widgets::icons::{paint_file_icon, paint_icon, UiIcon};
+use crate::widgets::icons::{paint_file_icon, paint_icon, paint_image_file_icon, UiIcon};
+use crate::widgets::image_viewer::{detect_image_format_from_path, ImageFormatKind};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator};
 use crag_core::{BufferId, TextBuffer, WorkspaceVfs};
 use crag_syntax::LanguageId;
@@ -636,6 +637,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
         is_dirty: bool,
         text_col: egui::Color32,
         tab_lang: Option<LanguageId>,
+        image_is_svg: Option<bool>,
         tooltip_opt: Option<String>,
         is_diff_tab: bool,
         can_show_git_history: bool,
@@ -686,6 +688,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                     is_dirty,
                     text_col,
                     tab_lang,
+                    image_is_svg,
                     tooltip_opt,
                     is_diff_tab,
                     can_show_git_history,
@@ -695,6 +698,8 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                             let Some(buf) = vfs.get(bid) else { continue };
                             let eff_path =
                                 buf.path.as_deref().unwrap_or_else(|| Path::new(&buf.title));
+                            let image_is_svg = detect_image_format_from_path(eff_path)
+                                .map(ImageFormatKind::is_svg);
                             let lang = buf
                                 .language_override
                                 .as_deref()
@@ -734,6 +739,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                                 dirty,
                                 col,
                                 Some(lang),
+                                image_is_svg,
                                 None::<String>,
                                 false,
                                 can_history,
@@ -753,6 +759,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                                 diff.tab_title.clone(),
                                 dirty,
                                 col,
+                                None,
                                 None,
                                 Some(diff.tooltip.clone()),
                                 true,
@@ -776,6 +783,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                                 merge.tab_title.clone(),
                                 dirty,
                                 col,
+                                None,
                                 None,
                                 Some(merge.tooltip.clone()),
                                 true,
@@ -819,6 +827,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                     is_dirty,
                     text_col,
                     tab_lang,
+                    image_is_svg,
                     tooltip_opt,
                     is_diff_tab,
                     can_show_git_history,
@@ -866,6 +875,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                         let is_dirty = ptab.is_dirty;
                         let text_col = ptab.text_col;
                         let tab_lang = ptab.tab_lang;
+                        let image_is_svg = ptab.image_is_svg;
                         let tooltip_opt = ptab.tooltip_opt;
                         let is_diff_tab = ptab.is_diff_tab;
                         let can_show_git_history = ptab.can_show_git_history;
@@ -952,10 +962,12 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                             );
                         }
 
-                        // Tab icon: DiffArrows for Diff tabs, folded-corner filetype icon for Buffer tabs
+                        // Tab icon: DiffArrows for Diff tabs, image or folded-corner filetype icon for Buffer tabs
                         let ic_center =
                             Pos2::new(rect.min.x + 16.0 + icon_sz * 0.5, rect.center().y);
-                        if let Some(lang) = tab_lang {
+                        if let Some(is_svg) = image_is_svg {
+                            paint_image_file_icon(ui.painter(), ic_center, icon_sz, is_svg, pal);
+                        } else if let Some(lang) = tab_lang {
                             paint_file_icon(ui.painter(), ic_center, icon_sz, lang, pal);
                         } else {
                             paint_icon(

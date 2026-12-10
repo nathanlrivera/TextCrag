@@ -6,9 +6,9 @@ use super::plumbing::{
     decode_blob_text, ensure_git_author_identity, has_head_commit, index_env_for,
     index_has_unresolved_conflicts, is_bare_repo, is_same_case_only_rename, normalize_rel,
     path_in_head, path_in_index, read_blob_by_oid, read_commit_blob, read_index_stage0_entry,
-    read_porcelain_entries, read_porcelain_entries_checked, read_raw_head_blob,
-    restore_path_to_head_in_index_in, validate_absent_rename_source, validate_repo_rel_path,
-    write_raw_blob_to_index, LiveIndexLockGuard, TempIndexGuard,
+    read_porcelain_entries, read_porcelain_entries_checked, read_raw_commit_blob,
+    read_raw_head_blob, restore_path_to_head_in_index_in, validate_absent_rename_source,
+    validate_repo_rel_path, write_raw_blob_to_index, LiveIndexLockGuard, TempIndexGuard,
 };
 use super::{FileVcsStatus, GitWorkspace, PartialCommitFile};
 use crate::error::{VcsError, VcsResult};
@@ -26,6 +26,15 @@ pub struct CommitFileDiff {
     pub old_path: Option<String>,
     pub old_text: String,
     pub new_text: String,
+    pub status: FileVcsStatus,
+    pub is_merge_first_parent: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct CommitFileRawDiff {
+    pub old_path: Option<String>,
+    pub old_bytes: Option<Vec<u8>>,
+    pub new_bytes: Option<Vec<u8>>,
     pub status: FileVcsStatus,
     pub is_merge_first_parent: bool,
 }
@@ -457,9 +466,83 @@ impl GitWorkspace {
         })
     }
 
+    /// Reads the raw binary blobs for `rel_path` in `oid_hex` vs its first parent, returning
+    /// `None` for the absent side on additions/deletions.
+    pub fn commit_file_raw_diff_details(
+        &self,
+        oid_hex: &str,
+        rel_path: &str,
+    ) -> VcsResult<CommitFileRawDiff> {
+        let (full_oid, is_merge_first_parent, entries) =
+            read_commit_diff_tree_entries(&self.workdir, oid_hex)?;
+        let rel_norm = rel_path.replace('\\', "/");
+
+        let mut matched: Option<DiffTreeEntry> = None;
+        let mut deleted_fallback: Option<DiffTreeEntry> = None;
+        for entry in entries {
+            if entry.status != FileVcsStatus::Deleted && entry.new_path == rel_norm {
+                matched = Some(entry);
+                break;
+            }
+            if entry.status == FileVcsStatus::Deleted && entry.old_path == rel_norm {
+                deleted_fallback = Some(entry);
+            }
+        }
+
+        if let Some(entry) = matched.or(deleted_fallback) {
+            let old_bytes = if entry.status == FileVcsStatus::Added {
+                None
+            } else {
+                read_blob_by_oid(&self.workdir, &entry.old_oid)
+            };
+            let new_bytes = if entry.status == FileVcsStatus::Deleted {
+                None
+            } else {
+                read_blob_by_oid(&self.workdir, &entry.new_oid)
+            };
+            return Ok(CommitFileRawDiff {
+                old_path: if entry.status == FileVcsStatus::Added {
+                    None
+                } else {
+                    Some(entry.old_path)
+                },
+                old_bytes,
+                new_bytes,
+                status: entry.status,
+                is_merge_first_parent,
+            });
+        }
+
+        let parent_rev = format!("{full_oid}^1");
+        let old_bytes = read_raw_commit_blob(&self.workdir, &parent_rev, &rel_norm);
+        let new_bytes = read_raw_commit_blob(&self.workdir, &full_oid, &rel_norm);
+        Ok(CommitFileRawDiff {
+            old_path: Some(rel_norm),
+            old_bytes,
+            new_bytes,
+            status: FileVcsStatus::Modified,
+            is_merge_first_parent,
+        })
+    }
+
     pub fn commit_file_diff(&self, oid_hex: &str, rel_path: &str) -> VcsResult<(String, String)> {
         let d = self.commit_file_diff_details(oid_hex, rel_path)?;
         Ok((d.old_text, d.new_text))
+    }
+
+    /// Reads the raw binary content of `rel_path` at commit `oid_hex`, or `Ok(None)`
+    /// if the file did not exist in that commit's tree.
+    pub fn read_raw_file_at_commit(
+        &self,
+        oid_hex: &str,
+        rel_path: &str,
+    ) -> VcsResult<Option<Vec<u8>>> {
+        let spec = format!("{oid_hex}^{{commit}}");
+        let full_oid = run_git_text(&self.workdir, ["rev-parse", "--verify", &spec])?
+            .trim()
+            .to_string();
+        let rel_norm = validate_repo_rel_path(rel_path)?;
+        Ok(read_raw_commit_blob(&self.workdir, &full_oid, &rel_norm))
     }
 
     /// Reads the UTF-8/auto-decoded text content of `rel_path` at commit `oid_hex`, or `Ok(None)`

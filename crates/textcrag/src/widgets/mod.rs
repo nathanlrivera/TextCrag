@@ -1,6 +1,7 @@
 pub(crate) mod editor_viewport;
 pub(crate) mod find_preview;
 pub(crate) mod icons;
+pub(crate) mod image_viewer;
 pub(crate) mod menu_and_bars;
 pub(crate) mod quick_filter;
 pub(crate) mod stripe;
