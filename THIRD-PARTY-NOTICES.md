@@ -79,6 +79,8 @@ Full per-crate license texts and copyright notices—generated from the locked d
 | --- | --- | --- |
 | `egui`, `eframe` | Immediate-mode GUI and windowing | `MIT OR Apache-2.0` |
 | `fontdb` | System font discovery | `MIT` |
+| `image` | Pure-Rust raster image decoding (`PNG`, `JPEG`, `GIF`, `WebP`, `BMP`, `ICO`, `TIFF`) | `MIT OR Apache-2.0` |
+| `resvg` | Pure-Rust SVG parsing and rasterization (`usvg` / `tiny-skia`) | `Apache-2.0 OR MIT` |
 | `raw-window-handle` | Native window handle interop | `MIT OR Apache-2.0 OR Zlib` |
 | `objc2`, `objc2-foundation`, `objc2-app-kit` *(macOS)* | Native macOS AppKit menu bar & window integration | `MIT` (`objc2-app-kit`: `Zlib OR Apache-2.0 OR MIT`) |
 | `rfd` | Native file open/save dialogs | `MIT` |

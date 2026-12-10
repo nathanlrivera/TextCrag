@@ -87,15 +87,16 @@ textcrag --install-git-tools       # Register globally as git difftool & mergeto
 ## What You Get Out of the Box
 
 ### Git, Diff & 3-Way Merge
-- **Standalone Diff & Merge Tool:** 2-way intra-line diff with hunk apply/rollback and a dedicated 3-way merge conflict resolver—launchable directly from the CLI or via `git difftool` / `git mergetool`.
+- **Standalone Diff & Merge Tool:** 2-way intra-line diff with hunk apply/rollback, visual side-by-side image diffing (with a `Visual` / `XML Diff` toggle for SVGs), and a dedicated 3-way merge conflict resolver—launchable directly from the CLI or via `git difftool` / `git mergetool`.
 - **Git UI Integration:** Powered by your system `git` CLI (`git` on `PATH`), featuring an interactive Commit Graph lane layout with short commit hashes, per-file and directory commit history, branch/stash workflows, inline blame, gutter-hunk rollback, and partial line/hunk staging and committing.
 
 <p align="center">
   <img src="docs/screenshots/diff-and-commit.png" alt="TextCrag side-by-side intra-line diff and Commit pane for partial hunk review" width="900">
 </p>
 
-### Fast Editing & Large Files
+### Fast Editing, Large Files & Image Viewing
 - **Built for Huge Files:** Rope-backed buffers (`ropey`) with buffered streaming file reads, viewport-only syntax highlighting above `2 MiB`, read-only hex preview for binary files, and automatic encoding detection/transcoding.
+- **Native Image & SVG Viewer:** View `PNG`, `JPEG`, `GIF` (animated), `WebP` (static/animated), `BMP`, `ICO`, `TIFF`, and `SVG` files natively with zoom/pan controls, transparency checkerboard, EXIF orientation support, animation playback, `Copy Image`, and interactive `Preview` / `Split` / `Code` modes for `.svg` editing.
 - **42 Languages & Formats:** Syntax highlighting and code folding across 42 languages and formats (25 via Tree-sitter grammars, 17 via built-in pure-Rust structural highlighters including Plain Text / Log), plus multi-cursor editing.
 - **Safe Alongside External Tools:** External-change conflict detection, explicit save by default (auto-save is opt-in), Hot-Exit session restore, and automatic `.editorconfig` inheritance.
 

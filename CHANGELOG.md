@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-09
+
+Native pure-Rust image viewing across 8 formats (including animated GIF/WebP playback and interactive `Preview` / `Split` / `Code` SVG editing modes), visual side-by-side image diffs across Git and standalone compare workflows, and security, format-sniffing, and performance hardening.
+
+### Added
+
+- **Native Image Viewer & Animated Playback:** Added a native pure-Rust viewer for `PNG`, `JPEG`, `GIF`, `WebP`, `BMP`, `ICO`, `TIFF`, and `SVG` with a transparency checkerboard backdrop, shrink-to-fit and cursor-anchored zoom, click-drag panning, nearest-neighbor magnification above 100%, EXIF orientation handling, animated GIF/WebP playback controls, image metadata in the status bar, `Copy Image` (`Ctrl+C` / `Cmd+C`), and corrupt-image Hex/Text fallback with one-click return.
+- **Interactive SVG Preview, Split & Code Modes:** Added dedicated `Preview`, `Split` (live XML editing alongside debounced re-rasterization), and `Code` modes for `.svg` files with quantized zoom-aware crisp re-rasterization and automatic switch to `Code` on line-jump or Find/Goto Line actions.
+- **Visual Side-by-Side Image Diffs & Binary Git Plumbing:** Added synchronized zoom, pan, and animation playback with dimension and byte-size deltas across Git `HEAD vs Working`, commit diffs, Git History comparisons, file-to-file / file-to-editor diffs, and CLI `textcrag diff`, plus a `[Visual | XML Diff]` toggle for SVG diffs and binary-safe `HEAD`/commit blob reading in `crag-vcs`.
+
+### Fixed
+
+- **Image Security, Format Sniffing & Diff Lifecycle Hardening:** Enforced strict dimension, pixel, file-size, and animation-frame bounds, safe relative-only SVG `<image>` href containment, strict XML prolog and BMP/ICO header sniffing (preventing HTML/Markdown files with inline `<svg>` or `"BM"` text from being misclassified as image diffs), off-thread `HEAD` raster diff refreshes, per-view bounded GPU texture caching keyed by monotonic asset IDs, pure-preview action guards, and narrow-pane UI clipping fixes.
+
 ## [1.3.0] - 2026-12-09
 
 Per-file and directory Git commit history tabs, Commit Hash column in Git Log and History, Win32 multi-monitor DPI drag stability fixes, and streamlined editing with subword navigation, Expand/Shrink Selection, and Smart Join Lines removed.
@@ -124,7 +138,8 @@ Initial MIT-licensed open-source release of **TextCrag**, a fast, native Rust co
 - **Six-Crate Rust Workspace:** Modular `crag-core`, `crag-lang`, `crag-syntax`, `crag-search`, `crag-vcs`, and `textcrag` crates targeting Windows, Linux (X11 & Wayland), and macOS, verified in GitHub Actions CI (`cargo fmt`, `cargo clippy`, workspace tests, and headless `--self-test`).
 - **Automated Release Packaging & Attribution:** Windows x64 static-CRT (`+crt-static`) GitHub Release workflow and deterministic packager (`scripts/package_release.py`) producing the clean Git source archive, binary ZIP with provenance verification, and `SHA256SUMS.txt`, alongside `cargo-deny` policy checks and full target-scoped third-party license bundles (`cargo-about`, SIL OFL 1.1 font licenses, adapted Tree-sitter highlight query notices, `regex-syntax` Unicode Data Files notice, Tree-sitter Unicode/ICU notice, and Rust standard-library notices).
 
-[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.0.0...v1.1.0
