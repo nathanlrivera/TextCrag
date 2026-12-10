@@ -1663,7 +1663,31 @@ impl DiffTabState {
             .as_deref()
             .and_then(|p| crag_core::DiskSnapshot::capture_from_path(p).ok().flatten());
         self.target_right_path = spec.target_right_path;
-        self.image_diff = None;
+        let left_text_changed = self.base_left_text != spec.left.text;
+        let right_text_changed = self.base_right_text != spec.right.text;
+        if self.dedup_key != spec.dedup_key {
+            self.image_diff = None;
+        } else if let Some(ref mut im) = self.image_diff {
+            if left_text_changed || right_text_changed {
+                im.generation = im.generation.wrapping_add(1).max(1);
+            }
+            if left_text_changed {
+                im.left.last_svg_version = u64::MAX;
+            } else if !matches!(
+                im.left.state,
+                crate::widgets::image_viewer::ImageLoadState::Loading
+            ) {
+                im.left.last_svg_version = self.left_buf.version;
+            }
+            if right_text_changed {
+                im.right.last_svg_version = u64::MAX;
+            } else if !matches!(
+                im.right.state,
+                crate::widgets::image_viewer::ImageLoadState::Loading
+            ) {
+                im.right.last_svg_version = self.right_buf.version;
+            }
+        }
         self.saved_left_version = self.left_buf.version;
         self.saved_right_version = self.right_buf.version;
         self.base_left_text = self.left_buf.text();

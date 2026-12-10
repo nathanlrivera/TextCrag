@@ -18,8 +18,8 @@ use crate::error::VcsResult;
 use crate::git_cli::{git_path, run_git_stdout, run_git_text};
 use plumbing::{
     read_head_blob, read_head_blobs_batched, read_index_blob, read_porcelain_entries,
-    read_raw_head_blob, read_working_file_bounded, read_working_head_blob,
-    resolve_head_rel_for_staged_path, BatchHeadBlob, BoundedFileContent,
+    read_raw_head_blob, read_raw_head_blob_resolving_rename, read_working_file_bounded,
+    read_working_head_blob, BatchHeadBlob, BoundedFileContent,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -242,6 +242,7 @@ impl GitWorkspace {
         read_head_blob(&self.workdir, &rel)
     }
 
+    /// Returns raw `HEAD:<rel>` bytes for `abs_path` directly, without staged-rename resolution.
     pub fn head_file_bytes(&self, abs_path: &Path) -> Option<Vec<u8>> {
         if !self.is_valid_worktree() {
             return None;
@@ -250,14 +251,20 @@ impl GitWorkspace {
         read_raw_head_blob(&self.workdir, &rel)
     }
 
-    /// Returns raw `HEAD` bytes for `abs_path`, resolving staged renames back to their original `HEAD` path.
-    pub fn head_file_raw_bytes(&self, abs_path: &Path) -> Option<Vec<u8>> {
+    /// Returns `(head_rel_path, raw_bytes)` for `abs_path` in `HEAD`, resolving staged renames
+    /// back to their original `HEAD` path in a single `git cat-file` read for non-renames.
+    pub fn head_file_raw_bytes_with_path(&self, abs_path: &Path) -> Option<(String, Vec<u8>)> {
         if !self.is_valid_worktree() {
             return None;
         }
         let rel = self.to_rel_path(abs_path)?;
-        let head_rel = resolve_head_rel_for_staged_path(&self.workdir, &rel);
-        read_raw_head_blob(&self.workdir, &head_rel)
+        read_raw_head_blob_resolving_rename(&self.workdir, &rel)
+    }
+
+    /// Returns raw `HEAD` bytes for `abs_path`, resolving staged renames back to their original `HEAD` path.
+    pub fn head_file_raw_bytes(&self, abs_path: &Path) -> Option<Vec<u8>> {
+        self.head_file_raw_bytes_with_path(abs_path)
+            .map(|(_, bytes)| bytes)
     }
 
     /// Returns the `HEAD` blob for `abs_path` converted to working-tree representation via

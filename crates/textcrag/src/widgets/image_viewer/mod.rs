@@ -11,11 +11,12 @@ mod tests;
 
 pub(crate) use decode::{
     color_image_to_unmultiplied_rgba, decode_image_bytes, decode_image_from_path, decode_svg_bytes,
-    DecodedImageAsset, DEFAULT_SVG_RASTER_MAX_SIDE,
+    DecodedImageAsset, MAX_SVG_SOURCE_BYTES,
 };
 pub(crate) use model::{
-    detect_image_format, detect_image_format_from_path, format_byte_delta, format_byte_size,
-    format_dims_delta, quantize_svg_raster_max_side, zoom_around_point, ImageFitMode,
+    detect_diff_side_image_format, detect_image_format, detect_image_format_from_path,
+    format_actual_size_tooltip, format_byte_delta, format_byte_size, format_dims_delta,
+    is_raster_image_path, quantize_svg_raster_max_side, zoom_around_point, ImageFitMode,
     ImageFormatKind, ImageViewState, SvgViewMode, MAX_IMAGE_ZOOM, MIN_IMAGE_ZOOM,
 };
 
@@ -25,8 +26,12 @@ use egui::{
     Color32, ColorImage, CornerRadius, FontId, Id, Key, PointerButton, Pos2, Rect, Sense, Stroke,
     TextureHandle, TextureOptions, Ui, Vec2,
 };
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
+
+const MAX_GPU_ANIM_CACHE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_GPU_ANIM_CACHE_FRAMES: usize = 64;
 
 /// Current decode status for an image buffer or diff side.
 #[derive(Debug, Clone)]
@@ -36,22 +41,46 @@ pub(crate) enum ImageLoadState {
     Error(String),
 }
 
-/// Cached GPU texture handle associated with a specific `(asset_ptr, frame_idx, use_nearest)` tuple.
-#[derive(Clone)]
-pub(crate) struct CachedImageTexture {
-    asset_ptr: usize,
-    frame_idx: usize,
+/// Per-view bounded GPU texture cache keyed by monotonic [`DecodedImageAsset::asset_id`],
+/// sampling filter (`use_nearest`), and animation frame index (immune to allocator pointer ABA).
+#[derive(Default, Clone)]
+pub(crate) struct ImageTextureCache {
+    asset_id: u64,
     use_nearest: bool,
-    pub(crate) handle: TextureHandle,
+    frames: HashMap<usize, TextureHandle>,
+    total_bytes: usize,
 }
 
-impl CachedImageTexture {
-    /// Returns a GPU texture handle matching `(asset, frame_idx, use_nearest)`, uploading only on change.
+impl std::fmt::Debug for ImageTextureCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImageTextureCache")
+            .field("asset_id", &self.asset_id)
+            .field("use_nearest", &self.use_nearest)
+            .field("cached_frames", &self.frames.len())
+            .field("total_bytes", &self.total_bytes)
+            .finish()
+    }
+}
+
+impl ImageTextureCache {
+    /// Drops all uploaded GPU textures immediately.
+    pub(crate) fn clear(&mut self) {
+        self.frames.clear();
+        self.asset_id = 0;
+        self.total_bytes = 0;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cached_frame_count(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// Returns a GPU texture handle for `(asset.asset_id, frame_idx, use_nearest)`, uploading only
+    /// on cache miss and caching animation frames within strict VRAM bounds.
     pub(crate) fn ensure_for_frame(
-        slot: &mut Option<Self>,
+        &mut self,
         ctx: &egui::Context,
-        tex_name: &str,
-        asset: &Arc<DecodedImageAsset>,
+        asset: &DecodedImageAsset,
         frame_idx: usize,
         use_nearest: bool,
     ) -> Option<TextureHandle> {
@@ -60,28 +89,35 @@ impl CachedImageTexture {
             return None;
         }
         let idx = frame_idx % count;
-        let ptr = Arc::as_ptr(asset) as usize;
-        if let Some(existing) = slot.as_ref() {
-            if existing.asset_ptr == ptr
-                && existing.frame_idx == idx
-                && existing.use_nearest == use_nearest
-            {
-                return Some(existing.handle.clone());
-            }
+        if self.asset_id != asset.asset_id || self.use_nearest != use_nearest {
+            self.clear();
+            self.asset_id = asset.asset_id;
+            self.use_nearest = use_nearest;
+        }
+        if let Some(handle) = self.frames.get(&idx) {
+            return Some(handle.clone());
         }
         let color_img = asset.frame_image(idx)?;
+        let frame_bytes = color_img.pixels.len().saturating_mul(4);
+        if self.frames.len() >= MAX_GPU_ANIM_CACHE_FRAMES
+            || (!self.frames.is_empty()
+                && self.total_bytes.saturating_add(frame_bytes) > MAX_GPU_ANIM_CACHE_BYTES)
+        {
+            self.frames.clear();
+            self.total_bytes = 0;
+        }
         let opts = if use_nearest {
             TextureOptions::NEAREST
         } else {
             TextureOptions::LINEAR
         };
-        let handle = ctx.load_texture(tex_name.to_string(), (**color_img).clone(), opts);
-        *slot = Some(Self {
-            asset_ptr: ptr,
-            frame_idx: idx,
-            use_nearest,
-            handle: handle.clone(),
-        });
+        let handle = ctx.load_texture(
+            format!("img_{}_{}", asset.asset_id, idx),
+            (**color_img).clone(),
+            opts,
+        );
+        self.total_bytes = self.total_bytes.saturating_add(frame_bytes);
+        self.frames.insert(idx, handle.clone());
         Some(handle)
     }
 }
@@ -168,7 +204,7 @@ pub(crate) struct ImageViewerCtx<'a> {
     pub(crate) id_salt: Id,
     pub(crate) format_hint: ImageFormatKind,
     pub(crate) is_svg: bool,
-    pub(crate) is_binary_fallback_available: bool,
+    pub(crate) fallback_button_label: Option<&'static str>,
     pub(crate) is_focused: bool,
     pub(crate) allow_input: bool,
     pub(crate) allow_animate: bool,
@@ -300,6 +336,7 @@ pub(crate) fn show_svg_code_header(
             .max_rect(inner)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
+    child.set_clip_rect(inner.intersect(ui.clip_rect()));
     child.spacing_mut().item_spacing.x = 4.0;
     if toolbar_segment_button(
         &mut child,
@@ -359,8 +396,8 @@ pub(crate) struct ImageCanvasPaneCtx<'a> {
 pub(crate) fn paint_image_canvas_pane(
     ui: &mut Ui,
     pane: &ImageCanvasPaneCtx<'_>,
-    asset: &Arc<DecodedImageAsset>,
-    tex_slot: &mut Option<CachedImageTexture>,
+    asset: &DecodedImageAsset,
+    tex_cache: &mut ImageTextureCache,
     view: &mut ImageViewState,
 ) -> bool {
     let ImageCanvasPaneCtx {
@@ -447,18 +484,12 @@ pub(crate) fn paint_image_canvas_pane(
         view.current_frame % asset.frames.len()
     };
 
-    let painter = ui.painter_at(canvas_rect);
-    if clipped_img_rect.is_positive() {
-        paint_checkerboard_backdrop(ui, clipped_img_rect, img_rect.min, pal);
-        let tex_name = format!("img_tex_{id:?}");
-        if let Some(tex) = CachedImageTexture::ensure_for_frame(
-            tex_slot,
-            ui.ctx(),
-            &tex_name,
-            asset,
-            frame_idx,
-            use_nearest,
-        ) {
+    let clipped_canvas = canvas_rect.intersect(ui.clip_rect());
+    let painter = ui.painter_at(clipped_canvas);
+    let visible_img_rect = clipped_img_rect.intersect(clipped_canvas);
+    if visible_img_rect.is_positive() {
+        paint_checkerboard_backdrop(ui, visible_img_rect, img_rect.min, pal);
+        if let Some(tex) = tex_cache.ensure_for_frame(ui.ctx(), asset, frame_idx, use_nearest) {
             painter.image(
                 tex.id(),
                 img_rect,
@@ -481,13 +512,17 @@ pub(crate) fn paint_image_canvas_pane(
 pub(crate) fn show_image_viewer(
     ui: &mut Ui,
     load_state: &ImageLoadState,
-    tex_slot: &mut Option<CachedImageTexture>,
+    tex_cache: &mut ImageTextureCache,
     view: &mut ImageViewState,
     ctx_data: &ImageViewerCtx<'_>,
 ) -> ImageViewerOutcome {
     let mut out = ImageViewerOutcome::default();
     let pal = ctx_data.pal;
     let total_rect = ui.available_rect_before_wrap();
+    if total_rect.width() < 20.0 || total_rect.height() < 20.0 {
+        let _ = ui.allocate_rect(total_rect, Sense::hover());
+        return out;
+    }
     let bar_h = (pal.m.row_h + 6.0).max(28.0);
     let bar_rect = Rect::from_min_size(total_rect.min, Vec2::new(total_rect.width(), bar_h));
     let canvas_rect = Rect::from_min_max(
@@ -501,33 +536,36 @@ pub(crate) fn show_image_viewer(
     // Advance animation clock if ready & visible & focused.
     let ready_asset = match load_state {
         ImageLoadState::Ready(asset) => Some(asset),
-        ImageLoadState::Loading | ImageLoadState::Error(_) => None,
+        ImageLoadState::Loading | ImageLoadState::Error(_) => {
+            tex_cache.clear();
+            None
+        }
     };
     if let Some(asset) = ready_asset {
         let frame_count = asset.frames.len();
         if frame_count > 1 {
-            let delays = asset.frame_delays();
             if let Some(wait) =
-                view.advance_animation(Instant::now(), &delays, ctx_data.allow_animate)
+                view.advance_animation(Instant::now(), asset.frame_delays(), ctx_data.allow_animate)
             {
                 ui.ctx().request_repaint_after(wait);
             }
         }
     }
 
-    // Keyboard zoom/reset shortcuts when this image viewer has focus.
-    if ctx_data.is_focused && ctx_data.allow_input {
+    // Keyboard zoom/reset shortcuts when this image viewer has focus and no text input is active.
+    if ctx_data.is_focused && ctx_data.allow_input && !ui.ctx().wants_keyboard_input() {
         if let Some(asset) = ready_asset {
             let nat_w = asset.natural_width.max(1) as f32;
             let nat_h = asset.natural_height.max(1) as f32;
             let canvas_sz = canvas_rect.size();
             let (zoom_in, zoom_out, reset_one, fit_win, toggle_play) = ui.ctx().input(|i| {
                 let cmd = i.modifiers.command || i.modifiers.ctrl;
-                let zi = i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals);
-                let zo = i.key_pressed(Key::Minus);
-                let r1 = cmd && i.key_pressed(Key::Num0);
-                let fit = !cmd && i.key_pressed(Key::F);
-                let sp = !cmd && i.key_pressed(Key::Space);
+                let alt = i.modifiers.alt;
+                let zi = !alt && (i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals));
+                let zo = !alt && i.key_pressed(Key::Minus);
+                let r1 = cmd && !alt && !i.modifiers.shift && i.key_pressed(Key::Num0);
+                let fit = !cmd && !alt && i.key_pressed(Key::F);
+                let sp = !cmd && !alt && i.key_pressed(Key::Space);
                 (zi, zo, r1, fit, sp)
             });
             if zoom_in {
@@ -563,6 +601,7 @@ pub(crate) fn show_image_viewer(
             .max_rect(inner_bar)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
+    bar_ui.set_clip_rect(inner_bar.intersect(ui.clip_rect()));
     bar_ui.spacing_mut().item_spacing.x = 4.0;
 
     // Left controls: SVG mode switcher (when SVG) + format & metadata readout + animation controls
@@ -697,7 +736,7 @@ pub(crate) fn show_image_viewer(
             }
             let eff_z = view.effective_zoom(nat_w, nat_h, canvas_sz);
             if compact_button(ui, "1:1", (eff_z - 1.0).abs() < 0.01, pal)
-                .on_hover_text("Actual size 100% (Ctrl+0)")
+                .on_hover_text(format_actual_size_tooltip(cfg!(target_os = "macos")))
                 .clicked()
                 && ctx_data.allow_input
             {
@@ -733,6 +772,7 @@ pub(crate) fn show_image_viewer(
     match load_state {
         ImageLoadState::Ready(asset) => {
             let mut canvas_ui = ui.new_child(egui::UiBuilder::new().max_rect(canvas_rect));
+            canvas_ui.set_clip_rect(canvas_rect.intersect(ui.clip_rect()));
             if paint_image_canvas_pane(
                 &mut canvas_ui,
                 &ImageCanvasPaneCtx {
@@ -742,15 +782,24 @@ pub(crate) fn show_image_viewer(
                     pal,
                 },
                 asset,
-                tex_slot,
+                tex_cache,
                 view,
             ) {
                 out.clicked_focus = true;
             }
         }
         ImageLoadState::Loading => {
-            ui.painter().rect_filled(canvas_rect, 0.0, pal.editor_bg);
-            ui.painter().text(
+            let canvas_painter = ui.painter_at(canvas_rect.intersect(ui.clip_rect()));
+            canvas_painter.rect_filled(canvas_rect, 0.0, pal.editor_bg);
+            let resp = ui.interact(
+                canvas_rect,
+                ctx_data.id_salt.with("loading_bg"),
+                Sense::click(),
+            );
+            if ctx_data.allow_input && resp.clicked() {
+                out.clicked_focus = true;
+            }
+            canvas_painter.text(
                 canvas_rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "Decoding image...",
@@ -759,13 +808,48 @@ pub(crate) fn show_image_viewer(
             );
         }
         ImageLoadState::Error(err_msg) => {
-            ui.painter().rect_filled(canvas_rect, 0.0, pal.editor_bg);
-            let card_w = (canvas_rect.width() - 48.0).clamp(240.0, 540.0);
-            let card_h = 112.0;
+            let clipped_canvas = canvas_rect.intersect(ui.clip_rect());
+            let canvas_painter = ui.painter_at(clipped_canvas);
+            canvas_painter.rect_filled(canvas_rect, 0.0, pal.editor_bg);
+            let bg_resp = ui.interact(canvas_rect, ctx_data.id_salt.with("err_bg"), Sense::click());
+            if ctx_data.allow_input && bg_resp.clicked() {
+                out.clicked_focus = true;
+            }
+            let card_w = (canvas_rect.width() - 16.0).clamp(80.0, 540.0);
+            let inner_w = (card_w - 28.0).max(48.0);
+            let title_text = format!(
+                "Unable to display {} image",
+                ctx_data.format_hint.badge_label()
+            );
+            let title_h = canvas_painter
+                .layout(
+                    title_text.clone(),
+                    font_ui_medium(pal.m.font_md),
+                    pal.warn_color,
+                    inner_w,
+                )
+                .size()
+                .y;
+            let body_h = canvas_painter
+                .layout(
+                    err_msg.clone(),
+                    FontId::proportional(pal.m.font_sm),
+                    pal.text_muted,
+                    inner_w,
+                )
+                .size()
+                .y;
+            let btn_space = if ctx_data.fallback_button_label.is_some() {
+                (pal.m.row_h + 12.0).max(32.0)
+            } else {
+                0.0
+            };
+            let card_h = (28.0 + title_h + 8.0 + body_h + btn_space + 6.0)
+                .clamp(92.0, (canvas_rect.height() - 16.0).max(92.0));
             let card_rect = Rect::from_center_size(canvas_rect.center(), Vec2::new(card_w, card_h));
             let rad = CornerRadius::same(pal.control_radius);
-            ui.painter().rect_filled(card_rect, rad, pal.chrome_bg);
-            ui.painter().rect_stroke(
+            canvas_painter.rect_filled(card_rect, rad, pal.chrome_bg);
+            canvas_painter.rect_stroke(
                 card_rect,
                 rad,
                 Stroke::new(1.0_f32, pal.border_light),
@@ -776,26 +860,25 @@ pub(crate) fn show_image_viewer(
                     .max_rect(card_rect.shrink(14.0))
                     .layout(egui::Layout::top_down(egui::Align::Center)),
             );
+            err_ui.set_clip_rect(card_rect.intersect(clipped_canvas));
             err_ui.spacing_mut().item_spacing.y = 8.0;
             err_ui.label(
-                egui::RichText::new(format!(
-                    "Unable to display {} image",
-                    ctx_data.format_hint.badge_label()
-                ))
-                .font(font_ui_medium(pal.m.font_md))
-                .color(pal.warn_color),
+                egui::RichText::new(title_text)
+                    .font(font_ui_medium(pal.m.font_md))
+                    .color(pal.warn_color),
             );
             err_ui.label(
                 egui::RichText::new(err_msg)
                     .font(FontId::proportional(pal.m.font_sm))
                     .color(pal.text_muted),
             );
-            if ctx_data.is_binary_fallback_available
-                && compact_button(&mut err_ui, "View Hex", false, pal).clicked()
-                && ctx_data.allow_input
-            {
-                out.switch_to_hex = true;
-                out.clicked_focus = true;
+            if let Some(btn_label) = ctx_data.fallback_button_label {
+                if compact_button(&mut err_ui, btn_label, false, pal).clicked()
+                    && ctx_data.allow_input
+                {
+                    out.switch_to_hex = true;
+                    out.clicked_focus = true;
+                }
             }
         }
     }

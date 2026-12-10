@@ -67,7 +67,113 @@ pub(crate) fn detect_image_format_from_path(path: &Path) -> Option<ImageFormatKi
     }
 }
 
-/// Detects a supported image format from leading magic bytes when no path extension is available.
+/// Returns `true` if `path` has a recognized raster (non-SVG) image extension.
+pub(crate) fn is_raster_image_path(path: &Path) -> bool {
+    detect_image_format_from_path(path).is_some_and(ImageFormatKind::is_raster)
+}
+
+/// Skips a `<!DOCTYPE svg ...>` declaration (including optional `[...]` internal subset),
+/// returning the remaining slice after the closing `>`, or `None` for non-SVG / unclosed DOCTYPEs.
+fn skip_svg_doctype(s: &str) -> Option<&str> {
+    let after_kw = s.get(9..)?;
+    if !after_kw
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_whitespace)
+    {
+        return None;
+    }
+    let after_ws = after_kw.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    if !after_ws
+        .get(..3)
+        .is_some_and(|name| name.eq_ignore_ascii_case("svg"))
+    {
+        return None;
+    }
+    let after_name = after_ws.get(3..)?;
+    if !after_name
+        .as_bytes()
+        .first()
+        .is_some_and(|&b| b.is_ascii_whitespace() || b == b'>' || b == b'[')
+    {
+        return None;
+    }
+    let bytes = after_name.as_bytes();
+    let mut i = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+        } else {
+            match b {
+                b'"' | b'\'' => quote = Some(b),
+                b'[' => bracket_depth += 1,
+                b']' => bracket_depth = bracket_depth.saturating_sub(1),
+                b'>' if bracket_depth == 0 => {
+                    return after_name.get(i + 1..);
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Strictly checks whether `head` begins with an XML prolog (`<?...?>`, `<!--...-->`,
+/// `<!DOCTYPE svg ...>`) whose root element itself is `<svg` followed by whitespace, `>`, or `/`.
+fn is_svg_document_prefix(head: &str) -> bool {
+    let mut s = head
+        .trim_start_matches('\u{FEFF}')
+        .trim_start_matches(|c: char| c.is_ascii_whitespace());
+    loop {
+        if let Some(rest) = s.strip_prefix("<?") {
+            let Some(end) = rest.find("?>") else {
+                return false;
+            };
+            s = rest[end + 2..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+        } else if let Some(rest) = s.strip_prefix("<!--") {
+            let Some(end) = rest.find("-->") else {
+                return false;
+            };
+            s = rest[end + 3..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+        } else if s
+            .get(..9)
+            .is_some_and(|p| p.eq_ignore_ascii_case("<!doctype"))
+        {
+            let Some(rest) = skip_svg_doctype(s) else {
+                return false;
+            };
+            s = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        } else {
+            break;
+        }
+    }
+    s.get(..4)
+        .is_some_and(|tag| tag.eq_ignore_ascii_case("<svg"))
+        && s.as_bytes()
+            .get(4)
+            .is_some_and(|&b| b.is_ascii_whitespace() || b == b'>' || b == b'/')
+}
+
+/// Extracts a valid UTF-8 prefix from `bytes[..bytes.len().min(max_len)]`, backing off only
+/// an incomplete trailing multi-byte sequence while rejecting genuinely invalid UTF-8.
+fn utf8_prefix_bounded(bytes: &[u8], max_len: usize) -> Option<&str> {
+    let slice = &bytes[..bytes.len().min(max_len)];
+    match std::str::from_utf8(slice) {
+        Ok(s) => Some(s),
+        Err(err) if err.error_len().is_none() => {
+            std::str::from_utf8(&slice[..err.valid_up_to()]).ok()
+        }
+        Err(_) => None,
+    }
+}
+
+/// Detects a supported image format from leading magic bytes.
 pub(crate) fn detect_image_format_from_bytes(bytes: &[u8]) -> Option<ImageFormatKind> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Some(ImageFormatKind::Png);
@@ -81,10 +187,20 @@ pub(crate) fn detect_image_format_from_bytes(bytes: &[u8]) -> Option<ImageFormat
     if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         return Some(ImageFormatKind::Webp);
     }
-    if bytes.starts_with(b"BM") && bytes.len() >= 14 {
-        return Some(ImageFormatKind::Bmp);
+    if bytes.len() >= 26 && &bytes[0..2] == b"BM" && bytes[6..10] == [0, 0, 0, 0] {
+        let pixel_offset = u32::from_le_bytes([bytes[10], bytes[11], bytes[12], bytes[13]]);
+        let dib_size = u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]);
+        if matches!(dib_size, 12 | 40 | 52 | 56 | 64 | 108 | 124)
+            && pixel_offset >= 14 + dib_size
+            && (pixel_offset as usize) <= bytes.len()
+        {
+            return Some(ImageFormatKind::Bmp);
+        }
     }
-    if bytes.len() >= 4 && bytes[0..4] == [0x00, 0x00, 0x01, 0x00] {
+    if bytes.len() >= 6
+        && bytes[0..4] == [0x00, 0x00, 0x01, 0x00]
+        && u16::from_le_bytes([bytes[4], bytes[5]]) >= 1
+    {
         return Some(ImageFormatKind::Ico);
     }
     if bytes.len() >= 4
@@ -92,23 +208,41 @@ pub(crate) fn detect_image_format_from_bytes(bytes: &[u8]) -> Option<ImageFormat
     {
         return Some(ImageFormatKind::Tiff);
     }
-    let head_len = bytes.len().min(512);
-    if let Ok(head) = std::str::from_utf8(&bytes[..head_len]) {
-        let trimmed = head.trim_start_matches('\u{FEFF}').trim_start();
-        if trimmed.starts_with("<svg") || (trimmed.starts_with("<?xml") && head.contains("<svg")) {
+    if let Some(head) = utf8_prefix_bounded(bytes, 4096) {
+        if is_svg_document_prefix(head) {
             return Some(ImageFormatKind::Svg);
         }
     }
     None
 }
 
-/// Detects image format from `path` first, falling back to `bytes` magic headers.
+/// Detects image format from `bytes` magic headers first, falling back to `path` extension.
 pub(crate) fn detect_image_format(
     path: Option<&Path>,
     bytes: Option<&[u8]>,
 ) -> Option<ImageFormatKind> {
-    path.and_then(detect_image_format_from_path)
-        .or_else(|| bytes.and_then(detect_image_format_from_bytes))
+    bytes
+        .and_then(detect_image_format_from_bytes)
+        .or_else(|| path.and_then(detect_image_format_from_path))
+}
+
+/// Detects image format for a Git/file diff side without misclassifying known non-image
+/// extensions (such as `.html`, `.md`, `.xml`, `.txt`) via byte sniffing.
+pub(crate) fn detect_diff_side_image_format(
+    path: Option<&Path>,
+    bytes: Option<&[u8]>,
+) -> Option<ImageFormatKind> {
+    if let Some(p) = path {
+        if let Some(ext_fmt) = detect_image_format_from_path(p) {
+            return bytes
+                .and_then(detect_image_format_from_bytes)
+                .or(Some(ext_fmt));
+        }
+        if p.extension().is_some() {
+            return None;
+        }
+    }
+    bytes.and_then(detect_image_format_from_bytes)
 }
 
 /// Per-tab presentation mode for SVG documents.
@@ -250,12 +384,18 @@ impl ImageViewState {
                 cur_delay = frame_delays[self.current_frame].max(Duration::from_millis(20));
                 steps += 1;
             }
-            self.last_frame_instant = Some(now);
-            Some(
-                cur_delay
-                    .saturating_sub(elapsed)
-                    .max(Duration::from_millis(20)),
-            )
+            if steps >= count {
+                self.last_frame_instant = Some(now);
+                Some(cur_delay)
+            } else {
+                // Preserve the sub-frame remainder so cadence stays accurate without a double wakeup.
+                self.last_frame_instant = Some(now.checked_sub(elapsed).unwrap_or(now));
+                Some(
+                    cur_delay
+                        .saturating_sub(elapsed)
+                        .max(Duration::from_millis(20)),
+                )
+            }
         } else {
             Some(
                 cur_delay
@@ -323,7 +463,16 @@ pub(crate) fn format_byte_size(bytes: u64) -> String {
     }
 }
 
-/// Formats a concise file-size comparison string (`14.2 KB → 9.8 KB (-31.0%)`).
+/// Formats a platform-appropriate tooltip for the actual-size (`1:1`) image zoom shortcut.
+pub(crate) fn format_actual_size_tooltip(is_mac: bool) -> &'static str {
+    if is_mac {
+        "Actual size 100% (⌘0)"
+    } else {
+        "Actual size 100% (Ctrl+0)"
+    }
+}
+
+/// Formats a concise file-size comparison string (`14.2 KB -> 9.8 KB (-31.0%)`).
 pub(crate) fn format_byte_delta(old_bytes: Option<u64>, new_bytes: Option<u64>) -> String {
     match (old_bytes, new_bytes) {
         (Some(old), Some(new)) => {

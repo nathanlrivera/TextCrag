@@ -15,9 +15,7 @@ use crate::tool_windows::commit_pane::CommitPaneState;
 use crate::tool_windows::find_results::FindResultsState;
 use crate::tool_windows::git_log_pane::GitLogPaneState;
 use crate::tool_windows::project_tree::ProjectTreeState;
-use crate::widgets::image_viewer::{
-    detect_image_format, CachedImageTexture, ImageFormatKind, ImageLoadState,
-};
+use crate::widgets::image_viewer::{detect_image_format, ImageFormatKind, ImageLoadState};
 use crate::widgets::stripe::ToolWindowId;
 use crate::widgets::tabs_and_splits::{DiffTabId, MergeTabId, SplitNode, TabGroup, TabKind};
 
@@ -98,19 +96,31 @@ pub(crate) struct BufferImageKey {
     pub(crate) svg_raster_max_side: u32,
 }
 
-/// Cached decode state & uploaded GPU texture slot for a single open image/SVG buffer.
+/// Cached decode state for a single open image/SVG buffer (GPU textures live per-view).
 pub(crate) struct BufferImageEntry {
     pub(crate) key: BufferImageKey,
     pub(crate) state: ImageLoadState,
-    pub(crate) texture: Option<CachedImageTexture>,
+}
+
+/// Metadata for ephemeral/in-memory image buffers (such as Git History revisions) whose titles
+/// contain revision suffixes (`logo.svg (abc1234)`) and cannot be detected solely by extension.
+#[derive(Debug, Clone)]
+pub(crate) enum InMemoryImageMeta {
+    RasterBytes {
+        format: ImageFormatKind,
+        bytes: Arc<[u8]>,
+    },
+    SvgRevision,
 }
 
 /// Lifecycle-managed cache of decoded buffer images and in-memory revision image payloads.
 #[derive(Default)]
 pub(crate) struct ImageCacheState {
     pub(crate) entries: HashMap<BufferId, BufferImageEntry>,
-    /// Raw bytes for ephemeral/in-memory image buffers (such as Git History revisions).
-    pub(crate) in_memory_bytes: HashMap<BufferId, (ImageFormatKind, Arc<[u8]>)>,
+    /// Metadata and raw payloads for ephemeral/in-memory image buffers (e.g. Git History revisions).
+    pub(crate) in_memory_meta: HashMap<BufferId, InMemoryImageMeta>,
+    /// Debounce deadlines for live SVG edits in Split mode so rapid typing doesn't spam `resvg`.
+    pub(crate) svg_edit_debounce: HashMap<BufferId, (u64, Instant)>,
 }
 
 impl ImageCacheState {
@@ -119,8 +129,11 @@ impl ImageCacheState {
         bid: BufferId,
         buf: &TextBuffer,
     ) -> Option<ImageFormatKind> {
-        if let Some((fmt, _)) = self.in_memory_bytes.get(&bid) {
-            return Some(*fmt);
+        if let Some(meta) = self.in_memory_meta.get(&bid) {
+            return Some(match meta {
+                InMemoryImageMeta::RasterBytes { format, .. } => *format,
+                InMemoryImageMeta::SvgRevision => ImageFormatKind::Svg,
+            });
         }
         let path_hint = buf.path.as_deref().unwrap_or_else(|| Path::new(&buf.title));
         detect_image_format(Some(path_hint), None)
@@ -128,15 +141,18 @@ impl ImageCacheState {
 
     pub(crate) fn invalidate_buffer(&mut self, bid: BufferId) {
         self.entries.remove(&bid);
-        self.in_memory_bytes.remove(&bid);
+        self.in_memory_meta.remove(&bid);
+        self.svg_edit_debounce.remove(&bid);
     }
 
     pub(crate) fn invalidate_decoded_only(&mut self, bid: BufferId) {
         self.entries.remove(&bid);
+        self.svg_edit_debounce.remove(&bid);
     }
 
     pub(crate) fn clear_decoded(&mut self) {
         self.entries.clear();
+        self.svg_edit_debounce.clear();
     }
 }
 

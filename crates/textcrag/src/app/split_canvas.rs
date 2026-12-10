@@ -401,6 +401,7 @@ fn render_leaf_group(
                     is_top_right: edges.at_top && edges.at_right,
                     show_dirty_asterisk: deps.cfg.show_modified_asterisk,
                     vfs: deps.vfs,
+                    image_cache: Some(&*deps.image_cache),
                     cached_languages: &deps.syntax.syntax_lang_cache,
                     diff_tabs: &deps.diff_merge.diff_tabs,
                     merge_tabs: &deps.diff_merge.merge_tabs,
@@ -540,26 +541,28 @@ fn render_buffer_tab(
         .get(bid)
         .and_then(|b| deps.image_cache.detect_buffer_image_format(bid, b));
 
-    // Pure raster image viewer (unless user explicitly switched to Hex preview after an error)
+    // Pure raster image viewer (unless user explicitly switched to Hex/Text fallback after an error)
     if let Some(fmt) = img_fmt_opt {
         if fmt.is_raster() && !view.image_view.show_hex_fallback {
-            let is_binary_fallback = deps.vfs.get(bid).is_some_and(|b| b.is_binary);
+            let fallback_button_label = deps.vfs.get(bid).and_then(|b| {
+                (b.len_chars() > 0).then_some(if b.is_binary { "View Hex" } else { "View Text" })
+            });
             let fallback_loading = ImageLoadState::Loading;
-            let mut fallback_tex = None;
-            let (load_state, tex_slot) = match deps.image_cache.entries.get_mut(&bid) {
-                Some(entry) => (&entry.state, &mut entry.texture),
-                None => (&fallback_loading, &mut fallback_tex),
-            };
+            let load_state = deps
+                .image_cache
+                .entries
+                .get(&bid)
+                .map_or(&fallback_loading, |entry| &entry.state);
             let iv_out = show_image_viewer(
                 ui,
                 load_state,
-                tex_slot,
+                &mut view.image_textures,
                 &mut view.image_view,
                 &ImageViewerCtx {
                     id_salt: ui.id().with(("img_vp", gid, bid.0)),
                     format_hint: fmt,
                     is_svg: false,
-                    is_binary_fallback_available: is_binary_fallback,
+                    fallback_button_label,
                     is_focused,
                     allow_input: !deps.any_modal_open,
                     allow_animate: deps.window_focused && !deps.any_modal_open,
@@ -583,21 +586,21 @@ fn render_buffer_tab(
             match view.image_view.svg_mode {
                 SvgViewMode::Preview => {
                     let fallback_loading = ImageLoadState::Loading;
-                    let mut fallback_tex = None;
-                    let (load_state, tex_slot) = match deps.image_cache.entries.get_mut(&bid) {
-                        Some(entry) => (&entry.state, &mut entry.texture),
-                        None => (&fallback_loading, &mut fallback_tex),
-                    };
+                    let load_state = deps
+                        .image_cache
+                        .entries
+                        .get(&bid)
+                        .map_or(&fallback_loading, |entry| &entry.state);
                     let iv_out = show_image_viewer(
                         ui,
                         load_state,
-                        tex_slot,
+                        &mut view.image_textures,
                         &mut view.image_view,
                         &ImageViewerCtx {
                             id_salt: ui.id().with(("svg_vp", gid, bid.0)),
                             format_hint: fmt,
                             is_svg: true,
-                            is_binary_fallback_available: false,
+                            fallback_button_label: None,
                             is_focused,
                             allow_input: !deps.any_modal_open,
                             allow_animate: false,
@@ -622,8 +625,14 @@ fn render_buffer_tab(
                 }
                 SvgViewMode::Split => {
                     let full_r = ui.available_rect_before_wrap();
+                    if full_r.width() < 20.0 || full_r.height() < 20.0 {
+                        let _ = ui.allocate_rect(full_r, egui::Sense::hover());
+                        return;
+                    }
                     let ratio = view.image_view.svg_split_ratio.clamp(0.15, 0.85);
-                    let split_x = (full_r.min.x + full_r.width() * ratio).round();
+                    let split_x = (full_r.min.x + full_r.width() * ratio)
+                        .round()
+                        .clamp(full_r.min.x + 1.0, full_r.max.x - 2.0);
                     let left_r = Rect::from_min_max(full_r.min, Pos2::new(split_x, full_r.max.y));
                     let right_r =
                         Rect::from_min_max(Pos2::new(split_x + 1.0, full_r.min.y), full_r.max);
@@ -694,21 +703,21 @@ fn render_buffer_tab(
                     right_ui.set_clip_rect(right_r.intersect(ui.clip_rect()));
                     right_ui.spacing_mut().item_spacing.y = 0.0;
                     let fallback_loading = ImageLoadState::Loading;
-                    let mut fallback_tex = None;
-                    let (load_state, tex_slot) = match deps.image_cache.entries.get_mut(&bid) {
-                        Some(entry) => (&entry.state, &mut entry.texture),
-                        None => (&fallback_loading, &mut fallback_tex),
-                    };
+                    let load_state = deps
+                        .image_cache
+                        .entries
+                        .get(&bid)
+                        .map_or(&fallback_loading, |entry| &entry.state);
                     let iv_out = show_image_viewer(
                         &mut right_ui,
                         load_state,
-                        tex_slot,
+                        &mut view.image_textures,
                         &mut view.image_view,
                         &ImageViewerCtx {
                             id_salt: ui.id().with(("svg_vp", gid, bid.0)),
                             format_hint: fmt,
                             is_svg: true,
-                            is_binary_fallback_available: false,
+                            fallback_button_label: None,
                             is_focused: false,
                             allow_input: !deps.any_modal_open,
                             allow_animate: false,

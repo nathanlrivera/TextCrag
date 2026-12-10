@@ -409,3 +409,323 @@ fn git_visual_image_diffs_and_svg_diff_toggle_work_end_to_end() {
         "16 x 16"
     );
 }
+
+#[test]
+fn svg_preview_blocks_line_mutators_and_multi_split_svg_settles() {
+    let dir = tempfile::tempdir().unwrap();
+    let svg_path = dir.path().join("diagram.svg");
+    let orig_xml = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60">
+  <rect x="0" y="0" width="120" height="60" fill="#2266aa"/>
+  <circle cx="60" cy="30" r="18" fill="#ffffff"/>
+</svg>
+"##;
+    std::fs::write(&svg_path, orig_xml).unwrap();
+
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(None, None, None, true);
+    app.open_file_at(&svg_path, None, None);
+    let bid = app.active_buffer_id().unwrap();
+    let _ = run_frame(&ctx, &mut app, make_raw(1200.0, 800.0));
+
+    // Mutating `with_active_editor` actions must NOT scramble hidden XML in SVG Preview mode
+    for action in [
+        ActionId::SortLinesAsc,
+        ActionId::SortLinesDesc,
+        ActionId::ReverseLines,
+        ActionId::DeleteDuplicateLines,
+        ActionId::ConvertIndentsToSpaces,
+        ActionId::ConvertIndentsToTabs,
+    ] {
+        app.execute_action(&ctx, action);
+    }
+    let buf = app.workspace.vfs.get(bid).unwrap();
+    assert!(
+        !buf.is_dirty(),
+        "SVG preview must block line/indent mutators"
+    );
+    assert_eq!(buf.text(), orig_xml);
+
+    // Open the same SVG in two splits at different zoom levels (100% vs 400%) -> must settle
+    app.do_split(false);
+    let mut gids = Vec::new();
+    app.workspace.splits.group_ids(&mut gids);
+    assert_eq!(gids.len(), 2);
+    if let Some(g0) = app.workspace.splits.find_group_mut(gids[0]) {
+        if let Some(t) = g0.active_tab_mut() {
+            t.view.image_view.fit_mode = crate::widgets::image_viewer::ImageFitMode::Custom(1.0);
+        }
+    }
+    if let Some(g1) = app.workspace.splits.find_group_mut(gids[1]) {
+        if let Some(t) = g1.active_tab_mut() {
+            t.view.image_view.fit_mode = crate::widgets::image_viewer::ImageFitMode::Custom(4.0);
+        }
+    }
+    let mut settled = 0usize;
+    let mut last_delay = Duration::ZERO;
+    for _ in 0..8 {
+        let out = run_frame(&ctx, &mut app, make_raw(1400.0, 800.0));
+        last_delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        if last_delay > Duration::ZERO {
+            settled += 1;
+            if settled >= 2 {
+                break;
+            }
+        } else {
+            settled = 0;
+        }
+    }
+    assert!(
+        settled >= 2,
+        "multi-split same SVG at different zooms must settle cleanly, got {last_delay:?}"
+    );
+}
+
+#[test]
+fn git_refresh_preserves_image_diff_mode_zoom_and_handles_cross_format_and_svg_revisions() {
+    let (tmp, main_rs, _lib_rs, ws) = make_git_project();
+    let root = tmp.path().to_path_buf();
+
+    let svg_path = root.join("logo.svg");
+    let jpg_path = root.join("pic.jpg");
+    std::fs::write(
+        &svg_path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#111"/></svg>"##,
+    )
+    .unwrap();
+    let img = RgbaImage::from_pixel(12, 10, Rgba([20, 140, 220, 255]));
+    let mut jpg_buf = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img)
+        .into_rgb8()
+        .write_to(&mut jpg_buf, ImageFormat::Jpeg)
+        .unwrap();
+    std::fs::write(&jpg_path, jpg_buf.into_inner()).unwrap();
+
+    let commit_oid = ws
+        .commit_partial(
+            &[
+                PartialCommitFile {
+                    rel_path: "logo.svg".into(),
+                    selected_hunks: None,
+                },
+                PartialCommitFile {
+                    rel_path: "pic.jpg".into(),
+                    selected_hunks: None,
+                },
+            ],
+            "add svg and jpg",
+            false,
+        )
+        .unwrap();
+
+    // Modify SVG in working tree
+    std::fs::write(
+        &svg_path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="#0f0"/></svg>"##,
+    )
+    .unwrap();
+
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(None, None, None, true);
+    app.open_project_folder(root.clone(), true);
+    app.refresh_git_state();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 1. Open working-tree SVG diff via ActionId::CompareFiles, toggle to XML Diff + zoom 2x,
+    //    then trigger refresh_git_state() -> visual_mode & zoom must be preserved!
+    app.open_file_at(&svg_path, None, None);
+    app.execute_action(&ctx, ActionId::CompareFiles);
+    let svg_did = app.active_diff_tab_id().expect("svg diff tab");
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    {
+        let diff = app.diff_merge.diff_tabs.get_mut(&svg_did).unwrap();
+        let im = diff.image_diff.as_mut().unwrap();
+        im.visual_mode = false;
+        im.shared_view.fit_mode = crate::widgets::image_viewer::ImageFitMode::Custom(2.0);
+    }
+    app.refresh_git_state();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    {
+        let diff = app.diff_merge.diff_tabs.get(&svg_did).unwrap();
+        let im = diff.image_diff.as_ref().expect("image_diff preserved");
+        assert!(
+            !im.visual_mode,
+            "Git refresh must preserve user's XML Diff mode instead of resetting to Visual"
+        );
+        assert_eq!(
+            im.shared_view.fit_mode,
+            crate::widgets::image_viewer::ImageFitMode::Custom(2.0)
+        );
+    }
+
+    // 2. Comparing an image with a text file must NOT trap the user in visual-only diff mode
+    let png_path = root.join("sample.png");
+    write_png(&png_path, 16, 16, [255, 0, 0, 255]);
+    let mixed_did = app.open_compare_files(&png_path, &main_rs);
+    assert!(
+        app.diff_merge.diff_tabs[&mixed_did].image_diff.is_none(),
+        "image-vs-text compare must stay a normal text diff"
+    );
+
+    // 3. Cross-format staged rename (`pic.jpg` -> `pic.png` with new PNG bytes) decodes both sides cleanly
+    let renamed_png = root.join("pic.png");
+    let mut mv_cmd = std::process::Command::new("git");
+    mv_cmd.args(["mv", "pic.jpg", "pic.png"]).current_dir(&root);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        mv_cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mv_status = mv_cmd.status().unwrap();
+    assert!(mv_status.success());
+    write_png(&renamed_png, 24, 16, [0, 200, 100, 255]);
+    app.open_file_at(&renamed_png, None, None);
+    app.execute_action(&ctx, ActionId::CompareFiles);
+    let ren_did = app.active_diff_tab_id().expect("renamed image diff");
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    {
+        let im = app.diff_merge.diff_tabs[&ren_did]
+            .image_diff
+            .as_ref()
+            .expect("visual diff attached for staged rename");
+        assert_eq!(im.dims_summary(), "12 x 10 -> 24 x 16");
+    }
+
+    // 4. Git History SVG revision opens as SVG viewer (not raw XML only)
+    app.open_history_revision_tab(&commit_oid, "logo.svg");
+    let rev_bid = app.active_buffer_id().expect("revision buffer");
+    let _ = run_frame(&ctx, &mut app, make_raw(1200.0, 800.0));
+    let rev_buf = app.workspace.vfs.get(rev_bid).unwrap();
+    assert_eq!(
+        app.workspace
+            .image_cache
+            .detect_buffer_image_format(rev_bid, rev_buf),
+        Some(crate::widgets::image_viewer::ImageFormatKind::Svg)
+    );
+    assert!(matches!(
+        app.workspace.image_cache.entries.get(&rev_bid).map(|e| &e.state),
+        Some(ImageLoadState::Ready(a)) if (a.natural_width, a.natural_height) == (40, 40)
+    ));
+
+    // 5. Diff bytes_summary must NOT report "Deleted" / "Added" when a non-missing side is Loading/Error
+    let mut loading_diff = crate::popups::diff_and_merge::DiffImageState::new(
+        false,
+        crate::popups::diff_and_merge::ImageDiffSideSource::from_disk_path(png_path.clone()),
+        crate::popups::diff_and_merge::ImageDiffSideSource::from_disk_path(renamed_png.clone()),
+    );
+    let ready_asset = std::sync::Arc::new(
+        crate::widgets::image_viewer::decode_image_from_path(&png_path, 0, 1.0, false).unwrap(),
+    );
+    loading_diff.left.state = ImageLoadState::Ready(ready_asset);
+    loading_diff.right.state = ImageLoadState::Loading;
+    let summary = loading_diff.bytes_summary();
+    assert!(
+        !summary.contains("Deleted") && !summary.contains("Added"),
+        "Loading right side must not report Deleted/Added, got {summary:?}"
+    );
+
+    // 6. BackgroundWorkers::latest_image_gen removes entries on eviction/gc instead of leaking
+    let gens_before = app.workers.latest_image_gen_len();
+    app.evict_buffer_and_caches(rev_bid);
+    assert!(
+        app.workers.latest_image_gen_len() <= gens_before,
+        "evicting a buffer must not grow latest_image_gen"
+    );
+}
+
+#[test]
+fn html_with_inline_svg_stays_text_diff_png_skips_find_prefill_and_dirty_svg_diff_survives_reattach(
+) {
+    let (tmp, _main_rs, _lib_rs, ws) = make_git_project();
+    let root = tmp.path().to_path_buf();
+
+    // 1. Commit `index.html` containing an inline `<svg>` -> must NOT be hijacked into visual diff
+    let html_path = root.join("index.html");
+    std::fs::write(
+        &html_path,
+        "<!DOCTYPE html><html><body><svg width=\"10\" height=\"10\"></svg></body></html>\n",
+    )
+    .unwrap();
+    let html_oid = ws
+        .commit_partial(
+            &[PartialCommitFile {
+                rel_path: "index.html".into(),
+                selected_hunks: None,
+            }],
+            "add index.html with inline svg",
+            false,
+        )
+        .unwrap();
+    let raw_html = ws
+        .commit_file_raw_diff_details(&html_oid, "index.html")
+        .unwrap();
+    assert!(
+        TextCragApp::build_commit_image_diff_sources("index.html", &raw_html).is_none(),
+        "HTML commit diff with inline <svg> must remain a normal text diff"
+    );
+
+    let png_path = root.join("sample.png");
+    write_png(&png_path, 16, 16, [255, 0, 0, 255]);
+    let svg_path = root.join("icon.svg");
+    std::fs::write(
+        &svg_path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#222"/></svg>"##,
+    )
+    .unwrap();
+    let _svg_oid = ws
+        .commit_partial(
+            &[PartialCommitFile {
+                rel_path: "icon.svg".into(),
+                selected_hunks: None,
+            }],
+            "add icon.svg",
+            false,
+        )
+        .unwrap();
+    std::fs::write(
+        &svg_path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#0f0"/></svg>"##,
+    )
+    .unwrap();
+
+    let ctx = make_ctx();
+    let mut app = TextCragApp::new(None, None, None, true);
+    app.open_project_folder(root, true);
+    app.refresh_git_state();
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+
+    // 2. ActionId::FindInFiles while viewing a PNG must NOT prefill query with hex-dump offset
+    app.open_file_at(&png_path, None, None);
+    let _ = run_frame(&ctx, &mut app, make_raw(1200.0, 800.0));
+    app.modals.find_in_files.opts.query.clear();
+    app.execute_action(&ctx, ActionId::FindInFiles);
+    assert!(
+        app.modals.find_in_files.opts.query.is_empty(),
+        "FindInFiles on PNG preview must not prefill hidden hex dump text, got {:?}",
+        app.modals.find_in_files.opts.query
+    );
+
+    // 3. Re-attaching working-tree diff on a dirty SVG diff tab must preserve its existing image_diff
+    app.open_file_at(&svg_path, None, None);
+    app.execute_action(&ctx, ActionId::CompareFiles);
+    let svg_did = app.active_diff_tab_id().expect("svg diff tab");
+    let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let gen_before = {
+        let diff = app.diff_merge.diff_tabs.get_mut(&svg_did).unwrap();
+        let mut c = CaretSet::single(0);
+        let updated = format!("{}<!-- unsaved -->", diff.right_buf.text());
+        assert!(diff.right_buf.replace_all_text(&updated, &mut c));
+        assert!(diff.is_dirty());
+        diff.image_diff.as_ref().unwrap().generation
+    };
+    app.attach_working_tree_image_diff(svg_did, &svg_path);
+    let gen_after = app.diff_merge.diff_tabs[&svg_did]
+        .image_diff
+        .as_ref()
+        .unwrap()
+        .generation;
+    assert_eq!(
+        gen_before, gen_after,
+        "re-attaching a dirty SVG diff tab must not clobber its existing image_diff"
+    );
+}

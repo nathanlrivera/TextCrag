@@ -2,7 +2,7 @@
 //! and Editor Tabs (1.5px active bottom indicator bar, 3px in High Contrast, VCS colors,
 //! Pin icon, LRU tab limit eviction, `Alt+Click ×` Close Others, `Middle-Click` Close, Tab Placement `None`..`Top`).
 
-use crate::app::CachedBufferLanguage;
+use crate::app::{CachedBufferLanguage, ImageCacheState};
 use crate::popups::diff_and_merge::{DiffTabState, MergeTabState};
 use crate::theme::{font_ui_medium, ThemePalette};
 use crate::widgets::editor_viewport::EditorViewState;
@@ -603,6 +603,7 @@ pub(crate) struct TabBarContext<'a> {
     pub(crate) is_top_right: bool,
     pub(crate) show_dirty_asterisk: bool,
     pub(crate) vfs: &'a WorkspaceVfs,
+    pub(crate) image_cache: Option<&'a ImageCacheState>,
     pub(crate) cached_languages: &'a HashMap<BufferId, CachedBufferLanguage>,
     pub(crate) diff_tabs: &'a HashMap<DiffTabId, DiffTabState>,
     pub(crate) merge_tabs: &'a HashMap<MergeTabId, MergeTabState>,
@@ -698,7 +699,10 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                             let Some(buf) = vfs.get(bid) else { continue };
                             let eff_path =
                                 buf.path.as_deref().unwrap_or_else(|| Path::new(&buf.title));
-                            let image_is_svg = detect_image_format_from_path(eff_path)
+                            let image_is_svg = ctx
+                                .image_cache
+                                .and_then(|ic| ic.detect_buffer_image_format(bid, buf))
+                                .or_else(|| detect_image_format_from_path(eff_path))
                                 .map(ImageFormatKind::is_svg);
                             let lang = buf
                                 .language_override

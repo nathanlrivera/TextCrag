@@ -10,14 +10,15 @@ use super::DiffTabRenderCtx;
 use crate::theme::{compact_button, font_ui_medium, ThemePalette};
 use crate::widgets::icons::{paint_icon, UiIcon};
 use crate::widgets::image_viewer::{
-    format_byte_delta, format_byte_size, format_dims_delta, paint_image_canvas_pane,
-    toolbar_icon_btn, toolbar_segment_button, CachedImageTexture, DecodedImageAsset,
-    ImageCanvasPaneCtx, ImageFitMode, ImageFormatKind, ImageLoadState, ImageViewState,
+    format_actual_size_tooltip, format_byte_delta, format_byte_size, format_dims_delta,
+    paint_image_canvas_pane, toolbar_icon_btn, toolbar_segment_button, DecodedImageAsset,
+    ImageCanvasPaneCtx, ImageFitMode, ImageFormatKind, ImageLoadState, ImageTextureCache,
+    ImageViewState,
 };
 use egui::{CornerRadius, FontId, Id, Key, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 /// Raw source backing one side (left or right) of a visual image diff tab.
 #[derive(Debug, Clone)]
@@ -25,7 +26,11 @@ pub(crate) enum ImageDiffSideSource {
     /// Side does not exist (e.g. newly added or deleted image in Git).
     Missing,
     /// Load image bytes from disk path off the UI thread.
-    DiskPath(PathBuf),
+    DiskPath {
+        path: PathBuf,
+        disk_len: Option<u64>,
+        disk_mtime: Option<SystemTime>,
+    },
     /// Decode in-memory raw bytes (e.g. Git `HEAD` or commit blob).
     RawBytes {
         bytes: Arc<[u8]>,
@@ -33,14 +38,71 @@ pub(crate) enum ImageDiffSideSource {
         format_hint: Option<ImageFormatKind>,
     },
     /// Render live SVG text from `DiffTabState::left_buf` or `right_buf`.
-    LiveSvgBuffer { path_hint: Option<PathBuf> },
+    LiveSvgBuffer {
+        path_hint: Option<PathBuf>,
+        allow_disk_resources: bool,
+    },
+}
+
+impl ImageDiffSideSource {
+    pub(crate) fn from_disk_path(path: PathBuf) -> Self {
+        let meta = std::fs::metadata(&path).ok();
+        let disk_len = meta.as_ref().map(std::fs::Metadata::len);
+        let disk_mtime = meta.as_ref().and_then(|m| m.modified().ok());
+        Self::DiskPath {
+            path,
+            disk_len,
+            disk_mtime,
+        }
+    }
+
+    pub(crate) fn same_content_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Missing, Self::Missing) => true,
+            (
+                Self::DiskPath {
+                    path: p1,
+                    disk_len: l1,
+                    disk_mtime: m1,
+                },
+                Self::DiskPath {
+                    path: p2,
+                    disk_len: l2,
+                    disk_mtime: m2,
+                },
+            ) => p1 == p2 && l1.is_some() && l1 == l2 && m1.is_some() && m1 == m2,
+            (
+                Self::RawBytes {
+                    bytes: b1,
+                    path_hint: p1,
+                    format_hint: f1,
+                },
+                Self::RawBytes {
+                    bytes: b2,
+                    path_hint: p2,
+                    format_hint: f2,
+                },
+            ) => b1.as_ref() == b2.as_ref() && p1 == p2 && f1 == f2,
+            (
+                Self::LiveSvgBuffer {
+                    path_hint: p1,
+                    allow_disk_resources: a1,
+                },
+                Self::LiveSvgBuffer {
+                    path_hint: p2,
+                    allow_disk_resources: a2,
+                },
+            ) => p1 == p2 && a1 == a2,
+            _ => false,
+        }
+    }
 }
 
 /// Per-side decode & GPU texture state inside [`DiffImageState`].
 pub(crate) struct DiffImageSideState {
     pub(crate) source: ImageDiffSideSource,
     pub(crate) state: ImageLoadState,
-    pub(crate) texture: Option<CachedImageTexture>,
+    pub(crate) texture: ImageTextureCache,
     pub(crate) last_svg_version: u64,
     pub(crate) last_svg_max_side: u32,
 }
@@ -54,7 +116,7 @@ impl DiffImageSideState {
         Self {
             source,
             state,
-            texture: None,
+            texture: ImageTextureCache::default(),
             last_svg_version: u64::MAX,
             last_svg_max_side: 0,
         }
@@ -107,6 +169,30 @@ impl DiffImageState {
         self.right = DiffImageSideState::new(right_source);
     }
 
+    /// Replaces both side sources only when content/metadata actually changed, avoiding
+    /// needless re-decodes and loading flashes on unrelated Git refreshes.
+    pub(crate) fn update_sources_if_changed(
+        &mut self,
+        is_svg: bool,
+        left_source: ImageDiffSideSource,
+        right_source: ImageDiffSideSource,
+    ) -> bool {
+        let left_errored = !matches!(self.left.source, ImageDiffSideSource::Missing)
+            && matches!(self.left.state, ImageLoadState::Error(_));
+        let right_errored = !matches!(self.right.source, ImageDiffSideSource::Missing)
+            && matches!(self.right.state, ImageLoadState::Error(_));
+        if self.is_svg == is_svg
+            && !left_errored
+            && !right_errored
+            && self.left.source.same_content_as(&left_source)
+            && self.right.source.same_content_as(&right_source)
+        {
+            return false;
+        }
+        self.replace_sources(is_svg, left_source, right_source);
+        true
+    }
+
     pub(crate) fn apply_decoded_side(
         &mut self,
         is_right: bool,
@@ -121,10 +207,18 @@ impl DiffImageState {
         } else {
             &mut self.left
         };
-        side.state = match outcome {
-            Ok(asset) => ImageLoadState::Ready(asset),
-            Err(err) => ImageLoadState::Error(err),
-        };
+        match outcome {
+            Ok(asset) => {
+                if side.last_svg_max_side == 0 && asset.raster_max_side > 0 {
+                    side.last_svg_max_side = asset.raster_max_side;
+                }
+                side.state = ImageLoadState::Ready(asset);
+            }
+            Err(err) => {
+                side.texture.clear();
+                side.state = ImageLoadState::Error(err);
+            }
+        }
     }
 
     pub(crate) fn dims_summary(&self) -> String {
@@ -140,9 +234,17 @@ impl DiffImageState {
     }
 
     pub(crate) fn bytes_summary(&self) -> String {
+        let left_missing = matches!(self.left.source, ImageDiffSideSource::Missing);
+        let right_missing = matches!(self.right.source, ImageDiffSideSource::Missing);
         let l = self.left.ready_asset().map(|a| a.file_size_bytes);
         let r = self.right.ready_asset().map(|a| a.file_size_bytes);
-        format_byte_delta(l, r)
+        match (l, r) {
+            (Some(old), Some(new)) => format_byte_delta(Some(old), Some(new)),
+            (None, Some(new)) if left_missing => format_byte_delta(None, Some(new)),
+            (Some(old), None) if right_missing => format_byte_delta(Some(old), None),
+            (Some(sz), None) | (None, Some(sz)) => format_byte_size(sz),
+            (None, None) => String::new(),
+        }
     }
 
     fn max_frame_count(&self) -> usize {
@@ -221,25 +323,29 @@ fn paint_diff_side_pane(
         });
     }
 
+    let clipped_canvas = canvas_rect.intersect(ui.clip_rect());
+
     if matches!(side.source, ImageDiffSideSource::Missing) {
-        ui.painter().rect_filled(canvas_rect, 0.0, pal.editor_bg);
+        side.texture.clear();
+        let painter = ui.painter_at(clipped_canvas);
+        painter.rect_filled(canvas_rect, 0.0, pal.editor_bg);
         let resp = ui.interact(canvas_rect, id.with("missing"), Sense::click());
         if allow_input && resp.clicked() {
             clicked_focus = true;
         }
         let card = Rect::from_center_size(
             canvas_rect.center(),
-            Vec2::new((canvas_rect.width() - 32.0).clamp(160.0, 260.0), 54.0),
+            Vec2::new((canvas_rect.width() - 16.0).clamp(80.0, 260.0), 54.0),
         );
         let rad = CornerRadius::same(pal.control_radius);
-        ui.painter().rect_filled(card, rad, pal.chrome_bg);
-        ui.painter().rect_stroke(
+        painter.rect_filled(card, rad, pal.chrome_bg);
+        painter.rect_stroke(
             card,
             rad,
             Stroke::new(1.0_f32, pal.border_light),
             egui::StrokeKind::Inside,
         );
-        ui.painter().text(
+        painter.text(
             card.center(),
             egui::Align2::CENTER_CENTER,
             empty_caption,
@@ -253,7 +359,7 @@ fn paint_diff_side_pane(
         ImageLoadState::Ready(asset) => {
             let asset_clone = Arc::clone(asset);
             let mut c_ui = ui.new_child(egui::UiBuilder::new().max_rect(canvas_rect));
-            c_ui.set_clip_rect(canvas_rect.intersect(ui.clip_rect()));
+            c_ui.set_clip_rect(clipped_canvas);
             if paint_image_canvas_pane(
                 &mut c_ui,
                 &ImageCanvasPaneCtx {
@@ -270,8 +376,13 @@ fn paint_diff_side_pane(
             }
         }
         ImageLoadState::Loading => {
-            ui.painter().rect_filled(canvas_rect, 0.0, pal.editor_bg);
-            ui.painter().text(
+            let painter = ui.painter_at(clipped_canvas);
+            painter.rect_filled(canvas_rect, 0.0, pal.editor_bg);
+            let resp = ui.interact(canvas_rect, id.with("loading"), Sense::click());
+            if allow_input && resp.clicked() {
+                clicked_focus = true;
+            }
+            painter.text(
                 canvas_rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "Decoding image...",
@@ -280,18 +391,29 @@ fn paint_diff_side_pane(
             );
         }
         ImageLoadState::Error(err) => {
-            ui.painter().rect_filled(canvas_rect, 0.0, pal.editor_bg);
-            ui.painter().text(
-                canvas_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                if err.is_empty() {
-                    empty_caption
-                } else {
-                    err.as_str()
-                },
+            side.texture.clear();
+            let painter = ui.painter_at(clipped_canvas);
+            painter.rect_filled(canvas_rect, 0.0, pal.editor_bg);
+            let resp = ui.interact(canvas_rect, id.with("err"), Sense::click());
+            if allow_input && resp.clicked() {
+                clicked_focus = true;
+            }
+            let msg = if err.is_empty() {
+                empty_caption
+            } else {
+                err.as_str()
+            };
+            let galley = painter.layout(
+                msg.to_string(),
                 FontId::proportional(pal.m.font_sm),
                 pal.warn_color,
+                (canvas_rect.width() - 32.0).max(80.0),
             );
+            let pos = Pos2::new(
+                canvas_rect.center().x - galley.size().x * 0.5,
+                canvas_rect.center().y - galley.size().y * 0.5,
+            );
+            painter.galley(pos, galley, pal.warn_color);
         }
     }
     clicked_focus
@@ -323,6 +445,19 @@ impl DiffTabState {
         }
         let _ = ui.allocate_space(full_rect.size());
 
+        let toolbar_h = (pal.m.row_h + 14.0).round();
+        let toolbar_rect =
+            Rect::from_min_size(full_rect.min, Vec2::new(full_rect.width(), toolbar_h));
+        let body_rect = Rect::from_min_max(
+            Pos2::new(full_rect.min.x, toolbar_rect.max.y),
+            full_rect.max,
+        );
+        let pane_hdr_h = (pal.m.row_h + 2.0).max(24.0);
+        let pane_canvas_sz = Vec2::new(
+            (body_rect.width() * 0.5).max(16.0),
+            (body_rect.height() - pane_hdr_h).max(16.0),
+        );
+
         // Keyboard shortcuts for series navigation, Jump to Source, zoom, and animation play/pause.
         if is_focused && allow_input && !ui.ctx().wants_keyboard_input() {
             let mut step_file: Option<isize> = None;
@@ -333,26 +468,26 @@ impl DiffTabState {
             let mut toggle_play = false;
             ui.ctx().input(|i| {
                 let cmd = i.modifiers.command || i.modifiers.ctrl;
-                if i.modifiers.alt && i.modifiers.shift && !i.modifiers.ctrl && !i.modifiers.mac_cmd
-                {
+                let alt = i.modifiers.alt;
+                if alt && i.modifiers.shift && !i.modifiers.ctrl && !i.modifiers.mac_cmd {
                     if i.key_pressed(Key::ArrowLeft) {
                         step_file = Some(-1);
                     } else if i.key_pressed(Key::ArrowRight) {
                         step_file = Some(1);
                     }
                 }
-                if i.key_pressed(Key::F4) && !cmd && !i.modifiers.alt && !i.modifiers.shift {
+                if i.key_pressed(Key::F4) && !cmd && !alt && !i.modifiers.shift {
                     jump_src = true;
                 }
-                if i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals) {
+                if !alt && (i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals)) {
                     key_zoom = Some(1.25);
-                } else if i.key_pressed(Key::Minus) {
+                } else if !alt && i.key_pressed(Key::Minus) {
                     key_zoom = Some(0.8);
-                } else if cmd && i.key_pressed(Key::Num0) {
+                } else if cmd && !alt && !i.modifiers.shift && i.key_pressed(Key::Num0) {
                     reset_one = true;
-                } else if !cmd && i.key_pressed(Key::F) {
+                } else if !cmd && !alt && i.key_pressed(Key::F) {
                     reset_fit = true;
-                } else if !cmd && i.key_pressed(Key::Space) {
+                } else if !cmd && !alt && i.key_pressed(Key::Space) {
                     toggle_play = true;
                 }
             });
@@ -377,9 +512,9 @@ impl DiffTabState {
                             a.natural_height.max(1) as f32,
                         )
                     });
-                let half_sz = Vec2::new(full_rect.width() * 0.5, full_rect.height());
                 if let Some(factor) = key_zoom {
-                    im.shared_view.step_zoom(ref_w, ref_h, half_sz, factor);
+                    im.shared_view
+                        .step_zoom(ref_w, ref_h, pane_canvas_sz, factor);
                 } else if reset_one {
                     im.shared_view.reset_actual_size();
                 } else if reset_fit {
@@ -390,14 +525,6 @@ impl DiffTabState {
                 }
             }
         }
-
-        let toolbar_h = (pal.m.row_h + 14.0).round();
-        let toolbar_rect =
-            Rect::from_min_size(full_rect.min, Vec2::new(full_rect.width(), toolbar_h));
-        let body_rect = Rect::from_min_max(
-            Pos2::new(full_rect.min.x, toolbar_rect.max.y),
-            full_rect.max,
-        );
 
         ui.painter().rect_filled(toolbar_rect, 0.0, pal.editor_bg);
         ui.painter().line_segment(
@@ -414,10 +541,10 @@ impl DiffTabState {
             .filter(|s| s.len() > 1)
             .map(|s| (s.index(), s.len()));
         let jump_target = self.source_jump_target();
-        let left_label = self.left_label.clone();
-        let right_label = self.right_label.clone();
         let window_focused = ui.ctx().input(|i| i.focused);
 
+        let left_label = self.left_label.as_str();
+        let right_label = self.right_label.as_str();
         let Some(ref mut im) = self.image_diff else {
             return;
         };
@@ -425,15 +552,15 @@ impl DiffTabState {
         // Advance synced animation if either side is animated and window is focused.
         let max_frames = im.max_frame_count();
         if max_frames > 1 {
-            let delays = im
+            let delays: &[std::time::Duration] = im
                 .right
                 .ready_asset()
                 .filter(|a| a.frames.len() == max_frames)
                 .or_else(|| im.left.ready_asset())
-                .map_or_else(Vec::new, |a| a.frame_delays());
+                .map_or(&[], |a| a.frame_delays());
             if let Some(wait) = im.shared_view.advance_animation(
                 Instant::now(),
-                &delays,
+                delays,
                 window_focused && allow_input,
             ) {
                 ui.ctx().request_repaint_after(wait);
@@ -589,7 +716,6 @@ impl DiffTabState {
                     a.natural_height.max(1) as f32,
                 )
             });
-        let half_canvas_sz = Vec2::new((body_rect.width() * 0.5).max(16.0), body_rect.height());
         tb_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             if compact_button(
@@ -605,9 +731,9 @@ impl DiffTabState {
                 im.shared_view.reset_fit();
                 out.clicked_focus = true;
             }
-            let eff_z = im.shared_view.effective_zoom(ref_w, ref_h, half_canvas_sz);
+            let eff_z = im.shared_view.effective_zoom(ref_w, ref_h, pane_canvas_sz);
             if compact_button(ui, "1:1", (eff_z - 1.0).abs() < 0.01, pal)
-                .on_hover_text("Actual size 100% (Ctrl+0)")
+                .on_hover_text(format_actual_size_tooltip(cfg!(target_os = "macos")))
                 .clicked()
                 && allow_input
             {
@@ -619,7 +745,7 @@ impl DiffTabState {
                 .clicked()
                 && allow_input
             {
-                im.shared_view.step_zoom(ref_w, ref_h, half_canvas_sz, 1.25);
+                im.shared_view.step_zoom(ref_w, ref_h, pane_canvas_sz, 1.25);
                 out.clicked_focus = true;
             }
             let pct = (eff_z * 100.0).round() as u32;
@@ -633,7 +759,7 @@ impl DiffTabState {
                 .clicked()
                 && allow_input
             {
-                im.shared_view.step_zoom(ref_w, ref_h, half_canvas_sz, 0.8);
+                im.shared_view.step_zoom(ref_w, ref_h, pane_canvas_sz, 0.8);
                 out.clicked_focus = true;
             }
         });
@@ -648,7 +774,7 @@ impl DiffTabState {
             &DiffSidePaneCtx {
                 pane_rect: left_r,
                 id: Id::new(("img_diff_l", group_id, tab_id)),
-                label: &left_label,
+                label: left_label,
                 empty_caption: "Not present (Added)",
                 allow_input,
                 pal,
@@ -670,7 +796,7 @@ impl DiffTabState {
             &DiffSidePaneCtx {
                 pane_rect: right_r,
                 id: Id::new(("img_diff_r", group_id, tab_id)),
-                label: &right_label,
+                label: right_label,
                 empty_caption: "Deleted",
                 allow_input,
                 pal,

@@ -167,52 +167,102 @@ impl TextCragApp {
                         &self.panels.project_tree.selected[1].clone(),
                     );
                 } else {
-                    let diff_req = self.active_buffer_id().and_then(|bid| {
+                    let raster_diff_req = self.active_buffer_id().and_then(|bid| {
                         let buf = self.workspace.vfs.get(bid)?;
                         let p = buf.path.as_ref()?;
-                        let head = self.vcs.git.as_ref()?.head_file_content(p)?;
-                        Some((buf.title.clone(), buf.text(), p.clone(), head))
+                        if !crate::widgets::image_viewer::is_raster_image_path(p) {
+                            return None;
+                        }
+                        let head_pair = self.vcs.git.as_ref()?.head_file_raw_bytes_with_path(p)?;
+                        Some((buf.title.clone(), p.clone(), head_pair))
                     });
-                    if let Some((title, working, p, head)) = diff_req {
-                        let staged = self
-                            .vcs
-                            .git
-                            .as_ref()
-                            .map_or_default(|g| g.staged_hunk_ids(&p, &working));
+                    if let Some((title, p, head_pair)) = raster_diff_req {
                         let did = self.open_diff_tab(DiffTabSpec {
                             dedup_key: Some(format!("git_head:{}", p.display())),
                             tab_title: format!("Diff: {title}"),
                             tooltip: format!("Git Diff — {} (HEAD vs Working)", p.display()),
                             left: DiffPaneSpec {
                                 label: "HEAD".to_string(),
-                                text: &head,
+                                text: "",
                                 editable: false,
                             },
                             right: DiffPaneSpec {
                                 label: title,
-                                text: &working,
-                                editable: true,
+                                text: "",
+                                editable: false,
                             },
                             target_right_path: Some(p.clone()),
                         });
                         if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
                             if !d.is_dirty() {
                                 d.is_working_tree_git_diff = true;
-                                if d.diff_opts == crag_vcs::DiffOptions::default() {
-                                    d.set_staged_hunk_ids(staged);
-                                } else {
-                                    d.staged_hunk_ids.clear();
-                                    d.staged_hunk_ids_key = None;
-                                }
-                            } else if d.is_working_tree_git_diff {
+                                d.staged_hunk_ids.clear();
                                 d.staged_hunk_ids_key = None;
                             }
                         }
-                        self.attach_working_tree_image_diff(did, &p);
+                        self.attach_working_tree_image_diff_with_head(
+                            did,
+                            &p,
+                            Some(Some(head_pair)),
+                            None,
+                        );
                     } else {
-                        let start_dir = self.active_start_dir();
-                        if let Some(picked) = self.pick_file_dialog(start_dir.as_deref()) {
-                            self.open_compare_file_with_editor(&picked);
+                        let diff_req = self.active_buffer_id().and_then(|bid| {
+                            let buf = self.workspace.vfs.get(bid)?;
+                            let p = buf.path.as_ref()?;
+                            if crate::widgets::image_viewer::is_raster_image_path(p) {
+                                return None;
+                            }
+                            let head = self.vcs.git.as_ref()?.head_file_content(p)?;
+                            Some((buf.title.clone(), buf.text(), p.clone(), head))
+                        });
+                        if let Some((title, working, p, head)) = diff_req {
+                            let staged = self
+                                .vcs
+                                .git
+                                .as_ref()
+                                .map_or_default(|g| g.staged_hunk_ids(&p, &working));
+                            let has_head_svg = Some(true);
+                            let did = self.open_diff_tab(DiffTabSpec {
+                                dedup_key: Some(format!("git_head:{}", p.display())),
+                                tab_title: format!("Diff: {title}"),
+                                tooltip: format!("Git Diff — {} (HEAD vs Working)", p.display()),
+                                left: DiffPaneSpec {
+                                    label: "HEAD".to_string(),
+                                    text: &head,
+                                    editable: false,
+                                },
+                                right: DiffPaneSpec {
+                                    label: title,
+                                    text: &working,
+                                    editable: true,
+                                },
+                                target_right_path: Some(p.clone()),
+                            });
+                            if let Some(d) = self.diff_merge.diff_tabs.get_mut(&did) {
+                                if !d.is_dirty() {
+                                    d.is_working_tree_git_diff = true;
+                                    if d.diff_opts == crag_vcs::DiffOptions::default() {
+                                        d.set_staged_hunk_ids(staged);
+                                    } else {
+                                        d.staged_hunk_ids.clear();
+                                        d.staged_hunk_ids_key = None;
+                                    }
+                                } else if d.is_working_tree_git_diff {
+                                    d.staged_hunk_ids_key = None;
+                                }
+                            }
+                            self.attach_working_tree_image_diff_with_head(
+                                did,
+                                &p,
+                                None,
+                                has_head_svg,
+                            );
+                        } else {
+                            let start_dir = self.active_start_dir();
+                            if let Some(picked) = self.pick_file_dialog(start_dir.as_deref()) {
+                                self.open_compare_file_with_editor(&picked);
+                            }
                         }
                     }
                 }

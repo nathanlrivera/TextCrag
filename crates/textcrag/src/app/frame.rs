@@ -1449,6 +1449,12 @@ impl TextCragApp {
                     let mut active_img_tabs = Vec::new();
                     collect_active_image_tabs(&self.workspace.splits, &mut active_img_tabs);
                     let ppp = ctx.pixels_per_point().max(1.0);
+                    // Aggregate active image tabs by `BufferId` (taking the max desired SVG
+                    // raster bucket across splits) so opening the same SVG in multiple splits at
+                    // different zoom levels never thrashes in an infinite re-rasterization loop.
+                    let mut aggregated_img_reqs: std::collections::HashMap<BufferId, u32> =
+                        std::collections::HashMap::new();
+                    let mut img_req_order: Vec<BufferId> = Vec::new();
                     for (bid, svg_mode, show_hex_fallback, last_zoom) in active_img_tabs {
                         let fmt_opt = self.workspace.vfs.get(bid).and_then(|b| {
                             self.workspace
@@ -1463,33 +1469,43 @@ impl TextCragApp {
                             };
                             if wants_image {
                                 let svg_max_side = if fmt.is_svg() {
-                                    let (nw, nh) = self
-                                        .workspace
+                                    self.workspace
                                         .image_cache
                                         .entries
                                         .get(&bid)
                                         .and_then(|e| match &e.state {
                                             crate::widgets::image_viewer::ImageLoadState::Ready(
                                                 a,
-                                            ) => Some((
-                                                a.natural_width.max(1) as f32,
-                                                a.natural_height.max(1) as f32,
-                                            )),
+                                            ) => Some(
+                                                crate::widgets::image_viewer::quantize_svg_raster_max_side(
+                                                    a.natural_width.max(1) as f32,
+                                                    a.natural_height.max(1) as f32,
+                                                    last_zoom,
+                                                    ppp,
+                                                ),
+                                            ),
                                             _ => None,
                                         })
-                                        .unwrap_or((
-                                            crate::widgets::image_viewer::DEFAULT_SVG_RASTER_MAX_SIDE
-                                                as f32,
-                                            crate::widgets::image_viewer::DEFAULT_SVG_RASTER_MAX_SIDE
-                                                as f32,
-                                        ));
-                                    crate::widgets::image_viewer::quantize_svg_raster_max_side(
-                                        nw, nh, last_zoom, ppp,
-                                    )
+                                        .unwrap_or(0)
                                 } else {
                                     0
                                 };
-                                self.request_buffer_image_refresh(bid, svg_max_side);
+                                aggregated_img_reqs
+                                    .entry(bid)
+                                    .and_modify(|cur| *cur = (*cur).max(svg_max_side))
+                                    .or_insert_with(|| {
+                                        img_req_order.push(bid);
+                                        svg_max_side
+                                    });
+                            }
+                        }
+                    }
+                    for bid in img_req_order {
+                        if let Some(&svg_max_side) = aggregated_img_reqs.get(&bid) {
+                            if let Some(debounce_wait) =
+                                self.request_buffer_image_refresh(bid, svg_max_side, ppp)
+                            {
+                                ctx.request_repaint_after(debounce_wait);
                             }
                         }
                     }

@@ -107,6 +107,17 @@ pub(super) struct SyntaxResult {
     pub(super) snapshot: Arc<SyntaxSnapshot>,
 }
 
+/// Off-thread working-tree raster image diff payload fetched during a Git state refresh.
+#[derive(Debug, Clone)]
+pub(super) struct HeadImageDiffUpdate {
+    pub(super) path: PathBuf,
+    pub(super) head_rel: Option<String>,
+    pub(super) head_bytes: Option<Arc<[u8]>>,
+    pub(super) working_exists: bool,
+    pub(super) working_len: Option<u64>,
+    pub(super) working_mtime: Option<std::time::SystemTime>,
+}
+
 /// Aggregated Git repository state computed off the UI thread during a refresh.
 #[derive(Debug)]
 pub(super) struct GitStateSnapshot {
@@ -121,6 +132,7 @@ pub(super) struct GitStateSnapshot {
     pub(super) has_unresolved_conflicts: bool,
     pub(super) changed_files: Vec<ChangedFileEntry>,
     pub(super) head_diff_updates: Vec<(PathBuf, String, String)>,
+    pub(super) head_image_diff_updates: Vec<HeadImageDiffUpdate>,
     pub(super) head_diff_staged: Vec<(PathBuf, DiffOptions, HashSet<usize>)>,
     pub(super) branches: Option<Vec<BranchInfo>>,
     pub(super) commit_graph_rows: Option<Vec<CommitGraphRow>>,
@@ -139,6 +151,7 @@ pub(super) enum GitJob {
         selected_idx: usize,
         selected_oid: Option<String>,
         head_diff_paths: Vec<(PathBuf, DiffOptions)>,
+        head_image_diff_paths: Vec<PathBuf>,
     },
     PollBranch {
         repo_gen: u64,
@@ -439,6 +452,7 @@ pub(super) fn execute_git_job(job: GitJob) -> GitResult {
             selected_idx,
             selected_oid,
             head_diff_paths,
+            head_image_diff_paths,
         } => {
             let wt = git.working_tree_snapshot();
             let current_branch = wt.current_branch;
@@ -460,6 +474,25 @@ pub(super) fn execute_git_job(job: GitJob) -> GitResult {
                 let staged = git.staged_hunk_ids_for_diff(&path, &working, diff_opts);
                 head_diff_staged.push((path.clone(), diff_opts, staged));
                 head_diff_updates.push((path, head, working));
+            }
+            let mut head_image_diff_updates = Vec::with_capacity(head_image_diff_paths.len());
+            for path in head_image_diff_paths {
+                let (head_rel, head_bytes) = match git.head_file_raw_bytes_with_path(&path) {
+                    Some((rel, bytes)) => (Some(rel), Some(Arc::from(bytes))),
+                    None => (None, None),
+                };
+                let meta = std::fs::metadata(&path).ok();
+                let working_exists = meta.as_ref().is_some_and(std::fs::Metadata::is_file);
+                let working_len = meta.as_ref().map(std::fs::Metadata::len);
+                let working_mtime = meta.as_ref().and_then(|m| m.modified().ok());
+                head_image_diff_updates.push(HeadImageDiffUpdate {
+                    path,
+                    head_rel,
+                    head_bytes,
+                    working_exists,
+                    working_len,
+                    working_mtime,
+                });
             }
             let branches = git.list_branches().ok();
             let commit_graph_rows = git.commit_graph(&filter, 250).ok();
@@ -485,6 +518,7 @@ pub(super) fn execute_git_job(job: GitJob) -> GitResult {
                 has_unresolved_conflicts,
                 changed_files,
                 head_diff_updates,
+                head_image_diff_updates,
                 head_diff_staged,
                 branches,
                 commit_graph_rows,
@@ -1167,17 +1201,21 @@ pub(super) enum ImageDecodeSource {
     DiskPath {
         path: PathBuf,
         svg_raster_max_side: u32,
+        initial_ppp: f32,
     },
     RawBytes {
         bytes: Arc<[u8]>,
         path_hint: Option<PathBuf>,
         format_hint: Option<ImageFormatKind>,
         svg_raster_max_side: u32,
+        initial_ppp: f32,
+        allow_disk_resources: bool,
     },
     SvgText {
         text: Arc<str>,
-        path_hint: Option<PathBuf>,
+        resources_dir: Option<PathBuf>,
         raster_max_side: u32,
+        initial_ppp: f32,
     },
 }
 
@@ -1207,27 +1245,39 @@ fn execute_image_decode_job(job: ImageDecodeJob) -> ImageDecodeResult {
         ImageDecodeSource::DiskPath {
             path,
             svg_raster_max_side,
-        } => decode_image_from_path(&path, svg_raster_max_side, job.load_system_fonts),
+            initial_ppp,
+        } => decode_image_from_path(
+            &path,
+            svg_raster_max_side,
+            initial_ppp,
+            job.load_system_fonts,
+        ),
         ImageDecodeSource::RawBytes {
             bytes,
             path_hint,
             format_hint,
             svg_raster_max_side,
+            initial_ppp,
+            allow_disk_resources,
         } => decode_image_bytes(
             &bytes,
             path_hint.as_deref(),
             format_hint,
             svg_raster_max_side,
+            initial_ppp,
+            allow_disk_resources,
             job.load_system_fonts,
         ),
         ImageDecodeSource::SvgText {
             text,
-            path_hint,
+            resources_dir,
             raster_max_side,
+            initial_ppp,
         } => decode_svg_bytes(
             text.as_bytes(),
-            path_hint.as_deref(),
+            resources_dir.as_deref(),
             raster_max_side,
+            initial_ppp,
             job.load_system_fonts,
         ),
     };
@@ -1328,7 +1378,7 @@ pub(crate) struct BackgroundWorkers {
     git: Option<GitWorkerHandle>,
     tail: Option<TailWorkerHandle>,
     image: Option<ImageWorkerHandle>,
-    pending_image: HashMap<ImageDecodeTarget, u64>,
+    pending_image: HashMap<ImageDecodeTarget, (u64, Option<BufferImageKey>)>,
     latest_image_gen: HashMap<ImageDecodeTarget, u64>,
     next_image_gen: u64,
     pending_syntax: HashMap<BufferId, (u64, SyntaxInputKey)>,
@@ -1415,7 +1465,6 @@ impl BackgroundWorkers {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn is_sync_mode(&self) -> bool {
         self.sync_mode
     }
@@ -1430,6 +1479,7 @@ impl BackgroundWorkers {
             self.tail = None;
             self.image = None;
             self.pending_image.clear();
+            self.latest_image_gen.clear();
             self.pending_syntax.clear();
             self.pending_tail.clear();
             self.held_tail_outstanding.clear();
@@ -1711,26 +1761,38 @@ impl BackgroundWorkers {
         self.pending_image.contains_key(&target)
     }
 
+    pub(super) fn is_image_pending_with_key(
+        &self,
+        target: ImageDecodeTarget,
+        key: &BufferImageKey,
+    ) -> bool {
+        self.pending_image
+            .get(&target)
+            .is_some_and(|(_, k)| k.as_ref() == Some(key))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn latest_image_gen_len(&self) -> usize {
+        self.latest_image_gen.len()
+    }
+
     pub(super) fn clear_image_pending_for_buffer(&mut self, bid: BufferId) {
         let target = ImageDecodeTarget::Buffer(bid);
         self.pending_image.remove(&target);
-        let _ = self.alloc_image_gen_for(target);
+        self.latest_image_gen.remove(&target);
     }
 
     pub(super) fn clear_image_pending_for_diff(&mut self, did: DiffTabId) {
         for is_right in [false, true] {
             let target = ImageDecodeTarget::DiffSide { did, is_right };
             self.pending_image.remove(&target);
-            let _ = self.alloc_image_gen_for(target);
+            self.latest_image_gen.remove(&target);
         }
     }
 
     pub(super) fn clear_all_image_pending(&mut self) {
         self.pending_image.clear();
-        let targets: Vec<ImageDecodeTarget> = self.latest_image_gen.keys().copied().collect();
-        for target in targets {
-            let _ = self.alloc_image_gen_for(target);
-        }
+        self.latest_image_gen.clear();
     }
 
     pub(super) fn submit_image_decode(
@@ -1744,7 +1806,8 @@ impl BackgroundWorkers {
             self.pending_image.remove(&target);
             return Some(execute_image_decode_job(job));
         }
-        self.pending_image.insert(target, gen);
+        self.pending_image
+            .insert(target, (gen, job.buffer_key.clone()));
         let repaint = Arc::clone(&self.repaint_ctx);
         let worker = self
             .image
@@ -1757,7 +1820,11 @@ impl BackgroundWorkers {
         let mut out = Vec::new();
         if let Some(ref worker) = self.image {
             while let Ok(res) = worker.rx.try_recv() {
-                if self.pending_image.get(&res.target) == Some(&res.request_gen) {
+                if self
+                    .pending_image
+                    .get(&res.target)
+                    .is_some_and(|(gen, _)| *gen == res.request_gen)
+                {
                     self.pending_image.remove(&res.target);
                 }
                 out.push(res);
@@ -2118,6 +2185,7 @@ mod tests {
             selected_idx: 0,
             selected_oid: None,
             head_diff_paths: vec![],
+            head_image_diff_paths: vec![],
         })
         .unwrap();
         tx.send(GitJob::RefreshState {
@@ -2128,6 +2196,7 @@ mod tests {
             selected_idx: 0,
             selected_oid: None,
             head_diff_paths: vec![],
+            head_image_diff_paths: vec![],
         })
         .unwrap();
         tx.send(GitJob::GutterHunks {
@@ -2214,6 +2283,7 @@ mod tests {
                 selected_idx: 0,
                 selected_oid: None,
                 head_diff_paths: vec![],
+                head_image_diff_paths: vec![],
             })
             .is_none());
 
@@ -2252,6 +2322,7 @@ mod tests {
                 selected_idx: 0,
                 selected_oid: None,
                 head_diff_paths: vec![],
+                head_image_diff_paths: vec![],
             })
             .is_none());
         assert!(workers.wait_until_idle(Duration::from_secs(20)));

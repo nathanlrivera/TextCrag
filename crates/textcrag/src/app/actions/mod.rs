@@ -351,6 +351,9 @@ impl TextCragApp {
     ) where
         F: FnOnce(&str, IndentStyle) -> Option<String>,
     {
+        if self.is_active_buffer_pure_image_preview() {
+            return;
+        }
         let mut outcome = JsonTransformOutcome::Invalid;
         self.with_active_editor(|buf, tab, _, _| {
             outcome = apply_json_transform(buf, &mut tab.view.carets, transform);
@@ -360,6 +363,9 @@ impl TextCragApp {
     }
 
     pub(super) fn navigate_code_structure(&mut self, target: CodeNavTarget) {
+        if self.is_active_buffer_pure_image_preview() {
+            return;
+        }
         if let Some(bid) = self.active_buffer_id() {
             self.ensure_syntax_fresh(bid);
             let snap = self.syntax.syntax_cache.get(&bid).cloned();
@@ -538,6 +544,18 @@ impl TextCragApp {
             }
             None => {}
         }
+    }
+
+    /// Runs `f` on the active buffer tab only when a text editor is visible (blocks mutating
+    /// or text-only actions while displaying a pure raster image or SVG `Preview` mode).
+    pub(super) fn with_active_text_editor<F>(&mut self, f: F)
+    where
+        F: FnOnce(&mut TextBuffer, &mut EditorTab, LanguageId, &AppConfig),
+    {
+        if self.is_active_buffer_pure_image_preview() {
+            return;
+        }
+        self.with_active_editor_inner(true, f);
     }
 
     pub(in crate::app) fn with_active_editor<F>(&mut self, f: F)

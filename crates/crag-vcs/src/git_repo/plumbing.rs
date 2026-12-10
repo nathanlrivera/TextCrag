@@ -38,7 +38,7 @@ pub(super) fn normalize_rel(p: &str) -> String {
 /// whenever `rel` does not exist in `HEAD`, otherwise returns `rel`.
 pub(super) fn resolve_head_rel_for_staged_path(workdir: &Path, rel: &str) -> String {
     let rel_norm = normalize_rel(rel);
-    if read_raw_head_blob(workdir, &rel_norm).is_some() {
+    if path_in_head(workdir, &rel_norm).unwrap_or(false) {
         return rel_norm;
     }
     for entry in read_porcelain_entries(workdir) {
@@ -49,6 +49,27 @@ pub(super) fn resolve_head_rel_for_staged_path(workdir: &Path, rel: &str) -> Str
         }
     }
     rel_norm
+}
+
+/// Reads the raw `HEAD` blob for `rel` in a single `git cat-file` invocation, falling back to
+/// the original `HEAD` path when `rel` is a staged rename. Returns `(head_rel_path, raw_bytes)`.
+pub(super) fn read_raw_head_blob_resolving_rename(
+    workdir: &Path,
+    rel: &str,
+) -> Option<(String, Vec<u8>)> {
+    let rel_norm = normalize_rel(rel);
+    if let Some(bytes) = read_raw_head_blob(workdir, &rel_norm) {
+        return Some((rel_norm, bytes));
+    }
+    for entry in read_porcelain_entries(workdir) {
+        if entry.is_staged && normalize_rel(&entry.rel_path) == rel_norm {
+            if let Some(orig) = entry.orig_path {
+                let orig_norm = normalize_rel(&orig);
+                return read_raw_head_blob(workdir, &orig_norm).map(|bytes| (orig_norm, bytes));
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn read_porcelain_entries(workdir: &Path) -> Vec<PorcelainEntry> {
@@ -398,11 +419,6 @@ pub(super) fn read_raw_commit_blob(workdir: &Path, rev: &str, rel_path: &str) ->
     let spec = format!("{rev}:{rel_norm}");
     let out = run_git_raw(workdir, ["cat-file", "blob", &spec], None).ok()?;
     out.status.success().then_some(out.stdout)
-}
-
-pub(super) fn read_commit_blob(workdir: &Path, rev: &str, rel_path: &str) -> Option<String> {
-    let raw = read_raw_commit_blob(workdir, rev, rel_path)?;
-    Some(decode_blob_text(&raw))
 }
 
 pub(super) fn read_blob_by_oid(workdir: &Path, oid: &str) -> Option<Vec<u8>> {

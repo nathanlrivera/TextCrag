@@ -5,10 +5,10 @@ use super::plumbing::{
     clean_working_bytes_for_git, create_replacement_index_guard, create_temp_index_guard,
     decode_blob_text, ensure_git_author_identity, has_head_commit, index_env_for,
     index_has_unresolved_conflicts, is_bare_repo, is_same_case_only_rename, normalize_rel,
-    path_in_head, path_in_index, read_blob_by_oid, read_commit_blob, read_index_stage0_entry,
-    read_porcelain_entries, read_porcelain_entries_checked, read_raw_commit_blob,
-    read_raw_head_blob, restore_path_to_head_in_index_in, validate_absent_rename_source,
-    validate_repo_rel_path, write_raw_blob_to_index, LiveIndexLockGuard, TempIndexGuard,
+    path_in_head, path_in_index, read_blob_by_oid, read_index_stage0_entry, read_porcelain_entries,
+    read_porcelain_entries_checked, read_raw_commit_blob, read_raw_head_blob,
+    restore_path_to_head_in_index_in, validate_absent_rename_source, validate_repo_rel_path,
+    write_raw_blob_to_index, LiveIndexLockGuard, TempIndexGuard,
 };
 use super::{FileVcsStatus, GitWorkspace, PartialCommitFile};
 use crate::error::{VcsError, VcsResult};
@@ -410,59 +410,19 @@ impl GitWorkspace {
         oid_hex: &str,
         rel_path: &str,
     ) -> VcsResult<CommitFileDiff> {
-        let (full_oid, is_merge_first_parent, entries) =
-            read_commit_diff_tree_entries(&self.workdir, oid_hex)?;
-        let rel_norm = rel_path.replace('\\', "/");
-
-        let mut matched: Option<DiffTreeEntry> = None;
-        let mut deleted_fallback: Option<DiffTreeEntry> = None;
-        for entry in entries {
-            if entry.status != FileVcsStatus::Deleted && entry.new_path == rel_norm {
-                matched = Some(entry);
-                break;
-            }
-            if entry.status == FileVcsStatus::Deleted && entry.old_path == rel_norm {
-                deleted_fallback = Some(entry);
-            }
-        }
-
-        if let Some(entry) = matched.or(deleted_fallback) {
-            let read_oid = |id: &str| -> String {
-                read_blob_by_oid(&self.workdir, id)
-                    .map_or_else(String::new, |b| decode_blob_text(&b))
-            };
-            let old_text = if entry.status == FileVcsStatus::Added {
-                String::new()
-            } else {
-                read_oid(&entry.old_oid)
-            };
-            let new_text = if entry.status == FileVcsStatus::Deleted {
-                String::new()
-            } else {
-                read_oid(&entry.new_oid)
-            };
-            return Ok(CommitFileDiff {
-                old_path: if entry.status == FileVcsStatus::Added {
-                    None
-                } else {
-                    Some(entry.old_path)
-                },
-                old_text,
-                new_text,
-                status: entry.status,
-                is_merge_first_parent,
-            });
-        }
-
-        let parent_rev = format!("{full_oid}^1");
-        let old_text = read_commit_blob(&self.workdir, &parent_rev, &rel_norm).unwrap_or_default();
-        let new_text = read_commit_blob(&self.workdir, &full_oid, &rel_norm).unwrap_or_default();
+        let raw = self.commit_file_raw_diff_details(oid_hex, rel_path)?;
         Ok(CommitFileDiff {
-            old_path: Some(rel_norm),
-            old_text,
-            new_text,
-            status: FileVcsStatus::Modified,
-            is_merge_first_parent,
+            old_path: raw.old_path,
+            old_text: raw
+                .old_bytes
+                .as_deref()
+                .map_or_else(String::new, decode_blob_text),
+            new_text: raw
+                .new_bytes
+                .as_deref()
+                .map_or_else(String::new, decode_blob_text),
+            status: raw.status,
+            is_merge_first_parent: raw.is_merge_first_parent,
         })
     }
 
@@ -548,12 +508,9 @@ impl GitWorkspace {
     /// Reads the UTF-8/auto-decoded text content of `rel_path` at commit `oid_hex`, or `Ok(None)`
     /// if the file did not exist in that commit's tree.
     pub fn read_file_at_commit(&self, oid_hex: &str, rel_path: &str) -> VcsResult<Option<String>> {
-        let spec = format!("{oid_hex}^{{commit}}");
-        let full_oid = run_git_text(&self.workdir, ["rev-parse", "--verify", &spec])?
-            .trim()
-            .to_string();
-        let rel_norm = validate_repo_rel_path(rel_path)?;
-        Ok(read_commit_blob(&self.workdir, &full_oid, &rel_norm))
+        Ok(self
+            .read_raw_file_at_commit(oid_hex, rel_path)?
+            .map(|b| decode_blob_text(&b)))
     }
 
     /// Reverts `rel_path` in both the Git index and working tree to match `HEAD` using Git's

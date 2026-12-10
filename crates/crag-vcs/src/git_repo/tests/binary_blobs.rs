@@ -57,14 +57,36 @@ fn raw_binary_blob_helpers_preserve_exact_bytes_across_add_modify_rename_delete(
     assert_eq!(mod_diff.old_bytes.as_deref(), Some(v1.as_slice()));
     assert_eq!(mod_diff.new_bytes.as_deref(), Some(v2.as_slice()));
 
-    // 3. Staged rename resolves HEAD raw bytes via original path before commit
+    // 3. Staged rename resolves HEAD raw bytes and original HEAD path before commit
     let renamed_path = dir.path().join("brand.png");
     run_git_stdout(dir.path(), ["mv", "logo.png", "brand.png"]).unwrap();
     assert_eq!(
         ws.head_file_raw_bytes(&renamed_path).as_deref(),
         Some(v2.as_slice())
     );
+    assert_eq!(
+        ws.head_file_raw_bytes_with_path(&renamed_path),
+        Some(("logo.png".to_string(), v2.clone()))
+    );
     run_git_stdout(dir.path(), ["commit", "-m", "rename png"]).unwrap();
+    assert_eq!(
+        ws.head_file_raw_bytes_with_path(&renamed_path),
+        Some(("brand.png".to_string(), v2.clone()))
+    );
+
+    // Text commit diff & read_file_at_commit delegation stays exact for UTF-8 files
+    let txt_path = dir.path().join("notes.txt");
+    fs::write(&txt_path, "line1\n").unwrap();
+    let oid_txt1 = commit_whole(&ws, &["notes.txt"], "add notes");
+    fs::write(&txt_path, "line1\nline2\n").unwrap();
+    let oid_txt2 = commit_whole(&ws, &["notes.txt"], "edit notes");
+    let txt_diff = ws.commit_file_diff_details(&oid_txt2, "notes.txt").unwrap();
+    assert_eq!(txt_diff.old_text, "line1\n");
+    assert_eq!(txt_diff.new_text, "line1\nline2\n");
+    assert_eq!(
+        ws.read_file_at_commit(&oid_txt1, "notes.txt").unwrap(),
+        Some("line1\n".to_string())
+    );
 
     // 4. Deleted commit diff: old=Some(v2), new=None
     run_git_stdout(dir.path(), ["rm", "brand.png"]).unwrap();

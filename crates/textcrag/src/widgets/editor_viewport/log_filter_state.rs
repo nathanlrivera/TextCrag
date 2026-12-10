@@ -486,13 +486,18 @@ pub(super) fn render_binary_file_banner(
                     UiIcon::WarningTriangle,
                     pal.warn_color,
                 );
-                ui.label(
-                    egui::RichText::new(format!(
+                let banner_msg = if buf.is_binary {
+                    format!(
                         "Binary file ({} bytes) — read-only hex preview. Use the Encoding menu in the status bar to reload as text.",
                         buf.disk_len
-                    ))
-                    .size(pal.m.font_sm)
-                    .color(pal.warn_color),
+                    )
+                } else {
+                    "Showing raw text fallback for image file.".to_string()
+                };
+                ui.label(
+                    egui::RichText::new(banner_msg)
+                        .size(pal.m.font_sm)
+                        .color(pal.warn_color),
                 );
                 if view.image_view.show_hex_fallback
                     && compact_button(ui, "Back to Image", false, pal).clicked()

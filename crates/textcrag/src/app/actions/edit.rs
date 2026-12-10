@@ -132,37 +132,40 @@ impl TextCragApp {
                     toggle_line_comment(buf, &mut view.carets, prefix);
                 });
             }
-            ActionId::SortLinesAsc => self.with_active_editor(|buf, tab, _, _| {
+            ActionId::SortLinesAsc => self.with_active_text_editor(|buf, tab, _, _| {
                 sort_lines_asc(buf, &mut tab.view.carets);
             }),
-            ActionId::SortLinesDesc => self.with_active_editor(|buf, tab, _, _| {
+            ActionId::SortLinesDesc => self.with_active_text_editor(|buf, tab, _, _| {
                 sort_lines_desc(buf, &mut tab.view.carets);
             }),
-            ActionId::DeleteDuplicateLines => self.with_active_editor(|buf, tab, _, _| {
+            ActionId::DeleteDuplicateLines => self.with_active_text_editor(|buf, tab, _, _| {
                 delete_duplicate_lines(buf, &mut tab.view.carets);
             }),
-            ActionId::ReverseLines => self.with_active_editor(|buf, tab, _, _| {
+            ActionId::ReverseLines => self.with_active_text_editor(|buf, tab, _, _| {
                 reverse_lines(buf, &mut tab.view.carets);
             }),
-            ActionId::ConvertIndentsToSpaces => self.with_active_editor(|buf, tab, _, _| {
+            ActionId::ConvertIndentsToSpaces => self.with_active_text_editor(|buf, tab, _, _| {
                 convert_indents_to_spaces(buf, &mut tab.view.carets);
             }),
-            ActionId::ConvertIndentsToTabs => self.with_active_editor(|buf, tab, _, _| {
+            ActionId::ConvertIndentsToTabs => self.with_active_text_editor(|buf, tab, _, _| {
                 convert_indents_to_tabs(buf, &mut tab.view.carets);
             }),
-            ActionId::AddNextOccurrence => self.with_active_editor(|buf, tab, _, _| {
+            ActionId::AddNextOccurrence => self.with_active_text_editor(|buf, tab, _, _| {
                 add_next_occurrence(buf, &mut tab.view.carets);
             }),
-            ActionId::UnselectOccurrence => self.with_active_editor(|_, tab, _, _| {
+            ActionId::UnselectOccurrence => self.with_active_text_editor(|_, tab, _, _| {
                 unselect_occurrence(&mut tab.view.carets);
             }),
-            ActionId::SelectAllOccurrences => self.with_active_editor(|buf, tab, _, _| {
+            ActionId::SelectAllOccurrences => self.with_active_text_editor(|buf, tab, _, _| {
                 select_all_occurrences(buf, &mut tab.view.carets);
             }),
-            ActionId::ToggleColumnSelectionMode => self.with_active_editor(|_, tab, _, _| {
+            ActionId::ToggleColumnSelectionMode => self.with_active_text_editor(|_, tab, _, _| {
                 tab.view.carets.column_mode = !tab.view.carets.column_mode;
             }),
             ActionId::CollapseRegion => {
+                if self.is_active_buffer_pure_image_preview() {
+                    return;
+                }
                 if let Some(bid) = self.active_buffer_id() {
                     self.ensure_syntax_fresh(bid);
                     let folds = self
@@ -183,6 +186,9 @@ impl TextCragApp {
                 }
             }
             ActionId::ExpandRegion => {
+                if self.is_active_buffer_pure_image_preview() {
+                    return;
+                }
                 if let Some(bid) = self.active_buffer_id() {
                     self.ensure_syntax_fresh(bid);
                     let folds = self
@@ -209,6 +215,9 @@ impl TextCragApp {
                 }
             }
             ActionId::CollapseAll => {
+                if self.is_active_buffer_pure_image_preview() {
+                    return;
+                }
                 if let Some(bid) = self.active_buffer_id() {
                     self.ensure_syntax_fresh(bid);
                     let folds = self
@@ -223,7 +232,7 @@ impl TextCragApp {
                     });
                 }
             }
-            ActionId::ExpandAll => self.with_active_editor(|_, tab, _, _| {
+            ActionId::ExpandAll => self.with_active_text_editor(|_, tab, _, _| {
                 tab.view.collapsed_folds.clear();
             }),
             ActionId::FormatJson => {
@@ -251,6 +260,9 @@ impl TextCragApp {
                 );
             }
             ActionId::CopyJsonPath => {
+                if self.is_active_buffer_pure_image_preview() {
+                    return;
+                }
                 let mut path_res = None;
                 self.with_active_editor(|buf, tab, _, _| {
                     let char_off = tab.view.carets.primary().head.min(buf.rope.len_chars());
@@ -265,6 +277,9 @@ impl TextCragApp {
                 }
             }
             ActionId::FoldJsonAtCaret => {
+                if self.is_active_buffer_pure_image_preview() {
+                    return;
+                }
                 if let Some(bid) = self.active_buffer_id() {
                     self.ensure_syntax_fresh(bid);
                     let snap_folds = self
@@ -343,6 +358,9 @@ impl TextCragApp {
                 }
             }
             ActionId::ToggleBookmark => {
+                if self.is_active_buffer_pure_image_preview() {
+                    return;
+                }
                 let mut msg = None;
                 self.with_active_editor(|buf, tab, _, _| {
                     let (line, _) = buf.char_to_line_col(tab.view.carets.primary().head);
@@ -358,6 +376,9 @@ impl TextCragApp {
                 }
             }
             ActionId::NextBookmark | ActionId::PrevBookmark => {
+                if self.is_active_buffer_pure_image_preview() {
+                    return;
+                }
                 let fwd = action == ActionId::NextBookmark;
                 let lh = editor_line_height(&self.cfg);
                 let mut msg = None;
@@ -402,6 +423,9 @@ impl TextCragApp {
                 }
             }
             ActionId::ClearBookmarks => {
+                if self.is_active_buffer_pure_image_preview() {
+                    return;
+                }
                 let mut cleared = None;
                 self.with_active_editor(|buf, _, _, _| {
                     cleared = Some(buf.clear_bookmarks());
@@ -418,6 +442,9 @@ impl TextCragApp {
             }
             ActionId::FindInFile | ActionId::ReplaceInFile => {
                 self.ensure_active_svg_code_visible();
+                if self.is_active_buffer_pure_image_preview() {
+                    return;
+                }
                 let replace = action == ActionId::ReplaceInFile;
                 let bid_opt = self.active_buffer_id();
                 if let Some(bid) = bid_opt {
@@ -447,13 +474,13 @@ impl TextCragApp {
             ActionId::FindNext | ActionId::FindPrev => {
                 let fwd = action == ActionId::FindNext;
                 let lh = editor_line_height(&self.cfg);
-                self.with_active_editor(|buf, tab, _, _| {
+                self.with_active_text_editor(|buf, tab, _, _| {
                     jump_find_match(buf, &mut tab.view, fwd, lh);
                 });
             }
             ActionId::FindInFiles | ActionId::ReplaceInFiles => {
                 let mut init_q = None;
-                self.with_active_editor(|buf, tab, _, _| {
+                self.with_active_text_editor(|buf, tab, _, _| {
                     let p = tab.view.carets.primary();
                     if !p.is_empty() {
                         let (s, e) = p.range();
@@ -471,6 +498,9 @@ impl TextCragApp {
                 );
             }
             ActionId::ExportFilteredLinesToNewTab => {
+                if self.is_active_buffer_pure_image_preview() {
+                    return;
+                }
                 let mut export_req: Option<(BufferId, Arc<Vec<usize>>)> = None;
                 self.with_active_editor(|buf, tab, _, _| {
                     if !tab.view.log_filter.opts.query.is_empty()

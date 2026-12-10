@@ -223,6 +223,9 @@ impl TextCragApp {
             }
             ActionId::GotoLine => {
                 self.ensure_active_svg_code_visible();
+                if self.is_active_buffer_pure_image_preview() {
+                    return;
+                }
                 let mut lc = (1, 1);
                 self.with_active_editor(|buf, tab, _, _| {
                     let (l, c) = buf.char_to_line_col(tab.view.carets.primary().head);

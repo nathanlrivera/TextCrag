@@ -613,6 +613,7 @@ fn reopen_dirty_diff_state_refresh_races_close_project_cache_and_save_repaint() 
         has_unresolved_conflicts: false,
         changed_files: Vec::new(),
         head_diff_updates: Vec::new(),
+        head_image_diff_updates: Vec::new(),
         head_diff_staged: vec![(
             tab_path.clone(),
             crag_vcs::DiffOptions::default(),
@@ -648,6 +649,7 @@ fn reopen_dirty_diff_state_refresh_races_close_project_cache_and_save_repaint() 
         has_unresolved_conflicts: false,
         changed_files: Vec::new(),
         head_diff_updates: Vec::new(),
+        head_image_diff_updates: Vec::new(),
         head_diff_staged: vec![(tab_path, crag_vcs::DiffOptions::default(), HashSet::new())],
         branches: None,
         commit_graph_rows: None,
@@ -1067,6 +1069,7 @@ fn diff_readonly_left_click_then_right_edit_allows_undo_and_state_refreshed_clea
             has_unresolved_conflicts: false,
             changed_files: Vec::new(),
             head_diff_updates: Vec::new(),
+            head_image_diff_updates: Vec::new(),
             head_diff_staged: Vec::new(),
             branches: None,
             commit_graph_rows: None,
