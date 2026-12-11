@@ -126,7 +126,7 @@ jobs:
         run: python -B scripts/package_release.py --target x86_64-pc-windows-msvc
 
       - name: Upload Windows & source archives
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-windows
           path: target/release-dist/*.zip
@@ -200,7 +200,7 @@ jobs:
           hdiutil detach "$MOUNT_DIR" || { sleep 2; hdiutil detach "$MOUNT_DIR" -force; }
 
       - name: Upload macOS DMG
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-macos
           path: target/release-dist/TextCrag-${{ needs.verify-tag.outputs.version }}-macos-arm64.dmg
