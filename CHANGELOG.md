@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-11
+
+Maintenance release updating Rust crate dependencies and GitHub Actions release workflow actions.
+
+### Changed
+
+- **Updated Rust Dependencies:** Updated `parking_lot` (`0.12.5` → `0.13.0`), `serde_json` (`1.0.154` → `1.0.157`), `tree-sitter-python` (`0.23.6` → `0.25.0`), `tree-sitter-bash` (`0.23.3` → `0.25.1`), and `tree-sitter-rust` (`0.23.3` → `0.24.2`).
+- **Updated Release Workflow Actions:** Updated `actions/upload-artifact` (`v4` → `v7`) and `actions/download-artifact` (`v4` → `v8`) in `.github/workflows/release.yml`.
+
 ## [1.4.0] - 2026-12-09
 
 Native pure-Rust image viewing across 8 formats (including animated GIF/WebP playback and interactive `Preview` / `Split` / `Code` SVG editing modes), visual side-by-side image diffs across Git and standalone compare workflows, and security, format-sniffing, and performance hardening.
@@ -138,7 +147,8 @@ Initial MIT-licensed open-source release of **TextCrag**, a fast, native Rust co
 - **Six-Crate Rust Workspace:** Modular `crag-core`, `crag-lang`, `crag-syntax`, `crag-search`, `crag-vcs`, and `textcrag` crates targeting Windows, Linux (X11 & Wayland), and macOS, verified in GitHub Actions CI (`cargo fmt`, `cargo clippy`, workspace tests, and headless `--self-test`).
 - **Automated Release Packaging & Attribution:** Windows x64 static-CRT (`+crt-static`) GitHub Release workflow and deterministic packager (`scripts/package_release.py`) producing the clean Git source archive, binary ZIP with provenance verification, and `SHA256SUMS.txt`, alongside `cargo-deny` policy checks and full target-scoped third-party license bundles (`cargo-about`, SIL OFL 1.1 font licenses, adapted Tree-sitter highlight query notices, `regex-syntax` Unicode Data Files notice, Tree-sitter Unicode/ICU notice, and Rust standard-library notices).
 
-[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/nathanlrivera/TextCrag/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.1.0...v1.2.0

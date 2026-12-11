@@ -621,7 +621,7 @@ dependencies = [
 
 [[package]]
 name = "crag-core"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "crossbeam-channel",
  "encoding_rs",
@@ -637,14 +637,14 @@ dependencies = [
 
 [[package]]
 name = "crag-lang"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "crag-core",
 ]
 
 [[package]]
 name = "crag-search"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "crag-core",
  "crag-lang",
@@ -657,7 +657,7 @@ dependencies = [
 
 [[package]]
 name = "crag-syntax"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "crag-core",
  "crag-lang",
@@ -694,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "crag-vcs"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "crag-core",
  "serde",
@@ -3344,7 +3344,7 @@ dependencies = [
 
 [[package]]
 name = "textcrag"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "arboard",
  "crag-core",
