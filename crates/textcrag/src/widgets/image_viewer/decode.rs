@@ -16,7 +16,7 @@ use image::codecs::webp::WebPDecoder;
 use image::metadata::Orientation;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use std::io::{Cursor, Read};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -156,6 +156,35 @@ fn read_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+fn is_unc_or_device_input_path(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    if raw.starts_with(r"\\") || raw.starts_with("//") {
+        return true;
+    }
+    if let Some(Component::Prefix(prefix)) = path.components().next() {
+        return matches!(
+            prefix.kind(),
+            Prefix::UNC(..)
+                | Prefix::VerbatimUNC(..)
+                | Prefix::DeviceNS(..)
+                | Prefix::Verbatim(..)
+                | Prefix::VerbatimDisk(..)
+        );
+    }
+    false
+}
+
+fn is_canonical_unc_or_device(path: &Path) -> bool {
+    if let Some(Component::Prefix(prefix)) = path.components().next() {
+        return matches!(
+            prefix.kind(),
+            Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(..)
+        );
+    }
+    let raw = path.to_string_lossy();
+    raw.starts_with("//") || raw.starts_with(r"\\.\")
+}
+
 /// Reads an image file from disk (enforcing `MAX_IMAGE_FILE_BYTES`) and decodes it.
 pub(crate) fn decode_image_from_path(
     path: &Path,
@@ -171,6 +200,48 @@ pub(crate) fn decode_image_from_path(
         svg_raster_max_side,
         initial_ppp,
         true,
+        load_system_fonts,
+    )
+}
+
+/// Validates off-thread that `path` is an absolute non-UNC/non-device path and resolves via
+/// `std::fs::canonicalize` inside at least one directory in `allowed_roots`, then decodes it.
+pub(crate) fn decode_contained_image_from_path(
+    path: &Path,
+    allowed_roots: &[PathBuf],
+    svg_raster_max_side: u32,
+    initial_ppp: f32,
+    load_system_fonts: bool,
+) -> Result<DecodedImageAsset, String> {
+    if allowed_roots.is_empty() {
+        return Err("Blocked image outside document/workspace root".into());
+    }
+    if is_unc_or_device_input_path(path) {
+        return Err("Blocked network or device image path".into());
+    }
+    if !path.is_absolute() {
+        return Err("Blocked image outside document/workspace root".into());
+    }
+    let canonical_path = std::fs::canonicalize(path)
+        .map_err(|e| format!("Failed to inspect {}: {e}", path.display()))?;
+    if is_canonical_unc_or_device(&canonical_path) {
+        return Err("Blocked network or device image path".into());
+    }
+    let contained = allowed_roots.iter().any(|root| {
+        if is_canonical_unc_or_device(root) || !root.is_absolute() {
+            return false;
+        }
+        std::fs::canonicalize(root)
+            .ok()
+            .is_some_and(|canon_root| canonical_path.starts_with(&canon_root))
+    });
+    if !contained {
+        return Err("Blocked image outside document/workspace root".into());
+    }
+    decode_image_from_path(
+        &canonical_path,
+        svg_raster_max_side,
+        initial_ppp,
         load_system_fonts,
     )
 }

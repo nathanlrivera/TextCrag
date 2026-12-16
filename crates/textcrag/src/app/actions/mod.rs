@@ -211,9 +211,9 @@ impl TextCragApp {
             SortLinesDesc, SplitDown, SplitRight, StartNewLineBelow, ToggleActiveFileReadOnly,
             ToggleAutoSave, ToggleBookmark, ToggleCase, ToggleColumnSelectionMode,
             ToggleCommitPanel, ToggleFindPanel, ToggleFollowTail, ToggleGitPanel,
-            ToggleIndentGuides, ToggleLineComment, ToggleLineNumbers, ToggleNavigationBar,
-            ToggleProjectPanel, ToggleShowWhitespaces, ToggleSoftWrap, ToggleStatusBar, Undo,
-            UnselectOccurrence, Unsplit, ZoomInUi, ZoomOutUi,
+            ToggleIndentGuides, ToggleLineComment, ToggleLineNumbers, ToggleMarkdownPreview,
+            ToggleNavigationBar, ToggleProjectPanel, ToggleShowWhitespaces, ToggleSoftWrap,
+            ToggleStatusBar, Undo, UnselectOccurrence, Unsplit, ZoomInUi, ZoomOutUi,
         };
 
         match action {
@@ -304,6 +304,7 @@ impl TextCragApp {
             | ToggleIndentGuides
             | ToggleNavigationBar
             | ToggleFollowTail
+            | ToggleMarkdownPreview
             | ToggleActiveFileReadOnly
             | ToggleStatusBar
             | ToggleLineNumbers
@@ -351,7 +352,7 @@ impl TextCragApp {
     ) where
         F: FnOnce(&str, IndentStyle) -> Option<String>,
     {
-        if self.is_active_buffer_pure_image_preview() {
+        if self.is_active_buffer_pure_preview() {
             return;
         }
         let mut outcome = JsonTransformOutcome::Invalid;
@@ -363,7 +364,7 @@ impl TextCragApp {
     }
 
     pub(super) fn navigate_code_structure(&mut self, target: CodeNavTarget) {
-        if self.is_active_buffer_pure_image_preview() {
+        if self.is_active_buffer_pure_preview() {
             return;
         }
         if let Some(bid) = self.active_buffer_id() {
@@ -451,7 +452,70 @@ impl TextCragApp {
         }
     }
 
-    pub(super) fn ensure_active_svg_code_visible(&mut self) {
+    pub(crate) fn is_buffer_markdown_preview_eligible(&self, buf_id: crag_core::BufferId) -> bool {
+        self.workspace.vfs.get(buf_id).is_some_and(|b| {
+            super::state::is_buffer_markdown_preview_eligible(
+                buf_id,
+                b,
+                &self.workspace.image_cache,
+                &self.syntax,
+            )
+        })
+    }
+
+    pub(super) fn is_active_tab_markdown_preview_visible(&self) -> bool {
+        let Some(tab) = self
+            .workspace
+            .splits
+            .find_group(self.workspace.active_group_id)
+            .and_then(|g| g.active_tab())
+        else {
+            return false;
+        };
+        let Some(bid) = tab.buffer_id() else {
+            return false;
+        };
+        self.is_buffer_markdown_preview_eligible(bid) && tab.view.markdown_view.is_preview_visible()
+    }
+
+    pub(super) fn is_active_buffer_pure_markdown_preview(&self) -> bool {
+        let Some(tab) = self
+            .workspace
+            .splits
+            .find_group(self.workspace.active_group_id)
+            .and_then(|g| g.active_tab())
+        else {
+            return false;
+        };
+        let Some(bid) = tab.buffer_id() else {
+            return false;
+        };
+        self.is_buffer_markdown_preview_eligible(bid)
+            && tab.view.markdown_view.mode
+                == crate::widgets::markdown_preview::MarkdownViewMode::Preview
+    }
+
+    pub(super) fn is_active_buffer_pure_preview(&self) -> bool {
+        self.is_active_buffer_pure_image_preview() || self.is_active_buffer_pure_markdown_preview()
+    }
+
+    pub(super) fn ensure_active_code_editor_visible(&mut self) {
+        if self.is_active_buffer_pure_markdown_preview() {
+            if let Some(tab) = self
+                .workspace
+                .splits
+                .find_group_mut(self.workspace.active_group_id)
+                .and_then(|g| g.active_tab_mut())
+            {
+                tab.view
+                    .markdown_view
+                    .set_mode(crate::widgets::markdown_preview::MarkdownViewMode::Split);
+                if tab.view.markdown_view.sync_scroll {
+                    tab.view.markdown_view.pending_initial_sync_from_editor = true;
+                }
+            }
+            return;
+        }
         let is_svg = self.active_buffer_id().is_some_and(|bid| {
             self.workspace.vfs.get(bid).is_some_and(|b| {
                 self.workspace
@@ -493,6 +557,11 @@ impl TextCragApp {
         match active_kind {
             Some(TabKind::Buffer(_)) => {
                 if self.is_active_buffer_pure_image_preview() {
+                    return;
+                }
+                if self.is_active_buffer_pure_markdown_preview()
+                    && op != TextViewOp::HistoryMutation
+                {
                     return;
                 }
                 self.with_active_editor_inner(
@@ -552,7 +621,7 @@ impl TextCragApp {
     where
         F: FnOnce(&mut TextBuffer, &mut EditorTab, LanguageId, &AppConfig),
     {
-        if self.is_active_buffer_pure_image_preview() {
+        if self.is_active_buffer_pure_preview() {
             return;
         }
         self.with_active_editor_inner(true, f);

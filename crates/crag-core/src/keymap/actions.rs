@@ -153,6 +153,7 @@ define_actions! {
     ToggleIndentGuides => ("Show Indent Guides", "View", true),
     ToggleNavigationBar => ("Show Navigation Bar", "View", true),
     ToggleFollowTail => ("Follow Log Tail (Live Stream)", "View", true),
+    ToggleMarkdownPreview => ("Toggle Markdown Preview", "View", true),
 
     // Menu, UI Zoom & Help Actions
     NewDirectory => ("New Directory...", "File", false),

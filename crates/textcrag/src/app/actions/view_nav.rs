@@ -222,7 +222,7 @@ impl TextCragApp {
                 self.modals.search_all.open_with(SearchAllTab::Files);
             }
             ActionId::GotoLine => {
-                self.ensure_active_svg_code_visible();
+                self.ensure_active_code_editor_visible();
                 if self.is_active_buffer_pure_image_preview() {
                     return;
                 }
@@ -238,12 +238,24 @@ impl TextCragApp {
             }
             ActionId::NavigateBack => {
                 if let Some(loc) = self.workspace.nav_history.back() {
-                    self.open_file_at_inner(&loc.path, Some(loc.line), Some(loc.col), false, false);
+                    let _ = self.open_file_at_inner(
+                        &loc.path,
+                        Some(loc.line),
+                        Some(loc.col),
+                        false,
+                        false,
+                    );
                 }
             }
             ActionId::NavigateForward => {
                 if let Some(loc) = self.workspace.nav_history.forward() {
-                    self.open_file_at_inner(&loc.path, Some(loc.line), Some(loc.col), false, false);
+                    let _ = self.open_file_at_inner(
+                        &loc.path,
+                        Some(loc.line),
+                        Some(loc.col),
+                        false,
+                        false,
+                    );
                 }
             }
             ActionId::LastEditLocation => {
@@ -310,6 +322,38 @@ impl TextCragApp {
             ActionId::ToggleFollowTail => {
                 if let Some(bid) = self.active_buffer_id() {
                     self.toggle_follow_tail_for_buffer(bid);
+                }
+            }
+            ActionId::ToggleMarkdownPreview => {
+                let is_md = self
+                    .active_buffer_id()
+                    .is_some_and(|bid| self.is_buffer_markdown_preview_eligible(bid));
+                if !is_md {
+                    self.runtime.status_msg =
+                        "Markdown preview is only available for Markdown files".into();
+                } else if let Some(tab) = self
+                    .workspace
+                    .splits
+                    .find_group_mut(self.workspace.active_group_id)
+                    .and_then(|g| g.active_tab_mut())
+                {
+                    let next = tab.view.markdown_view.toggle_mode();
+                    if next != crate::widgets::markdown_preview::MarkdownViewMode::Code
+                        && tab.view.markdown_view.sync_scroll
+                    {
+                        tab.view.markdown_view.pending_initial_sync_from_editor = true;
+                    }
+                    self.runtime.status_msg = match next {
+                        crate::widgets::markdown_preview::MarkdownViewMode::Code => {
+                            "Markdown Preview: Off (Code)".into()
+                        }
+                        crate::widgets::markdown_preview::MarkdownViewMode::Split => {
+                            "Markdown Preview: Split".into()
+                        }
+                        crate::widgets::markdown_preview::MarkdownViewMode::Preview => {
+                            "Markdown Preview: Preview".into()
+                        }
+                    };
                 }
             }
             ActionId::ToggleActiveFileReadOnly => {

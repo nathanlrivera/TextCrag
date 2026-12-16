@@ -102,7 +102,11 @@ pub(super) fn populate_preset(reg: &mut KeymapRegistry, preset: KeymapPreset, is
                     KeyChord::new(Modifiers::CTRL_ALT_SHIFT, Down),
                 ),
                 (PrevVcsChange, KeyChord::new(Modifiers::CTRL_ALT_SHIFT, Up)),
-                // UI Zoom
+                // UI Zoom & Preview
+                (
+                    ToggleMarkdownPreview,
+                    KeyChord::new(Modifiers::CTRL_SHIFT, V),
+                ),
                 (ZoomInUi, KeyChord::new(Modifiers::CTRL_ALT, Plus)),
                 (ZoomOutUi, KeyChord::new(Modifiers::CTRL_ALT, Minus)),
             ];
@@ -191,6 +195,10 @@ pub(super) fn populate_preset(reg: &mut KeymapRegistry, preset: KeymapPreset, is
                 (GitPush, KeyChord::new(Modifiers::CMD_SHIFT, K)),
                 (GitPull, KeyChord::new(Modifiers::CMD, T)),
                 (GitRevertLines, KeyChord::new(Modifiers::CMD_ALT, Z)),
+                (
+                    ToggleMarkdownPreview,
+                    KeyChord::new(Modifiers::CMD_SHIFT, V),
+                ),
                 (ZoomInUi, KeyChord::new(Modifiers::CMD_ALT, Plus)),
                 (ZoomOutUi, KeyChord::new(Modifiers::CMD_ALT, Minus)),
             ];

@@ -10,8 +10,8 @@ mod model;
 mod tests;
 
 pub(crate) use decode::{
-    color_image_to_unmultiplied_rgba, decode_image_bytes, decode_image_from_path, decode_svg_bytes,
-    DecodedImageAsset, MAX_SVG_SOURCE_BYTES,
+    color_image_to_unmultiplied_rgba, decode_contained_image_from_path, decode_image_bytes,
+    decode_image_from_path, decode_svg_bytes, DecodedImageAsset, MAX_SVG_SOURCE_BYTES,
 };
 pub(crate) use model::{
     detect_diff_side_image_format, detect_image_format, detect_image_format_from_path,

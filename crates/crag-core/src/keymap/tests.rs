@@ -255,9 +255,26 @@ fn presets_maintain_bijection_and_expected_labels() {
         Some(ActionId::CompareFiles)
     );
 
+    assert_eq!(
+        win.lookup(KeyChord::new(Modifiers::CTRL_SHIFT, KeyCode::V)),
+        Some(ActionId::ToggleMarkdownPreview)
+    );
+    assert_eq!(
+        win.shortcut_label(ActionId::ToggleMarkdownPreview),
+        "Ctrl+Shift+V"
+    );
+
     let mac = KeymapRegistry::from_preset(KeymapPreset::ClassicIdeMacOS, &empty);
     assert_eq!(mac.shortcut_label(ActionId::SearchAll), "Cmd+E");
     assert_eq!(mac.shortcut_label(ActionId::DeleteLine), "Cmd+Backspace");
+    assert_eq!(
+        mac.lookup(KeyChord::new(Modifiers::CMD_SHIFT, KeyCode::V)),
+        Some(ActionId::ToggleMarkdownPreview)
+    );
+    assert_eq!(
+        mac.shortcut_label(ActionId::ToggleMarkdownPreview),
+        "Cmd+Shift+V"
+    );
     assert_eq!(mac.shortcut_label(ActionId::Settings), "Cmd+,");
     assert_eq!(
         mac.lookup_in_context(

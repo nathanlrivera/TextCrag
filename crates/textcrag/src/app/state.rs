@@ -16,6 +16,7 @@ use crate::tool_windows::find_results::FindResultsState;
 use crate::tool_windows::git_log_pane::GitLogPaneState;
 use crate::tool_windows::project_tree::ProjectTreeState;
 use crate::widgets::image_viewer::{detect_image_format, ImageFormatKind, ImageLoadState};
+use crate::widgets::markdown_preview::{MarkdownDocCacheKey, MarkdownDocument};
 use crate::widgets::stripe::ToolWindowId;
 use crate::widgets::tabs_and_splits::{DiffTabId, MergeTabId, SplitNode, TabGroup, TabKind};
 
@@ -113,7 +114,35 @@ pub(crate) enum InMemoryImageMeta {
     SvgRevision,
 }
 
-/// Lifecycle-managed cache of decoded buffer images and in-memory revision image payloads.
+/// Maximum cached decoded local images referenced by Markdown preview tabs.
+pub(crate) const MAX_MARKDOWN_IMAGE_CACHE_ENTRIES: usize = 128;
+
+fn path_matches_or_under(candidate: &Path, target: &Path, target_canon: &Path) -> bool {
+    if candidate == target || candidate.starts_with(target) {
+        return true;
+    }
+    let cand_canon = crag_core::canonicalize_loose(candidate);
+    if cand_canon == target_canon || cand_canon.starts_with(target_canon) {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        let cand_low = cand_canon.to_string_lossy().to_lowercase();
+        let targ_low = target_canon.to_string_lossy().to_lowercase();
+        if cand_low == targ_low {
+            return true;
+        }
+        if let Some(rest) = cand_low.strip_prefix(&targ_low) {
+            if rest.starts_with('\\') || rest.starts_with('/') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Lifecycle-managed cache of decoded buffer images, in-memory revision image payloads,
+/// and inline local images referenced by Markdown previews.
 #[derive(Default)]
 pub(crate) struct ImageCacheState {
     pub(crate) entries: HashMap<BufferId, BufferImageEntry>,
@@ -121,6 +150,13 @@ pub(crate) struct ImageCacheState {
     pub(crate) in_memory_meta: HashMap<BufferId, InMemoryImageMeta>,
     /// Debounce deadlines for live SVG edits in Split mode so rapid typing doesn't spam `resvg`.
     pub(crate) svg_edit_debounce: HashMap<BufferId, (u64, Instant)>,
+    /// Decoded local raster/SVG images referenced inside Markdown previews.
+    pub(crate) markdown_images: HashMap<PathBuf, ImageLoadState>,
+    pub(crate) markdown_path_to_slot: HashMap<PathBuf, u64>,
+    pub(crate) markdown_slot_to_path: HashMap<u64, PathBuf>,
+    pub(crate) markdown_image_last_used: HashMap<PathBuf, u64>,
+    pub(crate) markdown_image_lru_tick: u64,
+    pub(crate) next_markdown_slot: u64,
 }
 
 impl ImageCacheState {
@@ -153,6 +189,99 @@ impl ImageCacheState {
     pub(crate) fn clear_decoded(&mut self) {
         self.entries.clear();
         self.svg_edit_debounce.clear();
+        let _ = self.clear_markdown_images();
+    }
+
+    /// Updates the LRU access tick for a cached Markdown image path.
+    pub(crate) fn touch_markdown_image(&mut self, path: &Path) {
+        if self.markdown_images.contains_key(path) {
+            self.markdown_image_lru_tick = self.markdown_image_lru_tick.saturating_add(1).max(1);
+            if let Some(tick) = self.markdown_image_last_used.get_mut(path) {
+                *tick = self.markdown_image_lru_tick;
+            } else {
+                self.markdown_image_last_used
+                    .insert(path.to_path_buf(), self.markdown_image_lru_tick);
+            }
+        }
+    }
+
+    /// Allocates a stable decode slot for `path`, evicting only least-recently-used non-loading
+    /// entries when at [`MAX_MARKDOWN_IMAGE_CACHE_ENTRIES`].
+    ///
+    /// Returns `(Some(slot), retired_slots)` on success, or `(None, retired_slots)` if all slots
+    /// are currently in-flight (`ImageLoadState::Loading`) and none can safely be evicted.
+    pub(crate) fn alloc_markdown_image_slot(&mut self, path: &Path) -> (Option<u64>, Vec<u64>) {
+        if let Some(&slot) = self.markdown_path_to_slot.get(path) {
+            self.touch_markdown_image(path);
+            return (Some(slot), Vec::new());
+        }
+        let mut retired = Vec::new();
+        while self.markdown_images.len() >= MAX_MARKDOWN_IMAGE_CACHE_ENTRIES {
+            let victim = self
+                .markdown_images
+                .iter()
+                .filter(|(_, state)| !matches!(state, ImageLoadState::Loading))
+                .min_by_key(|(p, _)| self.markdown_image_last_used.get(*p).copied().unwrap_or(0))
+                .map(|(p, _)| p.clone());
+            let Some(evict_path) = victim else {
+                return (None, retired);
+            };
+            self.markdown_images.remove(&evict_path);
+            self.markdown_image_last_used.remove(&evict_path);
+            if let Some(evict_slot) = self.markdown_path_to_slot.remove(&evict_path) {
+                self.markdown_slot_to_path.remove(&evict_slot);
+                retired.push(evict_slot);
+            }
+        }
+        self.next_markdown_slot = self.next_markdown_slot.saturating_add(1).max(1);
+        let slot = self.next_markdown_slot;
+        self.markdown_image_lru_tick = self.markdown_image_lru_tick.saturating_add(1).max(1);
+        let owned = path.to_path_buf();
+        self.markdown_path_to_slot.insert(owned.clone(), slot);
+        self.markdown_slot_to_path.insert(slot, owned.clone());
+        self.markdown_image_last_used
+            .insert(owned, self.markdown_image_lru_tick);
+        (Some(slot), retired)
+    }
+
+    /// Invalidates cached Markdown image entries matching `path` (or underneath `path` when it is
+    /// a directory) and returns all retired worker slot IDs.
+    pub(crate) fn invalidate_markdown_image_path(&mut self, path: &Path) -> Vec<u64> {
+        if self.markdown_images.is_empty() && self.markdown_path_to_slot.is_empty() {
+            return Vec::new();
+        }
+        let target_canon = crag_core::canonicalize_loose(path);
+        let mut matched: Vec<PathBuf> = self
+            .markdown_images
+            .keys()
+            .filter(|p| path_matches_or_under(p, path, &target_canon))
+            .cloned()
+            .collect();
+        for p in self.markdown_path_to_slot.keys() {
+            if path_matches_or_under(p, path, &target_canon) && !matched.contains(p) {
+                matched.push(p.clone());
+            }
+        }
+        let mut retired = Vec::new();
+        for p in matched {
+            self.markdown_images.remove(&p);
+            self.markdown_image_last_used.remove(&p);
+            if let Some(slot) = self.markdown_path_to_slot.remove(&p) {
+                self.markdown_slot_to_path.remove(&slot);
+                retired.push(slot);
+            }
+        }
+        retired
+    }
+
+    /// Clears all cached Markdown image states and returns every retired worker slot ID.
+    pub(crate) fn clear_markdown_images(&mut self) -> Vec<u64> {
+        let retired: Vec<u64> = self.markdown_slot_to_path.keys().copied().collect();
+        self.markdown_images.clear();
+        self.markdown_path_to_slot.clear();
+        self.markdown_slot_to_path.clear();
+        self.markdown_image_last_used.clear();
+        retired
     }
 }
 
@@ -280,13 +409,59 @@ impl WorkspaceState {
             }
         }
     }
+
+    /// Drops uploaded inline Markdown preview GPU textures across all open editor tabs.
+    pub(crate) fn clear_all_markdown_view_textures(&mut self) {
+        let mut gids = Vec::new();
+        self.splits.group_ids(&mut gids);
+        for gid in gids {
+            if let Some(g) = self.splits.find_group_mut(gid) {
+                for t in &mut g.tabs {
+                    t.view.markdown_view.clear_textures();
+                }
+            }
+        }
+    }
+
+    /// Drops uploaded inline Markdown preview GPU textures for every tab displaying `bid`.
+    pub(crate) fn clear_markdown_view_textures_for_buffer(&mut self, bid: BufferId) {
+        let mut gids = Vec::new();
+        self.splits.group_ids(&mut gids);
+        for gid in gids {
+            if let Some(g) = self.splits.find_group_mut(gid) {
+                for t in &mut g.tabs {
+                    if t.buffer_id() == Some(bid) {
+                        t.view.markdown_view.clear_textures();
+                    }
+                }
+            }
+        }
+    }
 }
 
-/// Cached Tree-sitter syntax snapshots and resolved language metadata per buffer.
+/// Returns `true` when `buf` is eligible for native Markdown preview (non-binary, not an
+/// image/SVG buffer, and effective language is [`LanguageId::Markdown`]).
+pub(crate) fn is_buffer_markdown_preview_eligible(
+    bid: BufferId,
+    buf: &TextBuffer,
+    image_cache: &ImageCacheState,
+    syntax: &SyntaxCacheState,
+) -> bool {
+    if buf.is_binary || image_cache.detect_buffer_image_format(bid, buf).is_some() {
+        return false;
+    }
+    let lang = syntax
+        .cached_buffer_language(bid, buf)
+        .unwrap_or_else(|| syntax.detect_buffer_language(Some(buf)));
+    lang == LanguageId::Markdown
+}
+
+/// Cached Tree-sitter syntax snapshots, resolved language metadata, and parsed Markdown documents.
 #[derive(Default)]
 pub(crate) struct SyntaxCacheState {
     pub(crate) syntax_cache: HashMap<BufferId, Arc<SyntaxSnapshot>>,
     pub(crate) syntax_lang_cache: HashMap<BufferId, CachedBufferLanguage>,
+    pub(crate) markdown_cache: HashMap<BufferId, (MarkdownDocCacheKey, Arc<MarkdownDocument>)>,
     pub(super) detect_buffer_language_calls: std::cell::Cell<usize>,
 }
 
@@ -294,11 +469,13 @@ impl SyntaxCacheState {
     pub(super) fn invalidate_buffer(&mut self, bid: BufferId) {
         self.syntax_cache.remove(&bid);
         self.syntax_lang_cache.remove(&bid);
+        self.markdown_cache.remove(&bid);
     }
 
     pub(super) fn clear_all(&mut self) {
         self.syntax_cache.clear();
         self.syntax_lang_cache.clear();
+        self.markdown_cache.clear();
     }
 
     pub(super) fn cached_buffer_language(
@@ -385,6 +562,13 @@ impl VcsState {
         self.gutter_hunk_cache.remove(&bid);
         self.staged_hunks_cache.remove(&bid);
         self.revision_buffers.retain(|_, v| *v != bid);
+    }
+
+    /// Returns the repository-relative path for a Git history revision buffer, if `bid` is one.
+    pub(crate) fn revision_rel_path_for_buffer(&self, bid: BufferId) -> Option<&str> {
+        self.revision_buffers
+            .iter()
+            .find_map(|((_, rel_path), &rev_bid)| (rev_bid == bid).then_some(rel_path.as_str()))
     }
 }
 
@@ -509,6 +693,7 @@ pub(crate) struct ModalState {
     pub(crate) pending_close: Option<PendingCloseAction>,
     pub(crate) pending_git_confirm: Option<PendingGitConfirm>,
     pub(crate) pending_encoding_action: Option<PendingEncodingAction>,
+    pub(crate) pending_external_url: Option<String>,
 }
 
 impl ModalState {
@@ -527,6 +712,7 @@ impl ModalState {
             || self.pending_close.is_some()
             || self.pending_git_confirm.is_some()
             || self.pending_encoding_action.is_some()
+            || self.pending_external_url.is_some()
             || panels.project_tree.file_op_modal.is_some()
             || panels.git_log_pane.has_open_modal()
     }
@@ -537,6 +723,7 @@ impl ModalState {
         self.pending_close.is_some()
             || self.pending_encoding_action.is_some()
             || self.pending_git_confirm.is_some()
+            || self.pending_external_url.is_some()
     }
 
     /// Dismisses all transient popups/dialogs so at most one modal surface is open at a time.
@@ -549,6 +736,7 @@ impl ModalState {
         self.stash_dialog.open = false;
         self.settings_dialog.open = false;
         self.about_dialog.open = false;
+        self.pending_external_url = None;
     }
 
     /// Clears cached Git lists and closes Git dialogs when closing a project.
@@ -623,6 +811,8 @@ pub(crate) struct RuntimeHostState {
     pub(crate) fs_wake_registered: bool,
     pub(crate) tail_poll_cursor: usize,
     pub(crate) deferred_tail_autosave: HashMap<BufferId, DeferredTailAutoSave>,
+    pub(crate) shifted_v_keydown_seen: bool,
+    pub(crate) raw_input_normalized_this_frame: bool,
     #[cfg(test)]
     pub(crate) test_persistence_dir: Option<PathBuf>,
     #[cfg(test)]
@@ -677,6 +867,8 @@ impl RuntimeHostState {
             fs_wake_registered: false,
             tail_poll_cursor: 0,
             deferred_tail_autosave: HashMap::new(),
+            shifted_v_keydown_seen: false,
+            raw_input_normalized_this_frame: false,
             #[cfg(test)]
             test_persistence_dir: None,
             #[cfg(test)]

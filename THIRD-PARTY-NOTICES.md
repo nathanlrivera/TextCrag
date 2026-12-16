@@ -99,6 +99,7 @@ Full per-crate license texts and copyright notices—generated from the locked d
 | `tree-sitter` | Incremental structural parsing runtime | `MIT` |
 | `tree-sitter-*` (grammars) | Language grammars (`c`, `cpp`, `c-sharp`, `ruby`, `python`, `javascript`, `typescript`, `html`, `css`, `java`, `json`, `bash`, `rust`, `go`, `kotlin-ng`, `swift`, `lua`, `zig`, `php`, `scala`, `dart-orchard`, `r` = `MIT`; `elixir`, `hcl` = `Apache-2.0`) | `MIT` / `Apache-2.0` |
 | `similar` | Line and intra-line diffing | `Apache-2.0` |
+| `pulldown-cmark` | Pure-Rust CommonMark and GitHub Flavored Markdown parsing | `MIT` |
 
 ---
 

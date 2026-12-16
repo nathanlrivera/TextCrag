@@ -116,6 +116,7 @@ pub(crate) struct MacMenuSyncView<'a> {
     pub(crate) show_line_numbers: bool,
     pub(crate) show_indent_guides: bool,
     pub(crate) follow_tail: bool,
+    pub(crate) markdown_preview_active: bool,
     pub(crate) is_fullscreen: bool,
     pub(crate) exit_app_unbound: bool,
 }
@@ -128,6 +129,7 @@ impl<'a> MacMenuSyncView<'a> {
         git_active: bool,
         active_buf: Option<&TextBuffer>,
         column_mode: bool,
+        markdown_preview_active: bool,
         is_fullscreen: bool,
     ) -> Self {
         Self {
@@ -146,6 +148,7 @@ impl<'a> MacMenuSyncView<'a> {
             show_line_numbers: cfg.show_line_numbers,
             show_indent_guides: cfg.show_indent_guides,
             follow_tail: active_buf.is_some_and(|b| b.follow_tail),
+            markdown_preview_active,
             is_fullscreen,
             exit_app_unbound: is_exit_app_explicitly_unbound(cfg),
         }
@@ -173,6 +176,7 @@ pub(crate) struct MacMenuSyncKey {
     pub(crate) show_line_numbers: bool,
     pub(crate) show_indent_guides: bool,
     pub(crate) follow_tail: bool,
+    pub(crate) markdown_preview_active: bool,
     pub(crate) is_fullscreen: bool,
     pub(crate) exit_app_unbound: bool,
 }
@@ -194,6 +198,7 @@ impl MacMenuSyncKey {
             && self.show_line_numbers == view.show_line_numbers
             && self.show_indent_guides == view.show_indent_guides
             && self.follow_tail == view.follow_tail
+            && self.markdown_preview_active == view.markdown_preview_active
             && self.is_fullscreen == view.is_fullscreen
             && self.exit_app_unbound == view.exit_app_unbound
             && self.recent_projects.as_slice() == view.recent_projects
@@ -216,6 +221,7 @@ impl MacMenuSyncKey {
             show_line_numbers: view.show_line_numbers,
             show_indent_guides: view.show_indent_guides,
             follow_tail: view.follow_tail,
+            markdown_preview_active: view.markdown_preview_active,
             is_fullscreen: view.is_fullscreen,
             exit_app_unbound: view.exit_app_unbound,
         }
@@ -228,6 +234,7 @@ impl MacMenuSyncKey {
         git_active: bool,
         active_buf: Option<&TextBuffer>,
         column_mode: bool,
+        markdown_preview_active: bool,
         is_fullscreen: bool,
     ) -> Self {
         Self::from_view(MacMenuSyncView::capture(
@@ -236,6 +243,7 @@ impl MacMenuSyncKey {
             git_active,
             active_buf,
             column_mode,
+            markdown_preview_active,
             is_fullscreen,
         ))
     }
@@ -891,6 +899,12 @@ pub(crate) fn build_macos_menu_bar_spec(
                 ActionId::ToggleFollowTail,
                 keymap,
                 key.follow_tail,
+            ),
+            action_item(
+                "Markdown Preview",
+                ActionId::ToggleMarkdownPreview,
+                keymap,
+                key.markdown_preview_active,
             ),
         ],
     }));

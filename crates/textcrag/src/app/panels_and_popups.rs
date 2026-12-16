@@ -490,8 +490,10 @@ impl TextCragApp {
     ) {
         if let Some(created_p) = act.created_file {
             self.workspace.workspace_index.update_file(&created_p);
+            self.invalidate_markdown_image_path(&created_p);
         }
         if let Some((deleted_p, _)) = act.deleted_file {
+            self.invalidate_markdown_image_path(&deleted_p);
             let before_epoch = self.workspace.workspace_index.epoch();
             self.workspace.workspace_index.update_file(&deleted_p);
             if self.workspace.workspace_index.epoch() == before_epoch {
@@ -563,6 +565,8 @@ impl TextCragApp {
             self.rename_diff_and_merge_paths(&old_p, &new_p);
             self.workspace.nav_history.rename_path(&old_p, &new_p);
             self.rename_closed_tab_carets(&old_p, &new_p);
+            self.invalidate_markdown_image_path(&old_p);
+            self.invalidate_markdown_image_path(&new_p);
             self.vcs.invalidate_for_repo_change();
             if new_p.is_dir() {
                 if let Some(ref root) = self.workspace.project_root {
@@ -1122,6 +1126,8 @@ impl TextCragApp {
                 self.render_git_confirm_modal(ctx, pal);
             } else if self.modals.pending_encoding_action.is_some() {
                 self.render_encoding_action_modal(ctx, pal);
+            } else if self.modals.pending_external_url.is_some() {
+                self.render_external_url_confirm_modal(ctx, pal);
             }
 
             if !self.modals.blocking_confirm_modal_open() {
@@ -1240,12 +1246,21 @@ impl TextCragApp {
                     self.modals.find_in_files.mask_error = Some(err.to_string());
                     self.runtime.status_msg = format!("Replace in Files blocked: {err}");
                 } else {
+                    let has_pending_fs = self.workspace.vfs.has_pending_fs_events();
                     let mut map = self.collect_carets_map();
                     let reloaded = self.workspace.vfs.poll_external_changes(&mut map);
                     self.apply_carets_map(&map);
+                    if has_pending_fs && !self.workspace.image_cache.markdown_images.is_empty() {
+                        self.clear_markdown_image_cache();
+                    }
                     for bid in reloaded {
+                        let reloaded_path =
+                            self.workspace.vfs.get(bid).and_then(|b| b.path.clone());
                         self.syntax.invalidate_buffer(bid);
                         self.workspace.image_cache.invalidate_decoded_only(bid);
+                        if let Some(ref p) = reloaded_path {
+                            self.invalidate_markdown_image_path(p);
+                        }
                         self.workers.clear_syntax_pending(bid);
                         self.workers.clear_image_pending_for_buffer(bid);
                         self.invalidate_find_bars_for_buffer(bid);
@@ -1697,6 +1712,141 @@ impl TextCragApp {
         }
     }
 
+    fn render_external_url_confirm_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        let Some(raw_url) = self.modals.pending_external_url.clone() else {
+            return;
+        };
+        let sanitized = match crate::widgets::markdown_preview::inspect_external_url(&raw_url) {
+            Ok(s) => s,
+            Err(reason) => {
+                self.modals.pending_external_url = None;
+                self.runtime.status_msg = format!("Blocked invalid external link: {reason}");
+                return;
+            }
+        };
+
+        let mut open_browser = false;
+        let mut copy_link = false;
+        let mut cancelled = false;
+
+        let dest_prefix = if sanitized.scheme.eq_ignore_ascii_case("mailto") {
+            "Recipient"
+        } else {
+            "Host"
+        };
+        let scheme_upper = sanitized.scheme.to_ascii_uppercase();
+
+        let outcome = ModalDialog::new("confirm_external_url_dialog", "Open External Link", 520.0)
+            .show(ctx, pal, |ui| {
+                ui.label(
+                    egui::RichText::new("Open this external link in your default browser?")
+                        .size(pal.m.font_md)
+                        .color(pal.text_bright),
+                );
+                ui.add_space(8.0);
+
+                // Prominent host/recipient badge so destination authority is unmistakable.
+                egui::Frame::NONE
+                    .fill(pal.accent_soft)
+                    .stroke(egui::Stroke::new(1.0_f32, pal.accent_border))
+                    .corner_radius(egui::CornerRadius::same(pal.control_radius))
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .show(ui, |hui| {
+                        hui.set_min_width((hui.available_width() - 4.0).max(80.0));
+                        hui.horizontal_wrapped(|row| {
+                            row.label(
+                                egui::RichText::new(format!("[{scheme_upper}]"))
+                                    .font(egui::FontId::monospace(pal.m.font_sm))
+                                    .strong()
+                                    .color(pal.text_accent),
+                            );
+                            row.label(
+                                egui::RichText::new(format!("{dest_prefix}:"))
+                                    .size(pal.m.font_sm)
+                                    .color(pal.text_muted),
+                            );
+                            row.label(
+                                egui::RichText::new(&sanitized.host_display)
+                                    .font(egui::FontId::monospace(pal.m.font_md))
+                                    .strong()
+                                    .color(pal.text_bright),
+                            );
+                        });
+                    });
+
+                if sanitized.has_userinfo_or_escapes {
+                    ui.add_space(6.0);
+                    egui::Frame::NONE
+                        .fill(pal.chip_bg)
+                        .stroke(egui::Stroke::new(1.0_f32, pal.warn_color))
+                        .corner_radius(egui::CornerRadius::same(pal.control_radius))
+                        .inner_margin(egui::Margin::symmetric(10, 6))
+                        .show(ui, |wui| {
+                            wui.set_min_width((wui.available_width() - 4.0).max(80.0));
+                            wui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(
+                                        "Warning: URL contains embedded credentials (userinfo) or hidden control/directional characters.",
+                                    )
+                                    .size(pal.m.font_sm)
+                                    .strong()
+                                    .color(pal.warn_color),
+                                )
+                                .wrap(),
+                            );
+                        });
+                }
+
+                ui.add_space(8.0);
+                egui::Frame::NONE
+                    .fill(pal.surface_raised)
+                    .stroke(egui::Stroke::new(1.0_f32, pal.border_control))
+                    .corner_radius(egui::CornerRadius::same(pal.control_radius))
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |fui| {
+                        fui.set_min_width((fui.available_width() - 4.0).max(80.0));
+                        egui::ScrollArea::vertical()
+                            .id_salt("confirm_external_url_scroll")
+                            .max_height(140.0)
+                            .auto_shrink([false, true])
+                            .show(fui, |sui| {
+                                sui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&sanitized.display_url)
+                                            .font(egui::FontId::monospace(pal.m.font_sm))
+                                            .color(pal.text_accent),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                    });
+
+                paint_modal_footer(ui, |ui| {
+                    if dialog_button(ui, "Cancel", false, pal).clicked() {
+                        cancelled = true;
+                    }
+                    if dialog_button(ui, "Copy Link", false, pal).clicked() {
+                        copy_link = true;
+                    }
+                    if dialog_button(ui, "Open in Browser", true, pal).clicked() {
+                        open_browser = true;
+                    }
+                });
+            });
+
+        if outcome.dismissed || cancelled {
+            self.modals.pending_external_url = None;
+        } else if copy_link {
+            self.modals.pending_external_url = None;
+            self.sync_clipboard_push(ClipboardPayload::plain(sanitized.url));
+            self.runtime.status_msg = "Copied link to clipboard".into();
+        } else if open_browser {
+            self.modals.pending_external_url = None;
+            ctx.open_url(egui::OpenUrl::new_tab(&sanitized.url));
+            self.runtime.status_msg = format!("Opened external link: {}", sanitized.display_url);
+        }
+    }
+
     fn render_git_confirm_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         let Some(pending) = self.modals.pending_git_confirm.clone() else {
             return;
@@ -1829,10 +1979,12 @@ impl TextCragApp {
                 if let Some(bid) = rolled_back_bid {
                     self.clamp_open_carets_and_invalidate(bid);
                 }
+                self.invalidate_markdown_image_path(&entry.abs_path);
                 if reloaded_others > 0 {
                     self.syntax.clear_all();
                     self.workers.clear_all_syntax_pending();
                     self.workers.clear_syntax_trees();
+                    self.clear_markdown_image_cache();
                     self.workspace.image_cache.clear_decoded();
                     self.workers.clear_all_image_pending();
                     self.workspace.invalidate_all_find_bars();

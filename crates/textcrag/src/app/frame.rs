@@ -4,7 +4,7 @@
 
 use super::split_canvas::{
     collect_active_buffer_tabs, collect_active_diff_tabs, collect_active_image_tabs,
-    render_split_node, SplitCanvasDeps, SplitRenderCtx,
+    collect_active_markdown_tabs, render_split_node, SplitCanvasDeps, SplitRenderCtx,
 };
 use super::window_guard::{
     evaluate_focus_loss_autosave, should_prompt_on_exit, should_sync_window_geometry,
@@ -37,6 +37,20 @@ pub(super) const GIT_BRANCH_POLL_INTERVAL: Duration = Duration::from_secs(5);
 impl TextCragApp {
     /// Main per-frame UI layout & update pass (called by both `eframe::App::update` and `--self-test`).
     pub(crate) fn render_frame(&mut self, ctx: &egui::Context) {
+        if !std::mem::take(&mut self.runtime.raw_input_normalized_this_frame) {
+            ctx.input_mut(|i| {
+                let mut tmp = egui::RawInput {
+                    modifiers: i.modifiers,
+                    events: std::mem::take(&mut i.events),
+                    ..Default::default()
+                };
+                crate::input::normalize_winit_clipboard_chords(
+                    &mut tmp,
+                    &mut self.runtime.shifted_v_keydown_seen,
+                );
+                i.events = tmp.events;
+            });
+        }
         self.poll_background_workers(ctx);
         let pal = apply_app_theme(ctx, &self.cfg);
         if let Some(hwnd) = self.runtime.native_hwnd {
@@ -220,12 +234,14 @@ impl TextCragApp {
                 .and_then(|g| g.active_tab())
                 .is_some_and(|t| t.view.carets.column_mode);
             let is_fullscreen = ctx.input(|i| i.viewport().fullscreen == Some(true));
+            let markdown_preview_active = self.is_active_tab_markdown_preview_visible();
             let sync_view = MacMenuSyncView::capture(
                 self.runtime.keymap_revision,
                 &self.cfg,
                 self.vcs.git.is_some(),
                 active_buf,
                 column_mode,
+                markdown_preview_active,
                 is_fullscreen,
             );
             self.runtime
@@ -562,10 +578,18 @@ impl TextCragApp {
                 }
             }
 
+            if has_pending_fs && !self.workspace.image_cache.markdown_images.is_empty() {
+                self.clear_markdown_image_cache();
+            }
+
             if !reloaded.is_empty() {
                 for bid in reloaded {
+                    let reloaded_path = self.workspace.vfs.get(bid).and_then(|b| b.path.clone());
                     self.syntax.invalidate_buffer(bid);
                     self.workspace.image_cache.invalidate_decoded_only(bid);
+                    if let Some(ref p) = reloaded_path {
+                        self.invalidate_markdown_image_path(p);
+                    }
                     self.workers.clear_syntax_pending(bid);
                     self.workers.clear_image_pending_for_buffer(bid);
                     self.invalidate_find_bars_for_buffer(bid);
@@ -787,6 +811,7 @@ impl TextCragApp {
                 .frame(egui::Frame::NONE.fill(pal.chrome_bg))
                 .show(ctx, |ui| {
                     let active_buf = active_bid.and_then(|id| self.workspace.vfs.get(id));
+                    let markdown_preview_active = self.is_active_tab_markdown_preview_visible();
                     let bar_out = show_menu_bar(
                         ui,
                         &MenuBarContext {
@@ -795,6 +820,7 @@ impl TextCragApp {
                             git_active: self.vcs.git.is_some(),
                             active_buf,
                             column_mode,
+                            markdown_preview_active,
                             pal,
                         },
                     );
@@ -967,6 +993,7 @@ impl TextCragApp {
                                 lang_override.map(|l| l.display_name().to_string());
                         }
                         self.syntax.invalidate_buffer(bid);
+                        self.workspace.clear_markdown_view_textures_for_buffer(bid);
                         self.workers.clear_syntax_pending(bid);
                         self.invalidate_find_bars_for_buffer(bid);
                         self.request_syntax_refresh(bid);
@@ -1513,6 +1540,17 @@ impl TextCragApp {
                     collect_active_diff_tabs(&self.workspace.splits, &mut active_diff_tabs);
                     for did in active_diff_tabs {
                         self.request_diff_image_refreshes(did, ppp);
+                    }
+
+                    let mut active_md_tabs = Vec::new();
+                    collect_active_markdown_tabs(&self.workspace.splits, &mut active_md_tabs);
+                    for (bid, md_mode) in active_md_tabs {
+                        if md_mode == crate::widgets::markdown_preview::MarkdownViewMode::Code {
+                            continue;
+                        }
+                        if self.is_buffer_markdown_preview_eligible(bid) {
+                            self.ensure_markdown_preview_ready(bid, ppp);
+                        }
                     }
 
                     let avail = ui.available_rect_before_wrap();

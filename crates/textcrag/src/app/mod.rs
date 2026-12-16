@@ -17,7 +17,7 @@ pub(crate) use state::{
     PendingEncodingAction, PendingGitConfirm, RuntimeHostState, SyntaxCacheState, VcsState,
     WorkspaceState,
 };
-pub(crate) use workers::{BackgroundWorkers, CachedBufferLanguage};
+pub(crate) use workers::{BackgroundWorkers, CachedBufferLanguage, ImageDecodeTarget};
 
 #[cfg(test)]
 mod tests;
@@ -40,7 +40,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use workers::{
     execute_git_job, CommitOutcome, GitJob, GitResult, ImageDecodeJob, ImageDecodeResult,
-    ImageDecodeSource, ImageDecodeTarget, SyntaxInputKey, SyntaxJob, SyntaxResult,
+    ImageDecodeSource, SyntaxInputKey, SyntaxJob, SyntaxResult,
 };
 
 fn absolutize_cli_path(path: &Path) -> PathBuf {
@@ -312,6 +312,8 @@ impl TextCragApp {
 
         self.vcs.clear_for_project_close();
         self.diff_merge.clear_staged_hunk_caches();
+        self.syntax.markdown_cache.clear();
+        self.clear_markdown_image_cache();
         self.panels.clear_project_ui_state();
         self.panels.open_left_tw = Some(ToolWindowId::Project);
         self.panels.project_tree.expanded.insert(canon.clone());
@@ -405,6 +407,167 @@ impl TextCragApp {
                         im.apply_decoded_side(is_right, res.diff_generation, res.outcome);
                     }
                 }
+            }
+            ImageDecodeTarget::MarkdownAsset(slot) => {
+                if let Some(path) = self
+                    .workspace
+                    .image_cache
+                    .markdown_slot_to_path
+                    .get(&slot)
+                    .cloned()
+                {
+                    let state = match res.outcome {
+                        Ok(asset) => crate::widgets::image_viewer::ImageLoadState::Ready(asset),
+                        Err(err) => crate::widgets::image_viewer::ImageLoadState::Error(err),
+                    };
+                    self.workspace
+                        .image_cache
+                        .markdown_images
+                        .insert(path.clone(), state);
+                    self.workspace.image_cache.touch_markdown_image(&path);
+                }
+            }
+        }
+    }
+
+    /// Invalidates any cached Markdown local image matching or nested underneath `path`,
+    /// retiring worker targets and clearing tab GPU texture caches if anything was evicted.
+    pub(crate) fn invalidate_markdown_image_path(&mut self, path: &Path) {
+        let retired = self
+            .workspace
+            .image_cache
+            .invalidate_markdown_image_path(path);
+        if !retired.is_empty() {
+            for slot in retired {
+                self.workers
+                    .retire_image_target(ImageDecodeTarget::MarkdownAsset(slot));
+            }
+            self.workspace.clear_all_markdown_view_textures();
+        }
+    }
+
+    /// Clears all cached Markdown local images, retires every worker slot target, and drops
+    /// uploaded inline preview GPU textures across all open tabs.
+    pub(crate) fn clear_markdown_image_cache(&mut self) {
+        let retired = self.workspace.image_cache.clear_markdown_images();
+        for slot in retired {
+            self.workers
+                .retire_image_target(ImageDecodeTarget::MarkdownAsset(slot));
+        }
+        self.workspace.clear_all_markdown_view_textures();
+    }
+
+    /// Returns the base directory used to resolve relative Markdown links and local images for
+    /// `bid`: the file's parent for disk-backed buffers, `<repo_root>/<rel_path>`'s parent for
+    /// Git history revision buffers, or `None` for untitled buffers (never process CWD).
+    pub(crate) fn effective_markdown_base_dir(&self, bid: BufferId) -> Option<PathBuf> {
+        if let Some(parent) = self
+            .workspace
+            .vfs
+            .get(bid)
+            .and_then(|b| b.path.as_deref())
+            .and_then(Path::parent)
+        {
+            return Some(parent.to_path_buf());
+        }
+        if let Some(rel_path) = self.vcs.revision_rel_path_for_buffer(bid) {
+            let repo_root = self
+                .vcs
+                .git
+                .as_ref()
+                .map(GitWorkspace::workdir)
+                .or(self.workspace.project_root.as_deref());
+            if let Some(root) = repo_root {
+                return root.join(rel_path).parent().map(Path::to_path_buf);
+            }
+        }
+        None
+    }
+
+    /// Parses and caches the [`MarkdownDocument`] for `bid` when needed and dispatches off-thread
+    /// decodes for any uncached local raster/SVG images referenced in the document.
+    pub(super) fn ensure_markdown_preview_ready(&mut self, bid: BufferId, ppp: f32) {
+        let base_dir = self.effective_markdown_base_dir(bid);
+        {
+            let Some(buf) = self.workspace.vfs.get(bid) else {
+                return;
+            };
+            let key = crate::widgets::markdown_preview::MarkdownDocCacheKey {
+                buffer_version: buf.version,
+                base_dir: base_dir.clone(),
+                project_root: self.workspace.project_root.clone(),
+            };
+            let hit = self
+                .syntax
+                .markdown_cache
+                .get(&bid)
+                .is_some_and(|(k, _)| *k == key);
+            if !hit {
+                let doc = Arc::new(crate::widgets::markdown_preview::parse_markdown_rope(
+                    &buf.rope,
+                    base_dir.as_deref(),
+                    self.workspace.project_root.as_deref(),
+                ));
+                self.syntax.markdown_cache.insert(bid, (key, doc));
+            }
+        }
+
+        let mut missing_reqs = Vec::new();
+        if let Some((_, doc)) = self.syntax.markdown_cache.get(&bid) {
+            for req in &doc.local_images {
+                if self
+                    .workspace
+                    .image_cache
+                    .markdown_images
+                    .contains_key(&req.path)
+                {
+                    self.workspace.image_cache.touch_markdown_image(&req.path);
+                } else {
+                    missing_reqs.push(req.clone());
+                }
+            }
+        }
+
+        for req in missing_reqs {
+            if self
+                .workspace
+                .image_cache
+                .markdown_images
+                .contains_key(&req.path)
+            {
+                self.workspace.image_cache.touch_markdown_image(&req.path);
+                continue;
+            }
+            let (slot_opt, retired) = self
+                .workspace
+                .image_cache
+                .alloc_markdown_image_slot(&req.path);
+            for retired_slot in retired {
+                self.workers
+                    .retire_image_target(ImageDecodeTarget::MarkdownAsset(retired_slot));
+            }
+            let Some(slot) = slot_opt else {
+                break;
+            };
+            self.workspace.image_cache.markdown_images.insert(
+                req.path.clone(),
+                crate::widgets::image_viewer::ImageLoadState::Loading,
+            );
+            let job = ImageDecodeJob {
+                target: ImageDecodeTarget::MarkdownAsset(slot),
+                request_gen: 0,
+                buffer_key: None,
+                diff_generation: 0,
+                source: ImageDecodeSource::ContainedDiskPath {
+                    path: req.path,
+                    allowed_roots: req.allowed_roots,
+                    svg_raster_max_side: 1024,
+                    initial_ppp: ppp,
+                },
+                load_system_fonts: !self.runtime.in_memory_mode,
+            };
+            if let Some(res) = self.workers.submit_image_decode(job) {
+                self.apply_image_result(res);
             }
         }
     }
@@ -1057,6 +1220,7 @@ impl TextCragApp {
         self.syntax.clear_all();
         self.workers.clear_all_syntax_pending();
         self.workers.clear_syntax_trees();
+        self.clear_markdown_image_cache();
         self.workspace.image_cache.clear_decoded();
         self.workers.clear_all_image_pending();
         self.workspace.invalidate_all_find_bars();
@@ -1624,6 +1788,7 @@ impl TextCragApp {
         self.runtime.last_branch_poll = std::time::Instant::now();
         let refresh_gen = self.workers.bump_git_refresh_gen();
         self.vcs.invalidate_for_repo_change();
+        self.clear_markdown_image_cache();
         self.panels.project_tree.invalidate_dir_cache();
         let Some(git) = self.vcs.git.clone() else {
             self.vcs.cached_branch = None;
@@ -2094,7 +2259,7 @@ impl TextCragApp {
     }
 
     pub(crate) fn open_file_at(&mut self, path: &Path, line: Option<usize>, col: Option<usize>) {
-        self.open_file_at_inner(path, line, col, true, false);
+        let _ = self.open_file_at_inner(path, line, col, true, false);
     }
 
     pub(crate) fn open_cli_file_at(
@@ -2103,7 +2268,7 @@ impl TextCragApp {
         line: Option<usize>,
         col: Option<usize>,
     ) {
-        self.open_file_at_inner(path, line, col, true, true);
+        let _ = self.open_file_at_inner(path, line, col, true, true);
     }
 
     pub(super) fn open_file_at_inner(
@@ -2113,7 +2278,7 @@ impl TextCragApp {
         col: Option<usize>,
         record_nav: bool,
         allow_missing: bool,
-    ) {
+    ) -> Option<BufferId> {
         let target_canon = if allow_missing {
             crag_core::canonicalize_loose(&absolutize_cli_path(path))
         } else {
@@ -2202,9 +2367,11 @@ impl TextCragApp {
                         self.panels.project_tree.reveal_file(&root, path);
                     }
                 }
+                Some(bid)
             }
             Err(e) => {
                 self.runtime.status_msg = format!("Failed to open {}: {e}", path.display());
+                None
             }
         }
     }
@@ -2402,6 +2569,7 @@ impl TextCragApp {
         let saved_count = batch.saved.len();
         for ev in batch.saved {
             self.workspace.workspace_index.update_file(&ev.path);
+            self.invalidate_markdown_image_path(&ev.path);
         }
         if saved_count > 0 && refresh_git {
             self.refresh_git_state();
@@ -2604,6 +2772,7 @@ impl TextCragApp {
         dest: PathBuf,
         apply_ec_charset: bool,
     ) -> bool {
+        let old_path = self.workspace.vfs.get(bid).and_then(|b| b.path.clone());
         let mut map = self.collect_carets_map();
         let mut dummy = CaretSet::single(0);
         let carets = map.get_mut(&bid).unwrap_or(&mut dummy);
@@ -2626,6 +2795,10 @@ impl TextCragApp {
                 self.syntax.invalidate_buffer(bid);
                 self.vcs.invalidate_buffer(bid);
                 self.workspace.image_cache.invalidate_buffer(bid);
+                self.workspace.clear_markdown_view_textures_for_buffer(bid);
+                if let Some(ref prev_path) = old_path {
+                    self.invalidate_markdown_image_path(prev_path);
+                }
                 self.workspace.ephemeral_buffers.remove(&bid);
                 self.workers.clear_syntax_pending(bid);
                 self.workers.clear_gutter_pending(bid);
@@ -3119,18 +3292,31 @@ impl TextCragApp {
         self.modals.close_transient_popups();
     }
 
+    /// Normalizes raw `egui-winit` events before `egui` consumes them (used by
+    /// `eframe::App::raw_input_hook` on all platforms and callable directly by headless tests).
+    pub(crate) fn preprocess_raw_input(&mut self, raw_input: &mut egui::RawInput) {
+        crate::input::normalize_winit_clipboard_chords(
+            raw_input,
+            &mut self.runtime.shifted_v_keydown_seen,
+        );
+        self.runtime.raw_input_normalized_this_frame = true;
+    }
+
     pub(super) fn any_modal_open(&self) -> bool {
         self.modals.any_modal_open(&self.panels)
     }
 }
 
 impl eframe::App for TextCragApp {
-    #[cfg(target_os = "macos")]
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.preprocess_raw_input(raw_input);
+        #[cfg(target_os = "macos")]
         if self.runtime.pending_macos_drag_release {
             let primary_down = crate::macos_native::is_primary_mouse_button_down();
             self.reconcile_pending_macos_drag_release(ctx, raw_input, primary_down);
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = ctx;
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

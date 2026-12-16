@@ -34,6 +34,7 @@ use self::log_filter_state::{render_binary_file_banner, render_large_or_log_bann
 use self::paint::{paint_editor_canvas, CachedLargeSlice, EditorRowsPaintCtx};
 use crate::theme::ThemePalette;
 use crate::widgets::image_viewer::{ImageTextureCache, ImageViewState};
+use crate::widgets::markdown_preview::MarkdownViewState;
 use crag_core::edit_ops::rectangular_select;
 use crag_core::{word_range_at, ActionId, AppConfig, Caret, CaretSet, KeymapRegistry, TextBuffer};
 use crag_syntax::{FoldRegion, LanguageId, SyntaxSnapshot};
@@ -79,6 +80,7 @@ pub(crate) struct EditorViewState {
     pub(crate) staged_hunk_ids: Arc<HashSet<usize>>,
     pub(crate) image_view: ImageViewState,
     pub(crate) image_textures: ImageTextureCache,
+    pub(crate) markdown_view: MarkdownViewState,
     drag_anchor_line_col: Option<(usize, usize)>,
     rect_dragging: bool,
     /// Active OS IME composition preedit text painted inline at the primary caret.
@@ -105,6 +107,7 @@ impl Default for EditorViewState {
             staged_hunk_ids: Arc::new(HashSet::new()),
             image_view: ImageViewState::default(),
             image_textures: ImageTextureCache::default(),
+            markdown_view: MarkdownViewState::default(),
             drag_anchor_line_col: None,
             rect_dragging: false,
             ime_preedit: None,
@@ -236,6 +239,208 @@ impl EditorViewState {
         snap_folds: &[FoldRegion],
     ) {
         self.scroll_to_line_impl(line, line_height, Some(snap_folds));
+    }
+
+    fn folded_cache_matches(&self, total_lines: usize) -> Option<&[usize]> {
+        let (key, cached) = self.folded_lines_cache.as_ref()?;
+        if key.total_lines == total_lines
+            && key.collapsed_len == self.collapsed_folds.len()
+            && key.collapsed_hash == hash_collapsed_folds(&self.collapsed_folds)
+            && key.custom_folds_len == self.custom_folds.len()
+            && key.custom_folds_hash == hash_fold_regions(&self.custom_folds)
+            && key.snap_folds_len == self.cached_snap_folds.len()
+            && key.snap_folds_hash == hash_fold_regions(&self.cached_snap_folds)
+        {
+            Some(cached.as_slice())
+        } else {
+            None
+        }
+    }
+
+    /// Maps the current `scroll_y` to a continuous 0-based source buffer line in
+    /// `0.0..=total_lines.saturating_sub(1) as f32`, accounting for soft-wrap,
+    /// live log filtering, and collapsed fold regions.
+    pub(crate) fn top_source_line_f32(&self, total_lines: usize, line_height: f32) -> f32 {
+        if total_lines <= 1 || !line_height.is_finite() || line_height <= 0.0 {
+            return 0.0;
+        }
+        let max_line = total_lines.saturating_sub(1) as f32;
+        if self.scroll_y.is_nan() {
+            return 0.0;
+        }
+        let row_f = if self.scroll_y.is_infinite() {
+            if self.scroll_y.is_sign_positive() {
+                f32::INFINITY
+            } else {
+                0.0
+            }
+        } else {
+            (self.scroll_y / line_height).max(0.0)
+        };
+
+        if let Some(ref wrap) = self.soft_wrap_cache {
+            let valid_end = wrap.row_lines.partition_point(|&l| l < total_lines);
+            return display_row_to_source_line(row_f, &wrap.row_lines[..valid_end], total_lines);
+        }
+        if let Some(ref vis) = self.log_filter.visible_lines {
+            let valid_end = vis.partition_point(|&l| l < total_lines);
+            return display_row_to_source_line(row_f, &vis[..valid_end], total_lines);
+        }
+        if !self.collapsed_folds.is_empty() {
+            if let Some(cached) = self.folded_cache_matches(total_lines) {
+                return display_row_to_source_line(row_f, cached, total_lines);
+            }
+            if let VisibleLines::Folded(rows) = build_visible_lines_compact(
+                total_lines,
+                &self.cached_snap_folds,
+                &self.custom_folds,
+                &self.collapsed_folds,
+            ) {
+                return display_row_to_source_line(row_f, &rows, total_lines);
+            }
+        }
+        if row_f.is_infinite() {
+            max_line
+        } else {
+            row_f.clamp(0.0, max_line)
+        }
+    }
+
+    /// Maps a continuous 0-based `source_line` to a clamped vertical `scroll_y` offset in
+    /// `0.0..=max_scroll_y`, accounting for soft-wrap, live log filtering, collapsed folds,
+    /// and the viewport's scroll-past-end fraction.
+    pub(crate) fn scroll_y_for_source_line_f32(
+        &self,
+        source_line: f32,
+        total_lines: usize,
+        line_height: f32,
+        viewport_height: f32,
+    ) -> f32 {
+        if total_lines == 0 || !line_height.is_finite() || line_height <= 0.0 {
+            return 0.0;
+        }
+        let vh = if viewport_height.is_nan() || viewport_height < 0.0 {
+            0.0
+        } else if viewport_height.is_infinite() {
+            return 0.0;
+        } else {
+            viewport_height
+        };
+        let max_line = total_lines.saturating_sub(1) as f32;
+        let src_clamped = if source_line.is_nan() || source_line <= 0.0 {
+            0.0
+        } else if source_line.is_infinite() {
+            max_line
+        } else {
+            source_line.clamp(0.0, max_line)
+        };
+
+        let (row_f, total_display_rows) = if let Some(ref wrap) = self.soft_wrap_cache {
+            let valid_end = wrap.row_lines.partition_point(|&l| l < total_lines);
+            let rows = &wrap.row_lines[..valid_end];
+            (
+                source_line_to_display_row(src_clamped, rows, total_lines),
+                rows.len(),
+            )
+        } else if let Some(ref vis) = self.log_filter.visible_lines {
+            let valid_end = vis.partition_point(|&l| l < total_lines);
+            let rows = &vis[..valid_end];
+            (
+                source_line_to_display_row(src_clamped, rows, total_lines),
+                rows.len(),
+            )
+        } else if !self.collapsed_folds.is_empty() {
+            if let Some(cached) = self.folded_cache_matches(total_lines) {
+                (
+                    source_line_to_display_row(src_clamped, cached, total_lines),
+                    cached.len(),
+                )
+            } else if let VisibleLines::Folded(rows) = build_visible_lines_compact(
+                total_lines,
+                &self.cached_snap_folds,
+                &self.custom_folds,
+                &self.collapsed_folds,
+            ) {
+                (
+                    source_line_to_display_row(src_clamped, &rows, total_lines),
+                    rows.len(),
+                )
+            } else {
+                (src_clamped, total_lines)
+            }
+        } else {
+            (src_clamped, total_lines)
+        };
+
+        let raw_limit = max_scroll_y(total_display_rows, line_height, vh);
+        let limit = if raw_limit.is_finite() {
+            raw_limit.max(0.0)
+        } else {
+            0.0
+        };
+        let y = row_f * line_height;
+        if y.is_finite() {
+            y.clamp(0.0, limit)
+        } else {
+            limit
+        }
+    }
+}
+
+fn display_row_to_source_line(row_f: f32, rows: &[usize], total_lines: usize) -> f32 {
+    if total_lines <= 1 || rows.is_empty() || row_f.is_nan() {
+        return 0.0;
+    }
+    let max_line = total_lines.saturating_sub(1) as f32;
+    if row_f <= 0.0 {
+        return (rows[0] as f32).clamp(0.0, max_line);
+    }
+    if row_f.is_infinite() || row_f >= rows.len() as f32 {
+        return max_line;
+    }
+    let row_idx = (row_f.floor() as usize).min(rows.len() - 1);
+    let line = rows[row_idx];
+    let r_start = rows.partition_point(|&l| l < line);
+    let r_end = rows.partition_point(|&l| l <= line);
+    let run_len = r_end.saturating_sub(r_start).max(1) as f32;
+    let next_line = if r_end < rows.len() {
+        rows[r_end] as f32
+    } else {
+        max_line
+    };
+    let frac = ((row_f - r_start as f32) / run_len).clamp(0.0, 1.0);
+    let line_f = line as f32;
+    (line_f + frac * (next_line - line_f).max(0.0)).clamp(0.0, max_line)
+}
+
+fn source_line_to_display_row(src_clamped: f32, rows: &[usize], total_lines: usize) -> f32 {
+    if total_lines <= 1 || rows.is_empty() || src_clamped.is_nan() || src_clamped <= 0.0 {
+        return 0.0;
+    }
+    let first_line = rows[0] as f32;
+    if src_clamped <= first_line {
+        return 0.0;
+    }
+    let max_line = total_lines.saturating_sub(1) as f32;
+    let target_floor = src_clamped.floor() as usize;
+    let r_end = rows.partition_point(|&l| l <= target_floor);
+    if r_end == 0 {
+        return 0.0;
+    }
+    let line = rows[r_end - 1];
+    let r_start = rows.partition_point(|&l| l < line);
+    let run_len = r_end.saturating_sub(r_start).max(1) as f32;
+    let line_f = line as f32;
+    if r_end < rows.len() {
+        let next_line = rows[r_end] as f32;
+        let span = (next_line - line_f).max(1.0);
+        let frac = ((src_clamped - line_f) / span).clamp(0.0, 1.0);
+        r_start as f32 + frac * run_len
+    } else if max_line > line_f {
+        let frac = ((src_clamped - line_f) / (max_line - line_f)).clamp(0.0, 1.0);
+        r_start as f32 + frac * run_len
+    } else {
+        r_start as f32
     }
 }
 
@@ -862,4 +1067,234 @@ pub(crate) fn jump_find_match(
     }
     view.scroll_to_line(start_line, line_height);
     let _ = buf;
+}
+
+#[cfg(test)]
+mod scroll_mapping_tests {
+    use super::*;
+    use crag_core::BufferId;
+    use crag_syntax::FoldKind;
+
+    #[test]
+    fn unfolded_unwrapped_round_trips_and_honors_scroll_past_end_limit() {
+        let mut view = EditorViewState::default();
+        let total_lines = 40;
+        let lh = 20.0;
+        let vh = 300.0;
+        let expected_limit = max_scroll_y(total_lines, lh, vh);
+
+        for line in [0.0_f32, 3.5, 12.25, 25.0] {
+            let y = view.scroll_y_for_source_line_f32(line, total_lines, lh, vh);
+            assert!(
+                (y - line * lh).abs() < 1e-4,
+                "expected {y} == {}",
+                line * lh
+            );
+            view.scroll_y = y;
+            let back = view.top_source_line_f32(total_lines, lh);
+            assert!(
+                (back - line).abs() < 1e-4,
+                "expected round-trip {line} -> {y} -> {back}"
+            );
+        }
+
+        // Bottom of document clamps to scroll-past-end limit (not naive total_lines*lh - vh)
+        let y_end = view.scroll_y_for_source_line_f32(39.0, total_lines, lh, vh);
+        assert!((y_end - expected_limit).abs() < 1e-4);
+        assert!(y_end > total_lines as f32 * lh - vh);
+    }
+
+    #[test]
+    fn folded_regions_map_monotonically_and_round_trip() {
+        let mut view = EditorViewState::default();
+        view.custom_folds.push(FoldRegion {
+            start_line: 2,
+            end_line: 6,
+            kind: FoldKind::Block,
+            placeholder: "{...}".into(),
+        });
+        view.collapsed_folds.insert(2);
+
+        let total_lines = 10;
+        let lh = 20.0;
+        let vh = 40.0;
+        // Visible lines: [0, 1, 2, 7, 8, 9] (6 display rows)
+        let expected_limit = max_scroll_y(6, lh, vh);
+
+        // Source line 7 sits at display row 3 -> scroll_y = 60.0
+        let y7 = view.scroll_y_for_source_line_f32(7.0, total_lines, lh, vh);
+        assert!(
+            (y7 - 60.0).abs() < 1e-4,
+            "line 7 should map to y=60, got {y7}"
+        );
+        view.scroll_y = y7;
+        assert!((view.top_source_line_f32(total_lines, lh) - 7.0).abs() < 1e-4);
+
+        // Midpoint inside folded region (line 4.5 halfway between 2 and 7) maps to row 2.5 -> y=50
+        let y_mid = view.scroll_y_for_source_line_f32(4.5, total_lines, lh, vh);
+        assert!(
+            (y_mid - 50.0).abs() < 1e-4,
+            "line 4.5 should map to y=50, got {y_mid}"
+        );
+        view.scroll_y = y_mid;
+        assert!((view.top_source_line_f32(total_lines, lh) - 4.5).abs() < 1e-4);
+
+        // Monotonicity across every fractional step
+        let mut prev_y = -1.0_f32;
+        for step in 0..=90 {
+            let src = step as f32 * 0.1;
+            let y = view.scroll_y_for_source_line_f32(src, total_lines, lh, vh);
+            assert!(y.is_finite() && y >= 0.0 && y <= expected_limit + 1e-4);
+            assert!(
+                y >= prev_y - 1e-5,
+                "non-monotonic at src={src}: {y} < {prev_y}"
+            );
+            prev_y = y;
+        }
+
+        // Populating folded_lines_cache gives identical results on the cached hot path
+        let built = build_visible_lines_compact(
+            total_lines,
+            &view.cached_snap_folds,
+            &view.custom_folds,
+            &view.collapsed_folds,
+        );
+        if let VisibleLines::Folded(arc) = built {
+            view.folded_lines_cache = Some((
+                FoldedLinesCacheKey {
+                    buf_version: 1,
+                    total_lines,
+                    snap_folds_len: 0,
+                    snap_folds_hash: hash_fold_regions(&[]),
+                    custom_folds_len: view.custom_folds.len(),
+                    custom_folds_hash: hash_fold_regions(&view.custom_folds),
+                    collapsed_len: view.collapsed_folds.len(),
+                    collapsed_hash: hash_collapsed_folds(&view.collapsed_folds),
+                },
+                arc,
+            ));
+        }
+        assert!((view.scroll_y_for_source_line_f32(7.0, total_lines, lh, vh) - 60.0).abs() < 1e-4);
+        view.scroll_y = 50.0;
+        assert!((view.top_source_line_f32(total_lines, lh) - 4.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn soft_wrap_and_combined_fold_map_smoothly_and_round_trip() {
+        // Line 0 short, line 1 wraps into 4 visual rows at wrap_cols = 12, lines 2..=4 folded
+        let long_line = "a".repeat(44);
+        let text = format!("head\n{long_line}\nfold_head\nhidden1\nhidden2\ntail\n");
+        let buf = TextBuffer::from_str(BufferId(1), "wrap.md", &text);
+        let total_lines = buf.len_lines();
+
+        let mut view = EditorViewState::default();
+        view.custom_folds.push(FoldRegion {
+            start_line: 2,
+            end_line: 4,
+            kind: FoldKind::Block,
+            placeholder: "{...}".into(),
+        });
+        view.collapsed_folds.insert(2);
+
+        let visible = build_visible_lines_compact(
+            total_lines,
+            &view.cached_snap_folds,
+            &view.custom_folds,
+            &view.collapsed_folds,
+        );
+        let wrap_key = SoftWrapCacheKey {
+            buf_version: buf.version,
+            wrap_cols: 12,
+            tab_width: 4,
+            total_lines,
+            collapsed_count: view.collapsed_folds.len(),
+            collapsed_hash: hash_collapsed_folds(&view.collapsed_folds),
+            custom_folds_count: view.custom_folds.len(),
+            custom_folds_hash: hash_fold_regions(&view.custom_folds),
+            snap_folds_count: 0,
+            snap_folds_hash: 0,
+            filter_gen: 0,
+        };
+        let wrap = SoftWrapLayout::build(&buf, &visible, wrap_key);
+        let line1_rows = wrap.row_lines.iter().filter(|&&l| l == 1).count();
+        assert_eq!(line1_rows, 4, "44-char line at 12 cols should take 4 rows");
+        let line2_first_row = wrap.row_for_line(2);
+        assert_eq!(line2_first_row, 5);
+        view.soft_wrap_cache = Some(Arc::new(wrap));
+
+        let lh = 20.0;
+        let vh = 20.0;
+        // Halfway through wrapped line 1 (source_line = 1.5) sits at visual row 1 + 2 = 3 -> y = 60
+        let y_mid_wrap = view.scroll_y_for_source_line_f32(1.5, total_lines, lh, vh);
+        assert!((y_mid_wrap - 60.0).abs() < 1e-4, "got {y_mid_wrap}");
+        view.scroll_y = y_mid_wrap;
+        assert!((view.top_source_line_f32(total_lines, lh) - 1.5).abs() < 1e-4);
+
+        // Source line 2 sits at visual row 5 -> y = 100
+        let y_line2 = view.scroll_y_for_source_line_f32(2.0, total_lines, lh, vh);
+        assert!((y_line2 - 100.0).abs() < 1e-4, "got {y_line2}");
+        view.scroll_y = y_line2;
+        assert!((view.top_source_line_f32(total_lines, lh) - 2.0).abs() < 1e-4);
+
+        // Source line 5 (first line after fold 2..=4) sits at visual row 6 -> y = 120
+        let y_line5 = view.scroll_y_for_source_line_f32(5.0, total_lines, lh, vh);
+        assert!((y_line5 - 120.0).abs() < 1e-4, "got {y_line5}");
+        view.scroll_y = y_line5;
+        assert!((view.top_source_line_f32(total_lines, lh) - 5.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn edge_cases_zero_lines_non_positive_lh_and_non_finite_inputs() {
+        // 0 lines and 1 line
+        let mut view = EditorViewState {
+            scroll_y: 100.0,
+            ..Default::default()
+        };
+        assert_eq!(view.top_source_line_f32(0, 20.0), 0.0);
+        assert_eq!(view.top_source_line_f32(1, 20.0), 0.0);
+        assert_eq!(view.scroll_y_for_source_line_f32(5.0, 0, 20.0, 200.0), 0.0);
+        assert_eq!(view.scroll_y_for_source_line_f32(5.0, 1, 20.0, 200.0), 0.0);
+
+        // Invalid line heights
+        for bad_lh in [0.0_f32, -10.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(view.top_source_line_f32(50, bad_lh), 0.0);
+            assert_eq!(
+                view.scroll_y_for_source_line_f32(10.0, 50, bad_lh, 200.0),
+                0.0
+            );
+        }
+
+        // Non-finite / negative scroll_y and source_line
+        for bad_scroll in [-50.0_f32, f32::NAN, f32::NEG_INFINITY] {
+            view.scroll_y = bad_scroll;
+            assert_eq!(view.top_source_line_f32(50, 20.0), 0.0);
+        }
+        view.scroll_y = f32::INFINITY;
+        assert_eq!(view.top_source_line_f32(50, 20.0), 49.0);
+
+        assert_eq!(
+            view.scroll_y_for_source_line_f32(f32::NAN, 50, 20.0, 200.0),
+            0.0
+        );
+        assert_eq!(
+            view.scroll_y_for_source_line_f32(-5.0, 50, 20.0, 200.0),
+            0.0
+        );
+        let max_y = max_scroll_y(50, 20.0, 200.0);
+        assert!(
+            (view.scroll_y_for_source_line_f32(f32::INFINITY, 50, 20.0, 200.0) - max_y).abs()
+                < 1e-4
+        );
+        assert_eq!(
+            view.scroll_y_for_source_line_f32(10.0, 50, 20.0, f32::INFINITY),
+            0.0
+        );
+
+        // Live log filter where line 0 is filtered out stays continuous at scroll_y = 0
+        view.log_filter.visible_lines = Some(Arc::new(vec![5, 10, 15]));
+        view.scroll_y = 0.0;
+        assert_eq!(view.top_source_line_f32(20, 20.0), 5.0);
+        assert_eq!(view.scroll_y_for_source_line_f32(5.0, 20, 20.0, 40.0), 0.0);
+        assert!((view.scroll_y_for_source_line_f32(10.0, 20, 20.0, 40.0) - 20.0).abs() < 1e-4);
+    }
 }

@@ -566,6 +566,48 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
         "Self-test SVG image should decode to Ready 64x32"
     );
 
+    // Verify native Markdown Preview (Code -> Split via ToggleMarkdownPreview + pure Preview GFM rendering).
+    let md_path = root.join("self_test_notes.md");
+    std::fs::write(
+        &md_path,
+        "# Self Test Markdown\n\n> [!NOTE]\n> GFM alert note.\n\n| ColA | ColB |\n| --- | --- |\n| AlphaVal | BetaVal |\n\n- [ ] Check preview\n\n```rust\nfn ok() {}\n```\n",
+    )
+    .map_err(|e| format!("Failed to write self-test Markdown: {e}"))?;
+    app.open_file_at(&md_path, Some(0), Some(0));
+    app.execute_action(&ctx, crag_core::ActionId::ToggleMarkdownPreview);
+    let out_md_split = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    ensure!(
+        shapes_contain_text(&out_md_split.shapes, "Sync Scroll")
+            && shapes_contain_text(&out_md_split.shapes, "Outline"),
+        "Self-test Markdown Split preview should render Sync Scroll and Outline controls"
+    );
+    // Switch to pure Preview mode (source editor hidden) to prove rendered GFM elements
+    // actually come from the Markdown preview renderer rather than the source code editor.
+    if let Some(tab) = app
+        .workspace
+        .splits
+        .find_group_mut(app.workspace.active_group_id)
+        .and_then(|g| g.active_tab_mut())
+    {
+        tab.view
+            .markdown_view
+            .set_mode(crate::widgets::markdown_preview::MarkdownViewMode::Preview);
+    }
+    let out_md_preview = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    ensure!(
+        shapes_contain_text(&out_md_preview.shapes, "Self Test Markdown")
+            && shapes_contain_text(&out_md_preview.shapes, "GFM alert note.")
+            && shapes_contain_text(&out_md_preview.shapes, "AlphaVal")
+            && shapes_contain_text(&out_md_preview.shapes, "Check preview"),
+        "Self-test pure Markdown Preview should paint rendered heading, alert, table, and task text"
+    );
+    ensure!(
+        !shapes_contain_text(&out_md_preview.shapes, "# Self Test Markdown")
+            && !shapes_contain_text(&out_md_preview.shapes, "[!NOTE]")
+            && !shapes_contain_text(&out_md_preview.shapes, "- [ ] Check preview"),
+        "Self-test pure Markdown Preview must hide raw Markdown syntax tokens from the source editor"
+    );
+
     // Verify symbol & emoji glyph coverage on embedded Proportional and Monospace fonts.
     let prop_font = egui::FontId::proportional(crag_core::AppConfig::default().ui_font_size);
     let mono_font = egui::FontId::monospace(14.0);

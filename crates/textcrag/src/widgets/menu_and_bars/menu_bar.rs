@@ -16,6 +16,7 @@ pub(crate) struct MenuBarContext<'a> {
     pub(crate) git_active: bool,
     pub(crate) active_buf: Option<&'a TextBuffer>,
     pub(crate) column_mode: bool,
+    pub(crate) markdown_preview_active: bool,
     pub(crate) pal: &'a ThemePalette,
 }
 
@@ -540,6 +541,14 @@ fn show_view_menu(ui: &mut Ui, ctx: &MenuBarContext<'_>, alt_held: bool, out: &m
                 ctx.active_buf.is_some_and(|b| b.follow_tail),
                 "Follow Log Tail (Live Stream)",
                 ActionId::ToggleFollowTail,
+                out,
+            );
+            toggle_item(
+                ui,
+                ctx,
+                ctx.markdown_preview_active,
+                "Markdown Preview",
+                ActionId::ToggleMarkdownPreview,
                 out,
             );
         });

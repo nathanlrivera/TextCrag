@@ -116,6 +116,7 @@ fn menu_bar_opens_all_7_menus_submenus_and_dispatches_actions() {
                                             git_active,
                                             active_buf: Some(&buf),
                                             column_mode: true,
+                                            markdown_preview_active: false,
                                             pal: &pal,
                                         },
                                     );
@@ -365,6 +366,7 @@ fn menu_bar_opens_all_7_menus_submenus_and_dispatches_actions() {
                             git_active: true,
                             active_buf: Some(&buf),
                             column_mode: false,
+                            markdown_preview_active: false,
                             pal: &pal,
                         },
                     );

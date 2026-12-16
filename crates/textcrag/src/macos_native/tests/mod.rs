@@ -70,7 +70,7 @@ fn macos_menu_bar_follows_apple_hig_structure_and_dynamic_state() {
     let keymap =
         KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &HashMap::new());
 
-    let key_git = MacMenuSyncKey::capture(1, &cfg, true, Some(&buf), true, false);
+    let key_git = MacMenuSyncKey::capture(1, &cfg, true, Some(&buf), true, false, false);
     let menus = build_macos_menu_bar_spec(&key_git, &keymap);
 
     let titles: Vec<&str> = menus.iter().map(|m| m.title.as_str()).collect();
@@ -189,7 +189,7 @@ fn macos_menu_bar_follows_apple_hig_structure_and_dynamic_state() {
         ..AppConfig::default()
     };
     let key_empty_recent =
-        MacMenuSyncKey::capture(1, &cfg_empty_recent, true, Some(&buf), false, false);
+        MacMenuSyncKey::capture(1, &cfg_empty_recent, true, Some(&buf), false, false, false);
     let menus_empty_recent = build_macos_menu_bar_spec(&key_empty_recent, &keymap);
     let empty_recent = menus_empty_recent[1]
         .items
@@ -308,7 +308,7 @@ fn macos_menu_bar_follows_apple_hig_structure_and_dynamic_state() {
     // Fullscreen flips "Enter Full Screen" -> "Exit Full Screen" in View while keeping Window
     // menu identical (`Minimize`/`Zoom` stay `enabled: true` for AppKit auto-validation so
     // `WindowsMenu` is never rebuilt or wiped via `removeAllItems()`).
-    let key_fs = MacMenuSyncKey::capture(1, &cfg, true, Some(&buf), true, true);
+    let key_fs = MacMenuSyncKey::capture(1, &cfg, true, Some(&buf), true, false, true);
     let menus_fs = build_macos_menu_bar_spec(&key_fs, &keymap);
     assert!(menus_fs[3].items.iter().any(|i| matches!(
         i,
@@ -341,7 +341,7 @@ fn macos_menu_bar_follows_apple_hig_structure_and_dynamic_state() {
     )));
 
     // Non-Git state swaps Git menu to GitInitRepo
-    let key_no_git = MacMenuSyncKey::capture(1, &cfg, false, None, false, false);
+    let key_no_git = MacMenuSyncKey::capture(1, &cfg, false, None, false, false, false);
     assert_ne!(key_git, key_no_git);
     let menus_no_git = build_macos_menu_bar_spec(&key_no_git, &keymap);
     assert_eq!(menus_no_git[5].items.len(), 1);
@@ -359,7 +359,7 @@ fn macos_menu_bar_maintains_parity_with_shared_menu_bar_entries() {
     let cfg = AppConfig::default();
     let keymap =
         KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &HashMap::new());
-    let key = MacMenuSyncKey::capture(0, &cfg, true, None, false, false);
+    let key = MacMenuSyncKey::capture(0, &cfg, true, None, false, false, false);
     let menus = build_macos_menu_bar_spec(&key, &keymap);
 
     let checks: &[(usize, &[MenuEntry])] = &[
@@ -397,7 +397,7 @@ fn macos_menu_host_deduplicates_and_invalidates_on_state_changes() {
         KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &HashMap::new());
     let mut host = MacMenuHost::default();
 
-    let view = MacMenuSyncView::capture(1, &cfg, true, Some(&buf), false, false);
+    let view = MacMenuSyncView::capture(1, &cfg, true, Some(&buf), false, false, false);
     assert!(host.sync_if_changed(view, &keymap));
     assert_eq!(host.sync_apply_count(), 1);
 
@@ -406,31 +406,36 @@ fn macos_menu_host_deduplicates_and_invalidates_on_state_changes() {
     assert_eq!(host.sync_apply_count(), 1);
 
     // Keymap revision bump triggers rebuild
-    let view_km = MacMenuSyncView::capture(2, &cfg, true, Some(&buf), false, false);
+    let view_km = MacMenuSyncView::capture(2, &cfg, true, Some(&buf), false, false, false);
     assert!(host.sync_if_changed(view_km, &keymap));
     assert_eq!(host.sync_apply_count(), 2);
 
     // Recent projects mutation triggers rebuild
     cfg.recent_projects.push(PathBuf::from("/Users/dev/Beta"));
-    let view_recent = MacMenuSyncView::capture(2, &cfg, true, Some(&buf), false, false);
+    let view_recent = MacMenuSyncView::capture(2, &cfg, true, Some(&buf), false, false, false);
     assert!(host.sync_if_changed(view_recent, &keymap));
     assert_eq!(host.sync_apply_count(), 3);
 
     // Fullscreen transition triggers rebuild
-    let view_fs = MacMenuSyncView::capture(2, &cfg, true, Some(&buf), false, true);
+    let view_fs = MacMenuSyncView::capture(2, &cfg, true, Some(&buf), false, false, true);
     assert!(host.sync_if_changed(view_fs, &keymap));
     assert_eq!(host.sync_apply_count(), 4);
 
     // Active buffer follow_tail toggle triggers rebuild
     buf.follow_tail = true;
-    let view_tail = MacMenuSyncView::capture(2, &cfg, true, Some(&buf), false, true);
+    let view_tail = MacMenuSyncView::capture(2, &cfg, true, Some(&buf), false, false, true);
     assert!(host.sync_if_changed(view_tail, &keymap));
     assert_eq!(host.sync_apply_count(), 5);
 
+    // Markdown preview toggle triggers rebuild
+    let view_md = MacMenuSyncView::capture(2, &cfg, true, Some(&buf), false, true, true);
+    assert!(host.sync_if_changed(view_md, &keymap));
+    assert_eq!(host.sync_apply_count(), 6);
+
     // Manual invalidation forces rebuild even when view is unchanged
     host.invalidate();
-    assert!(host.sync_if_changed(view_tail, &keymap));
-    assert_eq!(host.sync_apply_count(), 6);
+    assert!(host.sync_if_changed(view_md, &keymap));
+    assert_eq!(host.sync_apply_count(), 7);
 }
 
 #[test]
@@ -901,17 +906,17 @@ fn window_menu_spec_is_stable_across_fullscreen_and_only_changes_on_keymap() {
     let default_km =
         KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &HashMap::new());
     let win_windowed = build_macos_menu_bar_spec(
-        &MacMenuSyncKey::capture(1, &cfg_a, true, None, false, false),
+        &MacMenuSyncKey::capture(1, &cfg_a, true, None, false, false, false),
         &default_km,
     )[6]
     .clone();
     let win_fullscreen = build_macos_menu_bar_spec(
-        &MacMenuSyncKey::capture(1, &cfg_a, true, None, false, true),
+        &MacMenuSyncKey::capture(1, &cfg_a, true, None, false, false, true),
         &default_km,
     )[6]
     .clone();
     let win_other_state = build_macos_menu_bar_spec(
-        &MacMenuSyncKey::capture(1, &cfg_b, false, Some(&buf), true, true),
+        &MacMenuSyncKey::capture(1, &cfg_b, false, Some(&buf), true, true, true),
         &default_km,
     )[6]
     .clone();
@@ -927,7 +932,7 @@ fn window_menu_spec_is_stable_across_fullscreen_and_only_changes_on_keymap() {
     let remapped_km =
         KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &overrides);
     let win_remapped = build_macos_menu_bar_spec(
-        &MacMenuSyncKey::capture(2, &cfg_a, true, None, false, false),
+        &MacMenuSyncKey::capture(2, &cfg_a, true, None, false, false, false),
         &remapped_km,
     )[6]
     .clone();
@@ -1119,7 +1124,7 @@ fn macos_key_equivalent_matching_handles_custom_exit_app_remaps_and_unbind() {
         None,
         "explicitly unbound ExitApp must not fall back to Cmd+Q"
     );
-    let unbound_key = MacMenuSyncKey::capture(1, &cfg_unbound, false, None, false, false);
+    let unbound_key = MacMenuSyncKey::capture(1, &cfg_unbound, false, None, false, false, false);
     assert!(unbound_key.exit_app_unbound);
     let unbound_menus = build_macos_menu_bar_spec(&unbound_key, &unbound_km);
     assert!(unbound_menus[0].items.iter().any(|i| matches!(
@@ -1179,7 +1184,7 @@ fn menu_tag_encoding_guards_bounds_and_caps_recent_projects() {
     };
     let keymap =
         KeymapRegistry::from_preset_for_platform(KeymapPreset::Standard, true, &HashMap::new());
-    let key = MacMenuSyncKey::capture(0, &cfg, false, None, false, false);
+    let key = MacMenuSyncKey::capture(0, &cfg, false, None, false, false, false);
     let menus = build_macos_menu_bar_spec(&key, &keymap);
     let recent = menus[1]
         .items

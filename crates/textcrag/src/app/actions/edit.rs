@@ -163,7 +163,7 @@ impl TextCragApp {
                 tab.view.carets.column_mode = !tab.view.carets.column_mode;
             }),
             ActionId::CollapseRegion => {
-                if self.is_active_buffer_pure_image_preview() {
+                if self.is_active_buffer_pure_preview() {
                     return;
                 }
                 if let Some(bid) = self.active_buffer_id() {
@@ -186,7 +186,7 @@ impl TextCragApp {
                 }
             }
             ActionId::ExpandRegion => {
-                if self.is_active_buffer_pure_image_preview() {
+                if self.is_active_buffer_pure_preview() {
                     return;
                 }
                 if let Some(bid) = self.active_buffer_id() {
@@ -215,7 +215,7 @@ impl TextCragApp {
                 }
             }
             ActionId::CollapseAll => {
-                if self.is_active_buffer_pure_image_preview() {
+                if self.is_active_buffer_pure_preview() {
                     return;
                 }
                 if let Some(bid) = self.active_buffer_id() {
@@ -260,7 +260,7 @@ impl TextCragApp {
                 );
             }
             ActionId::CopyJsonPath => {
-                if self.is_active_buffer_pure_image_preview() {
+                if self.is_active_buffer_pure_preview() {
                     return;
                 }
                 let mut path_res = None;
@@ -277,7 +277,7 @@ impl TextCragApp {
                 }
             }
             ActionId::FoldJsonAtCaret => {
-                if self.is_active_buffer_pure_image_preview() {
+                if self.is_active_buffer_pure_preview() {
                     return;
                 }
                 if let Some(bid) = self.active_buffer_id() {
@@ -358,7 +358,7 @@ impl TextCragApp {
                 }
             }
             ActionId::ToggleBookmark => {
-                if self.is_active_buffer_pure_image_preview() {
+                if self.is_active_buffer_pure_preview() {
                     return;
                 }
                 let mut msg = None;
@@ -376,7 +376,7 @@ impl TextCragApp {
                 }
             }
             ActionId::NextBookmark | ActionId::PrevBookmark => {
-                if self.is_active_buffer_pure_image_preview() {
+                if self.is_active_buffer_pure_preview() {
                     return;
                 }
                 let fwd = action == ActionId::NextBookmark;
@@ -423,7 +423,7 @@ impl TextCragApp {
                 }
             }
             ActionId::ClearBookmarks => {
-                if self.is_active_buffer_pure_image_preview() {
+                if self.is_active_buffer_pure_preview() {
                     return;
                 }
                 let mut cleared = None;
@@ -441,7 +441,7 @@ impl TextCragApp {
                 }
             }
             ActionId::FindInFile | ActionId::ReplaceInFile => {
-                self.ensure_active_svg_code_visible();
+                self.ensure_active_code_editor_visible();
                 if self.is_active_buffer_pure_image_preview() {
                     return;
                 }
@@ -498,7 +498,7 @@ impl TextCragApp {
                 );
             }
             ActionId::ExportFilteredLinesToNewTab => {
-                if self.is_active_buffer_pure_image_preview() {
+                if self.is_active_buffer_pure_preview() {
                     return;
                 }
                 let mut export_req: Option<(BufferId, Arc<Vec<usize>>)> = None;

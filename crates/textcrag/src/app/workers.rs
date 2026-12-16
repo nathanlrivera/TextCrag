@@ -10,8 +10,8 @@
 use super::state::BufferImageKey;
 use crate::popups::diff_and_merge::StagedHunkKey;
 use crate::widgets::image_viewer::{
-    decode_image_bytes, decode_image_from_path, decode_svg_bytes, DecodedImageAsset,
-    ImageFormatKind,
+    decode_contained_image_from_path, decode_image_bytes, decode_image_from_path, decode_svg_bytes,
+    DecodedImageAsset, ImageFormatKind,
 };
 use crate::widgets::tabs_and_splits::DiffTabId;
 use crag_core::ropey::Rope;
@@ -1190,9 +1190,10 @@ impl Drop for TailWorkerHandle {
 
 /// Logical target of an off-thread image decode request (used for coalescing superseded jobs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum ImageDecodeTarget {
+pub(crate) enum ImageDecodeTarget {
     Buffer(BufferId),
     DiffSide { did: DiffTabId, is_right: bool },
+    MarkdownAsset(u64),
 }
 
 /// Input bytes or disk path decoded off the UI thread.
@@ -1200,6 +1201,12 @@ pub(super) enum ImageDecodeTarget {
 pub(super) enum ImageDecodeSource {
     DiskPath {
         path: PathBuf,
+        svg_raster_max_side: u32,
+        initial_ppp: f32,
+    },
+    ContainedDiskPath {
+        path: PathBuf,
+        allowed_roots: Vec<PathBuf>,
         svg_raster_max_side: u32,
         initial_ppp: f32,
     },
@@ -1248,6 +1255,18 @@ fn execute_image_decode_job(job: ImageDecodeJob) -> ImageDecodeResult {
             initial_ppp,
         } => decode_image_from_path(
             &path,
+            svg_raster_max_side,
+            initial_ppp,
+            job.load_system_fonts,
+        ),
+        ImageDecodeSource::ContainedDiskPath {
+            path,
+            allowed_roots,
+            svg_raster_max_side,
+            initial_ppp,
+        } => decode_contained_image_from_path(
+            &path,
+            &allowed_roots,
             svg_raster_max_side,
             initial_ppp,
             job.load_system_fonts,
@@ -1776,17 +1795,20 @@ impl BackgroundWorkers {
         self.latest_image_gen.len()
     }
 
-    pub(super) fn clear_image_pending_for_buffer(&mut self, bid: BufferId) {
-        let target = ImageDecodeTarget::Buffer(bid);
+    /// Removes generation and pending tracking for a retired image decode target so evicted
+    /// or invalidated slots never leak memory in `latest_image_gen`.
+    pub(crate) fn retire_image_target(&mut self, target: ImageDecodeTarget) {
         self.pending_image.remove(&target);
         self.latest_image_gen.remove(&target);
     }
 
+    pub(super) fn clear_image_pending_for_buffer(&mut self, bid: BufferId) {
+        self.retire_image_target(ImageDecodeTarget::Buffer(bid));
+    }
+
     pub(super) fn clear_image_pending_for_diff(&mut self, did: DiffTabId) {
         for is_right in [false, true] {
-            let target = ImageDecodeTarget::DiffSide { did, is_right };
-            self.pending_image.remove(&target);
-            self.latest_image_gen.remove(&target);
+            self.retire_image_target(ImageDecodeTarget::DiffSide { did, is_right });
         }
     }
 
@@ -2373,5 +2395,67 @@ mod tests {
             "duplicate in-flight commit must be suppressed"
         );
         assert!(!workers.is_commit_in_flight());
+    }
+
+    #[test]
+    fn retire_image_target_clears_latest_gen_and_rejects_stale_results() {
+        let mut workers = BackgroundWorkers::new(true);
+        let target = ImageDecodeTarget::MarkdownAsset(42);
+        let gen = workers.alloc_image_gen_for(target);
+        assert!(workers.is_latest_image_result(target, gen));
+        assert_eq!(workers.latest_image_gen_len(), 1);
+
+        workers.retire_image_target(target);
+        assert_eq!(workers.latest_image_gen_len(), 0);
+        assert!(!workers.is_latest_image_result(target, gen));
+        assert!(!workers.is_image_pending(target));
+    }
+
+    #[test]
+    fn contained_image_decode_enforces_allowed_roots_and_blocks_unc_or_device_paths() {
+        let allowed_dir = tempfile::tempdir().unwrap();
+        let outside_dir = tempfile::tempdir().unwrap();
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#4a88c7"/></svg>"##;
+        let inside_svg = allowed_dir.path().join("inside.svg");
+        let outside_svg = outside_dir.path().join("secret.svg");
+        std::fs::write(&inside_svg, svg).unwrap();
+        std::fs::write(&outside_svg, svg).unwrap();
+
+        let allowed_roots = vec![allowed_dir.path().to_path_buf()];
+
+        let ok = decode_contained_image_from_path(&inside_svg, &allowed_roots, 256, 1.0, false);
+        assert!(
+            ok.is_ok(),
+            "image inside allowed root should decode: {ok:?}"
+        );
+
+        let err_outside =
+            decode_contained_image_from_path(&outside_svg, &allowed_roots, 256, 1.0, false);
+        assert!(
+            err_outside
+                .as_ref()
+                .is_err_and(|e| e.contains("outside document/workspace root")),
+            "image outside allowed root must be blocked: {err_outside:?}"
+        );
+
+        let err_empty_roots = decode_contained_image_from_path(&inside_svg, &[], 256, 1.0, false);
+        assert!(
+            err_empty_roots.is_err(),
+            "empty allowed_roots must block local image decode"
+        );
+
+        for bad in [
+            r"\\server\share\a.png",
+            "//server/share/a.png",
+            r"\\?\C:\Windows\System32\a.png",
+            r"\\.\pipe\evil.png",
+        ] {
+            let err =
+                decode_contained_image_from_path(Path::new(bad), &allowed_roots, 256, 1.0, false);
+            assert!(
+                err.as_ref().is_err_and(|e| e.contains("network or device")),
+                "path '{bad}' must be blocked before filesystem inspection: {err:?}"
+            );
+        }
     }
 }

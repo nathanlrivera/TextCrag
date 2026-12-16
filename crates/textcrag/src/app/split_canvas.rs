@@ -1,14 +1,24 @@
 //! Recursive split-tree canvas rendering (horizontal/vertical draggable dividers, tab groups,
 //! document viewports, empty-editor watermark) and deferred UI action application for [`TextCragApp`].
 
-use super::state::{DiffMergeRegistry, ImageCacheState, SyntaxCacheState, VcsState};
+use super::state::{
+    is_buffer_markdown_preview_eligible, DiffMergeRegistry, ImageCacheState, SyntaxCacheState,
+    VcsState,
+};
 use super::{FocusTarget, TextCragApp};
 use crate::theme::ThemePalette;
 use crate::widgets::editor_viewport::{
-    show_editor_viewport, EditorViewState, EditorViewportContext, EditorViewportOutcome,
+    editor_line_height, show_editor_viewport, EditorViewState, EditorViewportContext,
+    EditorViewportOutcome,
 };
 use crate::widgets::image_viewer::{
     show_image_viewer, show_svg_code_header, ImageLoadState, ImageViewerCtx, SvgViewMode,
+};
+use crate::widgets::markdown_preview::{
+    classify_markdown_link, compute_task_checkbox_toggle_in_rope, editor_line_to_preview_y,
+    inspect_external_url, parse_markdown_rope, preview_y_to_editor_line, show_markdown_header,
+    show_markdown_preview, MarkdownDocument, MarkdownLinkTarget, MarkdownPreviewAction,
+    MarkdownPreviewCtx, MarkdownViewMode,
 };
 use crate::widgets::stripe::ToolWindowId;
 use crate::widgets::tabs_and_splits::{
@@ -17,7 +27,7 @@ use crate::widgets::tabs_and_splits::{
 
 use crag_core::{
     ActionId, AppConfig, BufferId, Caret, CaretSet, ClipboardPayload, KeymapRegistry, NavHistory,
-    TextBuffer, WorkspaceVfs,
+    TextBuffer, TextEdit, UndoGroupKind, WorkspaceVfs,
 };
 use crag_syntax::SyntaxSnapshot;
 use egui::{Color32, Pos2, Rect, Stroke, Ui};
@@ -51,6 +61,24 @@ pub(super) enum SplitUiAction {
     ExportFilteredLogToTab(BufferId, Arc<Vec<usize>>),
     ToggleFollowTail(BufferId),
     CopyImage(Arc<egui::ColorImage>),
+    ToggleMarkdownTask {
+        gid: u64,
+        bid: BufferId,
+        doc_version: u64,
+        marker_byte_offset: usize,
+        marker_byte_len: usize,
+        currently_checked: bool,
+    },
+    JumpEditorToLine {
+        gid: u64,
+        bid: BufferId,
+        line: usize,
+    },
+    ActivateMarkdownLink {
+        gid: u64,
+        bid: BufferId,
+        raw_dest: String,
+    },
 }
 
 /// Per-frame mutable context threaded through recursive split-tree rendering.
@@ -97,6 +125,27 @@ pub(super) fn collect_active_image_tabs(
                         tab.view.image_view.show_hex_fallback,
                         tab.view.image_view.last_effective_zoom,
                     ));
+                }
+            }
+        }
+    }
+}
+
+/// Collects `(buffer_id, markdown_mode)` for every active buffer tab across leaf groups so
+/// Markdown documents and inline local image decodes are prepared before mutably borrowing `splits`.
+pub(super) fn collect_active_markdown_tabs(
+    node: &SplitNode,
+    out: &mut Vec<(BufferId, MarkdownViewMode)>,
+) {
+    match node {
+        SplitNode::Branch { left, right, .. } => {
+            collect_active_markdown_tabs(left, out);
+            collect_active_markdown_tabs(right, out);
+        }
+        SplitNode::Leaf(group) => {
+            if let Some(tab) = group.active_tab() {
+                if let TabKind::Buffer(bid) = tab.kind {
+                    out.push((bid, tab.view.markdown_view.mode));
                 }
             }
         }
@@ -739,7 +788,394 @@ fn render_buffer_tab(
         }
     }
 
+    // Markdown document tabs (`Code | Split | Preview` switcher + live GFM preview)
+    let is_markdown_tab = img_fmt_opt.is_none()
+        && deps.vfs.get(bid).is_some_and(|b| {
+            is_buffer_markdown_preview_eligible(bid, b, deps.image_cache, deps.syntax)
+        });
+
+    if is_markdown_tab {
+        let (cached_doc_version, cached_doc) = deps
+            .syntax
+            .markdown_cache
+            .get(&bid)
+            .map_or((0, None), |(key, doc)| {
+                (key.buffer_version, Some(Arc::clone(doc)))
+            });
+        let hdr = show_markdown_header(
+            ui,
+            &mut view.markdown_view,
+            cached_doc.as_deref(),
+            deps.keymap,
+            !deps.any_modal_open,
+            ui.id().with(("md_tab", gid, bid.0)),
+            pal,
+        );
+        if !deps.any_modal_open {
+            if hdr.clicked_focus {
+                sctx.actions.push(SplitUiAction::FocusGroup(gid));
+            }
+            if hdr.mode_changed {
+                if view.markdown_view.mode != MarkdownViewMode::Code
+                    && view.markdown_view.sync_scroll
+                {
+                    view.markdown_view.pending_initial_sync_from_editor = true;
+                }
+                ui.ctx().request_repaint();
+            }
+            if let Some((slug, line)) = hdr.jump_to_heading {
+                view.markdown_view.pending_anchor_slug = Some(slug);
+                view.markdown_view.pending_initial_sync_from_editor = false;
+                if view.markdown_view.mode == MarkdownViewMode::Split
+                    && view.markdown_view.sync_scroll
+                {
+                    let lh = editor_line_height(deps.cfg);
+                    view.scroll_to_line(line, lh);
+                    view.markdown_view.last_synced_editor_scroll_y = view.scroll_y;
+                }
+                ui.ctx().request_repaint();
+            }
+            if hdr.sync_scroll_enabled {
+                if view.markdown_view.preview_content_height > 0.0 {
+                    let lh = editor_line_height(deps.cfg).max(1.0);
+                    let total_lines = deps.vfs.get(bid).map_or(1, TextBuffer::len_lines);
+                    let top_line = view.top_source_line_f32(total_lines, lh);
+                    let max_prev = view.markdown_view.max_preview_scroll_y();
+                    let target_y = editor_line_to_preview_y(
+                        top_line,
+                        total_lines,
+                        &view.markdown_view.block_y_anchors,
+                        max_prev,
+                    );
+                    view.markdown_view.pending_force_preview_y = Some(target_y);
+                    view.markdown_view.last_synced_editor_scroll_y = view.scroll_y;
+                    view.markdown_view.last_synced_preview_scroll_y = target_y;
+                    view.markdown_view.pending_initial_sync_from_editor = false;
+                } else {
+                    view.markdown_view.pending_initial_sync_from_editor = true;
+                }
+            }
+        }
+
+        match view.markdown_view.mode {
+            MarkdownViewMode::Code => {
+                // Fall through to standard `render_text_editor_buffer_tab`.
+            }
+            MarkdownViewMode::Preview => {
+                let lh = editor_line_height(deps.cfg).max(1.0);
+                let total_lines = deps.vfs.get(bid).map_or(1, TextBuffer::len_lines);
+                if view.markdown_view.sync_scroll
+                    && view.markdown_view.pending_initial_sync_from_editor
+                    && view.markdown_view.preview_content_height > 0.0
+                    && view.markdown_view.pending_anchor_slug.is_none()
+                    && view.markdown_view.pending_force_preview_y.is_none()
+                {
+                    let top_line = view.top_source_line_f32(total_lines, lh);
+                    let max_prev = view.markdown_view.max_preview_scroll_y();
+                    let target_prev_y = editor_line_to_preview_y(
+                        top_line,
+                        total_lines,
+                        &view.markdown_view.block_y_anchors,
+                        max_prev,
+                    );
+                    view.markdown_view.pending_force_preview_y = Some(target_prev_y);
+                    view.markdown_view.last_synced_editor_scroll_y = view.scroll_y;
+                    view.markdown_view.last_synced_preview_scroll_y = target_prev_y;
+                    view.markdown_view.pending_initial_sync_from_editor = false;
+                }
+                let empty_doc = MarkdownDocument::default();
+                let doc_ref = cached_doc.as_deref().unwrap_or(&empty_doc);
+                let is_read_only = deps.vfs.get(bid).is_none_or(|b| b.read_only || b.is_binary);
+                let md_out = show_markdown_preview(
+                    ui,
+                    doc_ref,
+                    &mut view.markdown_view,
+                    &MarkdownPreviewCtx {
+                        id_salt: ui.id().with(("md_vp", gid, bid.0)),
+                        doc_version: cached_doc_version,
+                        theme: deps.cfg.theme,
+                        editor_font_size: deps.cfg.font_size,
+                        is_read_only,
+                        allow_input: !deps.any_modal_open,
+                        markdown_images: &deps.image_cache.markdown_images,
+                        pal,
+                    },
+                );
+                if view.markdown_view.sync_scroll
+                    && view.markdown_view.pending_initial_sync_from_editor
+                    && view.markdown_view.preview_content_height > 0.0
+                    && view.markdown_view.pending_anchor_slug.is_none()
+                {
+                    let top_line = view.top_source_line_f32(total_lines, lh);
+                    let max_prev = view.markdown_view.max_preview_scroll_y();
+                    let target_prev_y = editor_line_to_preview_y(
+                        top_line,
+                        total_lines,
+                        &view.markdown_view.block_y_anchors,
+                        max_prev,
+                    );
+                    view.markdown_view.last_synced_editor_scroll_y = view.scroll_y;
+                    view.markdown_view.last_synced_preview_scroll_y = target_prev_y;
+                    view.markdown_view.pending_initial_sync_from_editor = false;
+                    if (target_prev_y - view.markdown_view.preview_scroll_y).abs() > 0.5 {
+                        view.markdown_view.pending_force_preview_y = Some(target_prev_y);
+                        ui.ctx().request_repaint();
+                    }
+                }
+                forward_markdown_preview_outcome(
+                    gid,
+                    bid,
+                    cached_doc_version,
+                    md_out,
+                    deps.any_modal_open,
+                    sctx,
+                );
+                return;
+            }
+            MarkdownViewMode::Split => {
+                let full_r = ui.available_rect_before_wrap();
+                if full_r.width() < 20.0 || full_r.height() < 20.0 {
+                    let _ = ui.allocate_rect(full_r, egui::Sense::hover());
+                    return;
+                }
+                let ratio = view.markdown_view.split_ratio.clamp(0.15, 0.85);
+                let split_x = (full_r.min.x + full_r.width() * ratio)
+                    .round()
+                    .clamp(full_r.min.x + 1.0, full_r.max.x - 2.0);
+                let left_r = Rect::from_min_max(full_r.min, Pos2::new(split_x, full_r.max.y));
+                let right_r =
+                    Rect::from_min_max(Pos2::new(split_x + 1.0, full_r.min.y), full_r.max);
+
+                let mut left_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt(("md_split_code", gid, bid.0))
+                        .max_rect(left_r)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                left_ui.set_clip_rect(left_r.intersect(ui.clip_rect()));
+                left_ui.spacing_mut().item_spacing.y = 0.0;
+                render_text_editor_buffer_tab(
+                    &mut left_ui,
+                    gid,
+                    bid,
+                    view,
+                    is_active_group,
+                    deps,
+                    sctx,
+                );
+
+                let lh = editor_line_height(deps.cfg).max(1.0);
+                let total_lines = deps.vfs.get(bid).map_or(1, TextBuffer::len_lines);
+                let editor_moved =
+                    (view.scroll_y - view.markdown_view.last_synced_editor_scroll_y).abs() > 0.5;
+                let mut synced_from_editor_this_frame = false;
+                if view.markdown_view.sync_scroll
+                    && (editor_moved || view.markdown_view.pending_initial_sync_from_editor)
+                    && view.markdown_view.pending_anchor_slug.is_none()
+                    && view.markdown_view.pending_force_preview_y.is_none()
+                {
+                    if view.markdown_view.preview_content_height > 0.0 {
+                        let top_line = view.top_source_line_f32(total_lines, lh);
+                        let max_prev = view.markdown_view.max_preview_scroll_y();
+                        let target_prev_y = editor_line_to_preview_y(
+                            top_line,
+                            total_lines,
+                            &view.markdown_view.block_y_anchors,
+                            max_prev,
+                        );
+                        view.markdown_view.pending_force_preview_y = Some(target_prev_y);
+                        view.markdown_view.last_synced_editor_scroll_y = view.scroll_y;
+                        view.markdown_view.last_synced_preview_scroll_y = target_prev_y;
+                        view.markdown_view.pending_initial_sync_from_editor = false;
+                        synced_from_editor_this_frame = true;
+                    } else {
+                        view.markdown_view.pending_initial_sync_from_editor = true;
+                    }
+                }
+
+                // Draggable split divider (double-click resets to 50/50)
+                let hit_half = (4.0 * pal.m.scale).round().max(4.0);
+                let hit = Rect::from_min_max(
+                    Pos2::new(split_x - hit_half, full_r.min.y),
+                    Pos2::new(split_x + hit_half, full_r.max.y),
+                );
+                let sep_resp = ui.interact(
+                    hit,
+                    ui.id().with(("md_split_div", gid, bid.0)),
+                    egui::Sense::click_and_drag(),
+                );
+                let hot = !deps.any_modal_open && (sep_resp.hovered() || sep_resp.dragged());
+                if hot {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                }
+                if !deps.any_modal_open {
+                    if sep_resp.double_clicked() {
+                        view.markdown_view.split_ratio = 0.5;
+                    } else if sep_resp.dragged() && full_r.width() > 40.0 {
+                        if let Some(pos) = sep_resp.interact_pointer_pos() {
+                            view.markdown_view.split_ratio =
+                                ((pos.x - full_r.min.x) / full_r.width()).clamp(0.15, 0.85);
+                        }
+                    }
+                }
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(split_x + 0.5, full_r.min.y),
+                        Pos2::new(split_x + 0.5, full_r.max.y),
+                    ],
+                    Stroke::new(
+                        if hot { 3.0_f32 } else { 1.0_f32 },
+                        if hot {
+                            pal.tab_underline
+                        } else {
+                            pal.border_dark
+                        },
+                    ),
+                );
+
+                let mut right_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt(("md_split_preview", gid, bid.0))
+                        .max_rect(right_r)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                right_ui.set_clip_rect(right_r.intersect(ui.clip_rect()));
+                right_ui.spacing_mut().item_spacing.y = 0.0;
+                let empty_doc = MarkdownDocument::default();
+                let doc_ref = cached_doc.as_deref().unwrap_or(&empty_doc);
+                let is_read_only = deps.vfs.get(bid).is_none_or(|b| b.read_only || b.is_binary);
+                let md_out = show_markdown_preview(
+                    &mut right_ui,
+                    doc_ref,
+                    &mut view.markdown_view,
+                    &MarkdownPreviewCtx {
+                        id_salt: ui.id().with(("md_vp", gid, bid.0)),
+                        doc_version: cached_doc_version,
+                        theme: deps.cfg.theme,
+                        editor_font_size: deps.cfg.font_size,
+                        is_read_only,
+                        allow_input: !deps.any_modal_open,
+                        markdown_images: &deps.image_cache.markdown_images,
+                        pal,
+                    },
+                );
+                forward_markdown_preview_outcome(
+                    gid,
+                    bid,
+                    cached_doc_version,
+                    md_out,
+                    deps.any_modal_open,
+                    sctx,
+                );
+
+                if view.markdown_view.sync_scroll
+                    && view.markdown_view.pending_initial_sync_from_editor
+                    && view.markdown_view.preview_content_height > 0.0
+                    && view.markdown_view.pending_anchor_slug.is_none()
+                {
+                    let top_line = view.top_source_line_f32(total_lines, lh);
+                    let max_prev = view.markdown_view.max_preview_scroll_y();
+                    let target_prev_y = editor_line_to_preview_y(
+                        top_line,
+                        total_lines,
+                        &view.markdown_view.block_y_anchors,
+                        max_prev,
+                    );
+                    view.markdown_view.last_synced_editor_scroll_y = view.scroll_y;
+                    view.markdown_view.last_synced_preview_scroll_y = target_prev_y;
+                    view.markdown_view.pending_initial_sync_from_editor = false;
+                    if (target_prev_y - view.markdown_view.preview_scroll_y).abs() > 0.5 {
+                        view.markdown_view.pending_force_preview_y = Some(target_prev_y);
+                        ui.ctx().request_repaint();
+                    }
+                } else if view.markdown_view.sync_scroll
+                    && !synced_from_editor_this_frame
+                    && !editor_moved
+                    && !view.markdown_view.pending_initial_sync_from_editor
+                {
+                    // Preview -> Editor reverse scroll sync (only when editor didn't initiate scroll this frame)
+                    let preview_moved = (view.markdown_view.preview_scroll_y
+                        - view.markdown_view.last_synced_preview_scroll_y)
+                        .abs()
+                        > 0.5;
+                    if preview_moved {
+                        let max_prev = view.markdown_view.max_preview_scroll_y();
+                        let target_line = preview_y_to_editor_line(
+                            view.markdown_view.preview_scroll_y,
+                            total_lines,
+                            &view.markdown_view.block_y_anchors,
+                            max_prev,
+                        );
+                        let target_ed_y = view.scroll_y_for_source_line_f32(
+                            target_line,
+                            total_lines,
+                            lh,
+                            left_r.height(),
+                        );
+                        view.scroll_y = target_ed_y;
+                        view.markdown_view.last_synced_preview_scroll_y =
+                            view.markdown_view.preview_scroll_y;
+                        view.markdown_view.last_synced_editor_scroll_y = target_ed_y;
+                    }
+                } else if !view.markdown_view.sync_scroll {
+                    view.markdown_view.pending_initial_sync_from_editor = false;
+                    view.markdown_view.last_synced_editor_scroll_y = view.scroll_y;
+                    view.markdown_view.last_synced_preview_scroll_y =
+                        view.markdown_view.preview_scroll_y;
+                }
+
+                let _ = ui.allocate_rect(full_r, egui::Sense::hover());
+                return;
+            }
+        }
+    }
+
     render_text_editor_buffer_tab(ui, gid, bid, view, is_active_group, deps, sctx);
+}
+
+fn forward_markdown_preview_outcome(
+    gid: u64,
+    bid: BufferId,
+    doc_version: u64,
+    md_out: crate::widgets::markdown_preview::MarkdownPreviewOutcome,
+    any_modal_open: bool,
+    sctx: &mut SplitRenderCtx<'_>,
+) {
+    if any_modal_open {
+        return;
+    }
+    if md_out.clicked_focus {
+        sctx.actions.push(SplitUiAction::FocusGroup(gid));
+    }
+    for action in md_out.actions {
+        match action {
+            MarkdownPreviewAction::ActivateLink(raw_dest) => {
+                sctx.actions
+                    .push(SplitUiAction::ActivateMarkdownLink { gid, bid, raw_dest });
+            }
+            MarkdownPreviewAction::CopyRaw(text) => {
+                sctx.actions.push(SplitUiAction::CopyRaw(text));
+            }
+            MarkdownPreviewAction::ToggleTaskCheckbox {
+                marker_byte_offset,
+                marker_byte_len,
+                currently_checked,
+            } => {
+                sctx.actions.push(SplitUiAction::ToggleMarkdownTask {
+                    gid,
+                    bid,
+                    doc_version,
+                    marker_byte_offset,
+                    marker_byte_len,
+                    currently_checked,
+                });
+            }
+            MarkdownPreviewAction::JumpToSourceLine(line) => {
+                sctx.actions
+                    .push(SplitUiAction::JumpEditorToLine { gid, bid, line });
+            }
+        }
+    }
 }
 
 fn render_text_editor_buffer_tab(
@@ -1533,10 +1969,248 @@ impl TextCragApp {
                 self.copy_color_image_to_clipboard(&img);
                 true
             }
+            SplitUiAction::ToggleMarkdownTask {
+                gid,
+                bid,
+                doc_version,
+                marker_byte_offset,
+                marker_byte_len,
+                currently_checked,
+            } => {
+                self.toggle_markdown_task_checkbox(
+                    gid,
+                    bid,
+                    doc_version,
+                    marker_byte_offset,
+                    marker_byte_len,
+                    currently_checked,
+                );
+                true
+            }
+            SplitUiAction::JumpEditorToLine { gid, bid, line } => {
+                self.jump_markdown_editor_to_line(gid, bid, line);
+                true
+            }
+            SplitUiAction::ActivateMarkdownLink { gid, bid, raw_dest } => {
+                self.activate_markdown_link(gid, bid, &raw_dest);
+                true
+            }
             SplitUiAction::DispatchActions(acts) => {
                 let any = !acts.is_empty();
                 dispatched.extend(acts);
                 any
+            }
+        }
+    }
+
+    pub(super) fn toggle_markdown_task_checkbox(
+        &mut self,
+        gid: u64,
+        bid: BufferId,
+        expected_version: u64,
+        marker_byte_offset: usize,
+        marker_byte_len: usize,
+        currently_checked: bool,
+    ) {
+        let originating_carets = self
+            .workspace
+            .splits
+            .find_group(gid)
+            .and_then(|g| g.active_tab())
+            .filter(|t| t.buffer_id() == Some(bid))
+            .map(|t| t.view.carets.clone())
+            .or_else(|| {
+                self.workspace
+                    .splits
+                    .find_group(self.workspace.active_group_id)
+                    .and_then(|g| g.active_tab())
+                    .filter(|t| t.buffer_id() == Some(bid))
+                    .map(|t| t.view.carets.clone())
+            })
+            .unwrap_or_else(|| CaretSet::single(0));
+
+        let Some(edited_loc) = self.workspace.vfs.get_mut(bid).and_then(|buf| {
+            if buf.read_only || buf.is_binary {
+                return None;
+            }
+            let (start_byte, end_byte, replacement) = compute_task_checkbox_toggle_in_rope(
+                &buf.rope,
+                expected_version,
+                buf.version,
+                marker_byte_offset,
+                marker_byte_len,
+                currently_checked,
+            )?;
+            if start_byte >= end_byte || end_byte > buf.rope.len_bytes() {
+                return None;
+            }
+            let start_char = buf.rope.byte_to_char(start_byte);
+            let end_char = buf.rope.byte_to_char(end_byte);
+            if start_char >= end_char || end_char > buf.rope.len_chars() {
+                return None;
+            }
+            let removed = buf.rope.slice(start_char..end_char).to_string();
+            let mut before_carets = originating_carets;
+            before_carets.clamp(buf.len_chars());
+            let after_carets = before_carets.clone();
+            buf.apply_transaction(
+                vec![TextEdit {
+                    start: start_char,
+                    removed,
+                    inserted: replacement.to_owned(),
+                }],
+                before_carets,
+                after_carets,
+                UndoGroupKind::Atomic,
+            );
+            Some(buf.path.as_ref().map(|p| {
+                let (l, c) = buf.char_to_line_col(start_char);
+                (p.clone(), l, c)
+            }))
+        }) else {
+            return;
+        };
+        if let Some((p, l, c)) = edited_loc {
+            self.workspace.nav_history.record_edit(p, l, c);
+        }
+    }
+
+    pub(super) fn jump_markdown_editor_to_line(&mut self, gid: u64, bid: BufferId, line: usize) {
+        self.workspace.active_group_id = gid;
+        self.panels.focus = FocusTarget::Editor;
+        let Some((clamped_line, pos)) = self.workspace.vfs.get(bid).map(|buf| {
+            let max_l = buf.len_lines().saturating_sub(1);
+            let target = line.min(max_l);
+            (target, buf.line_col_to_char(target, 0))
+        }) else {
+            return;
+        };
+        let lh = editor_line_height(&self.cfg);
+        if let Some(group) = self.workspace.splits.find_group_mut(gid) {
+            if let Some(tab) = group.active_tab_mut() {
+                if tab.buffer_id() == Some(bid) {
+                    if tab.view.markdown_view.mode == MarkdownViewMode::Preview {
+                        tab.view.markdown_view.set_mode(MarkdownViewMode::Split);
+                    }
+                    let col_mode = tab.view.carets.column_mode;
+                    tab.view.carets = CaretSet::from_carets(vec![Caret::point(pos)], 0, col_mode);
+                    tab.view.scroll_to_line(clamped_line, lh);
+                    tab.view.markdown_view.last_synced_editor_scroll_y = tab.view.scroll_y;
+                    tab.view.markdown_view.pending_initial_sync_from_editor = false;
+                }
+            }
+        }
+    }
+
+    pub(super) fn activate_markdown_link(&mut self, gid: u64, bid: BufferId, raw_dest: &str) {
+        let base_dir = self.effective_markdown_base_dir(bid);
+        match classify_markdown_link(
+            raw_dest,
+            base_dir.as_deref(),
+            self.workspace.project_root.as_deref(),
+        ) {
+            MarkdownLinkTarget::Noop => {}
+            MarkdownLinkTarget::Anchor(slug) => {
+                let heading_line = self
+                    .syntax
+                    .markdown_cache
+                    .get(&bid)
+                    .and_then(|(_, doc)| doc.resolve_heading_slug(&slug).map(|(_, l)| l));
+                let lh = editor_line_height(&self.cfg);
+                if let Some(group) = self.workspace.splits.find_group_mut(gid) {
+                    if let Some(tab) = group.active_tab_mut() {
+                        if tab.buffer_id() == Some(bid) {
+                            tab.view.markdown_view.pending_anchor_slug = Some(slug.clone());
+                            tab.view.markdown_view.pending_initial_sync_from_editor = false;
+                            if let Some(line) = heading_line {
+                                if tab.view.markdown_view.mode == MarkdownViewMode::Split
+                                    && tab.view.markdown_view.sync_scroll
+                                {
+                                    tab.view.scroll_to_line(line, lh);
+                                    tab.view.markdown_view.last_synced_editor_scroll_y =
+                                        tab.view.scroll_y;
+                                }
+                            }
+                        }
+                    }
+                }
+                if heading_line.is_none() {
+                    self.runtime.status_msg = format!("Heading anchor not found: #{slug}");
+                }
+            }
+            MarkdownLinkTarget::ExternalUrl(url) => match inspect_external_url(&url) {
+                Ok(sanitized) => {
+                    self.modals.close_transient_popups();
+                    self.modals.pending_external_url = Some(sanitized.url);
+                }
+                Err(reason) => {
+                    self.runtime.status_msg = format!("Blocked invalid external link: {reason}");
+                }
+            },
+            MarkdownLinkTarget::WorkspaceFile {
+                path,
+                line,
+                col,
+                heading_slug,
+            } => {
+                if path.is_file() {
+                    if let Some(opened_bid) = self.open_file_at_inner(&path, line, col, true, false)
+                    {
+                        if line.is_none() {
+                            if let Some(slug) = heading_slug {
+                                let b_dir = self.effective_markdown_base_dir(opened_bid);
+                                let target_line =
+                                    self.workspace.vfs.get(opened_bid).and_then(|b| {
+                                        let parsed = parse_markdown_rope(
+                                            &b.rope,
+                                            b_dir.as_deref(),
+                                            self.workspace.project_root.as_deref(),
+                                        );
+                                        parsed.resolve_heading_slug(&slug).map(|(_, l)| l)
+                                    });
+                                if let Some(l) = target_line {
+                                    let lh = editor_line_height(&self.cfg);
+                                    if let Some(pos) = self
+                                        .workspace
+                                        .vfs
+                                        .get(opened_bid)
+                                        .map(|b| b.line_col_to_char(l, 0))
+                                    {
+                                        if let Some(tab) = self
+                                            .workspace
+                                            .splits
+                                            .find_group_mut(self.workspace.active_group_id)
+                                            .and_then(|g| g.active_tab_mut())
+                                        {
+                                            if tab.buffer_id() == Some(opened_bid) {
+                                                let col_mode = tab.view.carets.column_mode;
+                                                tab.view.carets = CaretSet::from_carets(
+                                                    vec![Caret::point(pos)],
+                                                    0,
+                                                    col_mode,
+                                                );
+                                                tab.view.scroll_to_line(l, lh);
+                                                tab.view.markdown_view.pending_anchor_slug =
+                                                    Some(slug);
+                                                tab.view
+                                                    .markdown_view
+                                                    .pending_initial_sync_from_editor = false;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if path.is_dir() {
+                    self.runtime.status_msg =
+                        format!("Linked path is a directory: {}", path.display());
+                } else {
+                    self.runtime.status_msg = format!("Linked file not found: {}", path.display());
+                }
+            }
+            MarkdownLinkTarget::UnsupportedScheme(scheme) => {
+                self.runtime.status_msg = format!("Blocked unsupported link scheme: {scheme}:");
             }
         }
     }

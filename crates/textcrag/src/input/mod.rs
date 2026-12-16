@@ -83,15 +83,180 @@ pub(crate) fn egui_to_chord(key: Key, mods: egui::Modifiers) -> Option<KeyChord>
         _ => return None,
     };
 
+    let ctrl = mods.ctrl || (!cfg!(target_os = "macos") && mods.command && !mods.mac_cmd);
+    let cmd = mods.mac_cmd || (cfg!(target_os = "macos") && mods.command && !mods.ctrl);
     Some(KeyChord {
         mods: Modifiers {
-            ctrl: mods.ctrl,
+            ctrl,
             alt: mods.alt,
             shift: mods.shift,
-            cmd: mods.mac_cmd,
+            cmd,
         },
         key: kc,
     })
+}
+
+fn has_command_mod(mods: egui::Modifiers) -> bool {
+    mods.command || mods.mac_cmd || (!cfg!(target_os = "macos") && mods.ctrl)
+}
+
+fn is_shifted_or_alt_command(mods: egui::Modifiers) -> bool {
+    has_command_mod(mods) && (mods.shift || mods.alt)
+}
+
+fn is_shifted_v_modifiers(mods: egui::Modifiers) -> bool {
+    has_command_mod(mods) && mods.shift && !mods.alt
+}
+
+fn clipboard_event_key(ev: &Event) -> Option<Key> {
+    match ev {
+        Event::Paste(_) => Some(Key::V),
+        Event::Copy => Some(Key::C),
+        Event::Cut => Some(Key::X),
+        _ => None,
+    }
+}
+
+fn find_matching_shifted_release_mods(
+    events: &[Event],
+    start_idx: usize,
+    target_key: Key,
+) -> Option<egui::Modifiers> {
+    for ev in &events[start_idx..] {
+        if let Event::Key {
+            key,
+            pressed,
+            modifiers,
+            ..
+        } = *ev
+        {
+            if key == target_key {
+                if pressed {
+                    return None;
+                }
+                return is_shifted_or_alt_command(modifiers).then_some(modifiers);
+            }
+        }
+    }
+    None
+}
+
+/// Normalizes `egui-winit 0.31.1` clipboard events emitted for shifted/alt command chords
+/// (`Ctrl/Cmd+Shift+V/C/X`, `Ctrl/Cmd+Alt+...`) back into `Event::Key` presses, and synthesizes
+/// a `Key::V` press before release when an empty or non-text clipboard caused `egui-winit` to
+/// drop the `Ctrl/Cmd+Shift+V` key-down event completely.
+pub(crate) fn normalize_winit_clipboard_chords(
+    raw_input: &mut egui::RawInput,
+    shifted_v_keydown_seen: &mut bool,
+) {
+    let frame_mods = raw_input.modifiers;
+    let needs_rewrite = raw_input.events.iter().any(|ev| {
+        matches!(
+            ev,
+            Event::Paste(_)
+                | Event::Copy
+                | Event::Cut
+                | Event::Key { key: Key::V, .. }
+                | Event::WindowFocused(false)
+        )
+    });
+    if !needs_rewrite {
+        if !is_shifted_v_modifiers(frame_mods) {
+            *shifted_v_keydown_seen = false;
+        }
+        return;
+    }
+
+    let orig_events = std::mem::take(&mut raw_input.events);
+    let mut out = Vec::with_capacity(orig_events.len() + 1);
+    let mut saw_shifted_v_keydown = false;
+
+    for (idx, ev) in orig_events.iter().enumerate() {
+        if let Some(target_key) = clipboard_event_key(ev) {
+            let effective_mods = if is_shifted_or_alt_command(frame_mods) {
+                Some(frame_mods)
+            } else {
+                find_matching_shifted_release_mods(&orig_events, idx + 1, target_key)
+            };
+            if let Some(mods) = effective_mods {
+                if target_key == Key::V && is_shifted_v_modifiers(mods) {
+                    *shifted_v_keydown_seen = true;
+                    saw_shifted_v_keydown = true;
+                }
+                let already_has_keydown = orig_events.iter().any(|other| {
+                    matches!(
+                        other,
+                        Event::Key {
+                            key,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } if *key == target_key && is_shifted_or_alt_command(*modifiers)
+                    )
+                });
+                if !already_has_keydown {
+                    out.push(Event::Key {
+                        key: target_key,
+                        physical_key: Some(target_key),
+                        pressed: true,
+                        repeat: false,
+                        modifiers: mods,
+                    });
+                }
+                continue;
+            }
+            out.push(ev.clone());
+            continue;
+        }
+
+        match ev {
+            Event::Key {
+                key: Key::V,
+                pressed: true,
+                modifiers,
+                ..
+            } => {
+                if is_shifted_v_modifiers(*modifiers) {
+                    *shifted_v_keydown_seen = true;
+                    saw_shifted_v_keydown = true;
+                }
+                out.push(ev.clone());
+            }
+            Event::Key {
+                key: Key::V,
+                pressed: false,
+                modifiers,
+                ..
+            } => {
+                if is_shifted_v_modifiers(*modifiers) && !*shifted_v_keydown_seen {
+                    out.push(Event::Key {
+                        key: Key::V,
+                        physical_key: Some(Key::V),
+                        pressed: true,
+                        repeat: false,
+                        modifiers: *modifiers,
+                    });
+                }
+                *shifted_v_keydown_seen = false;
+                saw_shifted_v_keydown = false;
+                out.push(ev.clone());
+            }
+            Event::WindowFocused(false) => {
+                *shifted_v_keydown_seen = false;
+                saw_shifted_v_keydown = false;
+                out.push(ev.clone());
+            }
+            _ => {
+                out.push(ev.clone());
+            }
+        }
+    }
+
+    if !saw_shifted_v_keydown && !is_shifted_v_modifiers(frame_mods) {
+        *shifted_v_keydown_seen = false;
+    }
+
+    raw_input.events = out;
 }
 
 /// Returns `true` when `chord` belongs to a focused `TextEdit` (plain typing, primary-modifier
@@ -184,6 +349,31 @@ pub(crate) fn collect_triggered_actions_matching(
         for (idx, ev) in i.events.iter().enumerate() {
             match ev {
                 Event::Copy | Event::Cut | Event::Paste(_)
+                    if is_shifted_or_alt_command(i.modifiers) =>
+                {
+                    let Some(key) = clipboard_event_key(ev) else {
+                        continue;
+                    };
+                    let Some(chord) = egui_to_chord(key, i.modifiers) else {
+                        continue;
+                    };
+                    if skip_text_input_focused && is_text_edit_exempt_chord(chord) {
+                        continue;
+                    }
+                    if let Some(act) = keymap.lookup_in_context(key_ctx, chord) {
+                        if accept(act) {
+                            let is_clip =
+                                matches!(act, ActionId::Copy | ActionId::Cut | ActionId::Paste);
+                            if !is_clip || !actions.contains(&act) {
+                                actions.push(act);
+                            }
+                            if chord.mods.ctrl || chord.mods.alt || chord.mods.cmd {
+                                matched_mod_key_indices.push(idx);
+                            }
+                        }
+                    }
+                }
+                Event::Copy | Event::Cut | Event::Paste(_)
                     if !skip_text_input_focused && key_ctx != KeyContext::ToolWindow =>
                 {
                     let act = match ev {
@@ -247,7 +437,10 @@ pub(crate) fn collect_triggered_actions_matching(
                     let cur = idx;
                     idx += 1;
                     match ev {
-                        Event::Key { pressed: true, .. } => {
+                        Event::Key { pressed: true, .. }
+                        | Event::Copy
+                        | Event::Cut
+                        | Event::Paste(_) => {
                             suppress_following_text = matched_mod_key_indices.contains(&cur);
                             true
                         }
