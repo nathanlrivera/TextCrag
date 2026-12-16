@@ -37,9 +37,11 @@ textcrag    ──► egui/eframe desktop binary (UI, app state, workers, CLI, s
 - **No per-frame OS syscalls or heavy clones in render paths:**
   - Never call `canonicalize`, `is_dir`, or `fs::read_to_string` per row/frame; cache by epoch/path.
   - Never clone `AppConfig`, `ChangedFileEntry` texts, or full file strings per frame (borrow or use `Cow` / `Arc`).
+  - Never materialize a `Rope` via `.text()` / `.to_string()` before bounding — extract bounded UTF-8 prefixes or narrow byte/char slices directly from `&Rope`.
   - Virtualize any list that can exceed ~50 rows with `ScrollArea::show_rows` (`unified_ui`, `git_log_pane`, `find_results`, `find_in_files_dialog`, `keymap_tab`).
   - Pixel-bucket dense scrollbar/overview markers and use binary search (`partition_point`) on sorted gutter hunks.
 - **Explicit cache keys & construction invariants:** every cache needs a typed key struct containing every input affecting output (e.g., `custom_folds`, `project_root`, theme, highlight mode). Every binary-searched slice (`HighlightSpan`, filtered log rows) must enforce its sorted/disjoint invariant at construction (`normalize_line_spans`).
+- **`egui 0.31.1` interaction gotchas:** always check `if resp.double_clicked()` *before* `if resp.clicked()` (`double_clicked()` also sets `clicked() == true` on the second click). Inside composite clickable cards (`ui.interact(..., Sense::click())`), build inner labels/icons with `.selectable(false).sense(Sense::empty())` / `Sense::empty()` so child widgets never steal hover, tooltips, or clicks.
 
 ### Visibility, Lints & Single-Source-of-Truth Helpers
 - **`textcrag` (binary crate):** zero bare `pub` items or fields — use `pub(crate)`, `pub(super)`, or private.
@@ -59,14 +61,18 @@ textcrag    ──► egui/eframe desktop binary (UI, app state, workers, CLI, s
   - Auto-Save + lossy encoding on close must chain via `after_save_close` continuation — never stack `pending_encoding_action` and `pending_close` modals.
   - Preserve checked atomic writes, read-only same-path `Save As` rejection, failed-save non-mutation, and `crag-core/tests/large_file_alloc.rs` memory bounds.
   - Persist `AppConfig` immediately when Settings OK/Apply or view toggle actions change preferences.
+  - Untrusted or document-referenced local paths (e.g., Markdown assets/links) must pass decode-first lexical rejection (UNC `\\`/`//`, Windows verbatim/device `\\?\`/`\\.\`/ADS/DOS device names, `file:`, and empty-root CWD fallback) plus off-thread `std::fs::canonicalize` containment against `allowed_roots` (`decode_contained_image_from_path`); resolve Git revision buffer relative paths via `VcsState::revision_buffers`, not `project_root`.
 - **Git CLI (`crag-vcs`):**
   - Batch queries into a single `git log` / `for-each-ref` call (pass `-n <limit>` when unfiltered; use `--name-only` / `%(upstream:track)` — never spawn `git` per commit or per branch).
   - Feed large `stdin` payloads concurrently with `wait_with_output()` via `std::thread::scope` to prevent pipe deadlocks.
 - **Keyboard & shortcuts:**
   - Never hardcode platform shortcut strings in labels/menus; query `KeymapRegistry`.
   - Keep focused `TextEdit` chord exemptions working across Windows/Linux (`Ctrl`) and macOS (`Cmd`) for copy/paste/cut/select-all/undo/redo (`input::is_text_edit_exempt_chord`).
+  - `egui-winit 0.31.1` intercepts `command + C/V/X` without excluding `Shift`/`Alt` (emitting `Event::Copy`/`Cut`/`Paste` or dropping key-down when the clipboard is empty/non-text). Keep `input::normalize_winit_clipboard_chords` wired in `eframe::App::raw_input_hook` (all platforms) + `render_frame` fallback so shifted/alt clipboard chords dispatch as key chords without pasting.
 - **Portability & Windows toolchain:**
   - Preserve Windows/Linux/macOS `#[cfg]` paths (`win_dwm`, non-following Unix dir watch) and Unix LF line endings.
+  - Never place a `#[cfg(windows)]` block between `if cond { return true; }` and a trailing `false` (or vice versa): when `#[cfg(windows)]` compiles out on Linux/macOS, CI fails with `-D clippy::needless-bool`. Extract a `#[cfg(windows)]` / `#[cfg(not(windows))]` helper returning `bool` and compose with `||` / `&&`.
+  - On Unix, `std::path::Path` treats `\` in `r"C:\repo\docs"` as a literal filename character rather than a separator; normalize `\` to `/` on `X:\...` drive-letter inputs in cross-platform lexical helpers or gate Windows-separator `Path` tests with `#[cfg(windows)]`.
   - On Windows, if `link.exe` is not on `PATH` (e.g., sandboxed shells), initialize the MSVC environment (`vcvars64.bat`) before running `cargo`.
 
 ## 4. Testing, Verification & Git Hygiene
