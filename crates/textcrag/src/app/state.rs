@@ -117,28 +117,29 @@ pub(crate) enum InMemoryImageMeta {
 /// Maximum cached decoded local images referenced by Markdown preview tabs.
 pub(crate) const MAX_MARKDOWN_IMAGE_CACHE_ENTRIES: usize = 128;
 
+#[cfg(windows)]
+fn platform_case_fold_path_matches_or_under(cand_canon: &Path, target_canon: &Path) -> bool {
+    let cand_low = cand_canon.to_string_lossy().to_lowercase();
+    let targ_low = target_canon.to_string_lossy().to_lowercase();
+    cand_low == targ_low
+        || cand_low
+            .strip_prefix(&targ_low)
+            .is_some_and(|rest| rest.starts_with('\\') || rest.starts_with('/'))
+}
+
+#[cfg(not(windows))]
+fn platform_case_fold_path_matches_or_under(_cand_canon: &Path, _target_canon: &Path) -> bool {
+    false
+}
+
 fn path_matches_or_under(candidate: &Path, target: &Path, target_canon: &Path) -> bool {
     if candidate == target || candidate.starts_with(target) {
         return true;
     }
     let cand_canon = crag_core::canonicalize_loose(candidate);
-    if cand_canon == target_canon || cand_canon.starts_with(target_canon) {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        let cand_low = cand_canon.to_string_lossy().to_lowercase();
-        let targ_low = target_canon.to_string_lossy().to_lowercase();
-        if cand_low == targ_low {
-            return true;
-        }
-        if let Some(rest) = cand_low.strip_prefix(&targ_low) {
-            if rest.starts_with('\\') || rest.starts_with('/') {
-                return true;
-            }
-        }
-    }
-    false
+    cand_canon == target_canon
+        || cand_canon.starts_with(target_canon)
+        || platform_case_fold_path_matches_or_under(&cand_canon, target_canon)
 }
 
 /// Lifecycle-managed cache of decoded buffer images, in-memory revision image payloads,

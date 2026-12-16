@@ -484,6 +484,11 @@ fn strip_trusted_windows_verbatim(path: &Path) -> PathBuf {
 
 fn normalize_allowed_root(path: &Path) -> PathBuf {
     let stripped = strip_trusted_windows_verbatim(path);
+    if let Some(s) = stripped.to_str() {
+        if has_windows_drive_root(s) && s.contains('\\') {
+            return normalize_lexical_path(Path::new(&s.replace('\\', "/")));
+        }
+    }
     normalize_lexical_path(&stripped)
 }
 
