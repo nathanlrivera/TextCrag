@@ -1,8 +1,9 @@
 use super::{commit_parent_count, commit_whole, hash_blob, head_oid, init_configured_repo};
 use crate::error::VcsError;
-use crate::git_cli::{run_git_stdout, run_git_text};
+use crate::git_cli::{resolve_git_dir, run_git_stdout, run_git_text};
 use crate::git_repo::plumbing::{
-    read_raw_head_blob, read_raw_index_blob, set_before_live_index_publish_hook,
+    read_raw_head_blob, read_raw_index_blob, set_before_amend_cas_publish_hook,
+    set_before_amend_spawn_hook, set_before_live_index_publish_hook,
 };
 use crate::git_repo::{FileVcsStatus, GitWorkspace, PartialCommitFile};
 use std::collections::HashSet;
@@ -1076,4 +1077,256 @@ fn staged_rename_hunk_staging_and_partial_commit_use_orig_head_blob() {
     let after_snap = ws.working_tree_snapshot();
     assert_eq!(after_snap.changed_files.len(), 1);
     assert_eq!(after_snap.changed_files[0].rel_path, "b.txt");
+}
+
+#[test]
+fn amend_atomic_cas_blocks_concurrent_head_changes_and_preserves_index_and_worktree() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let has_leftover_amend_dir = |workdir: &std::path::Path| -> bool {
+        let gdir = resolve_git_dir(workdir).unwrap();
+        fs::read_dir(&gdir).unwrap().any(|e| {
+            e.ok()
+                .and_then(|ent| ent.file_name().into_string().ok())
+                .is_some_and(|n| n.starts_with("textcrag-amend-gitdir-"))
+        })
+    };
+
+    let (dir, ws) = init_configured_repo();
+    fs::write(dir.path().join("a.txt"), "v1\n").unwrap();
+    let base = commit_whole(&ws, &["a.txt"], "base");
+    fs::write(dir.path().join("a.txt"), "v2\n").unwrap();
+    let c1 = commit_whole(&ws, &["a.txt"], "commit 1");
+    let orig_author = run_git_text(dir.path(), ["log", "-1", "--format=%an <%ae>"])
+        .unwrap()
+        .trim()
+        .to_string();
+    let branch_ref = run_git_text(dir.path(), ["symbolic-ref", "HEAD"])
+        .unwrap()
+        .trim()
+        .to_string();
+
+    // 1. Happy-path attached-branch amend preserves unselected staged entry, parent, author, reflog.
+    fs::write(dir.path().join("keep.txt"), "staged-keep\n").unwrap();
+    run_git_stdout(dir.path(), ["add", "keep.txt"]).unwrap();
+    fs::write(dir.path().join("a.txt"), "v2-amended\n").unwrap();
+    let c1_amended = ws
+        .commit_selected_checked(
+            &[PartialCommitFile {
+                rel_path: "a.txt".into(),
+                selected_hunks: None,
+            }],
+            &HashSet::new(),
+            "commit 1 amended",
+            true,
+            Some(&c1),
+        )
+        .unwrap();
+    assert_ne!(c1_amended, c1);
+    assert_eq!(head_oid(dir.path()), c1_amended);
+    assert_eq!(
+        run_git_text(dir.path(), ["rev-parse", "HEAD^"])
+            .unwrap()
+            .trim(),
+        base
+    );
+    assert_eq!(
+        run_git_text(dir.path(), ["log", "-1", "--format=%an <%ae>"])
+            .unwrap()
+            .trim(),
+        orig_author
+    );
+    assert_eq!(
+        run_git_text(dir.path(), ["show", "HEAD:a.txt"]).unwrap(),
+        "v2-amended\n"
+    );
+    assert!(run_git_text(dir.path(), ["reflog", "-n", "1"])
+        .unwrap()
+        .contains("commit (amend): commit 1 amended"));
+    assert_eq!(
+        read_raw_index_blob(dir.path(), "keep.txt").as_deref(),
+        Some(b"staged-keep\n".as_slice())
+    );
+    assert!(!has_leftover_amend_dir(dir.path()));
+
+    // Prepare detached commit objects c2 and c3 with distinct trees without disturbing `.git/index`.
+    let make_tree = |content: &[u8]| -> String {
+        let blob = crate::git_cli::run_git_with_stdin(
+            dir.path(),
+            ["hash-object", "-w", "--stdin"],
+            content,
+        )
+        .unwrap();
+        let blob_oid = String::from_utf8_lossy(&blob).trim().to_string();
+        let entry = format!("100644 blob {blob_oid}\ta.txt\n");
+        let tree =
+            crate::git_cli::run_git_with_stdin(dir.path(), ["mktree"], entry.as_bytes()).unwrap();
+        String::from_utf8_lossy(&tree).trim().to_string()
+    };
+    let c2_tree = make_tree(b"v-c2\n");
+    let c3_tree = make_tree(b"v-c3\n");
+    let c2 = run_git_text(
+        dir.path(),
+        ["commit-tree", &c2_tree, "-p", &c1_amended, "-m", "c2"],
+    )
+    .unwrap()
+    .trim()
+    .to_string();
+    let c3 = run_git_text(dir.path(), ["commit-tree", &c3_tree, "-p", &c2, "-m", "c3"])
+        .unwrap()
+        .trim()
+        .to_string();
+
+    // 2. Concurrent HEAD change after initial validation + index prep (before commit spawn).
+    let spawn_fired = Arc::new(AtomicBool::new(false));
+    let spawn_fired_cb = Arc::clone(&spawn_fired);
+    let br_cb = branch_ref.clone();
+    let c1a_cb = c1_amended.clone();
+    let c2_cb = c2.clone();
+    set_before_amend_spawn_hook(Some(Box::new(move |wd| {
+        spawn_fired_cb.store(true, Ordering::SeqCst);
+        run_git_stdout(wd, ["update-ref", &br_cb, &c2_cb, &c1a_cb])?;
+        Ok(())
+    })));
+    let err_spawn = ws
+        .commit_selected_checked(
+            &[],
+            &HashSet::new(),
+            "stale spawn amend",
+            true,
+            Some(&c1_amended),
+        )
+        .unwrap_err()
+        .to_string();
+    set_before_amend_spawn_hook(None);
+    assert!(
+        spawn_fired.load(Ordering::SeqCst),
+        "spawn hook did not fire: {err_spawn}"
+    );
+    assert!(
+        err_spawn.contains("Amend aborted: HEAD changed"),
+        "expected pre-spawn amend abort, got: {err_spawn}"
+    );
+    assert_eq!(head_oid(dir.path()), c2);
+    assert_eq!(
+        read_raw_index_blob(dir.path(), "keep.txt").as_deref(),
+        Some(b"staged-keep\n".as_slice())
+    );
+
+    // 3a. Concurrent HEAD advance AFTER isolated `git commit --amend` ran (before atomic CAS).
+    let cas_fired = Arc::new(AtomicBool::new(false));
+    let cas_fired_cb = Arc::clone(&cas_fired);
+    let br_cb = branch_ref.clone();
+    let c2_cb = c2.clone();
+    let c3_cb = c3.clone();
+    set_before_amend_cas_publish_hook(Some(Box::new(move |wd| {
+        cas_fired_cb.store(true, Ordering::SeqCst);
+        run_git_stdout(wd, ["update-ref", &br_cb, &c3_cb, &c2_cb])?;
+        Ok(())
+    })));
+    let err_cas = ws
+        .commit_selected_checked(&[], &HashSet::new(), "stale cas amend", true, Some(&c2))
+        .unwrap_err()
+        .to_string();
+    set_before_amend_cas_publish_hook(None);
+    assert!(
+        cas_fired.load(Ordering::SeqCst),
+        "cas hook did not fire: {err_cas}"
+    );
+    assert!(
+        err_cas.contains("Amend aborted: HEAD changed"),
+        "expected CAS amend abort on concurrent advance, got: {err_cas}"
+    );
+    assert_eq!(head_oid(dir.path()), c3);
+    assert_eq!(
+        read_raw_index_blob(dir.path(), "keep.txt").as_deref(),
+        Some(b"staged-keep\n".as_slice())
+    );
+    assert!(!has_leftover_amend_dir(dir.path()));
+
+    // 3b. Concurrent symbolic-ref switch to another branch pointing at the SAME c3 OID.
+    run_git_stdout(dir.path(), ["update-ref", "refs/heads/other-same-oid", &c3]).unwrap();
+    let sym_fired = Arc::new(AtomicBool::new(false));
+    let sym_fired_cb = Arc::clone(&sym_fired);
+    set_before_amend_cas_publish_hook(Some(Box::new(move |wd| {
+        sym_fired_cb.store(true, Ordering::SeqCst);
+        run_git_stdout(wd, ["symbolic-ref", "HEAD", "refs/heads/other-same-oid"])?;
+        Ok(())
+    })));
+    let err_sym = ws
+        .commit_selected_checked(&[], &HashSet::new(), "stale symref amend", true, Some(&c3))
+        .unwrap_err()
+        .to_string();
+    set_before_amend_cas_publish_hook(None);
+    assert!(
+        sym_fired.load(Ordering::SeqCst),
+        "sym hook did not fire: {err_sym}"
+    );
+    assert!(
+        err_sym.contains("Amend aborted: HEAD changed"),
+        "expected CAS amend abort on symbolic-ref switch, got: {err_sym}"
+    );
+    assert_eq!(
+        run_git_text(dir.path(), ["symbolic-ref", "HEAD"])
+            .unwrap()
+            .trim(),
+        "refs/heads/other-same-oid"
+    );
+    assert_eq!(
+        run_git_text(dir.path(), ["rev-parse", &branch_ref])
+            .unwrap()
+            .trim(),
+        c3
+    );
+    assert_eq!(
+        run_git_text(dir.path(), ["rev-parse", "refs/heads/other-same-oid"])
+            .unwrap()
+            .trim(),
+        c3
+    );
+
+    // 4. Happy-path detached HEAD amend keeps HEAD detached and updates HEAD OID.
+    run_git_stdout(dir.path(), ["update-ref", "--no-deref", "HEAD", &c3]).unwrap();
+    let det_amended = ws
+        .commit_selected_checked(&[], &HashSet::new(), "detached amended", true, Some(&c3))
+        .unwrap();
+    assert_ne!(det_amended, c3);
+    assert_eq!(head_oid(dir.path()), det_amended);
+    assert!(
+        !crate::git_cli::run_git_raw(dir.path(), ["symbolic-ref", "-q", "HEAD"], None)
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(!has_leftover_amend_dir(dir.path()));
+
+    // 5. Happy-path amend inside a linked `git worktree` resolves commondir and cleans up.
+    let wt_parent = tempfile::tempdir().unwrap();
+    let wt_path = wt_parent.path().join("wt");
+    run_git_stdout(
+        dir.path(),
+        [
+            "worktree",
+            "add",
+            wt_path.to_str().unwrap(),
+            "-b",
+            "wt-amend",
+            &c3,
+        ],
+    )
+    .unwrap();
+    let wt_ws = GitWorkspace {
+        workdir: crag_core::canonicalize_loose(&wt_path),
+    };
+    let wt_amended = wt_ws
+        .commit_selected_checked(&[], &HashSet::new(), "worktree amended", true, Some(&c3))
+        .unwrap();
+    assert_ne!(wt_amended, c3);
+    assert_eq!(head_oid(&wt_path), wt_amended);
+    assert!(!has_leftover_amend_dir(&wt_path));
+    let _ = run_git_stdout(
+        dir.path(),
+        ["worktree", "remove", "--force", wt_path.to_str().unwrap()],
+    );
 }

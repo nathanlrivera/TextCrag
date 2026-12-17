@@ -12,6 +12,7 @@ fn all_ui_icons() -> &'static [UiIcon] {
         UiIcon::CommitCheck,
         UiIcon::PushUp,
         UiIcon::PullDown,
+        UiIcon::FetchDown,
         UiIcon::Rollback,
         UiIcon::Refresh,
         UiIcon::Search,
@@ -143,4 +144,97 @@ fn icon_button_with_and_without_label_hovers_and_clicks() {
         },
     ]);
     assert!(b2, "Labeled icon button should click");
+}
+
+#[test]
+fn icon_button_enabled_suppresses_clicks_when_disabled_and_formats_git_sync_tooltip() {
+    use crag_core::KeymapPreset;
+
+    let ctx = crate::theme::test_egui_ctx();
+    let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 120.0));
+    let pal = ThemePalette::for_theme(ThemeKind::GraphiteSlate, 15.0);
+
+    let render = |enabled: bool, events: Vec<Event>| -> (bool, Pos2) {
+        let mut clicked = false;
+        let mut center = Pos2::ZERO;
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let origin = ui.cursor().min;
+                    clicked = icon_button_enabled(
+                        ui,
+                        UiIcon::FetchDown,
+                        pal.text_primary,
+                        None,
+                        "Fetch",
+                        enabled,
+                        &pal,
+                    );
+                    center = origin + Vec2::new(12.0, 12.0);
+                });
+            },
+        );
+        (clicked, center)
+    };
+
+    let (_, center) = render(false, vec![]);
+    let click_events = || {
+        vec![
+            Event::PointerMoved(center),
+            Event::PointerButton {
+                pos: center,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+            Event::PointerButton {
+                pos: center,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    };
+    let (disabled_clicked, _) = render(false, click_events());
+    assert!(
+        !disabled_clicked,
+        "Disabled icon_button_enabled must not fire clicks"
+    );
+
+    // Prime one frame with enabled=true so egui records the Sense::click() hit rect before clicking.
+    let _ = render(true, vec![Event::PointerMoved(center)]);
+    let (enabled_clicked, _) = render(true, click_events());
+    assert!(enabled_clicked, "Enabled icon_button_enabled should click");
+
+    let keymap =
+        KeymapRegistry::from_preset(KeymapPreset::Standard, &std::collections::HashMap::new());
+    let fetch_tip = format_git_sync_tooltip("Fetch", ActionId::GitFetch, &keymap, false);
+    assert_eq!(fetch_tip, "Fetch");
+    let fetch_busy = format_git_sync_tooltip("Fetch", ActionId::GitFetch, &keymap, true);
+    assert_eq!(fetch_busy, "Fetch — Git network operation in progress");
+
+    let push_sc = keymap.shortcut_label(ActionId::GitPush);
+    assert!(!push_sc.is_empty());
+    let push_tip = format_git_sync_tooltip("Push...", ActionId::GitPush, &keymap, false);
+    assert_eq!(push_tip, format!("Push... ({push_sc})"));
+    let push_busy = format_git_sync_tooltip("Push...", ActionId::GitPush, &keymap, true);
+    assert_eq!(
+        push_busy,
+        format!("Push... ({push_sc}) — Git network operation in progress")
+    );
+
+    let mut overrides = std::collections::HashMap::new();
+    overrides.insert("GitFetch".into(), "Ctrl+Alt+Shift+F".into());
+    let custom_km = KeymapRegistry::from_preset(KeymapPreset::Standard, &overrides);
+    let custom_sc = custom_km.shortcut_label(ActionId::GitFetch);
+    assert!(!custom_sc.is_empty());
+    assert_eq!(
+        format_git_sync_tooltip("Fetch", ActionId::GitFetch, &custom_km, false),
+        format!("Fetch ({custom_sc})")
+    );
 }

@@ -3,7 +3,7 @@
 
 use super::{collect_ref_badges, CommitGraphRow, GraphLaneState, ParsedCommit};
 use crate::error::{GitCliError, VcsError, VcsResult};
-use crate::git_cli::{apply_no_window, run_git_text};
+use crate::git_cli::{apply_no_window, repo_pin_args, run_git_text};
 use crate::git_repo::{validate_repo_rel_path, FileVcsStatus};
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
@@ -254,6 +254,7 @@ pub(crate) fn query_path_history(
     cmd.current_dir(workdir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_MESSAGES", "C")
+        .args(repo_pin_args(workdir))
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

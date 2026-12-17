@@ -530,6 +530,7 @@ impl SyntaxCacheState {
 pub(crate) struct VcsState {
     pub(crate) git: Option<GitWorkspace>,
     pub(crate) cached_branch: Option<String>,
+    pub(crate) cached_ahead_behind: (usize, usize),
     pub(crate) head_blob_cache: HashMap<PathBuf, Option<Arc<str>>>,
     pub(crate) vcs_statuses: HashMap<PathBuf, FileVcsStatus>,
     pub(crate) gutter_hunk_cache: HashMap<BufferId, (u64, Arc<[GutterHunk]>)>,
@@ -553,6 +554,7 @@ impl VcsState {
     pub(super) fn clear_for_project_close(&mut self) {
         self.git = None;
         self.cached_branch = None;
+        self.cached_ahead_behind = (0, 0);
         self.vcs_statuses.clear();
         self.revision_buffers.clear();
         self.invalidate_for_repo_change();
@@ -637,18 +639,18 @@ impl Default for PanelDockState {
 }
 
 impl PanelDockState {
-    /// Clears Git tool-window UI caches (`Commit` and `Git Log`) on project close or switch.
-    pub(super) fn clear_git_ui_state(&mut self) {
+    /// Clears repository-derived Git UI state when `.git` disappears while keeping the user's
+    /// typed commit message and pre-amend draft intact.
+    pub(super) fn clear_git_ui_state_preserving_draft(&mut self) {
         self.commit_pane.head_commit = None;
+        self.commit_pane.head_oid = None;
+        self.commit_pane.head_commit_unverified = false;
         self.commit_pane.is_merging = false;
         self.commit_pane.is_cherry_picking = false;
         self.commit_pane.is_reverting = false;
         self.commit_pane.has_unresolved_conflicts = false;
         self.commit_pane.sync_files(Vec::new());
         self.commit_pane.selected_rel = None;
-        self.commit_pane.message.clear();
-        self.commit_pane.amend = false;
-        self.commit_pane.pre_amend_draft = None;
 
         self.git_log_pane.branch_list.clear();
         self.git_log_pane.rows.clear();
@@ -659,6 +661,15 @@ impl PanelDockState {
         self.git_log_pane.modal_new_tag_oid = None;
         self.git_log_pane.modal_input.clear();
         self.git_log_pane.clear_history_tabs();
+    }
+
+    /// Clears Git tool-window UI caches (`Commit` and `Git Log`) on project close or switch.
+    pub(super) fn clear_git_ui_state(&mut self) {
+        self.clear_git_ui_state_preserving_draft();
+        self.commit_pane.message.clear();
+        self.commit_pane.amend = false;
+        self.commit_pane.amend_target_oid = None;
+        self.commit_pane.pre_amend_draft = None;
     }
 
     /// Resets project- and repository-scoped UI caches across all docked tool windows.
@@ -686,6 +697,8 @@ pub(crate) struct ModalState {
     pub(crate) find_in_files: FindInFilesDialog,
     pub(crate) branches_popup: BranchesPopup,
     pub(crate) push_dialog: PushDialog,
+    pub(crate) next_push_preview_gen: u64,
+    pub(crate) pending_push_dialog_after_commit: bool,
     pub(crate) update_dialog: UpdateProjectDialog,
     pub(crate) stash_dialog: StashDialog,
     pub(crate) settings_dialog: SettingsDialog,
@@ -751,7 +764,14 @@ impl ModalState {
 
         self.push_dialog.open = false;
         self.push_dialog.branch.clear();
+        self.push_dialog.head_oid = None;
+        self.push_dialog.destination = None;
+        self.push_dialog.preview_gen = 0;
         self.push_dialog.outgoing.clear();
+        self.push_dialog.loading = false;
+        self.push_dialog.preview_failed = false;
+        self.push_dialog.preview_error = None;
+        self.pending_push_dialog_after_commit = false;
 
         self.update_dialog.open = false;
 

@@ -7,6 +7,7 @@ use crag_core::ThemeKind;
 use crag_vcs::{GraphEdge, RefBadge};
 
 mod history_tabs;
+mod toolbar_sync;
 
 fn find_text_pos(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Pos2> {
     fn walk(shape: &egui::Shape, needle: &str) -> Option<Pos2> {

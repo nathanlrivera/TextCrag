@@ -12,6 +12,7 @@ use std::fs;
 
 impl GitWorkspace {
     pub fn list_branches(&self) -> VcsResult<Vec<BranchInfo>> {
+        self.ensure_valid_worktree()?;
         let raw = run_git_stdout_with_env(
             &self.workdir,
             [
@@ -72,12 +73,19 @@ impl GitWorkspace {
         Ok(list)
     }
 
+    /// Returns `(ahead, behind)` commit counts of `HEAD` relative to `@{upstream}`,
+    /// or `(0, 0)` when the worktree is invalid, detached, unborn, or has no upstream.
+    pub fn head_ahead_behind(&self) -> (usize, usize) {
+        self.head_branch_status().ahead_behind
+    }
+
     pub fn create_branch(
         &self,
         name: &str,
         from_oid: Option<&str>,
         checkout: bool,
     ) -> VcsResult<()> {
+        self.ensure_valid_worktree()?;
         if let Some(hex) = from_oid {
             let spec = format!("{hex}^{{commit}}");
             let full = run_git_text(&self.workdir, ["rev-parse", "--verify", &spec])?;
@@ -92,6 +100,7 @@ impl GitWorkspace {
     }
 
     pub fn checkout_branch(&self, name: &str) -> VcsResult<()> {
+        self.ensure_valid_worktree()?;
         let local_ref = format!("refs/heads/{name}");
         let is_local = run_git_raw(
             &self.workdir,
@@ -110,6 +119,7 @@ impl GitWorkspace {
     }
 
     pub fn checkout_revision(&self, oid_hex: &str) -> VcsResult<()> {
+        self.ensure_valid_worktree()?;
         let spec = format!("{oid_hex}^{{commit}}");
         let commit_oid = run_git_text(&self.workdir, ["rev-parse", "--verify", &spec])?;
         run_git_stdout(&self.workdir, ["checkout", "--detach", commit_oid.trim()])?;
@@ -117,6 +127,7 @@ impl GitWorkspace {
     }
 
     pub fn delete_branch(&self, name: &str) -> VcsResult<()> {
+        self.ensure_valid_worktree()?;
         let local_ref = format!("refs/heads/{name}");
         run_git_stdout(
             &self.workdir,
@@ -127,6 +138,7 @@ impl GitWorkspace {
     }
 
     pub fn rename_branch(&self, old_name: &str, new_name: &str) -> VcsResult<()> {
+        self.ensure_valid_worktree()?;
         let local_ref = format!("refs/heads/{old_name}");
         run_git_stdout(
             &self.workdir,
@@ -137,6 +149,7 @@ impl GitWorkspace {
     }
 
     pub fn create_tag(&self, tag_name: &str, oid_hex: &str) -> VcsResult<()> {
+        self.ensure_valid_worktree()?;
         let spec = format!("{oid_hex}^{{object}}");
         let oid = run_git_text(&self.workdir, ["rev-parse", "--verify", &spec])?;
         run_git_stdout(&self.workdir, ["tag", "--", tag_name, oid.trim()])?;
@@ -145,6 +158,7 @@ impl GitWorkspace {
 
     /// Merges `branch_name` into HEAD. Returns `Ok(vec_of_conflicted_rel_paths)` (empty if clean).
     pub fn merge_branch(&self, branch_name: &str) -> VcsResult<Vec<String>> {
+        self.ensure_valid_worktree()?;
         let local_spec = format!("refs/heads/{branch_name}^{{commit}}");
         let target = if run_git_raw(
             &self.workdir,

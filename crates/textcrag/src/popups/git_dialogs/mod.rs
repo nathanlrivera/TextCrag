@@ -16,17 +16,51 @@ use model::BranchTreeModel;
 use crate::popups::code_popups::dialog_frame;
 use crate::theme::{dialog_button, paint_list_row_bg, paint_modal_scrim, ThemePalette};
 use crate::widgets::icons::{paint_icon, UiIcon};
-use crag_vcs::{CommitGraphRow, StashEntry};
+use crag_vcs::{CommitGraphRow, PushDestination, StashEntry};
 use egui::{Color32, FontId, Key, Margin, Pos2, Rect, Sense, Stroke, Vec2};
 
 #[derive(Debug, Default)]
 pub(crate) struct PushDialog {
     pub(crate) open: bool,
     pub(crate) branch: String,
+    pub(crate) head_oid: Option<String>,
+    pub(crate) destination: Option<PushDestination>,
     pub(crate) outgoing: Vec<CommitGraphRow>,
+    pub(crate) loading: bool,
+    pub(crate) preview_failed: bool,
+    pub(crate) preview_error: Option<String>,
+    pub(crate) preview_gen: u64,
 }
 
 impl PushDialog {
+    /// Opens the Push dialog in a loading state, clearing any prior branch's outgoing preview.
+    pub(crate) fn begin_loading(&mut self, branch_hint: String, preview_gen: u64) {
+        self.open = true;
+        self.branch = branch_hint;
+        self.head_oid = None;
+        self.destination = None;
+        self.outgoing.clear();
+        self.loading = true;
+        self.preview_failed = false;
+        self.preview_error = None;
+        self.preview_gen = preview_gen;
+    }
+
+    /// Returns `true` only when Push confirmation is safe: not loading, no preview error, and
+    /// (for all dialogs opened via [`Self::begin_loading`] with `preview_gen > 0`) a verified
+    /// non-empty branch name and `HEAD` commit OID.
+    pub(crate) fn can_confirm(&self) -> bool {
+        if self.loading || self.preview_failed || self.preview_error.is_some() {
+            return false;
+        }
+        if self.preview_gen > 0 {
+            return !self.branch.is_empty()
+                && self.head_oid.as_deref().is_some_and(|oid| !oid.is_empty())
+                && self.destination.is_some();
+        }
+        true
+    }
+
     /// Returns `true` if user confirmed Push.
     pub(crate) fn show(&mut self, ctx: &egui::Context, pal: &ThemePalette) -> bool {
         if !self.open {
@@ -67,14 +101,51 @@ impl PushDialog {
                             .strong()
                             .color(pal.text_accent),
                     );
+                    if let Some(ref dest) = self.destination {
+                        let target = if dest.remote == "." {
+                            format!("→ {}", dest.short_branch())
+                        } else {
+                            format!("→ {}/{}", dest.remote, dest.short_branch())
+                        };
+                        ui.label(
+                            egui::RichText::new(target)
+                                .size(pal.m.font_md)
+                                .color(pal.text_muted),
+                        );
+                    }
                 });
+                if !self.loading
+                    && !self.preview_failed
+                    && self.preview_gen > 0
+                    && self.destination.is_none()
+                {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "No upstream tracking branch or push remote configured.",
+                        )
+                        .size(pal.m.font_sm)
+                        .color(pal.warn_color),
+                    );
+                }
                 ui.add_space(8.0);
                 egui::Frame::NONE
                     .fill(pal.editor_bg)
                     .stroke(Stroke::new(1.0_f32, pal.border_dark))
                     .show(ui, |ui| {
                         let max_h = (240.0 * pal.m.scale).min(safe_screen.height() * 0.45);
-                        if self.outgoing.is_empty() {
+                        if self.loading || self.preview_error.is_some() || self.outgoing.is_empty()
+                        {
+                            let (empty_msg, msg_color): (&str, Color32) = if self.loading {
+                                ("Loading outgoing commits...", pal.text_muted)
+                            } else if let Some(ref err) = self.preview_error {
+                                (err.as_str(), pal.warn_color)
+                            } else {
+                                (
+                                    "No outgoing commits ahead of upstream (or no upstream tracking branch set).",
+                                    pal.text_muted,
+                                )
+                            };
                             egui::ScrollArea::vertical()
                                 .id_salt("push_commits")
                                 .auto_shrink([false, false])
@@ -85,11 +156,9 @@ impl PushDialog {
                                         .inner_margin(Margin::same(10))
                                         .show(ui, |ui| {
                                             ui.label(
-                                                egui::RichText::new(
-                                                    "No outgoing commits ahead of upstream (or no upstream tracking branch set).",
-                                                )
-                                                .size(pal.m.font_sm)
-                                                .color(pal.text_muted),
+                                                egui::RichText::new(empty_msg)
+                                                    .size(pal.m.font_sm)
+                                                    .color(msg_color),
                                             );
                                         });
                                 });
@@ -162,10 +231,14 @@ impl PushDialog {
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        if dialog_button(ui, "Push", true, pal).clicked() {
-                            do_push = true;
-                            close = true;
-                        }
+                        let can_push = self.can_confirm();
+                        ui.add_enabled_ui(can_push, |ui| {
+                            let push_clicked = dialog_button(ui, "Push", true, pal).clicked();
+                            if can_push && push_clicked {
+                                do_push = true;
+                                close = true;
+                            }
+                        });
                         if dialog_button(ui, "Cancel", false, pal).clicked() {
                             close = true;
                         }
@@ -221,7 +294,7 @@ impl UpdateProjectDialog {
                         ui.radio_value(
                             &mut self.rebase,
                             false,
-                            "Merge incoming changes into current branch (git pull)",
+                            "Merge incoming changes into current branch (git pull --no-rebase)",
                         );
                         ui.add_space(8.0);
                         ui.radio_value(

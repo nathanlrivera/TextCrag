@@ -2,11 +2,15 @@
 //! target-highlighted Commit Details pane inside the `Git` tool window (`Alt+3`).
 
 use super::model::{
-    commit_body, display_short_oid, GitPaneTab, HistoryTabState, HISTORY_PAGE_SIZE,
+    commit_body, compute_history_toolbar_layout, display_short_oid, FollowCheckboxMode, GitPaneTab,
+    HistoryTabState, HISTORY_PAGE_SIZE,
 };
-use super::{CommitRowRightMeta, GitLogAction, GitLogPaneState};
+use super::{
+    render_bounded_branch_combo, render_toolbar_actions, BranchComboSpec, CommitRowRightMeta,
+    GitLogAction, GitLogPaneContext, GitLogPaneState,
+};
 use crate::theme::{compact_button, font_ui_medium, paint_list_row_bg, ThemePalette};
-use crate::widgets::icons::{icon_button, paint_file_or_image_icon, paint_icon, UiIcon};
+use crate::widgets::icons::{paint_file_or_image_icon, paint_icon, UiIcon};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator};
 use crag_syntax::LanguageId;
 use crag_vcs::{FileVcsStatus, HistoryBranchScope, HistoryTargetKind};
@@ -225,17 +229,18 @@ impl GitLogPaneState {
         &mut self,
         ui: &mut Ui,
         tab_id: u64,
-        focused: bool,
+        ctx: &GitLogPaneContext<'_>,
         modal_open: bool,
-        pal: &ThemePalette,
         act: &mut GitLogAction,
     ) {
+        let focused = ctx.focused;
+        let pal = ctx.pal;
         let branch_list = &self.branch_list;
         let Some(tab) = self.history_tabs.iter_mut().find(|t| t.id == tab_id) else {
             return;
         };
 
-        render_history_toolbar(ui, branch_list, tab, modal_open, pal, act);
+        render_history_toolbar(ui, branch_list, tab, ctx, modal_open, act);
 
         if tab.entries.is_empty() {
             tab.meta_cache.sync_len(0);
@@ -266,7 +271,7 @@ impl GitLogPaneState {
             && !modal_open
             && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
         {
-            handle_history_keyboard(ui, tab, act);
+            handle_history_keyboard(ui, tab, ctx.keymap, act);
         }
 
         let total_w = ui.available_width().max(300.0);
@@ -320,18 +325,182 @@ fn render_history_toolbar(
     ui: &mut Ui,
     branch_list: &[String],
     tab: &mut HistoryTabState,
+    ctx: &GitLogPaneContext<'_>,
     modal_open: bool,
-    pal: &ThemePalette,
     act: &mut GitLogAction,
 ) {
+    let pal = ctx.pal;
+    let panel_x = ui.max_rect().x_range();
     let tb_resp = egui::Frame::NONE
         .fill(Color32::TRANSPARENT)
         .inner_margin(egui::Margin::symmetric(12, 7))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            let total_inner_w = ui.available_width().max(96.0);
+            ui.set_min_width(total_inner_w);
+            let btn_w = pal.m.row_h.max((pal.m.icon_sz + 12.0).round());
+            let row_h = btn_w.max(pal.m.row_h);
+            let ic_sz = (pal.m.icon_sz - 2.0).max(12.0);
+            let icon_slot_w = ic_sz + 2.0;
+            let sm_font = FontId::proportional(pal.m.font_sm);
+            let measure_w = |s: &str| {
+                ui.painter()
+                    .layout_no_wrap(s.to_string(), sm_font.clone(), Color32::TRANSPARENT)
+                    .size()
+                    .x
+            };
+            let branch_label_w = measure_w("Branch:");
+            let cb_sz = (14.0 * pal.m.scale).round();
+            let follow_widths = (tab.target_kind == HistoryTargetKind::File).then(|| {
+                (
+                    (8.0 + cb_sz + 6.0 + measure_w("Follow Renames")).round(),
+                    (8.0 + cb_sz + 6.0 + measure_w("Follow")).round(),
+                    (8.0 + cb_sz).round(),
+                )
+            });
+            let layout = compute_history_toolbar_layout(
+                total_inner_w,
+                icon_slot_w,
+                branch_label_w,
+                follow_widths,
+                btn_w,
+                pal.m.scale,
+            );
+            let (left_rect, branch_row_rect, right_rect) = if layout.stack_actions_row {
+                let (act_rect, _) = ui.allocate_exact_size(
+                    Vec2::new(total_inner_w, layout.action_btn_w),
+                    Sense::hover(),
+                );
+                ui.add_space(4.0);
+                let (r1, _) =
+                    ui.allocate_exact_size(Vec2::new(total_inner_w, row_h), Sense::hover());
+                let r2 = if layout.stack_branch_row {
+                    ui.add_space(4.0);
+                    let (br, _) =
+                        ui.allocate_exact_size(Vec2::new(total_inner_w, row_h), Sense::hover());
+                    Some(br)
+                } else {
+                    None
+                };
+                (r1, r2, act_rect)
+            } else {
+                let (row_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(total_inner_w, row_h), Sense::hover());
+                let left_max_x = (row_rect.max.x - layout.action_reserve).max(row_rect.min.x);
+                let l = Rect::from_min_max(row_rect.min, Pos2::new(left_max_x, row_rect.max.y));
+                let right_min_x = (row_rect.max.x - layout.action_w).max(row_rect.min.x);
+                let r = Rect::from_min_max(Pos2::new(right_min_x, row_rect.min.y), row_rect.max);
+                (l, None, r)
+            };
+
+            let mut reload_needed = false;
+            let draw_branch_and_follow =
+                |ui: &mut Ui, tab: &mut HistoryTabState, reload_needed: &mut bool| {
+                    ui.label(
+                        egui::RichText::new("Branch:")
+                            .size(pal.m.font_sm)
+                            .color(pal.text_muted),
+                    );
+                    let cur_br = match &tab.branch_scope {
+                        HistoryBranchScope::Head => "HEAD".to_string(),
+                        HistoryBranchScope::All => "All".to_string(),
+                        HistoryBranchScope::Branch(b) => b.clone(),
+                    };
+                    render_bounded_branch_combo(
+                        ui,
+                        ("git_history_branch", tab.id),
+                        &BranchComboSpec {
+                            selected_full: &cur_br,
+                            width: layout.branch_w,
+                            row_h,
+                            modal_open,
+                        },
+                        pal,
+                        |ui| {
+                            if menu_row(
+                                ui,
+                                Some(tab.branch_scope == HistoryBranchScope::Head),
+                                "HEAD",
+                                "",
+                                pal,
+                            ) {
+                                tab.branch_scope = HistoryBranchScope::Head;
+                                *reload_needed = true;
+                                ui.close_menu();
+                            }
+                            if menu_row(
+                                ui,
+                                Some(tab.branch_scope == HistoryBranchScope::All),
+                                "All",
+                                "",
+                                pal,
+                            ) {
+                                tab.branch_scope = HistoryBranchScope::All;
+                                *reload_needed = true;
+                                ui.close_menu();
+                            }
+                            if !branch_list.is_empty() {
+                                menu_separator(ui, pal);
+                                let menu_h = pal.m.row_h.round();
+                                egui::ScrollArea::vertical()
+                                    .id_salt(("git_history_branch_scroll", tab.id))
+                                    .max_height((260.0 * pal.m.scale).round())
+                                    .show_rows(ui, menu_h, branch_list.len(), |ui, range| {
+                                        ui.spacing_mut().item_spacing.y = 0.0;
+                                        let end = range.end.min(branch_list.len());
+                                        for b in &branch_list[range.start..end] {
+                                            let is_cur = matches!(
+                                                &tab.branch_scope,
+                                                HistoryBranchScope::Branch(cur) if cur == b
+                                            );
+                                            if menu_row(ui, Some(is_cur), b, "", pal) {
+                                                tab.branch_scope =
+                                                    HistoryBranchScope::Branch(b.clone());
+                                                *reload_needed = true;
+                                                ui.close_menu();
+                                            }
+                                        }
+                                    });
+                            }
+                        },
+                    );
+
+                    let follow_label = match layout.follow_mode {
+                        FollowCheckboxMode::Hidden => None,
+                        FollowCheckboxMode::Full => Some("Follow Renames"),
+                        FollowCheckboxMode::Short => Some("Follow"),
+                        FollowCheckboxMode::IconOnly => Some(""),
+                    };
+                    if let Some(lbl) = follow_label {
+                        ui.add_space(4.0);
+                        let follow_enabled = tab.branch_scope != HistoryBranchScope::All;
+                        let follow_checked = follow_enabled && tab.follow_renames_pref;
+                        let tip = if follow_enabled {
+                            "Follow file renames across commits (--follow)"
+                        } else {
+                            "Follow Renames requires HEAD or a single branch"
+                        };
+                        if paint_checkbox_toggle(ui, lbl, follow_checked, follow_enabled, tip, pal)
+                            && !modal_open
+                            && follow_enabled
+                        {
+                            tab.follow_renames_pref = !tab.follow_renames_pref;
+                            *reload_needed = true;
+                        }
+                    }
+                };
+
+            let mut left_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(("git_history_tb_left", tab.id))
+                    .max_rect(left_rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            left_ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+            left_ui.set_max_width(left_rect.width());
+            {
+                let ui = &mut left_ui;
                 ui.spacing_mut().item_spacing.x = 6.0;
-                let ic_sz = (pal.m.icon_sz - 2.0).max(12.0);
-                let (ic_r, _) = ui.allocate_exact_size(Vec2::splat(ic_sz + 2.0), Sense::hover());
+                let (ic_r, _) = ui.allocate_exact_size(Vec2::splat(icon_slot_w), Sense::hover());
                 if tab.target_kind == HistoryTargetKind::Directory {
                     paint_icon(
                         ui.painter(),
@@ -353,140 +522,74 @@ fn render_history_toolbar(
                     );
                 }
 
-                let controls_reserve = if tab.target_kind == HistoryTargetKind::File {
-                    (330.0 * pal.m.scale).round()
-                } else {
-                    (205.0 * pal.m.scale).round()
-                };
-                let max_path_w = (ui.available_width() - controls_reserve).max(52.0);
                 let display_path = tab.display_path().to_string();
-                ui.allocate_ui_with_layout(
-                    Vec2::new(max_path_w, pal.m.row_h),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.set_max_width(max_path_w);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&display_path)
-                                    .font(font_ui_medium(pal.m.font_sm))
-                                    .color(pal.text_primary),
+                if layout.path_max_w >= 8.0 {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(layout.path_max_w, row_h),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_max_width(layout.path_max_w);
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&display_path)
+                                        .font(font_ui_medium(pal.m.font_sm))
+                                        .color(pal.text_primary),
+                                )
+                                .truncate(),
                             )
-                            .truncate(),
-                        )
-                        .on_hover_text(&display_path);
-                    },
+                            .on_hover_text(&display_path);
+                        },
+                    );
+                }
+
+                if branch_row_rect.is_none() {
+                    ui.add_space(4.0);
+                    draw_branch_and_follow(ui, tab, &mut reload_needed);
+                }
+            }
+            if let Some(br_rect) = branch_row_rect {
+                let mut br_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt(("git_history_tb_branch", tab.id))
+                        .max_rect(br_rect)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 );
+                br_ui.set_clip_rect(br_rect.intersect(ui.clip_rect()));
+                br_ui.set_max_width(br_rect.width());
+                br_ui.spacing_mut().item_spacing.x = 6.0;
+                draw_branch_and_follow(&mut br_ui, tab, &mut reload_needed);
+            }
 
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new("Branch:")
-                        .size(pal.m.font_sm)
-                        .color(pal.text_muted),
-                );
-                let cur_br = match &tab.branch_scope {
-                    HistoryBranchScope::Head => "HEAD".to_string(),
-                    HistoryBranchScope::All => "All".to_string(),
-                    HistoryBranchScope::Branch(b) => b.clone(),
-                };
-                let mut reload_needed = false;
-                let combo_resp = egui::ComboBox::from_id_salt(("git_history_branch", tab.id))
-                    .selected_text(&cur_br)
-                    .width((112.0 * pal.m.scale).round())
-                    .show_ui(ui, |ui| {
-                        if modal_open {
-                            ui.memory_mut(egui::Memory::close_popup);
-                            return;
-                        }
-                        if menu_row(
-                            ui,
-                            Some(tab.branch_scope == HistoryBranchScope::Head),
-                            "HEAD",
-                            "",
-                            pal,
-                        ) {
-                            tab.branch_scope = HistoryBranchScope::Head;
-                            reload_needed = true;
-                            ui.close_menu();
-                        }
-                        if menu_row(
-                            ui,
-                            Some(tab.branch_scope == HistoryBranchScope::All),
-                            "All",
-                            "",
-                            pal,
-                        ) {
-                            tab.branch_scope = HistoryBranchScope::All;
-                            reload_needed = true;
-                            ui.close_menu();
-                        }
-                        if !branch_list.is_empty() {
-                            menu_separator(ui, pal);
-                        }
-                        for b in branch_list {
-                            let is_cur =
-                                matches!(&tab.branch_scope, HistoryBranchScope::Branch(cur) if cur == b);
-                            if menu_row(ui, Some(is_cur), b, "", pal) {
-                                tab.branch_scope = HistoryBranchScope::Branch(b.clone());
-                                reload_needed = true;
-                                ui.close_menu();
-                            }
-                        }
-                    });
-                if modal_open && combo_resp.response.clicked() {
-                    ui.memory_mut(egui::Memory::close_popup);
-                }
+            let mut right_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(("git_history_tb_right", tab.id))
+                    .max_rect(right_rect)
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            right_ui.set_clip_rect(right_rect.intersect(ui.clip_rect()));
+            if render_toolbar_actions(
+                &mut right_ui,
+                ctx,
+                modal_open,
+                "Refresh History",
+                layout.action_btn_w,
+                act,
+            ) {
+                tab.bump_gen_and_mark_loading();
+                act.load_history_tab = Some(tab.id);
+            }
 
-                if tab.target_kind == HistoryTargetKind::File {
-                    ui.add_space(8.0);
-                    let follow_enabled = tab.branch_scope != HistoryBranchScope::All;
-                    let follow_checked = follow_enabled && tab.follow_renames_pref;
-                    let tip = if follow_enabled {
-                        "Follow file renames across commits (--follow)"
-                    } else {
-                        "Follow Renames requires HEAD or a single branch"
-                    };
-                    if paint_checkbox_toggle(
-                        ui,
-                        "Follow Renames",
-                        follow_checked,
-                        follow_enabled,
-                        tip,
-                        pal,
-                    ) && !modal_open
-                        && follow_enabled
-                    {
-                        tab.follow_renames_pref = !tab.follow_renames_pref;
-                        reload_needed = true;
-                    }
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icon_button(
-                        ui,
-                        UiIcon::Refresh,
-                        pal.text_primary,
-                        None,
-                        "Refresh History",
-                        pal,
-                    ) && !modal_open
-                    {
-                        tab.bump_gen_and_mark_loading();
-                        act.load_history_tab = Some(tab.id);
-                    }
-                });
-
-                if reload_needed {
-                    tab.limit = HISTORY_PAGE_SIZE;
-                    tab.bump_gen_and_mark_loading();
-                    act.load_history_tab = Some(tab.id);
-                }
-            });
+            if reload_needed {
+                tab.limit = HISTORY_PAGE_SIZE;
+                tab.bump_gen_and_mark_loading();
+                act.load_history_tab = Some(tab.id);
+            }
         });
     let tbr = tb_resp.response.rect;
     ui.painter().line_segment(
         [
-            Pos2::new(tbr.min.x, tbr.max.y - 0.5),
-            Pos2::new(tbr.max.x, tbr.max.y - 0.5),
+            Pos2::new(panel_x.min, tbr.max.y - 0.5),
+            Pos2::new(panel_x.max, tbr.max.y - 0.5),
         ],
         Stroke::new(1.0_f32, pal.border_dark),
     );
@@ -509,12 +612,18 @@ fn paint_checkbox_toggle(
     } else {
         pal.text_muted
     };
-    let lbl_g = ui.painter().layout_no_wrap(
-        label.to_string(),
-        FontId::proportional(pal.m.font_sm),
-        lbl_col,
-    );
-    let total_w = (pad_x + cb_sz + 6.0 + lbl_g.size().x + pad_x).round();
+    let lbl_g = (!label.is_empty()).then(|| {
+        ui.painter().layout_no_wrap(
+            label.to_string(),
+            FontId::proportional(pal.m.font_sm),
+            lbl_col,
+        )
+    });
+    let (label_gap, lbl_w) = match &lbl_g {
+        Some(g) => (6.0, g.size().x),
+        None => (0.0, 0.0),
+    };
+    let total_w = (pad_x + cb_sz + label_gap + lbl_w + pad_x).round();
     let (rect, resp) = ui.allocate_exact_size(
         Vec2::new(total_w, h),
         if enabled {
@@ -564,15 +673,25 @@ fn paint_checkbox_toggle(
             egui::StrokeKind::Inside,
         );
     }
-    ui.painter().galley(
-        Pos2::new(cb_rect.max.x + 6.0, rect.center().y - lbl_g.size().y * 0.5),
-        lbl_g,
-        Color32::TRANSPARENT,
-    );
+    if let Some(g) = lbl_g {
+        ui.painter().galley(
+            Pos2::new(
+                cb_rect.max.x + label_gap,
+                rect.center().y - g.size().y * 0.5,
+            ),
+            g,
+            Color32::TRANSPARENT,
+        );
+    }
     enabled && resp.clicked()
 }
 
-fn handle_history_keyboard(ui: &Ui, tab: &mut HistoryTabState, act: &mut GitLogAction) {
+fn handle_history_keyboard(
+    ui: &Ui,
+    tab: &mut HistoryTabState,
+    keymap: &crag_core::KeymapRegistry,
+    act: &mut GitLogAction,
+) {
     let mut step_dir: Option<bool> = None;
     let mut trigger_enter = false;
     let mut trigger_ctrl_d = false;
@@ -582,11 +701,9 @@ fn handle_history_keyboard(ui: &Ui, tab: &mut HistoryTabState, act: &mut GitLogA
             step_dir = Some(true);
         } else if i.key_pressed(egui::Key::ArrowUp) {
             step_dir = Some(false);
-        } else if i.key_pressed(egui::Key::Enter) {
+        } else if crate::input::input_has_unmodified_enter(i, keymap) {
             trigger_enter = true;
-        } else if (i.modifiers.ctrl || i.modifiers.mac_cmd || i.modifiers.command)
-            && i.key_pressed(egui::Key::D)
-        {
+        } else if crate::input::input_matches_compare_files(i, keymap) {
             trigger_ctrl_d = true;
         }
     });

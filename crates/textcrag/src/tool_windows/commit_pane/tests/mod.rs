@@ -1,3 +1,5 @@
+mod toolbar_sync;
+
 use super::*;
 use crag_core::{KeymapPreset, KeymapRegistry, ThemeKind};
 use crag_vcs::{DiffHunk, HunkKind};
@@ -148,6 +150,9 @@ fn run_commit_frame(
                 &CommitPaneContext {
                     focused,
                     modal_open: false,
+                    git_active: true,
+                    git_network_in_flight: false,
+                    git_busy_note: None,
                     keymap: test_keymap(),
                     pal,
                 },
@@ -588,9 +593,9 @@ fn commit_pane_pre_staged_index_sync_partial_badges_and_ctrl_enter_commit() {
         physical_key: None,
         pressed: true,
         repeat: false,
-        modifiers: egui::Modifiers::CTRL,
+        modifiers: egui::Modifiers::COMMAND,
     }]);
-    ctrl_enter_raw.modifiers = egui::Modifiers::CTRL;
+    ctrl_enter_raw.modifiers = egui::Modifiers::COMMAND;
     let (_, act) = run_commit_frame(&ctx, ctrl_enter_raw, &mut st, true, &pal);
     let (sels, msg, amend, also_push) = act.commit.expect("Ctrl+Enter should trigger commit");
     assert_eq!(msg, "Commit via Ctrl+Enter");
@@ -633,10 +638,18 @@ fn merge_empty_diff_commit_and_ctrl_enter_in_message_box() {
         &pal,
     );
 
-    let ctrl_only = egui::Modifiers {
-        ctrl: true,
-        command: false,
-        ..egui::Modifiers::NONE
+    let primary_only = if cfg!(target_os = "macos") {
+        egui::Modifiers {
+            mac_cmd: true,
+            command: false,
+            ..egui::Modifiers::NONE
+        }
+    } else {
+        egui::Modifiers {
+            ctrl: true,
+            command: false,
+            ..egui::Modifiers::NONE
+        }
     };
     let mut batch = raw_with(vec![
         egui::Event::Key {
@@ -644,7 +657,7 @@ fn merge_empty_diff_commit_and_ctrl_enter_in_message_box() {
             physical_key: Some(Key::Enter),
             pressed: true,
             repeat: false,
-            modifiers: ctrl_only,
+            modifiers: primary_only,
         },
         egui::Event::Key {
             key: Key::Enter,
@@ -941,6 +954,9 @@ fn commit_pane_toolbar_fits_select_all_refresh_and_diff_within_280px() {
                         &CommitPaneContext {
                             focused: true,
                             modal_open: false,
+                            git_active: true,
+                            git_network_in_flight: false,
+                            git_busy_note: None,
                             keymap: test_keymap(),
                             pal: &pal,
                         },
@@ -1018,6 +1034,9 @@ fn commit_pane_narrow_160px_toolbar_uses_compact_icons_without_clipping_and_live
                             &CommitPaneContext {
                                 focused: true,
                                 modal_open: false,
+                                git_active: true,
+                                git_network_in_flight: false,
+                                git_busy_note: None,
                                 keymap: &custom_km,
                                 pal: &pal,
                             },
@@ -1154,6 +1173,9 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
                             &CommitPaneContext {
                                 focused: true,
                                 modal_open: false,
+                                git_active: true,
+                                git_network_in_flight: false,
+                                git_busy_note: None,
                                 keymap: &km,
                                 pal: &pal,
                             },
@@ -1227,6 +1249,9 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
                         &CommitPaneContext {
                             focused: true,
                             modal_open: false,
+                            git_active: true,
+                            git_network_in_flight: false,
+                            git_busy_note: None,
                             keymap: &km,
                             pal: &pal,
                         },
@@ -1282,6 +1307,9 @@ fn commit_pane_virtualizes_large_file_list_via_show_rows() {
                         &CommitPaneContext {
                             focused: true,
                             modal_open: false,
+                            git_active: true,
+                            git_network_in_flight: false,
+                            git_busy_note: None,
                             keymap: &km,
                             pal: &pal,
                         },

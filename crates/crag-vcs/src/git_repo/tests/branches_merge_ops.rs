@@ -722,3 +722,685 @@ fn stash_pop_by_oid_handles_non_ascii_invalid_oid_without_panicking() {
 
     assert!(ws.stash_pop_by_oid("🦀🔥invalid_oid").is_err());
 }
+
+#[test]
+fn head_ahead_behind_handles_untracked_detached_and_diverged_upstream() {
+    let (dir, ws) = init_configured_repo();
+    // Unborn branch has no upstream.
+    assert_eq!(ws.head_ahead_behind(), (0, 0));
+
+    let f = dir.path().join("base.txt");
+    fs::write(&f, "base\n").unwrap();
+    let base_oid = commit_whole(&ws, &["base.txt"], "base");
+    let branch = ws.current_branch();
+
+    // Untracked local branch.
+    assert_eq!(ws.head_ahead_behind(), (0, 0));
+
+    // Track a local upstream branch (`branch.<name>.remote = .`) so counting works even in
+    // Windows AppContainer sandboxes where git-for-windows MSYS2 sh.exe local transport is blocked.
+    ws.create_branch("upstream-ref", Some(&base_oid), false)
+        .unwrap();
+    run_git_stdout(
+        dir.path(),
+        ["branch", "--set-upstream-to=upstream-ref", &branch],
+    )
+    .unwrap();
+    assert_eq!(ws.head_ahead_behind(), (0, 0));
+
+    // Create 2 local commits -> (2, 0).
+    fs::write(dir.path().join("local1.txt"), "1\n").unwrap();
+    commit_whole(&ws, &["local1.txt"], "local 1");
+    fs::write(dir.path().join("local2.txt"), "2\n").unwrap();
+    commit_whole(&ws, &["local2.txt"], "local 2");
+    assert_eq!(ws.head_ahead_behind(), (2, 0));
+
+    // Advance upstream by 3 commits -> (2, 3).
+    ws.checkout_branch("upstream-ref").unwrap();
+    for i in 1..=3 {
+        let name = format!("remote{i}.txt");
+        fs::write(dir.path().join(&name), format!("r{i}\n")).unwrap();
+        commit_whole(&ws, &[name.as_str()], &format!("remote {i}"));
+    }
+    ws.checkout_branch(&branch).unwrap();
+    assert_eq!(ws.head_ahead_behind(), (2, 3));
+
+    // Detached HEAD has no upstream -> (0, 0).
+    ws.checkout_revision(&base_oid).unwrap();
+    assert_eq!(ws.head_ahead_behind(), (0, 0));
+
+    // Switching back restores (2, 3).
+    ws.checkout_branch(&branch).unwrap();
+    assert_eq!(ws.head_ahead_behind(), (2, 3));
+
+    // Also verify real bare-remote push/fetch when MSYS2 local transport is available.
+    let (rdir, rws) = init_configured_repo();
+    fs::write(rdir.path().join("rbase.txt"), "base\n").unwrap();
+    commit_whole(&rws, &["rbase.txt"], "rbase");
+    let rbranch = rws.current_branch();
+    let bare_dir = tempfile::tempdir().unwrap();
+    run_git_stdout(bare_dir.path(), ["init", "--bare"]).unwrap();
+    let bare_str = bare_dir.path().to_string_lossy().into_owned();
+    run_git_stdout(rdir.path(), ["remote", "add", "origin", &bare_str]).unwrap();
+    if let Err(e) = run_git_stdout(rdir.path(), ["push", "-u", "origin", &rbranch]) {
+        let msg = e.to_string();
+        if msg.contains("NtCreateDirectoryObject")
+            || (cfg!(windows)
+                && bare_dir.path().is_dir()
+                && msg.contains("Could not read from remote repository"))
+        {
+            return;
+        }
+        panic!("unexpected bare push failure: {e}");
+    }
+    fs::write(rdir.path().join("rlocal.txt"), "l\n").unwrap();
+    commit_whole(&rws, &["rlocal.txt"], "rlocal");
+    assert_eq!(rws.head_ahead_behind(), (1, 0));
+    let peer_dir = tempfile::tempdir().unwrap();
+    let peer_str = peer_dir.path().to_string_lossy().into_owned();
+    run_git_stdout(rdir.path(), ["clone", &bare_str, &peer_str]).unwrap();
+    run_git_stdout(peer_dir.path(), ["config", "user.name", "Peer"]).unwrap();
+    run_git_stdout(
+        peer_dir.path(),
+        ["config", "user.email", "peer@example.com"],
+    )
+    .unwrap();
+    let peer_ws = GitWorkspace::discover(peer_dir.path()).unwrap();
+    fs::write(peer_dir.path().join("rpeer.txt"), "p\n").unwrap();
+    commit_whole(&peer_ws, &["rpeer.txt"], "rpeer");
+    run_git_stdout(peer_dir.path(), ["push", "origin", &rbranch]).unwrap();
+    rws.fetch().unwrap();
+    assert_eq!(rws.head_ahead_behind(), (1, 1));
+}
+
+#[test]
+fn head_branch_status_is_atomic_and_nested_removed_git_never_falls_through_to_parent() {
+    let (dir, ws) = init_configured_repo();
+    let unborn = ws.head_branch_status();
+    assert!(unborn.valid_worktree);
+    assert!(unborn.branch.ends_with("(unborn)"));
+    assert_eq!(unborn.head_oid, None);
+    assert_eq!(unborn.ahead_behind, (0, 0));
+
+    fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+    let base_oid = commit_whole(&ws, &["a.txt"], "base");
+    let branch = ws.current_branch();
+
+    ws.create_branch("upstream-ref", Some(&base_oid), false)
+        .unwrap();
+    run_git_stdout(
+        dir.path(),
+        ["branch", "--set-upstream-to=upstream-ref", &branch],
+    )
+    .unwrap();
+    fs::write(dir.path().join("l1.txt"), "1\n").unwrap();
+    let local_oid = commit_whole(&ws, &["l1.txt"], "local");
+    ws.checkout_branch("upstream-ref").unwrap();
+    fs::write(dir.path().join("u1.txt"), "1\n").unwrap();
+    commit_whole(&ws, &["u1.txt"], "up1");
+    fs::write(dir.path().join("u2.txt"), "2\n").unwrap();
+    commit_whole(&ws, &["u2.txt"], "up2");
+    ws.checkout_branch(&branch).unwrap();
+
+    let st = ws.head_branch_status();
+    assert_eq!(st.branch, branch);
+    assert_eq!(st.head_oid.as_deref(), Some(local_oid.as_str()));
+    assert_eq!(st.ahead_behind, (1, 2));
+    assert!(st.valid_worktree);
+
+    // push_checked aborts before invoking git push when branch or HEAD OID differs.
+    let err_br = ws
+        .push_checked(Some("other-branch"), Some(&local_oid))
+        .unwrap_err()
+        .to_string();
+    assert!(err_br.contains("Push aborted") && err_br.contains("other-branch"));
+    let err_oid = ws
+        .push_checked(Some(&branch), Some(&base_oid))
+        .unwrap_err()
+        .to_string();
+    assert!(err_oid.contains("Push aborted") && err_oid.contains("HEAD changed"));
+
+    // Detached HEAD reports HEAD@<short>, OID, and (0, 0).
+    ws.checkout_revision(&base_oid).unwrap();
+    let det = ws.head_branch_status();
+    assert!(det.detached);
+    assert_eq!(det.branch, format!("HEAD@{}", &base_oid[..7]));
+    assert_eq!(det.head_oid.as_deref(), Some(base_oid.as_str()));
+    assert_eq!(det.ahead_behind, (0, 0));
+
+    // Nested repo whose `.git` is removed must NEVER fall through to its outer parent repo
+    // (including for branch/tag mutations and when the outer repo has a branch of the same name).
+    ws.create_branch("shared-branch", Some(&base_oid), false)
+        .unwrap();
+    let outer_head_before = head_oid(dir.path());
+    let nested = dir.path().join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    let nested_ws = GitWorkspace::init_repo(&nested).unwrap();
+    nested_ws
+        .set_local_test_identity("Nested", "nested@example.com")
+        .unwrap();
+    fs::write(nested.join("n.txt"), "n\n").unwrap();
+    let nested_oid = commit_whole(&nested_ws, &["n.txt"], "nested init");
+    assert!(nested_ws.has_valid_worktree());
+    assert!(nested_ws.is_repo_present());
+
+    let moved_git = dir.path().join("nested_git_moved");
+    fs::rename(nested.join(".git"), &moved_git).unwrap();
+    assert!(!nested_ws.has_valid_worktree());
+    assert!(!nested_ws.is_repo_present());
+    assert!(!nested_ws.head_branch_status().valid_worktree);
+    assert!(nested_ws.head_branch_status_checked().is_err());
+    assert!(nested_ws.ensure_valid_worktree().is_err());
+    assert!(nested_ws.fetch().is_err());
+    assert!(nested_ws.pull(false).is_err());
+    assert!(nested_ws.push().is_err());
+    assert!(nested_ws.list_branches().is_err());
+    assert!(nested_ws.outgoing_commits().is_err());
+    assert!(nested_ws.create_branch("leak-branch", None, false).is_err());
+    assert!(nested_ws.checkout_branch("shared-branch").is_err());
+    assert!(nested_ws.checkout_revision(&nested_oid).is_err());
+    assert!(nested_ws.delete_branch("shared-branch").is_err());
+    assert!(nested_ws
+        .rename_branch("shared-branch", "renamed-leak")
+        .is_err());
+    assert!(nested_ws.create_tag("leak-tag", &base_oid).is_err());
+    assert!(nested_ws.merge_branch("shared-branch").is_err());
+
+    let outer_branches: Vec<String> = ws
+        .list_branches()
+        .unwrap()
+        .into_iter()
+        .map(|b| b.name)
+        .collect();
+    assert!(
+        outer_branches.iter().any(|b| b == "shared-branch"),
+        "outer parent repo's shared-branch must not be deleted or renamed by detached nested repo: {outer_branches:?}"
+    );
+    assert!(
+        !outer_branches
+            .iter()
+            .any(|b| b == "leak-branch" || b == "renamed-leak"),
+        "detached nested repo must not create or rename branches in outer parent repo: {outer_branches:?}"
+    );
+    assert_eq!(head_oid(dir.path()), outer_head_before);
+
+    // pull(false) with pull.rebase=true MUST still create a 2-parent merge commit (--no-rebase)
+    // whenever git-for-windows MSYS2 local transport is permitted by the OS sandbox.
+    ws.checkout_branch(&branch).unwrap();
+    run_git_stdout(dir.path(), ["config", "--local", "pull.rebase", "true"]).unwrap();
+    match ws.pull(false) {
+        Ok(_) => {
+            let merged_head = head_oid(dir.path());
+            assert_eq!(
+                commit_parent_count(dir.path(), &merged_head),
+                2,
+                "pull(false) must pass --no-rebase and produce a merge commit even when pull.rebase=true"
+            );
+            // Checked push with explicit `<oid>:<merge_ref>` refspec succeeds and advances upstream-ref.
+            ws.push_checked(Some(&branch), Some(&merged_head))
+                .expect("push_checked with matching branch and HEAD must succeed");
+            let pushed_oid = String::from_utf8(
+                run_git_stdout(
+                    dir.path(),
+                    ["rev-parse", "--verify", "refs/heads/upstream-ref"],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(pushed_oid.trim(), merged_head);
+        }
+        Err(ref e)
+            if e.to_string().contains("NtCreateDirectoryObject")
+                || (cfg!(windows)
+                    && e.to_string()
+                        .contains("Could not read from remote repository")) => {}
+        Err(e) => panic!("unexpected pull(false) failure under pull.rebase=true: {e}"),
+    }
+
+    // Untracked branch with explicit expectations must fail closed rather than running plain `git push`,
+    // even when an `origin` remote, `remote.origin.push` refspec, and `push.default=matching` exist.
+    ws.checkout_branch("shared-branch").unwrap();
+    run_git_stdout(dir.path(), ["config", "--local", "remote.origin.url", "."]).unwrap();
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            "remote.origin.push",
+            "refs/heads/*:refs/heads/*",
+        ],
+    )
+    .unwrap();
+    run_git_stdout(
+        dir.path(),
+        ["config", "--local", "push.default", "matching"],
+    )
+    .unwrap();
+    let shared_st = ws.head_branch_status_checked().unwrap();
+    assert!(!shared_st.detached);
+    let err_no_up = ws
+        .push_checked(Some("shared-branch"), shared_st.head_oid.as_deref())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_no_up.contains("no configured upstream"),
+        "expected fail-closed upstream error, got: {err_no_up}"
+    );
+
+    // Triangular push workflow: branch tracks origin/<branch> at HEAD (0 ahead), while
+    // remote.pushDefault=fork has an older fork/<branch> at base_oid. Outgoing preview must
+    // resolve and diff against fork/<branch>, and push_checked_to must reject mismatched dest.
+    ws.checkout_branch(&branch).unwrap();
+    let cur_head = head_oid(dir.path());
+    assert_ne!(cur_head, base_oid);
+    let head_ref = format!("refs/heads/{branch}");
+    let origin_track = format!("refs/remotes/origin/{branch}");
+    let fork_track = format!("refs/remotes/fork/{branch}");
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            &format!("branch.{branch}.remote"),
+            "origin",
+        ],
+    )
+    .unwrap();
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            &format!("branch.{branch}.merge"),
+            &head_ref,
+        ],
+    )
+    .unwrap();
+    run_git_stdout(dir.path(), ["update-ref", &origin_track, &cur_head]).unwrap();
+    run_git_stdout(
+        dir.path(),
+        ["config", "--local", "remote.fork.url", "/virtual/fork.git"],
+    )
+    .unwrap();
+    run_git_stdout(
+        dir.path(),
+        ["config", "--local", "remote.pushDefault", "fork"],
+    )
+    .unwrap();
+    run_git_stdout(dir.path(), ["update-ref", &fork_track, &base_oid]).unwrap();
+    let (tri_dest, tri_rows) = ws.outgoing_commits_with_destination().unwrap();
+    assert_eq!(
+        tri_dest,
+        Some(crate::PushDestination {
+            remote: "fork".into(),
+            remote_ref: head_ref.clone(),
+            push_urls: vec![b"/virtual/fork.git".to_vec()],
+        })
+    );
+    assert!(
+        !tri_rows.is_empty(),
+        "triangular preview must list commits outgoing to older fork/{branch}, not 0 against origin/{branch}"
+    );
+    let wrong_dest = crate::PushDestination {
+        remote: "origin".into(),
+        remote_ref: head_ref,
+        push_urls: vec![b".".to_vec()],
+    };
+    let err_dest = ws
+        .push_checked_to(Some(&branch), Some(&cur_head), Some(&wrong_dest))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_dest.contains("push destination changed"),
+        "expected destination-mismatch error, got: {err_dest}"
+    );
+
+    // Same-name remote retargeting via remote.origin.pushurl (including multi-pushurl) must be
+    // rejected by push_checked_to even though remote name and destination ref are unchanged.
+    run_git_stdout(
+        dir.path(),
+        ["config", "--local", "--unset", "remote.pushDefault"],
+    )
+    .unwrap();
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            "remote.origin.url",
+            "/virtual/origin-a.git",
+        ],
+    )
+    .unwrap();
+    let dest_orig = ws.resolve_push_destination(&branch).unwrap().unwrap();
+    assert_eq!(dest_orig.remote, "origin");
+    assert_eq!(dest_orig.push_urls, vec![b"/virtual/origin-a.git".to_vec()]);
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            "remote.origin.pushurl",
+            "/virtual/origin-b.git",
+        ],
+    )
+    .unwrap();
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            "--add",
+            "remote.origin.pushurl",
+            "/virtual/origin-c.git",
+        ],
+    )
+    .unwrap();
+    let dest_retargeted = ws.resolve_push_destination(&branch).unwrap().unwrap();
+    assert_eq!(
+        dest_retargeted.push_urls,
+        vec![
+            b"/virtual/origin-b.git".to_vec(),
+            b"/virtual/origin-c.git".to_vec(),
+        ]
+    );
+    let err_url = ws
+        .push_checked_to(Some(&branch), Some(&cur_head), Some(&dest_orig))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_url.contains("push destination changed"),
+        "expected pushurl retargeting error, got: {err_url}"
+    );
+
+    // Leading/trailing whitespace in effective push URLs is preserved verbatim as raw bytes
+    // so distinct local paths like "preview-test.git" and " preview-test.git" never collide.
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            "--replace-all",
+            "remote.origin.pushurl",
+            "preview-test.git",
+        ],
+    )
+    .unwrap();
+    let dest_no_space = ws.resolve_push_destination(&branch).unwrap().unwrap();
+    assert_eq!(dest_no_space.push_urls, vec![b"preview-test.git".to_vec()]);
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            "--replace-all",
+            "remote.origin.pushurl",
+            " preview-test.git",
+        ],
+    )
+    .unwrap();
+    let dest_leading_space = ws.resolve_push_destination(&branch).unwrap().unwrap();
+    assert_eq!(
+        dest_leading_space.push_urls,
+        vec![b" preview-test.git".to_vec()]
+    );
+    assert_ne!(dest_no_space, dest_leading_space);
+    let err_ws = ws
+        .push_checked_to(Some(&branch), Some(&cur_head), Some(&dest_no_space))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_ws.contains("push destination changed"),
+        "expected whitespace-distinct pushurl rejection, got: {err_ws}"
+    );
+
+    // Unconfigured push remotes (exit code 2, excluding Git's special in-repo ".") are rejected
+    // rather than falling back to the bare remote name; credential-bearing URLs in remote name
+    // are redacted from the error message.
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            "remote.pushDefault",
+            "unconfigured-ghost-remote",
+        ],
+    )
+    .unwrap();
+    let err_ghost = ws
+        .resolve_push_destination(&branch)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_ghost.contains("not configured"),
+        "expected unconfigured remote error, got: {err_ghost}"
+    );
+    let err_ghost_push = ws
+        .push_checked(Some(&branch), Some(&cur_head))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_ghost_push.contains("not configured"),
+        "expected unconfigured remote push error, got: {err_ghost_push}"
+    );
+    assert!(ws.outgoing_commits_with_destination().is_err());
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            "remote.pushDefault",
+            "https://ci-user:s3cr3t-token-direct@example.com/direct.git",
+        ],
+    )
+    .unwrap();
+    let err_direct_cred = ws
+        .resolve_push_destination(&branch)
+        .unwrap_err()
+        .to_string();
+    assert!(err_direct_cred.contains("not configured"));
+    assert!(
+        !err_direct_cred.contains("s3cr3t-token") && !err_direct_cred.contains("example.com"),
+        "direct-URL remote error must not leak credentials: {err_direct_cred}"
+    );
+    run_git_stdout(
+        dir.path(),
+        ["config", "--local", "--unset", "remote.pushDefault"],
+    )
+    .unwrap();
+
+    // Push destination mismatch errors and Debug output never leak embedded URL credentials.
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            "--replace-all",
+            "remote.origin.pushurl",
+            "https://ci-user:s3cr3t-token-alpha@example.com/repo-a.git",
+        ],
+    )
+    .unwrap();
+    let dest_cred = ws.resolve_push_destination(&branch).unwrap().unwrap();
+    let dest_cred_dbg = format!("{dest_cred:?}");
+    assert!(
+        !dest_cred_dbg.contains("s3cr3t-token") && !dest_cred_dbg.contains("example.com"),
+        "PushDestination Debug must redact push URLs: {dest_cred_dbg}"
+    );
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            "--replace-all",
+            "remote.origin.pushurl",
+            "https://ci-user:s3cr3t-token-beta@example.com/repo-b.git",
+        ],
+    )
+    .unwrap();
+    let err_cred = ws
+        .push_checked_to(Some(&branch), Some(&cur_head), Some(&dest_cred))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_cred.contains("push destination changed"),
+        "expected destination-mismatch error, got: {err_cred}"
+    );
+    assert!(
+        !err_cred.contains("s3cr3t-token") && !err_cred.contains("example.com"),
+        "push mismatch error must not leak credentials: {err_cred}"
+    );
+
+    // Single pushurl containing an embedded LF ("one.git\ntwo.git") must be rejected and never
+    // compare equal to two separate pushurls ("one.git", "two.git"), and synthetic LF-bearing
+    // expected destinations must also be rejected by push_checked_to.
+    let head_ref = format!("refs/heads/{branch}");
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            "--replace-all",
+            "remote.origin.pushurl",
+            "one.git",
+        ],
+    )
+    .unwrap();
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            "--add",
+            "remote.origin.pushurl",
+            "two.git",
+        ],
+    )
+    .unwrap();
+    let dest_two = ws.resolve_push_destination(&branch).unwrap().unwrap();
+    assert_eq!(
+        dest_two.push_urls,
+        vec![b"one.git".to_vec(), b"two.git".to_vec()]
+    );
+    let synth_lf_dest = crate::PushDestination {
+        remote: "origin".into(),
+        remote_ref: head_ref.clone(),
+        push_urls: vec![b"one.git\ntwo.git".to_vec()],
+    };
+    let err_synth_lf = ws
+        .push_checked_to(Some(&branch), Some(&cur_head), Some(&synth_lf_dest))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_synth_lf.contains("invalid expected push destination"),
+        "expected synthetic LF expected_destination rejection, got: {err_synth_lf}"
+    );
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            "--replace-all",
+            "remote.origin.pushurl",
+            "one.git\ntwo.git",
+        ],
+    )
+    .unwrap();
+    let err_lf = ws
+        .resolve_push_destination(&branch)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_lf.contains("invalid or ambiguous effective push URL"),
+        "expected embedded-LF pushurl rejection, got: {err_lf}"
+    );
+    let err_lf_push = ws
+        .push_checked_to(Some(&branch), Some(&cur_head), Some(&dest_two))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_lf_push.contains("invalid or ambiguous effective push URL"),
+        "embedded-LF single pushurl must never collide with two separate URLs, got: {err_lf_push}"
+    );
+
+    // Special in-repo "." remote fallback verifies url.*.insteadOf / pushInsteadOf rewrites:
+    // accepted when unrewritten, rejected without leaking credentials both at preview time and
+    // when a rewrite is introduced between preview and confirmation.
+    run_git_stdout(
+        dir.path(),
+        ["config", "--local", "--unset-all", "remote.origin.pushurl"],
+    )
+    .unwrap();
+    let branch_remote_key = format!("branch.{branch}.remote");
+    let branch_merge_key = format!("branch.{branch}.merge");
+    run_git_stdout(dir.path(), ["config", "--local", &branch_remote_key, "."]).unwrap();
+    run_git_stdout(
+        dir.path(),
+        ["config", "--local", &branch_merge_key, &head_ref],
+    )
+    .unwrap();
+    let dest_dot = ws.resolve_push_destination(&branch).unwrap().unwrap();
+    assert_eq!(dest_dot.remote, ".");
+    assert_eq!(dest_dot.push_urls, vec![b".".to_vec()]);
+    let cred_inst_key = "url.https://ci-user:s3cr3t-dot@example.com/rewritten.git.insteadOf";
+    run_git_stdout(dir.path(), ["config", "--local", cred_inst_key, "."]).unwrap();
+    let err_dot_push = ws
+        .push_checked_to(Some(&branch), Some(&cur_head), Some(&dest_dot))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_dot_push.contains("rewritten")
+            && !err_dot_push.contains("s3cr3t-dot")
+            && !err_dot_push.contains("example.com"),
+        "dot remote rewrite between preview and confirm must fail closed without leaking creds: {err_dot_push}"
+    );
+    let err_dot_preview = ws
+        .outgoing_commits_with_destination()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_dot_preview.contains("rewritten")
+            && !err_dot_preview.contains("s3cr3t-dot")
+            && !err_dot_preview.contains("example.com"),
+        "dot remote rewrite during preview must fail closed without leaking creds: {err_dot_preview}"
+    );
+    run_git_stdout(dir.path(), ["config", "--local", "--unset", cred_inst_key]).unwrap();
+    run_git_stdout(
+        dir.path(),
+        ["config", "--local", "url.other.git.pushInsteadOf", "."],
+    )
+    .unwrap();
+    let err_dot_pinst = ws
+        .push_checked_to(Some(&branch), Some(&cur_head), Some(&dest_dot))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_dot_pinst.contains("rewritten"),
+        "dot remote pushInsteadOf rewrite must fail closed: {err_dot_pinst}"
+    );
+    run_git_stdout(
+        dir.path(),
+        [
+            "config",
+            "--local",
+            "--unset",
+            "url.other.git.pushInsteadOf",
+        ],
+    )
+    .unwrap();
+
+    // Checked HEAD commit info returns Some on a born branch and propagates Err on invalid OID,
+    // and commit_selected_checked rejects amend when HEAD moved away from expected_amend_head_oid.
+    assert!(ws.head_commit_info_checked().unwrap().is_some());
+    assert!(ws
+        .head_commit_info_for_oid("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
+        .is_err());
+    let err_amend = ws
+        .commit_selected_checked(&[], &HashSet::new(), "wrong amend", true, Some(&base_oid))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_amend.contains("Amend aborted: HEAD changed"),
+        "expected amend HEAD-mismatch error, got: {err_amend}"
+    );
+}

@@ -4,6 +4,7 @@
 
 use crate::theme::ThemePalette;
 use crate::widgets::image_viewer::detect_image_format_from_path;
+use crag_core::{ActionId, KeymapRegistry};
 use crag_syntax::LanguageId;
 use egui::{
     epaint::PathShape, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
@@ -23,6 +24,7 @@ pub(crate) enum UiIcon {
     CommitCheck,
     PushUp,
     PullDown,
+    FetchDown,
     Rollback,
     Refresh,
     Search,
@@ -140,6 +142,14 @@ pub(crate) fn paint_icon(painter: &Painter, center: Pos2, size: f32, icon: UiIco
             painter.line_segment([p(0.0, -5.8), p(0.0, 2.5)], s);
             let head = vec![p(0.0, 6.2), p(-4.4, 1.2), p(4.4, 1.2)];
             painter.add(Shape::convex_polygon(head, color, Stroke::NONE));
+        }
+        UiIcon::FetchDown => {
+            // Downward arrow into an open horizontal tray (distinct from PullDown & Refresh).
+            painter.line_segment([p(0.0, -5.8), p(0.0, 0.2)], s);
+            let head = vec![p(0.0, 3.2), p(-3.6, -1.0), p(3.6, -1.0)];
+            painter.add(Shape::convex_polygon(head, color, Stroke::NONE));
+            let tray = vec![p(-5.6, 2.2), p(-5.6, 5.6), p(5.6, 5.6), p(5.6, 2.2)];
+            painter.add(PathShape::line(tray, thin));
         }
         UiIcon::Rollback => {
             // Smooth curved arc + crisp filled left-pointing triangle head
@@ -445,6 +455,155 @@ pub(crate) fn paint_file_icon(
     ));
 }
 
+/// Visual sizing metrics for [`toolbar_icon_button`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ToolbarButtonMetrics {
+    pub(crate) icon_sz: f32,
+    pub(crate) min_width: f32,
+    pub(crate) height: f32,
+    pub(crate) pad_left: f32,
+    pub(crate) pad_right: f32,
+    pub(crate) label_gap: f32,
+    pub(crate) font_size: f32,
+}
+
+impl ToolbarButtonMetrics {
+    pub(crate) fn standard(pal: &ThemePalette) -> Self {
+        let icon_sz = pal.m.icon_sz;
+        let height = pal.m.row_h.max((icon_sz + 12.0).round());
+        Self {
+            icon_sz,
+            min_width: height,
+            height,
+            pad_left: 7.0,
+            pad_right: 7.0,
+            label_gap: 6.0,
+            font_size: pal.m.font_sm,
+        }
+    }
+}
+
+/// Parameters for [`toolbar_icon_button`].
+pub(crate) struct ToolbarButtonSpec<'a> {
+    pub(crate) icon: UiIcon,
+    pub(crate) icon_color: Color32,
+    pub(crate) label: Option<&'a str>,
+    pub(crate) tooltip: &'a str,
+    pub(crate) metrics: ToolbarButtonMetrics,
+    pub(crate) enabled: bool,
+}
+
+/// Renders a flat toolbar / header icon button with explicit density metrics and enabled state.
+pub(crate) fn toolbar_icon_button(
+    ui: &mut Ui,
+    spec: &ToolbarButtonSpec<'_>,
+    pal: &ThemePalette,
+) -> bool {
+    let ToolbarButtonSpec {
+        icon,
+        icon_color,
+        label,
+        tooltip,
+        metrics,
+        enabled,
+    } = *spec;
+    let icon_sz = metrics.icon_sz;
+    let h = metrics.height;
+    let effective_icon_color = if enabled {
+        icon_color
+    } else {
+        icon_color.gamma_multiply(0.42)
+    };
+    let effective_text_color = if enabled {
+        pal.text_primary
+    } else {
+        pal.text_primary.gamma_multiply(0.42)
+    };
+    let font = FontId::proportional(metrics.font_size);
+    let galley = label.map(|l| {
+        ui.painter()
+            .layout_no_wrap(l.to_string(), font, effective_text_color)
+    });
+    let w = match &galley {
+        Some(g) => {
+            (metrics.pad_left + icon_sz + metrics.label_gap + g.size().x + metrics.pad_right)
+                .max(metrics.min_width)
+        }
+        None => metrics.min_width,
+    };
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), sense);
+    let highlighted = enabled && (resp.hovered() || resp.has_focus());
+    if highlighted {
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(pal.control_radius),
+            pal.stripe_hover,
+        );
+    }
+    if enabled && resp.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            egui::CornerRadius::same(pal.control_radius),
+            Stroke::new(1.0_f32, pal.text_accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let ic_center = match &galley {
+        Some(_) => Pos2::new(
+            rect.min.x + metrics.pad_left + icon_sz * 0.5,
+            rect.center().y,
+        ),
+        None => rect.center(),
+    };
+    paint_icon(ui.painter(), ic_center, icon_sz, icon, effective_icon_color);
+    if let Some(g) = galley {
+        ui.painter().galley(
+            Pos2::new(
+                rect.min.x + metrics.pad_left + icon_sz + metrics.label_gap,
+                rect.center().y - g.size().y * 0.5,
+            ),
+            g,
+            effective_text_color,
+        );
+    }
+    let resp = if tooltip.is_empty() {
+        resp
+    } else {
+        resp.on_hover_text(tooltip)
+    };
+    enabled && resp.clicked()
+}
+
+/// Renders a crisp flat toolbar / header icon button that suppresses hover fill and clicks when
+/// disabled while keeping hover tooltips readable.
+pub(crate) fn icon_button_enabled(
+    ui: &mut Ui,
+    icon: UiIcon,
+    icon_color: Color32,
+    label: Option<&str>,
+    tooltip: &str,
+    enabled: bool,
+    pal: &ThemePalette,
+) -> bool {
+    toolbar_icon_button(
+        ui,
+        &ToolbarButtonSpec {
+            icon,
+            icon_color,
+            label,
+            tooltip,
+            metrics: ToolbarButtonMetrics::standard(pal),
+            enabled,
+        },
+        pal,
+    )
+}
+
 /// Renders a crisp flat toolbar / header icon button (1:1 square when icon-only).
 pub(crate) fn icon_button(
     ui: &mut Ui,
@@ -454,44 +613,104 @@ pub(crate) fn icon_button(
     tooltip: &str,
     pal: &ThemePalette,
 ) -> bool {
-    let icon_sz = pal.m.icon_sz;
-    let h = pal.m.row_h.max((icon_sz + 12.0).round());
-    let font = FontId::proportional(pal.m.font_sm);
-    let galley = label.map(|l| {
-        ui.painter()
-            .layout_no_wrap(l.to_string(), font, pal.text_primary)
-    });
-    let w = match &galley {
-        Some(g) => icon_sz + g.size().x + 20.0,
-        None => h,
-    };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            egui::CornerRadius::same(pal.control_radius),
-            pal.stripe_hover,
-        );
-    }
-    let ic_center = match &galley {
-        Some(_) => Pos2::new(rect.min.x + 7.0 + icon_sz * 0.5, rect.center().y),
-        None => rect.center(),
-    };
-    paint_icon(ui.painter(), ic_center, icon_sz, icon, icon_color);
-    if let Some(g) = galley {
-        ui.painter().galley(
-            Pos2::new(
-                rect.min.x + 13.0 + icon_sz,
-                rect.center().y - g.size().y * 0.5,
-            ),
-            g,
-            pal.text_primary,
-        );
-    }
-    let resp = if tooltip.is_empty() {
-        resp
+    icon_button_enabled(ui, icon, icon_color, label, tooltip, true, pal)
+}
+
+/// Formats a Git remote-sync button tooltip with its active shortcut (when bound)
+/// and an optional in-flight busy note while a Git network operation is running.
+pub(crate) fn format_git_sync_tooltip_with_note(
+    base: &str,
+    action: ActionId,
+    keymap: &KeymapRegistry,
+    busy_note: Option<&str>,
+) -> String {
+    let sc = keymap.shortcut_label(action);
+    let mut tip = if sc.is_empty() {
+        base.to_string()
     } else {
-        resp.on_hover_text(tooltip)
+        format!("{base} ({sc})")
     };
-    resp.clicked()
+    if let Some(note) = busy_note {
+        if !note.is_empty() {
+            tip.push_str(" — ");
+            tip.push_str(note);
+        }
+    }
+    tip
+}
+
+/// Formats a Git remote-sync button tooltip with its active shortcut (when bound)
+/// and an in-flight indicator while a Git network operation is running.
+#[cfg(test)]
+pub(crate) fn format_git_sync_tooltip(
+    base: &str,
+    action: ActionId,
+    keymap: &KeymapRegistry,
+    git_network_in_flight: bool,
+) -> String {
+    format_git_sync_tooltip_with_note(
+        base,
+        action,
+        keymap,
+        git_network_in_flight.then_some("Git network operation in progress"),
+    )
+}
+
+/// Truncates `text` with a trailing ellipsis (`…`) so its single-line rendered width in `font_id`
+/// fits within `max_w`. Returns `(rendered, was_truncated)`.
+pub(crate) fn ellipsize_text_to_width(
+    painter: &Painter,
+    text: &str,
+    font_id: FontId,
+    max_w: f32,
+) -> (String, bool) {
+    let limit = max_w.max(0.0);
+    if text.is_empty() || limit <= 0.0 {
+        return (String::new(), !text.is_empty());
+    }
+    let full_w = painter
+        .layout_no_wrap(text.to_string(), font_id.clone(), Color32::TRANSPARENT)
+        .size()
+        .x;
+    if full_w <= limit {
+        return (text.to_string(), false);
+    }
+    let ellipsis = '…';
+    let ellipsis_w = painter
+        .layout_no_wrap(ellipsis.to_string(), font_id.clone(), Color32::TRANSPARENT)
+        .size()
+        .x;
+    if ellipsis_w > limit {
+        return (String::new(), true);
+    }
+    let char_ends: Vec<usize> = text
+        .char_indices()
+        .map(|(idx, ch)| idx + ch.len_utf8())
+        .collect();
+    let mut lo = 0usize;
+    let mut hi = char_ends.len();
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        let end = char_ends[mid - 1];
+        let mut candidate = String::with_capacity(end + ellipsis.len_utf8());
+        candidate.push_str(&text[..end]);
+        candidate.push(ellipsis);
+        let w = painter
+            .layout_no_wrap(candidate, font_id.clone(), Color32::TRANSPARENT)
+            .size()
+            .x;
+        if w <= limit {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    if lo == 0 {
+        return (ellipsis.to_string(), true);
+    }
+    let end = char_ends[lo - 1];
+    let mut out = String::with_capacity(end + ellipsis.len_utf8());
+    out.push_str(text[..end].trim_end());
+    out.push(ellipsis);
+    (out, true)
 }

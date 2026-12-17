@@ -28,6 +28,13 @@ pub(crate) struct CommitStagingModel {
     pub(crate) is_cherry_picking: bool,
     pub(crate) is_reverting: bool,
     pub(crate) has_unresolved_conflicts: bool,
+    /// Full `HEAD` commit OID when known, or `None` on an unborn/detached repository.
+    pub(crate) head_oid: Option<String>,
+    /// Commit OID pinned when `Amend` was enabled, preserved independently of refreshed `HEAD`
+    /// metadata so external `HEAD` replacements cannot silently retarget an in-progress amend.
+    pub(crate) amend_target_oid: Option<String>,
+    /// `true` when `HEAD` was observed as born but loading its commit metadata failed transiently.
+    pub(crate) head_commit_unverified: bool,
     /// `(short_oid, full_message)` of `HEAD`, or `None` on an unborn branch.
     pub(crate) head_commit: Option<(String, String)>,
     /// Saved commit message draft before checking `Amend`, restored if unedited on uncheck.
@@ -87,9 +94,76 @@ impl CommitStagingModel {
         self.whole_index_op_label().is_some()
     }
 
+    pub(crate) fn oid_identities_match(target: &str, current: &str) -> bool {
+        let t = target.trim();
+        let c = current.trim();
+        if t.is_empty() || c.is_empty() || !t.is_ascii() || !c.is_ascii() {
+            return false;
+        }
+        if t.len() >= 40 && c.len() >= 40 {
+            t.eq_ignore_ascii_case(c)
+        } else {
+            let min_len = t.len().min(c.len());
+            min_len >= 7 && t[..min_len].eq_ignore_ascii_case(&c[..min_len])
+        }
+    }
+
+    /// Returns `true` when `Amend` is active and `HEAD` has moved to a different commit than
+    /// the one captured in [`Self::amend_target_oid`] when `Amend` was enabled.
+    pub(crate) fn is_amend_target_stale(&self) -> bool {
+        if !self.amend {
+            return false;
+        }
+        let Some(ref target) = self.amend_target_oid else {
+            return false;
+        };
+        if let Some(ref cur_full) = self.head_oid {
+            return !Self::oid_identities_match(target, cur_full);
+        }
+        if let Some((ref cur_short, _)) = self.head_commit {
+            return !Self::oid_identities_match(target, cur_short);
+        }
+        false
+    }
+
+    /// Latches `amend_target_oid` from the previously cached `HEAD` identity before a refresh
+    /// replaces `head_oid`/`head_commit`, and upgrades a short-OID target of the **same** commit
+    /// to its full 40-char OID without ever replacing it with a different commit's OID.
+    pub(crate) fn latch_amend_target_before_refresh(&mut self, incoming_head_oid: Option<&str>) {
+        if !self.amend {
+            return;
+        }
+        if self.amend_target_oid.is_none() {
+            self.amend_target_oid = self
+                .head_oid
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    self.head_commit
+                        .as_ref()
+                        .map(|(short, _)| short.clone())
+                        .filter(|s| !s.trim().is_empty())
+                });
+        }
+        if let (Some(cur_target), Some(new_full)) =
+            (self.amend_target_oid.as_deref(), incoming_head_oid)
+        {
+            if cur_target.len() < 40
+                && new_full.len() >= 40
+                && Self::oid_identities_match(cur_target, new_full)
+            {
+                self.amend_target_oid = Some(new_full.to_string());
+            }
+        }
+    }
+
     pub(crate) fn normalize_amend_state(&mut self) {
-        if self.amend && (self.head_commit.is_none() || self.is_whole_index_commit_mode()) {
+        if self.amend
+            && ((!self.head_commit_unverified && self.head_commit.is_none())
+                || self.is_whole_index_commit_mode())
+        {
             self.amend = false;
+            self.amend_target_oid = None;
             self.pre_amend_draft = None;
         }
     }
@@ -250,20 +324,35 @@ impl CommitStagingModel {
             return;
         }
         if enable {
-            if let Some((_, head_msg)) = &self.head_commit {
+            if self.head_commit_unverified {
+                return;
+            }
+            if let Some((short_oid, head_msg)) = &self.head_commit {
+                let target = self
+                    .head_oid
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| short_oid.clone());
+                if target.trim().is_empty() {
+                    return;
+                }
                 self.amend = true;
+                self.amend_target_oid = Some(target);
                 self.pre_amend_draft = Some(self.message.clone());
                 if self.message.trim().is_empty() {
                     self.message = head_msg.clone();
                 }
             }
         } else {
+            let was_stale = self.is_amend_target_stale();
             self.amend = false;
+            self.amend_target_oid = None;
             if let Some(prev) = self.pre_amend_draft.take() {
-                let matches_head = self
-                    .head_commit
-                    .as_ref()
-                    .is_some_and(|(_, hm)| self.message.trim() == hm.trim());
+                let matches_head = !was_stale
+                    && self
+                        .head_commit
+                        .as_ref()
+                        .is_some_and(|(_, hm)| self.message.trim() == hm.trim());
                 if matches_head {
                     self.message = prev;
                 }
@@ -272,12 +361,17 @@ impl CommitStagingModel {
     }
 
     pub(crate) fn can_commit(&self) -> bool {
+        if self.amend
+            && (self.head_commit_unverified
+                || self.head_commit.is_none()
+                || self.is_amend_target_stale())
+        {
+            return false;
+        }
         let whole_index = self.is_whole_index_commit_mode();
         !self.has_unresolved_conflicts
             && !self.message.trim().is_empty()
-            && ((self.amend && self.head_commit.is_some() && !whole_index)
-                || whole_index
-                || self.has_any_selected_file())
+            && ((self.amend && !whole_index) || whole_index || self.has_any_selected_file())
     }
 
     pub(crate) fn push_history(&mut self, msg: &str) {
@@ -392,4 +486,213 @@ impl CommitStagingModel {
             self.set_rel_checked(&rel, check);
         }
     }
+}
+
+/// Pure, UI-independent sizing metrics for a toolbar tri-state checkbox label.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct CommitCheckboxMetrics {
+    pub(super) cb_sz: f32,
+    pub(super) height: f32,
+    pub(super) pad_x: f32,
+    pub(super) label_gap: f32,
+    pub(super) font_size: f32,
+}
+
+/// Pure, UI-independent sizing metrics for a toolbar icon/label button.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct CommitButtonMetrics {
+    pub(super) icon_sz: f32,
+    pub(super) min_width: f32,
+    pub(super) height: f32,
+    pub(super) pad_left: f32,
+    pub(super) pad_right: f32,
+    pub(super) label_gap: f32,
+    pub(super) font_size: f32,
+}
+
+/// Measured pixel widths of the Commit toolbar text labels at a single density's font size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct CommitToolbarLabelWidths {
+    pub(super) select_all: f32,
+    pub(super) refresh: f32,
+    pub(super) diff: f32,
+}
+
+/// UI scale/typography inputs needed to compute Commit toolbar density presets without `egui`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct CommitToolbarScaleInput {
+    pub(super) scale: f32,
+    pub(super) icon_sz: f32,
+    pub(super) row_h: f32,
+    pub(super) font_sm: f32,
+}
+
+/// Selected density preset for the Commit toolbar (`Spacious`, `Cozy`, or `IconOnly`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CommitToolbarDensityKind {
+    Spacious,
+    Cozy,
+    IconOnly,
+}
+
+/// Resolved adaptive density metrics for the Commit pane toolbar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct CommitToolbarDensity {
+    pub(super) kind: CommitToolbarDensityKind,
+    pub(super) show_labels: bool,
+    pub(super) margin_x: i8,
+    pub(super) margin_y: i8,
+    pub(super) item_spacing: f32,
+    pub(super) sep_h: f32,
+    pub(super) checkbox: CommitCheckboxMetrics,
+    pub(super) button: CommitButtonMetrics,
+}
+
+impl CommitToolbarDensity {
+    pub(super) fn spacious(inp: CommitToolbarScaleInput) -> Self {
+        let btn_h = inp.row_h.max((inp.icon_sz + 12.0).round());
+        Self {
+            kind: CommitToolbarDensityKind::Spacious,
+            show_labels: true,
+            margin_x: 8,
+            margin_y: 6,
+            item_spacing: 4.0,
+            sep_h: (inp.icon_sz + 2.0).round(),
+            checkbox: CommitCheckboxMetrics {
+                cb_sz: (14.0 * inp.scale).round(),
+                height: (inp.row_h - 2.0).max(22.0),
+                pad_x: 4.0,
+                label_gap: 6.0,
+                font_size: inp.font_sm,
+            },
+            button: CommitButtonMetrics {
+                icon_sz: inp.icon_sz,
+                min_width: btn_h,
+                height: btn_h,
+                pad_left: 7.0,
+                pad_right: 7.0,
+                label_gap: 6.0,
+                font_size: inp.font_sm,
+            },
+        }
+    }
+
+    pub(super) fn cozy(inp: CommitToolbarScaleInput) -> Self {
+        let icon_sz = (inp.icon_sz - 2.0).max(12.0).round();
+        let height = (24.0 * inp.scale).round().max(22.0);
+        let font_size = (inp.font_sm - 1.5).max(10.5);
+        Self {
+            kind: CommitToolbarDensityKind::Cozy,
+            show_labels: true,
+            margin_x: 5,
+            margin_y: 6,
+            item_spacing: 2.0,
+            sep_h: (icon_sz + 1.0).round(),
+            checkbox: CommitCheckboxMetrics {
+                cb_sz: (12.0 * inp.scale).round(),
+                height,
+                pad_x: 2.0,
+                label_gap: 3.0,
+                font_size,
+            },
+            button: CommitButtonMetrics {
+                icon_sz,
+                min_width: (20.0 * inp.scale).round().max(18.0),
+                height,
+                pad_left: 2.0,
+                pad_right: 2.0,
+                label_gap: 2.5,
+                font_size,
+            },
+        }
+    }
+
+    pub(super) fn icon_only(inp: CommitToolbarScaleInput) -> Self {
+        let icon_sz = (inp.icon_sz - 2.0).max(12.0).round();
+        let height = (24.0 * inp.scale).round().max(22.0);
+        Self {
+            kind: CommitToolbarDensityKind::IconOnly,
+            show_labels: false,
+            margin_x: 4,
+            margin_y: 6,
+            item_spacing: 2.0,
+            sep_h: (icon_sz + 1.0).round(),
+            checkbox: CommitCheckboxMetrics {
+                cb_sz: (12.0 * inp.scale).round(),
+                height,
+                pad_x: 2.0,
+                label_gap: 0.0,
+                font_size: inp.font_sm,
+            },
+            button: CommitButtonMetrics {
+                icon_sz,
+                min_width: (22.0 * inp.scale).round().max(18.0),
+                height,
+                pad_left: 2.0,
+                pad_right: 2.0,
+                label_gap: 0.0,
+                font_size: inp.font_sm,
+            },
+        }
+    }
+
+    pub(super) fn measure_inner_width(
+        &self,
+        labels: CommitToolbarLabelWidths,
+        has_selection: bool,
+    ) -> f32 {
+        let cb_w = if self.show_labels {
+            (self.checkbox.pad_x
+                + self.checkbox.cb_sz
+                + self.checkbox.label_gap
+                + labels.select_all
+                + self.checkbox.pad_x)
+                .round()
+        } else {
+            (self.checkbox.pad_x * 2.0 + self.checkbox.cb_sz).round()
+        };
+        let btn_w = |text_w: Option<f32>| -> f32 {
+            match text_w {
+                Some(tw) if self.show_labels => (self.button.pad_left
+                    + self.button.icon_sz
+                    + self.button.label_gap
+                    + tw
+                    + self.button.pad_right)
+                    .max(self.button.min_width),
+                _ => self.button.min_width,
+            }
+        };
+        let refresh_w = btn_w(Some(labels.refresh));
+        let sync_w = btn_w(None) * 3.0;
+        let mut total = cb_w + 1.0 + refresh_w + 1.0 + sync_w;
+        let mut item_count = 7usize;
+        if has_selection {
+            total += 1.0 + btn_w(Some(labels.diff));
+            item_count += 2;
+        }
+        total + self.item_spacing * (item_count - 1) as f32
+    }
+}
+
+/// Chooses `Spacious`, `Cozy`, or `IconOnly` based on measured label widths and outer width.
+pub(super) fn pick_commit_toolbar_density(
+    outer_avail_w: f32,
+    has_selection: bool,
+    inp: CommitToolbarScaleInput,
+    spacious_labels: CommitToolbarLabelWidths,
+    cozy_labels: CommitToolbarLabelWidths,
+) -> CommitToolbarDensity {
+    let spacious = CommitToolbarDensity::spacious(inp);
+    if spacious.measure_inner_width(spacious_labels, has_selection)
+        <= outer_avail_w - 2.0 * f32::from(spacious.margin_x)
+    {
+        return spacious;
+    }
+    let cozy = CommitToolbarDensity::cozy(inp);
+    if cozy.measure_inner_width(cozy_labels, has_selection)
+        <= outer_avail_w - 2.0 * f32::from(cozy.margin_x)
+    {
+        return cozy;
+    }
+    CommitToolbarDensity::icon_only(inp)
 }

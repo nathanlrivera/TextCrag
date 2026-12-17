@@ -8,12 +8,151 @@ use crate::diff_engine::{
     HunkKind,
 };
 use crate::error::{VcsError, VcsResult};
-use crate::git_cli::{run_git_raw, run_git_stdout, run_git_text};
+use crate::git_cli::{extract_cli_error, run_git_raw, run_git_stdout, run_git_text};
 use crate::git_graph::{parse_log_records, CommitGraphRow};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use time::OffsetDateTime;
+
+/// Resolved target remote, full destination branch ref (`refs/heads/...`), and exact raw
+/// effective push URL bytes (`git remote get-url --push --all`) for a branch push.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PushDestination {
+    pub remote: String,
+    pub remote_ref: String,
+    pub push_urls: Vec<Vec<u8>>,
+}
+
+impl std::fmt::Debug for PushDestination {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PushDestination")
+            .field("remote", &self.remote)
+            .field("remote_ref", &self.remote_ref)
+            .field("push_url_count", &self.push_urls.len())
+            .finish()
+    }
+}
+
+impl PushDestination {
+    pub fn short_branch(&self) -> &str {
+        self.remote_ref
+            .strip_prefix("refs/heads/")
+            .unwrap_or(&self.remote_ref)
+    }
+}
+
+fn redact_remote_label(remote: &str) -> &str {
+    if remote.contains("://") || remote.contains('@') {
+        "<redacted>"
+    } else {
+        remote
+    }
+}
+
+#[derive(Default)]
+struct NullPushUrlConfig {
+    raw_pushurls: Vec<Vec<u8>>,
+    raw_urls: Vec<Vec<u8>>,
+    push_instead_of: Vec<(Vec<u8>, Vec<u8>)>,
+    instead_of: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+fn parse_null_push_url_config(null_stdout: &[u8], remote: &str) -> VcsResult<NullPushUrlConfig> {
+    let mut cfg = NullPushUrlConfig::default();
+    let remote_bytes = remote.as_bytes();
+    for rec in null_stdout.split(|&b| b == 0) {
+        if rec.is_empty() {
+            continue;
+        }
+        let (key, val_opt) = match rec.iter().position(|&b| b == b'\n') {
+            Some(nl) => (&rec[..nl], Some(&rec[nl + 1..])),
+            None => (rec, None),
+        };
+        if let Some(rest) = key.strip_prefix(b"remote.") {
+            if let Some(subsec) = rest.strip_suffix(b".pushurl") {
+                if subsec == remote_bytes {
+                    let Some(val) = val_opt else {
+                        return Err(VcsError::Message(format!(
+                            "Push aborted: missing value for pushurl on remote '{}'",
+                            redact_remote_label(remote)
+                        )));
+                    };
+                    if val.is_empty() {
+                        cfg.raw_pushurls.clear();
+                    } else {
+                        cfg.raw_pushurls.push(val.to_vec());
+                    }
+                }
+            } else if let Some(subsec) = rest.strip_suffix(b".url") {
+                if subsec == remote_bytes {
+                    let Some(val) = val_opt else {
+                        return Err(VcsError::Message(format!(
+                            "Push aborted: missing value for url on remote '{}'",
+                            redact_remote_label(remote)
+                        )));
+                    };
+                    if val.is_empty() {
+                        cfg.raw_urls.clear();
+                    } else {
+                        cfg.raw_urls.push(val.to_vec());
+                    }
+                }
+            }
+        } else if let Some(rest) = key.strip_prefix(b"url.") {
+            if let Some(base) = rest.strip_suffix(b".pushinsteadof") {
+                let Some(val) = val_opt else {
+                    return Err(VcsError::Message(
+                        "Push aborted: missing value in Git url.*.pushInsteadOf configuration"
+                            .to_string(),
+                    ));
+                };
+                cfg.push_instead_of.push((val.to_vec(), base.to_vec()));
+            } else if let Some(base) = rest.strip_suffix(b".insteadof") {
+                let Some(val) = val_opt else {
+                    return Err(VcsError::Message(
+                        "Push aborted: missing value in Git url.*.insteadOf configuration"
+                            .to_string(),
+                    ));
+                };
+                cfg.instead_of.push((val.to_vec(), base.to_vec()));
+            }
+        }
+    }
+    Ok(cfg)
+}
+
+fn apply_longest_prefix_rewrite(url: &[u8], rules: &[(Vec<u8>, Vec<u8>)]) -> Option<Vec<u8>> {
+    let mut best: Option<(usize, &[u8])> = None;
+    for (prefix, base) in rules {
+        if url.starts_with(prefix) && best.is_none_or(|(best_len, _)| prefix.len() > best_len) {
+            best = Some((prefix.len(), base.as_slice()));
+        }
+    }
+    best.map(|(len, base)| {
+        let mut out = Vec::with_capacity(base.len() + (url.len() - len));
+        out.extend_from_slice(base);
+        out.extend_from_slice(&url[len..]);
+        out
+    })
+}
+
+fn rewrite_push_url(url: &[u8], cfg: &NullPushUrlConfig, is_explicit_pushurl: bool) -> Vec<u8> {
+    if is_explicit_pushurl {
+        apply_longest_prefix_rewrite(url, &cfg.instead_of).unwrap_or_else(|| url.to_vec())
+    } else {
+        apply_longest_prefix_rewrite(url, &cfg.push_instead_of)
+            .or_else(|| apply_longest_prefix_rewrite(url, &cfg.instead_of))
+            .unwrap_or_else(|| url.to_vec())
+    }
+}
+
+fn rev_parse_commit_opt(workdir: &Path, spec: &str) -> Option<String> {
+    run_git_text(workdir, ["rev-parse", "--verify", "-q", spec])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
 
 impl GitWorkspace {
     pub fn cherry_pick_commit(&self, oid_hex: &str) -> VcsResult<()> {
@@ -175,21 +314,217 @@ impl GitWorkspace {
         ))
     }
 
-    /// Outgoing commits ahead of upstream tracking branch (for the `Ctrl+Shift+K` Push Preview dialog).
-    pub fn outgoing_commits(&self) -> VcsResult<Vec<CommitGraphRow>> {
-        run_git_text(&self.workdir, ["rev-parse", "--verify", "HEAD"])?;
-        let branch_name = run_git_text(&self.workdir, ["symbolic-ref", "--short", "-q", "HEAD"])
-            .map_err(|_| VcsError::from("Detached HEAD has no local branch"))?;
+    /// Resolves the configured push destination `(remote, remote_ref)` for `branch_name` using
+    /// `branch.<name>.pushRemote`, then `remote.pushDefault`, then `branch.<name>.remote` +
+    /// `branch.<name>.merge`. Returns `Ok(None)` when no upstream tracking branch or push remote
+    /// is configured, and propagates real `git config` errors.
+    pub fn resolve_push_destination(
+        &self,
+        branch_name: &str,
+    ) -> VcsResult<Option<PushDestination>> {
+        self.ensure_valid_worktree()?;
         if branch_name.trim().is_empty() {
+            return Err(VcsError::Message(
+                "Push aborted: unable to determine current branch".to_string(),
+            ));
+        }
+        let get_cfg = |key: &str| -> VcsResult<String> {
+            let out = run_git_raw(&self.workdir, ["config", "--get", key], None)?;
+            if out.status.success() {
+                let raw = out.stdout.strip_suffix(b"\n").unwrap_or(&out.stdout);
+                std::str::from_utf8(raw).map(str::to_string).map_err(|_| {
+                    VcsError::Message(
+                        "Push aborted: non-UTF-8 Git push remote configuration".to_string(),
+                    )
+                })
+            } else if out.status.code() == Some(1) && out.stderr.is_empty() {
+                Ok(String::new())
+            } else {
+                Err(VcsError::Git(extract_cli_error(&out)))
+            }
+        };
+        let branch_push_remote = get_cfg(&format!("branch.{branch_name}.pushRemote"))?;
+        let push_default_remote = get_cfg("remote.pushDefault")?;
+        let track_remote = get_cfg(&format!("branch.{branch_name}.remote"))?;
+        let merge_ref = get_cfg(&format!("branch.{branch_name}.merge"))?;
+        let remote = if !branch_push_remote.is_empty() {
+            branch_push_remote.as_str()
+        } else if !push_default_remote.is_empty() {
+            push_default_remote.as_str()
+        } else {
+            track_remote.as_str()
+        };
+        if !remote.is_empty() && remote == track_remote && merge_ref.starts_with("refs/heads/") {
+            let push_urls = self.resolve_effective_push_urls(remote)?;
+            return Ok(Some(PushDestination {
+                remote: remote.to_string(),
+                remote_ref: merge_ref,
+                push_urls,
+            }));
+        }
+        if !branch_push_remote.is_empty() || !push_default_remote.is_empty() {
+            let push_urls = self.resolve_effective_push_urls(remote)?;
+            return Ok(Some(PushDestination {
+                remote: remote.to_string(),
+                remote_ref: format!("refs/heads/{branch_name}"),
+                push_urls,
+            }));
+        }
+        Ok(None)
+    }
+
+    fn resolve_effective_push_urls(&self, remote: &str) -> VcsResult<Vec<Vec<u8>>> {
+        let cfg_out = run_git_raw(&self.workdir, ["config", "--null", "--list"], None)?;
+        if !cfg_out.status.success() {
+            return Err(VcsError::Git(extract_cli_error(&cfg_out)));
+        }
+        let parsed = parse_null_push_url_config(&cfg_out.stdout, remote)?;
+        let out = run_git_raw(
+            &self.workdir,
+            ["remote", "get-url", "--push", "--all", "--", remote],
+            None,
+        )?;
+        if parsed.raw_pushurls.is_empty() && parsed.raw_urls.is_empty() {
+            if remote == "." && out.status.code() == Some(2) {
+                let effective_dot = rewrite_push_url(b".", &parsed, false);
+                if effective_dot.as_slice() != b"." {
+                    return Err(VcsError::Message(
+                        "Push aborted: push destination for local remote '.' is rewritten by Git URL configuration — configure an explicit named remote instead"
+                            .to_string(),
+                    ));
+                }
+                return Ok(vec![b".".to_vec()]);
+            }
+            if out.status.code() == Some(2) || out.status.success() {
+                let label = redact_remote_label(remote);
+                return Err(VcsError::Message(format!(
+                    "Push aborted: remote '{label}' is not configured"
+                )));
+            }
+            return Err(VcsError::Git(extract_cli_error(&out)));
+        }
+
+        let computed: Vec<Vec<u8>> = if !parsed.raw_pushurls.is_empty() {
+            parsed
+                .raw_pushurls
+                .iter()
+                .map(|u| rewrite_push_url(u, &parsed, true))
+                .collect()
+        } else {
+            parsed
+                .raw_urls
+                .iter()
+                .map(|u| rewrite_push_url(u, &parsed, false))
+                .collect()
+        };
+        if remote == "." && (computed.len() != 1 || computed[0].as_slice() != b".") {
+            return Err(VcsError::Message(
+                "Push aborted: push destination for local remote '.' is rewritten by Git URL configuration — configure an explicit named remote instead"
+                    .to_string(),
+            ));
+        }
+        if computed.is_empty()
+            || computed
+                .iter()
+                .any(|u| u.is_empty() || u.contains(&b'\n') || u.contains(&b'\0'))
+        {
+            let label = redact_remote_label(remote);
+            return Err(VcsError::Message(format!(
+                "Push aborted: remote '{label}' has an invalid or ambiguous effective push URL"
+            )));
+        }
+        if !out.status.success() {
+            return Err(VcsError::Git(extract_cli_error(&out)));
+        }
+        let mut expected_stdout = Vec::new();
+        for u in &computed {
+            expected_stdout.extend_from_slice(u);
+            expected_stdout.push(b'\n');
+        }
+        if out.stdout != expected_stdout {
+            let label = redact_remote_label(remote);
+            return Err(VcsError::Message(format!(
+                "Push aborted: effective push URL for remote '{label}' could not be verified unambiguously"
+            )));
+        }
+        Ok(computed)
+    }
+
+    fn resolve_destination_base_oid(&self, dest: &PushDestination) -> Option<String> {
+        if dest.remote == "." {
+            return rev_parse_commit_opt(&self.workdir, &format!("{}^{{commit}}", dest.remote_ref));
+        }
+        if let Ok(out) = run_git_raw(
+            &self.workdir,
+            [
+                "config",
+                "--get-all",
+                &format!("remote.{}.fetch", dest.remote),
+            ],
+            None,
+        ) {
+            if out.status.success() {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() || trimmed.starts_with('^') {
+                        continue;
+                    }
+                    let spec = trimmed.strip_prefix('+').unwrap_or(trimmed);
+                    let Some((src, dst)) = spec.split_once(':') else {
+                        continue;
+                    };
+                    if dst.is_empty() {
+                        continue;
+                    }
+                    if src == dest.remote_ref {
+                        if let Some(oid) =
+                            rev_parse_commit_opt(&self.workdir, &format!("{dst}^{{commit}}"))
+                        {
+                            return Some(oid);
+                        }
+                    } else if src.ends_with("/*") && dst.ends_with("/*") {
+                        if let Some(rest) = dest.remote_ref.strip_prefix(&src[..src.len() - 1]) {
+                            let mapped = format!("{}{rest}", &dst[..dst.len() - 1]);
+                            if let Some(oid) =
+                                rev_parse_commit_opt(&self.workdir, &format!("{mapped}^{{commit}}"))
+                            {
+                                return Some(oid);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        dest.remote_ref
+            .strip_prefix("refs/heads/")
+            .and_then(|short| {
+                rev_parse_commit_opt(
+                    &self.workdir,
+                    &format!("refs/remotes/{}/{short}^{{commit}}", dest.remote),
+                )
+            })
+    }
+
+    /// Outgoing commits ahead of the resolved push destination, paired with that destination
+    /// (for the Push Preview dialog). When no upstream or push remote is configured yet, returns
+    /// `(None, commits)` listing up to 100 commits reachable from `HEAD`.
+    pub fn outgoing_commits_with_destination(
+        &self,
+    ) -> VcsResult<(Option<PushDestination>, Vec<CommitGraphRow>)> {
+        self.ensure_valid_worktree()?;
+        run_git_text(&self.workdir, ["rev-parse", "--verify", "HEAD"])?;
+        let branch_raw = run_git_text(&self.workdir, ["symbolic-ref", "--short", "-q", "HEAD"])
+            .map_err(|_| VcsError::from("Detached HEAD has no local branch"))?;
+        let branch_name = branch_raw.trim();
+        if branch_name.is_empty() {
             return Err(VcsError::from("Detached HEAD has no local branch"));
         }
 
-        let upstream_oid = run_git_text(&self.workdir, ["rev-parse", "--verify", "-q", "@{u}"])
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-
-        let range = upstream_oid.map_or_else(|| "HEAD".to_string(), |u| format!("{u}..HEAD"));
+        let dest = self.resolve_push_destination(branch_name)?;
+        let base_oid = dest
+            .as_ref()
+            .and_then(|d| self.resolve_destination_base_oid(d));
+        let range = base_oid.map_or_else(|| "HEAD".to_string(), |u| format!("{u}..HEAD"));
         let raw_log = run_git_text(
             &self.workdir,
             [
@@ -219,23 +554,150 @@ impl GitWorkspace {
                 refs: Vec::new(),
             })
             .collect();
-        Ok(out)
+        Ok((dest, out))
+    }
+
+    /// Outgoing commits ahead of the resolved push destination (for the Push Preview dialog).
+    pub fn outgoing_commits(&self) -> VcsResult<Vec<CommitGraphRow>> {
+        self.outgoing_commits_with_destination()
+            .map(|(_, rows)| rows)
     }
 
     pub fn fetch(&self) -> VcsResult<String> {
+        self.ensure_valid_worktree()?;
         run_git_network(&self.workdir, &["fetch", "--all", "--prune"])
     }
 
     pub fn pull(&self, rebase: bool) -> VcsResult<String> {
+        self.ensure_valid_worktree()?;
         if rebase {
             run_git_network(&self.workdir, &["pull", "--rebase"])
         } else {
-            run_git_network(&self.workdir, &["pull"])
+            run_git_network(&self.workdir, &["pull", "--no-rebase"])
         }
     }
 
-    pub fn push(&self) -> VcsResult<String> {
+    /// Pushes the current branch after verifying the worktree is still valid. When any of
+    /// `expected_branch`, `expected_head_oid`, or `expected_destination` is supplied, validates
+    /// `HEAD`, the named local branch tip, and the resolved push destination (never falling back
+    /// to unqualified `git push`), and pushes the exact `<oid>:<dest_ref>` refspec. Unqualified
+    /// `git push` is retained only when callers supply `(None, None, None)`.
+    pub fn push_checked_to(
+        &self,
+        expected_branch: Option<&str>,
+        expected_head_oid: Option<&str>,
+        expected_destination: Option<&PushDestination>,
+    ) -> VcsResult<String> {
+        self.ensure_valid_worktree()?;
+        if expected_branch.is_some()
+            || expected_head_oid.is_some()
+            || expected_destination.is_some()
+        {
+            let cur = self.head_branch_status_checked()?;
+            if cur.detached {
+                return Err(VcsError::Message(
+                    "Push aborted: repository is on a detached HEAD — switch to a local branch first"
+                        .to_string(),
+                ));
+            }
+            if let Some(exp_br) = expected_branch {
+                if cur.branch != exp_br {
+                    return Err(VcsError::Message(format!(
+                        "Push aborted: current branch changed from '{exp_br}' to '{}' — reopen Push to review outgoing commits",
+                        cur.branch
+                    )));
+                }
+            }
+            if let Some(exp_oid) = expected_head_oid {
+                if cur.head_oid.as_deref() != Some(exp_oid) {
+                    return Err(VcsError::Message(
+                        "Push aborted: HEAD changed since the Push preview loaded — reopen Push to review outgoing commits"
+                            .to_string(),
+                    ));
+                }
+            }
+            let branch_name = expected_branch.unwrap_or(cur.branch.as_str());
+            if branch_name.is_empty() {
+                return Err(VcsError::Message(
+                    "Push aborted: unable to determine current branch".to_string(),
+                ));
+            }
+            let Some(oid) = expected_head_oid.or(cur.head_oid.as_deref()) else {
+                return Err(VcsError::Message(
+                    "Push aborted: cannot push an unborn branch with no commits".to_string(),
+                ));
+            };
+            if oid.is_empty() {
+                return Err(VcsError::Message(
+                    "Push aborted: empty HEAD commit OID".to_string(),
+                ));
+            }
+            let branch_spec = format!("refs/heads/{branch_name}^{{commit}}");
+            let branch_oid = run_git_text(&self.workdir, ["rev-parse", "--verify", &branch_spec])?;
+            if branch_oid.trim() != oid {
+                return Err(VcsError::Message(
+                    "Push aborted: branch tip changed since the Push preview loaded — reopen Push to review outgoing commits"
+                        .to_string(),
+                ));
+            }
+            let Some(cur_dest) = self.resolve_push_destination(branch_name)? else {
+                return Err(VcsError::Message(format!(
+                    "Push aborted: branch '{branch_name}' has no configured upstream tracking branch or push remote"
+                )));
+            };
+            if let Some(exp_dest) = expected_destination {
+                if exp_dest.remote.is_empty()
+                    || !exp_dest.remote_ref.starts_with("refs/heads/")
+                    || exp_dest.push_urls.is_empty()
+                    || exp_dest
+                        .push_urls
+                        .iter()
+                        .any(|u| u.is_empty() || u.contains(&b'\n') || u.contains(&b'\0'))
+                    || (exp_dest.remote == "."
+                        && (exp_dest.push_urls.len() != 1
+                            || exp_dest.push_urls[0].as_slice() != b"."))
+                {
+                    return Err(VcsError::Message(
+                        "Push aborted: invalid expected push destination".to_string(),
+                    ));
+                }
+                if cur_dest != *exp_dest {
+                    let msg = if cur_dest.remote == exp_dest.remote
+                        && cur_dest.remote_ref == exp_dest.remote_ref
+                    {
+                        format!(
+                            "Push aborted: push destination changed (effective push URL modified for remote '{}' ref '{}') since the Push preview loaded — reopen Push to review outgoing commits",
+                            cur_dest.remote, cur_dest.remote_ref
+                        )
+                    } else {
+                        format!(
+                            "Push aborted: push destination changed from '{}:{}' to '{}:{}' since the Push preview loaded — reopen Push to review outgoing commits",
+                            exp_dest.remote,
+                            exp_dest.remote_ref,
+                            cur_dest.remote,
+                            cur_dest.remote_ref
+                        )
+                    };
+                    return Err(VcsError::Message(msg));
+                }
+            }
+            let refspec = format!("{oid}:{}", cur_dest.remote_ref);
+            return run_git_network(&self.workdir, &["push", "--", &cur_dest.remote, &refspec]);
+        }
         run_git_network(&self.workdir, &["push"])
+    }
+
+    /// Convenience wrapper around [`Self::push_checked_to`] without an expected destination.
+    pub fn push_checked(
+        &self,
+        expected_branch: Option<&str>,
+        expected_head_oid: Option<&str>,
+    ) -> VcsResult<String> {
+        self.push_checked_to(expected_branch, expected_head_oid, None)
+    }
+
+    pub fn push(&self) -> VcsResult<String> {
+        self.push_checked(None, None)
     }
 }
 
