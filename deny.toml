@@ -6,6 +6,24 @@ targets = [
     "x86_64-apple-darwin",
 ]
 
+[advisories]
+# Vulnerabilities and unsound/unmaintained advisories fail by default in cargo-deny.
+# Keep yanked as a warning so non-security yanks (e.g. MSRV mismatches) surface in CI
+# without blocking builds until Cargo.lock is updated.
+yanked = "warn"
+ignore = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+# Keep in sync with FORBIDDEN_DEPS in scripts/package_release.py.
+deny = [
+    { crate = "git2", reason = "Use the system git CLI exclusively" },
+    { crate = "libgit2-sys", reason = "Use the system git CLI exclusively" },
+    { crate = "libz-sys", reason = "Avoid native zlib dependency (kept out with libgit2)" },
+]
+
 [licenses]
 version = 2
 confidence-threshold = 0.9
