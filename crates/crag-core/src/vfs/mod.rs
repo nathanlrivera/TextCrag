@@ -170,6 +170,10 @@ impl WorkspaceVfs {
         self.closed_tabs.pop_back()
     }
 
+    pub fn has_closed_tabs(&self) -> bool {
+        !self.closed_tabs.is_empty()
+    }
+
     pub fn touch_recent(&mut self, path: PathBuf) {
         self.recent_files.retain(|p| p != &path);
         self.recent_files.insert(0, path);

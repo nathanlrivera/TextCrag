@@ -10,12 +10,13 @@ use self::model::{
     active_match_count, clamp_selection_and_exclusions, step_selection, toggle_excluded,
     FindDisplayRow, FindRowIndex,
 };
+use crate::platform_shell::{reveal_in_os_label, CopyPathKind};
 use crate::theme::{compact_button, paint_list_row_bg, ThemePalette};
 use crate::widgets::find_preview::{
     render_find_preview, FindInFilesScopeTab, FindPreviewContext, FindPreviewState,
 };
 use crate::widgets::icons::{icon_button, paint_file_icon, paint_icon, UiIcon};
-use crate::widgets::menu_and_bars::menu_row;
+use crate::widgets::menu_and_bars::{menu_row, menu_separator};
 use crag_core::{ActionId, AppConfig, KeymapRegistry, WorkspaceVfs};
 use crag_search::{FileSearchMatch, SearchOptions};
 use crag_syntax::LanguageId;
@@ -69,6 +70,11 @@ impl Default for FindResultsState {
 #[derive(Debug, Default)]
 pub(crate) struct FindResultsAction {
     pub(crate) open_match: Option<(PathBuf, usize, usize)>,
+    pub(crate) open_match_to_side: Option<(PathBuf, usize, usize)>,
+    pub(crate) copy_text: Option<(String, String)>,
+    pub(crate) copy_path: Option<(PathBuf, CopyPathKind)>,
+    pub(crate) reveal_in_project: Option<PathBuf>,
+    pub(crate) reveal_in_os: Option<PathBuf>,
     pub(crate) replace_all_non_excluded: bool,
     pub(crate) rerun_search: bool,
     pub(crate) focus_editor: bool,
@@ -458,12 +464,76 @@ impl FindResultsState {
                     }
 
                     let visible = self.row_index.visible_slice(row_range.clone());
+                    let mut toggle_file_excl: Option<(PathBuf, bool)> = None;
+                    let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
                     for (offset, &display_row) in visible.iter().enumerate() {
                         let row_idx = row_range.start + offset;
                         match display_row {
                             FindDisplayRow::FileHeader { match_idx } => {
                                 let m = &self.matches[match_idx];
-                                Self::paint_file_header_row(ui, m, row_w, row_h, pal);
+                                let hdr_resp =
+                                    Self::paint_file_header_row(ui, m, row_w, row_h, pal);
+                                if !modal_open && hdr_resp.double_clicked() {
+                                    self.selected_idx = match_idx;
+                                    self.preview.invalidate();
+                                    act.open_match = Some((m.path.clone(), m.line, m.col_start));
+                                    act.focus_editor = true;
+                                } else if !modal_open && hdr_resp.clicked() {
+                                    self.selected_idx = match_idx;
+                                    self.preview.invalidate();
+                                }
+                                hdr_resp.context_menu(|ui| {
+                                    if modal_open {
+                                        ui.close();
+                                        return;
+                                    }
+                                    let all_in_file_excl = self
+                                        .matches
+                                        .iter()
+                                        .enumerate()
+                                        .filter(|(_, other)| other.path == m.path)
+                                        .all(|(i, _)| self.excluded.contains(&i));
+                                    if menu_row(ui, None, "Open File", "", pal) {
+                                        act.open_match =
+                                            Some((m.path.clone(), m.line, m.col_start));
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, None, "Open to the Side", "", pal) {
+                                        act.open_match_to_side =
+                                            Some((m.path.clone(), m.line, m.col_start));
+                                        ui.close();
+                                    }
+                                    menu_separator(ui, pal);
+                                    if menu_row(ui, None, "Copy Path", "", pal) {
+                                        act.copy_path =
+                                            Some((m.path.clone(), CopyPathKind::Absolute));
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, None, "Copy Relative Path", "", pal) {
+                                        act.copy_path =
+                                            Some((m.path.clone(), CopyPathKind::Relative));
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, None, "Reveal in Project Panel", "", pal) {
+                                        act.reveal_in_project = Some(m.path.clone());
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, None, reveal_in_os_label(), "", pal) {
+                                        act.reveal_in_os = Some(m.path.clone());
+                                        ui.close();
+                                    }
+                                    menu_separator(ui, pal);
+                                    let file_lbl = if all_in_file_excl {
+                                        "Include All in File"
+                                    } else {
+                                        "Exclude All in File"
+                                    };
+                                    if menu_row(ui, None, file_lbl, "", pal) {
+                                        toggle_file_excl =
+                                            Some((m.path.clone(), !all_in_file_excl));
+                                        ui.close();
+                                    }
+                                });
                             }
                             FindDisplayRow::MatchRow { match_idx } => {
                                 let is_excl = self.excluded.contains(&match_idx);
@@ -490,23 +560,76 @@ impl FindResultsState {
                                     },
                                 );
 
-                                let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
-                                if !modal_open && resp.clicked() {
-                                    self.selected_idx = match_idx;
-                                    self.preview.invalidate();
-                                    act.open_match = Some((m.path.clone(), m.line, m.col_start));
-                                }
                                 if !modal_open && resp.double_clicked() {
                                     self.selected_idx = match_idx;
                                     self.preview.invalidate();
                                     act.open_match = Some((m.path.clone(), m.line, m.col_start));
                                     act.focus_editor = true;
+                                } else if !modal_open && resp.clicked() {
+                                    self.selected_idx = match_idx;
+                                    self.preview.invalidate();
+                                    act.open_match = Some((m.path.clone(), m.line, m.col_start));
+                                } else if !modal_open && resp.secondary_clicked() {
+                                    self.selected_idx = match_idx;
+                                    self.preview.invalidate();
                                 }
                                 resp.context_menu(|ui| {
                                     if modal_open {
                                         ui.close();
                                         return;
                                     }
+                                    let all_in_file_excl = self
+                                        .matches
+                                        .iter()
+                                        .enumerate()
+                                        .filter(|(_, other)| other.path == m.path)
+                                        .all(|(i, _)| self.excluded.contains(&i));
+                                    if menu_row(ui, None, "Open in Editor", "", pal) {
+                                        act.open_match =
+                                            Some((m.path.clone(), m.line, m.col_start));
+                                        act.focus_editor = true;
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, None, "Open to the Side", "", pal) {
+                                        act.open_match_to_side =
+                                            Some((m.path.clone(), m.line, m.col_start));
+                                        ui.close();
+                                    }
+                                    menu_separator(ui, pal);
+                                    if menu_row(ui, None, "Copy Match Line", "", pal) {
+                                        act.copy_text = Some((
+                                            m.line_preview.trim().to_string(),
+                                            "Copied match line".to_string(),
+                                        ));
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, None, "Copy Path", "", pal) {
+                                        act.copy_path =
+                                            Some((m.path.clone(), CopyPathKind::Absolute));
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, None, "Copy Relative Path", "", pal) {
+                                        act.copy_path =
+                                            Some((m.path.clone(), CopyPathKind::Relative));
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, None, "Copy Path with Line", "", pal) {
+                                        act.copy_path = Some((
+                                            m.path.clone(),
+                                            CopyPathKind::WithLine(m.line + 1),
+                                        ));
+                                        ui.close();
+                                    }
+                                    menu_separator(ui, pal);
+                                    if menu_row(ui, None, "Reveal in Project Panel", "", pal) {
+                                        act.reveal_in_project = Some(m.path.clone());
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, None, reveal_in_os_label(), "", pal) {
+                                        act.reveal_in_os = Some(m.path.clone());
+                                        ui.close();
+                                    }
+                                    menu_separator(ui, pal);
                                     let lbl = if is_excl {
                                         "Include Match"
                                     } else {
@@ -520,7 +643,28 @@ impl FindResultsState {
                                         }
                                         ui.close();
                                     }
+                                    let file_lbl = if all_in_file_excl {
+                                        "Include All in File"
+                                    } else {
+                                        "Exclude All in File"
+                                    };
+                                    if menu_row(ui, None, file_lbl, "", pal) {
+                                        toggle_file_excl =
+                                            Some((m.path.clone(), !all_in_file_excl));
+                                        ui.close();
+                                    }
                                 });
+                            }
+                        }
+                    }
+                    if let Some((target_path, exclude)) = toggle_file_excl {
+                        for (i, other) in self.matches.iter().enumerate() {
+                            if other.path == target_path {
+                                if exclude {
+                                    self.excluded.insert(i);
+                                } else {
+                                    self.excluded.remove(&i);
+                                }
                             }
                         }
                     }
@@ -534,8 +678,17 @@ impl FindResultsState {
         row_w: f32,
         row_h: f32,
         pal: &ThemePalette,
-    ) {
-        let (hdr_r, _) = ui.allocate_exact_size(egui::vec2(row_w, row_h), Sense::hover());
+    ) -> egui::Response {
+        let (hdr_r, resp) = ui.allocate_exact_size(egui::vec2(row_w, row_h), Sense::click());
+        paint_list_row_bg(
+            ui.painter(),
+            hdr_r,
+            egui::vec2(4.0, 0.5),
+            false,
+            false,
+            resp.hovered(),
+            pal,
+        );
         let lang = LanguageId::detect(Some(&m.path), "");
         let ic_c = Pos2::new(hdr_r.min.x + 8.0 + pal.m.icon_sz * 0.5, hdr_r.center().y);
         paint_file_icon(ui.painter(), ic_c, pal.m.icon_sz, lang, pal);
@@ -552,6 +705,7 @@ impl FindResultsState {
             FontId::proportional(pal.m.font_md),
             pal.text_accent,
         );
+        resp
     }
 
     fn paint_match_row(ui: &Ui, spec: &MatchRowPaintSpec<'_>) {

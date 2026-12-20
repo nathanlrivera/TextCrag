@@ -987,6 +987,8 @@ fn render_history_commit_list(
                                 compare_pair_owned.as_ref()
                             };
                             let oid_clone = entry.commit.oid.clone();
+                            let short_clone = entry.commit.short_oid.clone();
+                            let message_clone = entry.commit.message.clone();
                             let path_clone = entry.path_at_commit.clone();
                             let file_status = entry.file_status;
                             let resp = GitLogPaneState::attach_hash_hover_tooltip(
@@ -1032,6 +1034,20 @@ fn render_history_commit_list(
                                 }
                                 if menu_row(ui, None, "Copy Revision Hash", "", pal) {
                                     act.copy_revision_hash = Some(oid_clone.clone());
+                                    ui.close();
+                                }
+                                if menu_row(ui, None, "Copy Short Hash", "", pal) {
+                                    act.copy_text = Some((
+                                        short_clone.clone(),
+                                        format!("Copied short hash {short_clone}"),
+                                    ));
+                                    ui.close();
+                                }
+                                if menu_row(ui, None, "Copy Commit Message", "", pal) {
+                                    act.copy_text = Some((
+                                        message_clone.clone(),
+                                        "Copied commit message".to_string(),
+                                    ));
                                     ui.close();
                                 }
                             });
@@ -1333,6 +1349,21 @@ fn render_history_commit_details(
                         act.open_history_commit_file_diff =
                             Some((tab_id, sel_oid.clone(), f.rel_path.clone()));
                     }
+                    super::render_commit_file_context_menu(
+                        &resp,
+                        &super::CommitFileMenuSpec {
+                            oid: &sel_oid,
+                            rel: &f.rel_path,
+                            status: f.status,
+                            modal_open,
+                        },
+                        pal,
+                        |a| {
+                            a.open_history_commit_file_diff =
+                                Some((tab_id, sel_oid.clone(), f.rel_path.clone()));
+                        },
+                        act,
+                    );
                 }
             });
     });

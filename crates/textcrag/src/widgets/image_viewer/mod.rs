@@ -20,8 +20,10 @@ pub(crate) use model::{
     ImageFormatKind, ImageViewState, SvgViewMode, MAX_IMAGE_ZOOM, MIN_IMAGE_ZOOM,
 };
 
+use crate::platform_shell::{reveal_in_os_label, CopyPathKind};
 use crate::theme::{compact_button, font_ui_medium, ThemePalette};
 use crate::widgets::icons::{paint_icon, UiIcon};
+use crate::widgets::menu_and_bars::{menu_row, menu_separator};
 use egui::{
     Color32, ColorImage, CornerRadius, FontId, Id, Key, PointerButton, Pos2, Rect, Sense, Stroke,
     TextureHandle, TextureOptions, Ui, Vec2,
@@ -193,6 +195,9 @@ pub(crate) fn paint_checkerboard_backdrop(
 pub(crate) struct ImageViewerOutcome {
     pub(crate) clicked_focus: bool,
     pub(crate) copy_image: Option<Arc<ColorImage>>,
+    pub(crate) copy_path: Option<CopyPathKind>,
+    pub(crate) reveal_in_project: bool,
+    pub(crate) reveal_in_os: bool,
     pub(crate) switch_to_hex: bool,
 }
 
@@ -201,6 +206,8 @@ pub(crate) struct ImageViewerCtx<'a> {
     pub(crate) id_salt: Id,
     pub(crate) format_hint: ImageFormatKind,
     pub(crate) is_svg: bool,
+    pub(crate) has_file_path: bool,
+    pub(crate) in_project: bool,
     pub(crate) fallback_button_label: Option<&'static str>,
     pub(crate) is_focused: bool,
     pub(crate) allow_input: bool,
@@ -397,6 +404,16 @@ pub(crate) fn paint_image_canvas_pane(
     tex_cache: &mut ImageTextureCache,
     view: &mut ImageViewState,
 ) -> bool {
+    paint_image_canvas_pane_with_resp(ui, pane, asset, tex_cache, view).0
+}
+
+fn paint_image_canvas_pane_with_resp(
+    ui: &mut Ui,
+    pane: &ImageCanvasPaneCtx<'_>,
+    asset: &DecodedImageAsset,
+    tex_cache: &mut ImageTextureCache,
+    view: &mut ImageViewState,
+) -> (bool, egui::Response) {
     let ImageCanvasPaneCtx {
         canvas_rect,
         id,
@@ -513,7 +530,7 @@ pub(crate) fn paint_image_canvas_pane(
         );
     }
 
-    clicked_focus
+    (clicked_focus, resp)
 }
 
 /// Renders the full native Image Viewer (compact header toolbar + interactive canvas).
@@ -781,7 +798,7 @@ pub(crate) fn show_image_viewer(
         ImageLoadState::Ready(asset) => {
             let mut canvas_ui = ui.new_child(egui::UiBuilder::new().max_rect(canvas_rect));
             canvas_ui.set_clip_rect(canvas_rect.intersect(ui.clip_rect()));
-            if paint_image_canvas_pane(
+            let (clicked_focus, resp) = paint_image_canvas_pane_with_resp(
                 &mut canvas_ui,
                 &ImageCanvasPaneCtx {
                     canvas_rect,
@@ -792,9 +809,112 @@ pub(crate) fn show_image_viewer(
                 asset,
                 tex_cache,
                 view,
-            ) {
+            );
+            if clicked_focus {
                 out.clicked_focus = true;
             }
+            let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
+            let nat_w = asset.natural_width.max(1) as f32;
+            let nat_h = asset.natural_height.max(1) as f32;
+            let canvas_sz = canvas_rect.size();
+            resp.context_menu(|mui| {
+                if modal_open || !ctx_data.allow_input {
+                    mui.close();
+                    return;
+                }
+                if menu_row(mui, None, "Copy Image", "", pal) {
+                    if let Some(img) = asset.frame_image(view.current_frame) {
+                        out.copy_image = Some(Arc::clone(img));
+                    }
+                    mui.close();
+                }
+                if ctx_data.has_file_path {
+                    if menu_row(mui, None, "Copy Path", "", pal) {
+                        out.copy_path = Some(CopyPathKind::Absolute);
+                        mui.close();
+                    }
+                    if menu_row(mui, None, "Copy Relative Path", "", pal) {
+                        out.copy_path = Some(CopyPathKind::Relative);
+                        mui.close();
+                    }
+                }
+                menu_separator(mui, pal);
+                if menu_row(mui, None, "Zoom In", "+", pal) {
+                    view.step_zoom(nat_w, nat_h, canvas_sz, 1.25);
+                    mui.close();
+                }
+                if menu_row(mui, None, "Zoom Out", "-", pal) {
+                    view.step_zoom(nat_w, nat_h, canvas_sz, 0.8);
+                    mui.close();
+                }
+                let eff_z = view.effective_zoom(nat_w, nat_h, canvas_sz);
+                if menu_row(
+                    mui,
+                    Some((eff_z - 1.0).abs() < 0.01),
+                    "Actual Size (1:1)",
+                    "",
+                    pal,
+                ) {
+                    view.reset_actual_size();
+                    mui.close();
+                }
+                if menu_row(
+                    mui,
+                    Some(matches!(view.fit_mode, ImageFitMode::FitToWindow)),
+                    "Fit to Window",
+                    "F",
+                    pal,
+                ) {
+                    view.reset_fit();
+                    mui.close();
+                }
+                if ctx_data.has_file_path {
+                    menu_separator(mui, pal);
+                    if ctx_data.in_project
+                        && menu_row(mui, None, "Reveal in Project Panel", "", pal)
+                    {
+                        out.reveal_in_project = true;
+                        mui.close();
+                    }
+                    if menu_row(mui, None, reveal_in_os_label(), "", pal) {
+                        out.reveal_in_os = true;
+                        mui.close();
+                    }
+                }
+                if ctx_data.is_svg {
+                    menu_separator(mui, pal);
+                    if menu_row(
+                        mui,
+                        Some(view.svg_mode == SvgViewMode::Preview),
+                        "Preview",
+                        "",
+                        pal,
+                    ) {
+                        view.svg_mode = SvgViewMode::Preview;
+                        mui.close();
+                    }
+                    if menu_row(
+                        mui,
+                        Some(view.svg_mode == SvgViewMode::Split),
+                        "Split",
+                        "",
+                        pal,
+                    ) {
+                        view.svg_mode = SvgViewMode::Split;
+                        mui.close();
+                    }
+                    if menu_row(
+                        mui,
+                        Some(view.svg_mode == SvgViewMode::Code),
+                        "Code",
+                        "",
+                        pal,
+                    ) {
+                        view.svg_mode = SvgViewMode::Code;
+                        mui.close();
+                    }
+                }
+            });
         }
         ImageLoadState::Loading => {
             let canvas_painter = ui.painter_at(canvas_rect.intersect(ui.clip_rect()));

@@ -68,6 +68,26 @@ impl TextCragApp {
                     });
                 self.request_close_multiple(self.workspace.active_group_id, indices);
             }
+            ActionId::CloseTabsToRight => {
+                let active_idx = self
+                    .workspace
+                    .splits
+                    .find_group(self.workspace.active_group_id)
+                    .map(|g| g.active_index);
+                if let Some(idx) = active_idx {
+                    self.close_tabs_on_side(self.workspace.active_group_id, idx, true);
+                }
+            }
+            ActionId::CloseTabsToLeft => {
+                let active_idx = self
+                    .workspace
+                    .splits
+                    .find_group(self.workspace.active_group_id)
+                    .map(|g| g.active_index);
+                if let Some(idx) = active_idx {
+                    self.close_tabs_on_side(self.workspace.active_group_id, idx, false);
+                }
+            }
             ActionId::CloseAllTabs => {
                 let indices: Vec<usize> = self
                     .workspace
@@ -261,6 +281,17 @@ impl TextCragApp {
             ActionId::LastEditLocation => {
                 if let Some(loc) = self.workspace.nav_history.last_edit_location() {
                     self.open_file_at(&loc.path, Some(loc.line), Some(loc.col));
+                }
+            }
+            ActionId::RevealInProject => {
+                let target = self
+                    .active_buffer_id()
+                    .and_then(|bid| self.workspace.vfs.get(bid))
+                    .and_then(|b| b.path.clone());
+                if let Some(path) = target {
+                    self.reveal_path_in_project_tree(&path);
+                } else {
+                    self.runtime.status_msg = "Active tab has no file on disk to reveal".into();
                 }
             }
             ActionId::MoveToMatchingBrace => {

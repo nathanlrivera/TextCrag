@@ -70,12 +70,10 @@ impl TextCragApp {
                 let path_str = self.active_buffer_id().and_then(|bid| {
                     let buf = self.workspace.vfs.get(bid)?;
                     if let Some(ref p) = buf.path {
-                        if let Some(ref root) = self.workspace.project_root {
-                            if let Ok(rel) = p.strip_prefix(root) {
-                                return Some(rel.to_string_lossy().replace('\\', "/"));
-                            }
-                        }
-                        Some(p.display().to_string())
+                        Some(crag_core::format_copy_relative_path(
+                            p,
+                            self.workspace.project_root.as_deref(),
+                        ))
                     } else {
                         Some(buf.title.clone())
                     }
@@ -83,6 +81,61 @@ impl TextCragApp {
                 if let Some(path_str) = path_str {
                     self.sync_clipboard_push(ClipboardPayload::plain(path_str.clone()));
                     self.runtime.status_msg = format!("Copied path: {path_str}");
+                }
+            }
+            ActionId::CopyAbsolutePath => {
+                let target = self.active_buffer_id().and_then(|bid| {
+                    let buf = self.workspace.vfs.get(bid)?;
+                    buf.path.clone()
+                });
+                if let Some(p) = target {
+                    self.copy_path_to_clipboard(&p, crate::platform_shell::CopyPathKind::Absolute);
+                } else if let Some(title) = self
+                    .active_buffer_id()
+                    .and_then(|bid| self.workspace.vfs.get(bid))
+                    .map(|b| b.title.clone())
+                {
+                    let msg = format!("Copied path: {title}");
+                    self.copy_text_to_clipboard(title, msg);
+                }
+            }
+            ActionId::CopyFileName => {
+                let info = self.active_buffer_id().and_then(|bid| {
+                    let buf = self.workspace.vfs.get(bid)?;
+                    Some((buf.path.clone(), buf.title.clone()))
+                });
+                if let Some((path_opt, title)) = info {
+                    if let Some(p) = path_opt {
+                        self.copy_path_to_clipboard(
+                            &p,
+                            crate::platform_shell::CopyPathKind::FileName,
+                        );
+                    } else {
+                        let msg = format!("Copied file name: {title}");
+                        self.copy_text_to_clipboard(title, msg);
+                    }
+                }
+            }
+            ActionId::CopyPathWithLine => {
+                let info = self.active_buffer_id().and_then(|bid| {
+                    let buf = self.workspace.vfs.get(bid)?;
+                    let p = buf.path.clone()?;
+                    let line_1based = self
+                        .workspace
+                        .splits
+                        .find_group(self.workspace.active_group_id)
+                        .and_then(|g| g.active_tab())
+                        .filter(|t| t.buffer_id() == Some(bid))
+                        .map_or(1, |t| {
+                            buf.char_to_line_col(t.view.carets.primary().head).0 + 1
+                        });
+                    Some((p, line_1based))
+                });
+                if let Some((p, line_1based)) = info {
+                    self.copy_path_to_clipboard(
+                        &p,
+                        crate::platform_shell::CopyPathKind::WithLine(line_1based),
+                    );
                 }
             }
             ActionId::SelectAll => {

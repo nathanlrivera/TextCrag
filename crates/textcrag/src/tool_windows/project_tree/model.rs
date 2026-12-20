@@ -116,6 +116,55 @@ pub(crate) fn canonicalize_preserving_symlink_leaf(path: &Path) -> PathBuf {
     canonicalize_loose(path)
 }
 
+pub(crate) const MAX_EXPAND_SUBTREE_DIRS: usize = 256;
+
+pub(crate) fn delete_shortcut_label(is_macos: bool) -> &'static str {
+    if is_macos {
+        "⌫"
+    } else {
+        "Delete"
+    }
+}
+
+/// Recursively copies directory `src` into non-existing directory `dst`, rejecting self-nested
+/// destinations and skipping recursive symlink traversal.
+pub(crate) fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    let src_c = canonicalize_loose(src);
+    let dst_c = canonicalize_loose(dst);
+    if dst_c == src_c || dst_c.starts_with(&src_c) {
+        return Err("Cannot copy a directory into itself".to_string());
+    }
+    fs::create_dir_all(dst).map_err(|e| format!("Copy failed: {e}"))?;
+    let rd = fs::read_dir(src).map_err(|e| format!("Copy failed: {e}"))?;
+    for entry in rd {
+        let entry = entry.map_err(|e| format!("Copy failed: {e}"))?;
+        let child_src = entry.path();
+        let child_dst = dst.join(entry.file_name());
+        let meta = fs::symlink_metadata(&child_src).map_err(|e| format!("Copy failed: {e}"))?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.file_type().is_dir() {
+            copy_dir_recursive(&child_src, &child_dst)?;
+        } else {
+            fs::copy(&child_src, &child_dst).map_err(|e| format!("Copy failed: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Deletes a single file, directory, or symlink without following symlinks.
+pub(crate) fn delete_single_path(target: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(target) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            fs::remove_file(target).or_else(|_| fs::remove_dir(target))
+        }
+        Ok(meta) if meta.file_type().is_dir() => fs::remove_dir_all(target),
+        Ok(_) => fs::remove_file(target),
+        Err(err) => Err(err),
+    }
+}
+
 /// Validates that `target` does not already exist on disk before a create/rename/copy/move.
 pub(crate) fn validate_non_existing_target(target: &Path) -> Result<(), String> {
     if fs::symlink_metadata(target).is_ok() {
@@ -621,6 +670,69 @@ impl TreeModel {
         for alias in aliases {
             expanded.remove(&alias);
         }
+    }
+
+    /// Expands `dir` and all descendant directories up to `MAX_TREE_DEPTH` and `max_dirs`.
+    pub(crate) fn expand_subtree(
+        &mut self,
+        dir: &Path,
+        expanded: &mut HashSet<PathBuf>,
+        sort_by_type: bool,
+        max_dirs: usize,
+    ) {
+        let root_canon = self.canonicalize_cached(dir);
+        let mut stack = vec![(root_canon, 0usize)];
+        let mut visited = 0usize;
+        while let Some((cur, depth)) = stack.pop() {
+            if visited >= max_dirs || depth > MAX_TREE_DEPTH {
+                break;
+            }
+            visited += 1;
+            expanded.insert(cur.clone());
+            if depth == MAX_TREE_DEPTH {
+                continue;
+            }
+            let entries = self.read_dir_cached(&cur, sort_by_type);
+            for child in entries.iter() {
+                if child.is_dir {
+                    stack.push((child.path.clone(), depth + 1));
+                }
+            }
+        }
+    }
+
+    /// Collapses all expanded directories under `dir` (and `dir` itself unless it is `canon_root`).
+    pub(crate) fn collapse_subtree(
+        &mut self,
+        dir: &Path,
+        canon_root: Option<&Path>,
+        expanded: &mut HashSet<PathBuf>,
+    ) {
+        let target_c = self.canonicalize_cached(dir);
+        let is_root = canon_root.is_some_and(|r| r == target_c.as_path());
+        let to_remove: Vec<PathBuf> = expanded
+            .iter()
+            .filter(|p| {
+                let pc = self.canonicalize_cached(p);
+                if pc == target_c {
+                    !is_root
+                } else {
+                    pc.starts_with(&target_c)
+                }
+            })
+            .cloned()
+            .collect();
+        for p in to_remove {
+            expanded.remove(&p);
+        }
+    }
+
+    /// Returns `true` when `path` is known to be a directory in the visible rows cache.
+    pub(crate) fn is_cached_dir(&self, path: &Path) -> Option<bool> {
+        self.visible_rows
+            .iter()
+            .find(|r| r.path == path)
+            .map(|r| r.is_dir)
     }
 
     #[cfg(test)]

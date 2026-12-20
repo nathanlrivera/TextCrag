@@ -7,6 +7,7 @@ use super::layout::{
 use super::{EditorViewState, EditorViewportContext, EditorViewportOutcome};
 use crate::theme::compact_button;
 use crate::widgets::icons::{icon_button, UiIcon};
+use crate::widgets::menu_and_bars::{menu_row, menu_separator};
 use crag_core::{byte_offset_to_visual_col, ActionId, KeymapRegistry};
 use crag_syntax::FoldRegion;
 use crag_vcs::HunkKind;
@@ -153,11 +154,7 @@ pub(super) fn paint_left_gutter_row(
             let mut b_resp = ui.interact(
                 blame_rect,
                 ui.scope_id().with((id_salt, "blame", line_idx)),
-                if is_committed {
-                    Sense::CLICK
-                } else {
-                    Sense::hover()
-                },
+                Sense::CLICK,
             );
             if is_committed {
                 b_resp = b_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -202,7 +199,45 @@ pub(super) fn paint_left_gutter_row(
             } else {
                 format!("{}\nUncommitted working-tree line", bl.author)
             };
-            b_resp.on_hover_text(hover_text);
+            let b_resp = b_resp.on_hover_text(hover_text);
+            b_resp.context_menu(|ui| {
+                if modal_open {
+                    ui.close();
+                    return;
+                }
+                if is_committed {
+                    if menu_row(ui, None, "Show Commit in Git Log", "", pal) {
+                        outcome.jump_to_commit_oid = Some(bl.oid.clone());
+                        ui.close();
+                    }
+                    menu_separator(ui, pal);
+                    if menu_row(ui, None, "Copy Commit Hash", "", pal) {
+                        outcome.copy_text_with_status = Some((
+                            bl.oid.clone(),
+                            format!("Copied commit hash {}", bl.short_oid),
+                        ));
+                        ui.close();
+                    }
+                    if menu_row(ui, None, "Copy Short Hash", "", pal) {
+                        outcome.copy_text_with_status = Some((
+                            bl.short_oid.clone(),
+                            format!("Copied short hash {}", bl.short_oid),
+                        ));
+                        ui.close();
+                    }
+                    if menu_row(ui, None, "Copy Commit Summary", "", pal) {
+                        outcome.copy_text_with_status =
+                            Some((bl.summary.clone(), "Copied commit summary".to_string()));
+                        ui.close();
+                    }
+                    menu_separator(ui, pal);
+                }
+                let blame_sc = ctx_data.keymap.shortcut_label(ActionId::GitShowBlame);
+                if menu_row(ui, None, "Hide Blame", &blame_sc, pal) {
+                    outcome.dispatched_actions.push(ActionId::GitShowBlame);
+                    ui.close();
+                }
+            });
         }
     } else if pos.is_continuation && blame_width > 0.0 {
         painter.line_segment(

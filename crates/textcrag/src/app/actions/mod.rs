@@ -194,31 +194,33 @@ impl TextCragApp {
     pub(crate) fn execute_action(&mut self, ctx: &egui::Context, action: ActionId) {
         use ActionId::{
             AboutTextCrag, AddNextOccurrence, ClearBookmarks, CloseAllTabs, CloseOtherTabs,
-            CloseProject, CloseTab, CloseUnmodifiedTabs, CollapseAll, CollapseRegion,
-            CommandPalette, CompareFileWithEditor, CompareFiles, CompareWithClipboard,
-            ConvertIndentsToSpaces, ConvertIndentsToTabs, Copy, CopyJsonPath, CopyPathReference,
-            Cut, DeleteDuplicateLines, DeleteLine, DuplicateLineOrSelection, ExitApp, ExpandAll,
+            CloseProject, CloseTab, CloseTabsToLeft, CloseTabsToRight, CloseUnmodifiedTabs,
+            CollapseAll, CollapseRegion, CommandPalette, CompareFileWithEditor, CompareFiles,
+            CompareWithClipboard, ConvertIndentsToSpaces, ConvertIndentsToTabs, Copy,
+            CopyAbsolutePath, CopyFileName, CopyJsonPath, CopyPathReference, CopyPathWithLine, Cut,
+            DeleteDuplicateLines, DeleteLine, DuplicateLineOrSelection, ExitApp, ExpandAll,
             ExpandRegion, ExportFilteredLinesToNewTab, FindInFile, FindInFiles, FindNext, FindPrev,
             FocusEditor, FocusNextSplit, FoldJsonAtCaret, FormatJson, GitBranchesPopup, GitCommit,
             GitFetch, GitInitRepo, GitPull, GitPush, GitRevertLines, GitShowBlame, GitShowHistory,
             GitStashChanges, GitUnstashChanges, GotoFile, GotoLine, LastEditLocation, MinifyJson,
             MoveLineDown, MoveLineUp, MoveToCodeBlockEnd, MoveToCodeBlockStart,
             MoveToMatchingBrace, NavigateBack, NavigateForward, NewDirectory, NewFile,
-            NextBookmark, NextTab, NextVcsChange, OpenFile, OpenFolder, OpenKeymapReference, Paste,
-            PrevBookmark, PrevTab, PrevVcsChange, Redo, ReloadAllFromDisk, ReopenClosedTab,
-            ReplaceInFile, ReplaceInFiles, ResetUiZoom, ReverseLines, Save, SaveAll, SaveAs,
-            SearchAll, SelectAll, SelectAllOccurrences, Settings, SortJsonKeys, SortLinesAsc,
-            SortLinesDesc, SplitDown, SplitRight, StartNewLineBelow, ToggleActiveFileReadOnly,
-            ToggleAutoSave, ToggleBookmark, ToggleCase, ToggleColumnSelectionMode,
-            ToggleCommitPanel, ToggleFindPanel, ToggleFollowTail, ToggleGitPanel,
-            ToggleIndentGuides, ToggleLineComment, ToggleLineNumbers, ToggleMarkdownPreview,
-            ToggleNavigationBar, ToggleProjectPanel, ToggleShowWhitespaces, ToggleSoftWrap,
-            ToggleStatusBar, Undo, UnselectOccurrence, Unsplit, ZoomInUi, ZoomOutUi,
+            NextBookmark, NextTab, NextVcsChange, OpenFile, OpenFolder, OpenInTerminal,
+            OpenKeymapReference, Paste, PrevBookmark, PrevTab, PrevVcsChange, Redo,
+            ReloadAllFromDisk, ReopenClosedTab, ReplaceInFile, ReplaceInFiles, ResetUiZoom,
+            RevealInFileManager, RevealInProject, ReverseLines, Save, SaveAll, SaveAs, SearchAll,
+            SelectAll, SelectAllOccurrences, Settings, SortJsonKeys, SortLinesAsc, SortLinesDesc,
+            SplitDown, SplitRight, StartNewLineBelow, ToggleActiveFileReadOnly, ToggleAutoSave,
+            ToggleBookmark, ToggleCase, ToggleColumnSelectionMode, ToggleCommitPanel,
+            ToggleFindPanel, ToggleFollowTail, ToggleGitPanel, ToggleIndentGuides,
+            ToggleLineComment, ToggleLineNumbers, ToggleMarkdownPreview, ToggleNavigationBar,
+            ToggleProjectPanel, ToggleShowWhitespaces, ToggleSoftWrap, ToggleStatusBar, Undo,
+            UnselectOccurrence, Unsplit, ZoomInUi, ZoomOutUi,
         };
 
         match action {
             NewFile | NewDirectory | OpenFile | OpenFolder | CloseProject | Save | SaveAs
-            | SaveAll | ReloadAllFromDisk | ExitApp => {
+            | SaveAll | ReloadAllFromDisk | RevealInFileManager | OpenInTerminal | ExitApp => {
                 self.execute_file_action(ctx, action);
             }
 
@@ -228,6 +230,9 @@ impl TextCragApp {
             | Copy
             | Paste
             | CopyPathReference
+            | CopyAbsolutePath
+            | CopyFileName
+            | CopyPathWithLine
             | SelectAll
             | DuplicateLineOrSelection
             | DeleteLine
@@ -273,6 +278,8 @@ impl TextCragApp {
             | PrevTab
             | CloseTab
             | CloseOtherTabs
+            | CloseTabsToRight
+            | CloseTabsToLeft
             | CloseAllTabs
             | CloseUnmodifiedTabs
             | ReopenClosedTab
@@ -287,6 +294,7 @@ impl TextCragApp {
             | NavigateBack
             | NavigateForward
             | LastEditLocation
+            | RevealInProject
             | MoveToMatchingBrace
             | MoveToCodeBlockStart
             | MoveToCodeBlockEnd

@@ -160,6 +160,30 @@ impl TextCragApp {
                 self.refresh_git_state();
                 self.runtime.status_msg = format!("Reloaded {n} clean buffer(s) from disk");
             }
+            ActionId::RevealInFileManager => {
+                let target = self
+                    .active_buffer_id()
+                    .and_then(|bid| self.workspace.vfs.get(bid))
+                    .and_then(|b| b.path.clone())
+                    .or_else(|| self.workspace.project_root.clone());
+                if let Some(path) = target {
+                    self.reveal_path_in_file_manager(&path);
+                } else {
+                    self.runtime.status_msg = "No file or project folder open to reveal".into();
+                }
+            }
+            ActionId::OpenInTerminal => {
+                let target = self
+                    .active_buffer_id()
+                    .and_then(|bid| self.workspace.vfs.get(bid))
+                    .and_then(|b| b.path.clone())
+                    .or_else(|| self.workspace.project_root.clone());
+                if let Some(path) = target {
+                    self.open_path_in_terminal(&path);
+                } else {
+                    self.runtime.status_msg = "No file or project folder open for terminal".into();
+                }
+            }
             ActionId::ExitApp => {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }

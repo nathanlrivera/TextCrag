@@ -485,6 +485,8 @@ pub(crate) struct EditorViewportOutcome {
     pub(crate) toggle_follow_tail: bool,
     pub(crate) export_filtered_to_tab: bool,
     pub(crate) toggle_bookmark_line: Option<usize>,
+    pub(crate) copy_path_with_line: Option<usize>,
+    pub(crate) copy_text_with_status: Option<(String, String)>,
     pub(crate) dispatched_actions: Vec<ActionId>,
 }
 
@@ -808,22 +810,47 @@ pub(crate) fn show_editor_viewport(
         )
     };
 
-    // Move caret on right-click (when no selection is active)
-    if !modal_open && resp.secondary_clicked() && view.carets.primary().is_empty() {
-        if let Some(pos) = resp.interact_pointer_pos() {
-            if pos.x >= text_rect.min.x && pos.x <= text_rect.max.x && pos.y >= text_rect.min.y {
-                let (line_idx, col, _) = hit_test(pos);
-                let char_pos = buf.line_col_to_char(line_idx, col);
-                let col_mode = view.carets.column_mode;
-                view.carets = CaretSet::from_carets(vec![Caret::point(char_pos)], 0, col_mode);
-                outcome.caret_moved = true;
+    // Track right-click target zone (LineGutter vs TextArea) and move caret only in TextArea
+    let ctx_zone_key = resp.id.with("editor_ctx_zone");
+    if !modal_open && resp.secondary_clicked() {
+        let clicked_zone = match resp.interact_pointer_pos() {
+            Some(pos) if pos.x < text_rect.min.x => {
+                let (line_idx, _, _) = hit_test(pos);
+                keyboard_and_menus::EditorContextZone::LineGutter(line_idx)
             }
-        }
+            Some(pos) => {
+                if view.carets.primary().is_empty()
+                    && pos.x <= text_rect.max.x
+                    && pos.y >= text_rect.min.y
+                {
+                    let (line_idx, col, _) = hit_test(pos);
+                    let char_pos = buf.line_col_to_char(line_idx, col);
+                    let col_mode = view.carets.column_mode;
+                    view.carets = CaretSet::from_carets(vec![Caret::point(char_pos)], 0, col_mode);
+                    outcome.caret_moved = true;
+                }
+                keyboard_and_menus::EditorContextZone::TextArea
+            }
+            None => keyboard_and_menus::EditorContextZone::TextArea,
+        };
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(ctx_zone_key, clicked_zone));
     }
 
     // Editor Right-Click Context Menu
     if !ctx_data.compact_embed {
-        show_editor_context_menu(&resp, view, ctx_data, &mut outcome);
+        let zone = ui
+            .ctx()
+            .data(|d| d.get_temp::<keyboard_and_menus::EditorContextZone>(ctx_zone_key))
+            .unwrap_or(keyboard_and_menus::EditorContextZone::TextArea);
+        show_editor_context_menu(
+            &resp,
+            view,
+            buf.path.is_some(),
+            zone,
+            ctx_data,
+            &mut outcome,
+        );
     }
 
     if !modal_open {

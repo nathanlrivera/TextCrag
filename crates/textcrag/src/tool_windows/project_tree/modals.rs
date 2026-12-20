@@ -1,7 +1,10 @@
 //! Modal dialogs for file and directory CRUD operations in the `Project` panel,
 //! built on the shared [`ModalDialog`] chrome.
 
-use super::model::{normalize_tree_path, remap_tree_path, validate_non_existing_target};
+use super::model::{
+    copy_dir_recursive, delete_single_path, file_name_lossy, normalize_tree_path, remap_tree_path,
+    validate_non_existing_target,
+};
 use super::{ProjectTreeOutcome, ProjectTreeState};
 use crate::popups::code_popups::{paint_modal_footer, ModalDialog};
 use crate::theme::{dialog_button, ThemePalette};
@@ -20,6 +23,7 @@ pub(crate) enum FileOpModal {
     Copy { target: PathBuf, dest_name: String },
     Move { target: PathBuf, dest_path: String },
     ConfirmDelete { target: PathBuf },
+    ConfirmDeleteMultiple { targets: Vec<PathBuf> },
 }
 
 impl FileOpModal {
@@ -31,6 +35,7 @@ impl FileOpModal {
             Self::Copy { .. } => "Copy File",
             Self::Move { .. } => "Move File",
             Self::ConfirmDelete { .. } => "Delete File",
+            Self::ConfirmDeleteMultiple { .. } => "Delete Items",
         }
     }
 }
@@ -339,6 +344,62 @@ impl ProjectTreeState {
                             edit_id: None,
                         }
                     }
+                    FileOpModal::ConfirmDeleteMultiple { targets } => {
+                        ui.label(
+                            egui::RichText::new(format!("Delete {} items?", targets.len()))
+                                .size(pal.m.font_md),
+                        );
+                        ui.add_space(4.0);
+                        for t in targets.iter().take(5) {
+                            let name = file_name_lossy(t);
+                            ui.label(
+                                egui::RichText::new(format!("  • {name}"))
+                                    .size(pal.m.font_sm)
+                                    .color(pal.text_primary),
+                            );
+                        }
+                        if targets.len() > 5 {
+                            ui.label(
+                                egui::RichText::new(format!("  … +{} more", targets.len() - 5))
+                                    .size(pal.m.font_sm)
+                                    .color(pal.text_muted),
+                            );
+                        }
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(
+                                "(This action permanently deletes the items from disk)",
+                            )
+                            .size(pal.m.font_sm)
+                            .color(pal.text_muted),
+                        );
+                        if let Some(ref err) = error_msg {
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new(err)
+                                    .size(pal.m.font_sm)
+                                    .color(pal.error_color),
+                            );
+                        }
+                        let decision = paint_modal_footer(ui, |ui| {
+                            let cancel_clicked = dialog_button(ui, "Cancel", false, pal).clicked();
+                            let delete_clicked = dialog_button(ui, "Delete", true, pal).clicked();
+                            if cancel_clicked {
+                                Some(ModalDecision::Cancel)
+                            } else if delete_clicked
+                                || (enter && !ui.ctx().egui_wants_keyboard_input())
+                            {
+                                Some(ModalDecision::Confirm)
+                            } else {
+                                None
+                            }
+                        });
+                        NamePromptOutcome {
+                            decision,
+                            refocus_input: false,
+                            edit_id: None,
+                        }
+                    }
                 }
             });
 
@@ -349,7 +410,7 @@ impl ProjectTreeState {
             match prompt_out.decision {
                 Some(ModalDecision::Cancel) => keep = false,
                 Some(ModalDecision::Confirm) => {
-                    match &modal {
+                    match &mut modal {
                         FileOpModal::NewFile { parent_dir, name } => {
                             let target = parent_dir.join(name.trim());
                             if let Err(err) = validate_non_existing_target(&target) {
@@ -422,15 +483,32 @@ impl ProjectTreeState {
                                 if let Err(err) = validate_non_existing_target(&dest) {
                                     error_msg = Some(err);
                                 } else {
-                                    match fs::copy(target.as_path(), &dest) {
-                                        Ok(_) => {
-                                            outcome.open_file = Some(dest);
-                                            outcome.refresh_git = true;
-                                            self.invalidate_dir_cache();
-                                            keep = false;
+                                    let is_dir = fs::symlink_metadata(target.as_path())
+                                        .is_ok_and(|m| m.file_type().is_dir());
+                                    if is_dir {
+                                        match copy_dir_recursive(target.as_path(), &dest) {
+                                            Ok(()) => {
+                                                outcome.copied_dir = Some(dest);
+                                                outcome.refresh_git = true;
+                                                self.invalidate_dir_cache();
+                                                keep = false;
+                                            }
+                                            Err(err) => {
+                                                error_msg = Some(err);
+                                            }
                                         }
-                                        Err(err) => {
-                                            error_msg = Some(format!("Copy failed: {err}"));
+                                    } else {
+                                        match fs::copy(target.as_path(), &dest) {
+                                            Ok(_) => {
+                                                outcome.created_file = Some(dest.clone());
+                                                outcome.open_file = Some(dest);
+                                                outcome.refresh_git = true;
+                                                self.invalidate_dir_cache();
+                                                keep = false;
+                                            }
+                                            Err(err) => {
+                                                error_msg = Some(format!("Copy failed: {err}"));
+                                            }
                                         }
                                     }
                                 }
@@ -469,18 +547,7 @@ impl ProjectTreeState {
                         }
                         FileOpModal::ConfirmDelete { target } => {
                             let canon_target = canonicalize_loose(target.as_path());
-                            let del_res = match fs::symlink_metadata(target.as_path()) {
-                                Ok(meta) if meta.file_type().is_symlink() => {
-                                    fs::remove_file(target.as_path())
-                                        .or_else(|_| fs::remove_dir(target.as_path()))
-                                }
-                                Ok(meta) if meta.file_type().is_dir() => {
-                                    fs::remove_dir_all(target.as_path())
-                                }
-                                Ok(_) => fs::remove_file(target.as_path()),
-                                Err(err) => Err(err),
-                            };
-                            match del_res {
+                            match delete_single_path(target.as_path()) {
                                 Ok(()) => {
                                     self.prune_deleted_target(target.as_path(), &canon_target);
                                     // Do not read file contents into memory prior to deletion
@@ -493,6 +560,40 @@ impl ProjectTreeState {
                                 Err(err) => {
                                     error_msg = Some(format!("Delete failed: {err}"));
                                 }
+                            }
+                        }
+                        FileOpModal::ConfirmDeleteMultiple { targets } => {
+                            let mut deleted = Vec::new();
+                            let mut remaining = Vec::new();
+                            let mut first_err = None;
+                            for target in targets.drain(..) {
+                                let canon_target = canonicalize_loose(target.as_path());
+                                match delete_single_path(target.as_path()) {
+                                    Ok(()) => {
+                                        self.prune_deleted_target(target.as_path(), &canon_target);
+                                        deleted.push(target);
+                                    }
+                                    Err(err) => {
+                                        if first_err.is_none() {
+                                            first_err = Some(format!(
+                                                "Delete failed for {}: {err}",
+                                                file_name_lossy(&target)
+                                            ));
+                                        }
+                                        remaining.push(target);
+                                    }
+                                }
+                            }
+                            *targets = remaining;
+                            if !deleted.is_empty() {
+                                outcome.deleted_files.extend(deleted);
+                                outcome.refresh_git = true;
+                                self.invalidate_dir_cache();
+                            }
+                            if let Some(err) = first_err {
+                                error_msg = Some(err);
+                            } else {
+                                keep = false;
                             }
                         }
                     }

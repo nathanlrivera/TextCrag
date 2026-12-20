@@ -10,7 +10,8 @@ mod titlebar;
 mod tests;
 
 pub(crate) use bars::{
-    show_navigation_bar, show_status_bar, StatusBarAction, StatusBarContext, StatusBarImageInfo,
+    show_navigation_bar, show_status_bar, NavBarAction, StatusBarAction, StatusBarContext,
+    StatusBarImageInfo,
 };
 pub(crate) use menu_bar::{show_menu_bar, MenuBarContext, MenuBarOutput};
 #[cfg(any(target_os = "macos", test))]

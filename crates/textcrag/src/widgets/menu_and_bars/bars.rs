@@ -5,6 +5,7 @@ use super::{
     compact_pill_menu_button, menu_header, menu_icon_row, menu_row, menu_separator,
     status_bar_pill_button,
 };
+use crate::platform_shell::{reveal_in_os_label, CopyPathKind};
 use crate::theme::{font_ui_medium, ThemePalette};
 use crate::widgets::icons::{paint_file_or_image_icon, paint_icon, UiIcon};
 use crate::widgets::image_viewer::format_byte_size;
@@ -143,14 +144,252 @@ fn paint_status_sep(ui: &mut Ui, pal: &ThemePalette) {
     );
 }
 
+/// Actions emitted by a single frame of [`show_navigation_bar`].
+#[derive(Debug, Default)]
+pub(crate) struct NavBarAction {
+    pub(crate) open_file: Option<PathBuf>,
+    pub(crate) copy_path: Option<(PathBuf, CopyPathKind)>,
+    pub(crate) reveal_in_project: Option<PathBuf>,
+    pub(crate) reveal_in_os: Option<PathBuf>,
+    pub(crate) open_in_terminal: Option<PathBuf>,
+    pub(crate) find_in_folder: Option<PathBuf>,
+    pub(crate) new_file_in_dir: Option<PathBuf>,
+    pub(crate) new_dir_in_dir: Option<PathBuf>,
+}
+
+struct BreadcrumbMenuSpec<'a> {
+    path: &'a Path,
+    is_dir: bool,
+    is_root: bool,
+    popup_id: Option<egui::Id>,
+}
+
+fn close_breadcrumb_menu(ui: &Ui, popup_id: Option<egui::Id>) {
+    match popup_id {
+        Some(id) => egui::Popup::close_id(ui.ctx(), id),
+        None => ui.close(),
+    }
+}
+
+fn render_breadcrumb_context_menu_items(
+    ui: &mut Ui,
+    spec: &BreadcrumbMenuSpec<'_>,
+    pal: &ThemePalette,
+    act: &mut NavBarAction,
+) {
+    let BreadcrumbMenuSpec {
+        path,
+        is_dir,
+        is_root,
+        popup_id,
+    } = *spec;
+    if menu_row(ui, None, "Copy Path", "", pal) {
+        act.copy_path = Some((path.to_path_buf(), CopyPathKind::Absolute));
+        close_breadcrumb_menu(ui, popup_id);
+    }
+    if !is_root && menu_row(ui, None, "Copy Relative Path", "", pal) {
+        act.copy_path = Some((path.to_path_buf(), CopyPathKind::Relative));
+        close_breadcrumb_menu(ui, popup_id);
+    }
+    if menu_row(ui, None, "Copy Name", "", pal) {
+        act.copy_path = Some((path.to_path_buf(), CopyPathKind::FileName));
+        close_breadcrumb_menu(ui, popup_id);
+    }
+    menu_separator(ui, pal);
+    if menu_row(ui, None, "Reveal in Project Panel", "", pal) {
+        act.reveal_in_project = Some(path.to_path_buf());
+        close_breadcrumb_menu(ui, popup_id);
+    }
+    if menu_row(ui, None, reveal_in_os_label(), "", pal) {
+        act.reveal_in_os = Some(path.to_path_buf());
+        close_breadcrumb_menu(ui, popup_id);
+    }
+    if is_dir {
+        menu_separator(ui, pal);
+        if menu_row(ui, None, "Find in Folder...", "", pal) {
+            act.find_in_folder = Some(path.to_path_buf());
+            close_breadcrumb_menu(ui, popup_id);
+        }
+        if menu_row(ui, None, "New File...", "", pal) {
+            act.new_file_in_dir = Some(path.to_path_buf());
+            close_breadcrumb_menu(ui, popup_id);
+        }
+        if menu_row(ui, None, "New Directory...", "", pal) {
+            act.new_dir_in_dir = Some(path.to_path_buf());
+            close_breadcrumb_menu(ui, popup_id);
+        }
+        if menu_row(ui, None, "Open in Terminal", "", pal) {
+            act.open_in_terminal = Some(path.to_path_buf());
+            close_breadcrumb_menu(ui, popup_id);
+        }
+    }
+}
+
+struct DirBreadcrumbPillSpec<'a> {
+    label: &'a str,
+    path: &'a Path,
+    is_root: bool,
+    h: f32,
+    pad_x: f32,
+}
+
+fn paint_dir_breadcrumb_pill(
+    ui: &mut Ui,
+    spec: &DirBreadcrumbPillSpec<'_>,
+    pal: &ThemePalette,
+    act: &mut NavBarAction,
+) {
+    let font = FontId::proportional(pal.m.font_sm);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(spec.label.to_string(), font, Color32::PLACEHOLDER);
+    let btn_w = (galley.size().x + spec.pad_x * 2.0).round();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(btn_w, spec.h), Sense::click());
+
+    let drop_id = resp.id.with("dir_dropdown");
+    let ctx_id = resp.id.with("ctx_menu");
+    let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
+
+    let drop_cmd = (resp.clicked() && !modal_open).then(|| {
+        egui::Popup::close_id(ui.ctx(), ctx_id);
+        egui::SetOpenCommand::Bool(!egui::Popup::is_id_open(ui.ctx(), drop_id))
+    });
+    let ctx_cmd = (resp.secondary_clicked() && !modal_open).then(|| {
+        egui::Popup::close_id(ui.ctx(), drop_id);
+        egui::SetOpenCommand::Bool(true)
+    });
+
+    let is_open = !modal_open
+        && (egui::Popup::is_id_open(ui.ctx(), drop_id)
+            || egui::Popup::is_id_open(ui.ctx(), ctx_id));
+    let text_col = if is_open {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(pal.control_radius),
+            pal.header_focused,
+        );
+        pal.header_fg(true)
+    } else if resp.hovered() {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(pal.control_radius),
+            pal.stripe_hover,
+        );
+        pal.text_bright
+    } else {
+        pal.text_muted
+    };
+    ui.painter().galley(
+        Pos2::new(
+            (rect.center().x - galley.size().x * 0.5).round(),
+            (rect.center().y - galley.size().y * 0.5).round(),
+        ),
+        galley,
+        text_col,
+    );
+
+    egui::Popup::from_response(&resp)
+        .id(drop_id)
+        .open_memory(drop_cmd)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            if modal_open {
+                egui::Popup::close_id(ui.ctx(), drop_id);
+                return;
+            }
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let menu_cache_id = egui::Id::unique(("nav_bar_dir_menu", spec.path));
+            let now = Instant::now();
+            let cached_entries = ui
+                .ctx()
+                .data(|d| d.get_temp::<(Instant, Arc<[(PathBuf, String, bool)]>)>(menu_cache_id));
+            let entries: Arc<[(PathBuf, String, bool)]> = match cached_entries {
+                Some((ts, list)) if now.duration_since(ts) < Duration::from_secs(1) => list,
+                _ => {
+                    let mut raw: Vec<(PathBuf, bool)> = std::fs::read_dir(spec.path)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| {
+                            let is_d = e
+                                .file_type()
+                                .map_or_else(|_| e.path().is_dir(), |ft| ft.is_dir());
+                            (e.path(), is_d)
+                        })
+                        .collect();
+                    raw.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                    let trimmed: Arc<[(PathBuf, String, bool)]> = raw
+                        .into_iter()
+                        .take(40)
+                        .map(|(p, is_d)| {
+                            let name = p
+                                .file_name()
+                                .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+                            (p, name, is_d)
+                        })
+                        .collect::<Vec<_>>()
+                        .into();
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(menu_cache_id, (now, Arc::clone(&trimmed)));
+                    });
+                    trimmed
+                }
+            };
+            for (p, n, is_d) in entries.iter() {
+                let clicked = if *is_d {
+                    menu_icon_row(
+                        ui,
+                        Some((UiIcon::Folder, pal.folder_color)),
+                        None,
+                        n,
+                        "",
+                        pal,
+                    )
+                } else {
+                    let lang = LanguageId::detect(Some(p), "");
+                    menu_icon_row(ui, None, Some(lang), n, "", pal)
+                };
+                if clicked {
+                    if !*is_d && p.is_file() {
+                        act.open_file = Some(p.clone());
+                    }
+                    egui::Popup::close_id(ui.ctx(), drop_id);
+                }
+            }
+        });
+
+    egui::Popup::from_response(&resp)
+        .id(ctx_id)
+        .open_memory(ctx_cmd)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            if modal_open {
+                egui::Popup::close_id(ui.ctx(), ctx_id);
+                return;
+            }
+            ui.spacing_mut().item_spacing.y = 0.0;
+            render_breadcrumb_context_menu_items(
+                ui,
+                &BreadcrumbMenuSpec {
+                    path: spec.path,
+                    is_dir: true,
+                    is_root: spec.is_root,
+                    popup_id: Some(ctx_id),
+                },
+                pal,
+                act,
+            );
+        });
+}
+
 /// Renders the Breadcrumb Navigation Bar (`project > src > file.rs`).
 pub(crate) fn show_navigation_bar(
     ui: &mut Ui,
     project_root: Option<&Path>,
     active_file: Option<&Path>,
     pal: &ThemePalette,
-) -> Option<PathBuf> {
-    let mut open_file_req = None;
+) -> NavBarAction {
+    let mut act = NavBarAction::default();
     let bar_rect = ui.max_rect();
     ui.painter().line_segment(
         [
@@ -209,76 +448,20 @@ pub(crate) fn show_navigation_bar(
                     );
                 }
                 if seg.is_dir {
+                    let is_root = idx == 0;
                     ui.push_id(idx, |ui| {
-                        compact_pill_menu_button(ui, &seg.label, crumb_h, crumb_pad, pal, |ui| {
-                            let menu_cache_id = egui::Id::unique(("nav_bar_dir_menu", &seg.path));
-                            let now = Instant::now();
-                            let cached_entries = ui.ctx().data(|d| {
-                                d.get_temp::<(Instant, Arc<[(PathBuf, String, bool)]>)>(
-                                    menu_cache_id,
-                                )
-                            });
-                            let entries: Arc<[(PathBuf, String, bool)]> = match cached_entries {
-                                Some((ts, list))
-                                    if now.duration_since(ts) < Duration::from_secs(1) =>
-                                {
-                                    list
-                                }
-                                _ => {
-                                    let mut raw: Vec<(PathBuf, bool)> =
-                                        std::fs::read_dir(&seg.path)
-                                            .into_iter()
-                                            .flatten()
-                                            .flatten()
-                                            .map(|e| {
-                                                let is_d = e.file_type().map_or_else(
-                                                    |_| e.path().is_dir(),
-                                                    |ft| ft.is_dir(),
-                                                );
-                                                (e.path(), is_d)
-                                            })
-                                            .collect();
-                                    raw.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-                                    let trimmed: Arc<[(PathBuf, String, bool)]> = raw
-                                        .into_iter()
-                                        .take(40)
-                                        .map(|(p, is_d)| {
-                                            let name =
-                                                p.file_name().map_or_else(String::new, |s| {
-                                                    s.to_string_lossy().into_owned()
-                                                });
-                                            (p, name, is_d)
-                                        })
-                                        .collect::<Vec<_>>()
-                                        .into();
-                                    ui.ctx().data_mut(|d| {
-                                        d.insert_temp(menu_cache_id, (now, Arc::clone(&trimmed)));
-                                    });
-                                    trimmed
-                                }
-                            };
-                            for (p, n, is_d) in entries.iter() {
-                                let clicked = if *is_d {
-                                    menu_icon_row(
-                                        ui,
-                                        Some((UiIcon::Folder, pal.folder_color)),
-                                        None,
-                                        n,
-                                        "",
-                                        pal,
-                                    )
-                                } else {
-                                    let lang = LanguageId::detect(Some(p), "");
-                                    menu_icon_row(ui, None, Some(lang), n, "", pal)
-                                };
-                                if clicked {
-                                    if !*is_d && p.is_file() {
-                                        open_file_req = Some(p.clone());
-                                    }
-                                    ui.close();
-                                }
-                            }
-                        });
+                        paint_dir_breadcrumb_pill(
+                            ui,
+                            &DirBreadcrumbPillSpec {
+                                label: &seg.label,
+                                path: &seg.path,
+                                is_root,
+                                h: crumb_h,
+                                pad_x: crumb_pad,
+                            },
+                            pal,
+                            &mut act,
+                        );
                     });
                 } else {
                     let lang = LanguageId::detect(Some(&seg.path), "");
@@ -288,7 +471,14 @@ pub(crate) fn show_navigation_bar(
                         .painter()
                         .layout_no_wrap(seg.label.clone(), font, pal.text_bright);
                     let w = crumb_pad + ic_sz + 6.0 + g.size().x + crumb_pad;
-                    let (r, _) = ui.allocate_exact_size(Vec2::new(w, crumb_h), Sense::hover());
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, crumb_h), Sense::click());
+                    if resp.hovered() {
+                        ui.painter().rect_filled(
+                            r,
+                            CornerRadius::same(pal.control_radius),
+                            pal.stripe_hover,
+                        );
+                    }
                     paint_file_or_image_icon(
                         ui.painter(),
                         Pos2::new(r.min.x + crumb_pad + ic_sz * 0.5, r.center().y),
@@ -305,6 +495,25 @@ pub(crate) fn show_navigation_bar(
                         g,
                         Color32::TRANSPARENT,
                     );
+                    let modal_open = crate::theme::app_modal_open_this_pass(&resp.ctx);
+                    resp.context_menu(|ui| {
+                        if modal_open {
+                            ui.close();
+                            return;
+                        }
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        render_breadcrumb_context_menu_items(
+                            ui,
+                            &BreadcrumbMenuSpec {
+                                path: &seg.path,
+                                is_dir: false,
+                                is_root: false,
+                                popup_id: None,
+                            },
+                            pal,
+                            &mut act,
+                        );
+                    });
                 }
             }
         } else if let Some(file) = active_file {
@@ -312,7 +521,7 @@ pub(crate) fn show_navigation_bar(
         }
     }
 
-    open_file_req
+    act
 }
 
 /// Read-only status-bar metadata shown when the active tab is displaying a pure image preview.

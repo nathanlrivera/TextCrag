@@ -2,6 +2,7 @@
 
 mod actions_and_editing;
 mod async_workers_and_git;
+mod context_menus;
 mod diff_inline_edits;
 mod diff_merge_tabs;
 mod editing_and_navigation;

@@ -189,3 +189,144 @@ pub fn is_path_inside_git_workdir(path: &Path, workdir: &Path) -> bool {
     }
     true
 }
+
+/// Strips Windows verbatim prefixes (`\\?\` / `\\?\UNC\`) and normalizes `.` / `..` segments
+/// without issuing OS syscalls, preserving native path separators.
+pub fn format_copy_absolute_path(path: &Path) -> String {
+    if path.as_os_str().is_empty() {
+        return String::new();
+    }
+    lexical_normalize_path(path).to_string_lossy().into_owned()
+}
+
+fn relative_suffix_lexical(path: &Path, root: &Path) -> Option<String> {
+    if path.as_os_str().is_empty() || root.as_os_str().is_empty() {
+        return None;
+    }
+    let norm_path = lexical_normalize_path(path);
+    let norm_root = lexical_normalize_path(root);
+    let mut p_comps = norm_path.components();
+    let mut had_root_comp = false;
+    for rc in norm_root.components() {
+        had_root_comp = true;
+        let pc = p_comps.next()?;
+        if !components_equal(pc, rc) {
+            return None;
+        }
+    }
+    if !had_root_comp {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for rem in p_comps {
+        match rem {
+            Component::Normal(seg) => parts.push(seg.to_string_lossy().into_owned()),
+            Component::ParentDir => return None,
+            Component::Prefix(_) | Component::RootDir | Component::CurDir => {}
+        }
+    }
+    if parts.is_empty() {
+        Some(".".to_string())
+    } else {
+        Some(parts.join("/"))
+    }
+}
+
+/// Formats `path` relative to `project_root` using POSIX `/` separators when contained inside
+/// `project_root` (matching case-insensitively on Windows and stripping `\\?\` prefixes).
+/// Falls back to `canonicalize_loose` for symlinked roots, and to [`format_copy_absolute_path`]
+/// when `project_root` is `None` or does not contain `path`.
+pub fn format_copy_relative_path(path: &Path, project_root: Option<&Path>) -> String {
+    if path.as_os_str().is_empty() {
+        return String::new();
+    }
+    if let Some(root) = project_root {
+        if let Some(rel) = relative_suffix_lexical(path, root) {
+            return rel;
+        }
+        let canon_path = canonicalize_loose(path);
+        let canon_root = canonicalize_loose(root);
+        if let Some(rel) = relative_suffix_lexical(&canon_path, &canon_root) {
+            return rel;
+        }
+    }
+    format_copy_absolute_path(path)
+}
+
+/// Formats `path` with a 1-based line suffix (`<relative-or-absolute>:<line>`).
+pub fn format_copy_path_with_line(
+    path: &Path,
+    project_root: Option<&Path>,
+    line_1based: usize,
+) -> String {
+    format!(
+        "{}:{}",
+        format_copy_relative_path(path, project_root),
+        line_1based.max(1)
+    )
+}
+
+/// Returns the final filename component of `path`, falling back to [`format_copy_absolute_path`].
+pub fn format_copy_file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || format_copy_absolute_path(path),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_copy_helpers_cover_relative_outside_line_and_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let file = root.join("src").join("sub").join("main.rs");
+        fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
+        fs::write(&file, "fn main() {}\n").expect("write");
+
+        assert_eq!(
+            format_copy_relative_path(&file, Some(root)),
+            "src/sub/main.rs"
+        );
+        assert_eq!(format_copy_relative_path(root, Some(root)), ".");
+        assert_eq!(
+            format_copy_path_with_line(&file, Some(root), 42),
+            "src/sub/main.rs:42"
+        );
+        assert_eq!(
+            format_copy_path_with_line(&file, Some(root), 0),
+            "src/sub/main.rs:1"
+        );
+        assert_eq!(format_copy_file_name(&file), "main.rs");
+
+        let other = tempfile::tempdir().expect("other tempdir");
+        let outside = other.path().join("ext.txt");
+        let rel_outside = format_copy_relative_path(&outside, Some(root));
+        assert_eq!(rel_outside, format_copy_absolute_path(&outside));
+        assert_eq!(
+            format_copy_relative_path(&outside, None),
+            format_copy_absolute_path(&outside)
+        );
+        assert_eq!(format_copy_absolute_path(Path::new("")), "");
+        assert_eq!(format_copy_relative_path(Path::new(""), Some(root)), "");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn format_copy_helpers_strip_verbatim_and_match_case_on_windows() {
+        let verbatim = Path::new(r"\\?\C:\Repo\src\lib.rs");
+        let root_lower = Path::new(r"c:\repo");
+        assert_eq!(format_copy_absolute_path(verbatim), r"C:\Repo\src\lib.rs");
+        assert_eq!(
+            format_copy_relative_path(verbatim, Some(root_lower)),
+            "src/lib.rs"
+        );
+        assert_eq!(
+            format_copy_path_with_line(verbatim, Some(root_lower), 7),
+            "src/lib.rs:7"
+        );
+        assert_eq!(format_copy_file_name(verbatim), "lib.rs");
+    }
+}

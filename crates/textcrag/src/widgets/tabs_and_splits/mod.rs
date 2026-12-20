@@ -3,12 +3,13 @@
 //! Pin icon, LRU tab limit eviction, `Alt+Click ×` Close Others, `Middle-Click` Close, Tab Placement `None`..`Top`).
 
 use crate::app::{CachedBufferLanguage, ImageCacheState};
+use crate::platform_shell::{reveal_in_os_label, CopyPathKind};
 use crate::popups::diff_and_merge::{DiffTabState, MergeTabState};
 use crate::theme::{font_ui_medium, ThemePalette};
 use crate::widgets::editor_viewport::EditorViewState;
 use crate::widgets::icons::{paint_file_icon, paint_icon, paint_image_file_icon, UiIcon};
 use crate::widgets::image_viewer::{detect_image_format_from_path, ImageFormatKind};
-use crate::widgets::menu_and_bars::{menu_row, menu_separator};
+use crate::widgets::menu_and_bars::{menu_row, menu_separator, menu_submenu};
 use crag_core::{BufferId, TextBuffer, WorkspaceVfs};
 use crag_syntax::LanguageId;
 use crag_vcs::FileVcsStatus;
@@ -585,13 +586,26 @@ pub(crate) struct TabBarAction {
     pub(crate) activate_tab: Option<usize>,
     pub(crate) close_tab: Option<usize>,
     pub(crate) close_others: Option<usize>,
+    pub(crate) close_tabs_to_right: Option<usize>,
+    pub(crate) close_tabs_to_left: Option<usize>,
     pub(crate) close_all: bool,
     pub(crate) close_unmodified: bool,
+    pub(crate) reopen_closed_tab: bool,
+    pub(crate) new_file: bool,
     pub(crate) reorder_tab: Option<(usize, usize)>,
     pub(crate) split_right: bool,
     pub(crate) split_down: bool,
+    pub(crate) unsplit: bool,
+    pub(crate) copy_path: Option<(usize, CopyPathKind)>,
+    pub(crate) reveal_in_project: Option<usize>,
+    pub(crate) reveal_in_os: Option<usize>,
+    pub(crate) reload_tab: Option<usize>,
+    pub(crate) toggle_read_only: Option<usize>,
     pub(crate) compare_file_with_editor: bool,
     pub(crate) compare_with_clipboard: bool,
+    pub(crate) git_show_diff: Option<usize>,
+    pub(crate) git_show_blame: Option<usize>,
+    pub(crate) git_revert_file: Option<usize>,
     pub(crate) show_git_history: Option<usize>,
 }
 
@@ -608,7 +622,10 @@ pub(crate) struct TabBarContext<'a> {
     pub(crate) diff_tabs: &'a HashMap<DiffTabId, DiffTabState>,
     pub(crate) merge_tabs: &'a HashMap<MergeTabId, MergeTabState>,
     pub(crate) vcs_statuses: &'a HashMap<PathBuf, FileVcsStatus>,
+    pub(crate) project_root: Option<&'a Path>,
     pub(crate) git_workdir: Option<&'a Path>,
+    pub(crate) has_splits: bool,
+    pub(crate) can_reopen_closed_tab: bool,
     pub(crate) keymap: Option<&'a crag_core::KeymapRegistry>,
     pub(crate) pal: &'a ThemePalette,
 }
@@ -641,6 +658,10 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
         image_is_svg: Option<bool>,
         tooltip_opt: Option<String>,
         is_diff_tab: bool,
+        has_file_path: bool,
+        is_in_project: bool,
+        is_read_only: bool,
+        vcs_status: FileVcsStatus,
         can_show_git_history: bool,
         galley: Arc<egui::Galley>,
         tab_w: f32,
@@ -692,6 +713,10 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                     image_is_svg,
                     tooltip_opt,
                     is_diff_tab,
+                    has_file_path,
+                    is_in_project,
+                    is_read_only,
+                    vcs_status,
                     can_show_git_history,
                 ) =
                     match tab.kind {
@@ -735,6 +760,14 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                             } else {
                                 pal.text_muted
                             };
+                            let has_file_path = buf.path.is_some();
+                            let is_in_project = ctx
+                                .project_root
+                                .zip(buf.path.as_deref())
+                                .is_some_and(|(root, p)| {
+                                    crag_core::is_path_inside_git_workdir(p, root)
+                                        || p.starts_with(root)
+                                });
                             let can_history = ctx.git_workdir.zip(buf.path.as_deref()).is_some_and(
                                 |(workdir, p)| crag_core::is_path_inside_git_workdir(p, workdir),
                             );
@@ -746,6 +779,10 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                                 image_is_svg,
                                 None::<String>,
                                 false,
+                                has_file_path,
+                                is_in_project,
+                                buf.read_only,
+                                vcs,
                                 can_history,
                             )
                         }
@@ -767,6 +804,10 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                                 None,
                                 Some(diff.tooltip.clone()),
                                 true,
+                                false,
+                                false,
+                                false,
+                                FileVcsStatus::Clean,
                                 false,
                             )
                         }
@@ -791,6 +832,10 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                                 None,
                                 Some(merge.tooltip.clone()),
                                 true,
+                                false,
+                                false,
+                                false,
+                                FileVcsStatus::Clean,
                                 false,
                             )
                         }
@@ -834,6 +879,10 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                     image_is_svg,
                     tooltip_opt,
                     is_diff_tab,
+                    has_file_path,
+                    is_in_project,
+                    is_read_only,
+                    vcs_status,
                     can_show_git_history,
                     galley,
                     tab_w,
@@ -872,6 +921,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                 let mut dragging_idx: Option<usize> = ui.ctx().data(|d| d.get_temp(drag_key));
                 let mut tab_rects: Vec<(usize, Rect)> = Vec::with_capacity(prepared.len());
 
+                let tab_count = group.tabs.len();
                 let render_tabs = |ui: &mut Ui| {
                     for ptab in prepared {
                         let idx = ptab.idx;
@@ -882,6 +932,10 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                         let image_is_svg = ptab.image_is_svg;
                         let tooltip_opt = ptab.tooltip_opt;
                         let is_diff_tab = ptab.is_diff_tab;
+                        let has_file_path = ptab.has_file_path;
+                        let is_in_project = ptab.is_in_project;
+                        let is_read_only = ptab.is_read_only;
+                        let vcs_status = ptab.vcs_status;
                         let can_show_git_history = ptab.can_show_git_history;
                         let galley = ptab.galley;
                         let tab_w = ptab.tab_w;
@@ -1095,6 +1149,71 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                                 act.close_unmodified = true;
                                 ui.close();
                             }
+                            if tab_count > 1 || ctx.can_reopen_closed_tab {
+                                menu_submenu(ui, "More Tabs", pal, |ui| {
+                                    if idx + 1 < tab_count
+                                        && menu_row(ui, None, "Close Tabs to the Right", "", pal)
+                                    {
+                                        act.close_tabs_to_right = Some(idx);
+                                        ui.close();
+                                    }
+                                    if idx > 0
+                                        && menu_row(ui, None, "Close Tabs to the Left", "", pal)
+                                    {
+                                        act.close_tabs_to_left = Some(idx);
+                                        ui.close();
+                                    }
+                                    if ctx.can_reopen_closed_tab {
+                                        let reopen_sc = ctx.keymap.map_or_default(|km| {
+                                            km.shortcut_label(crag_core::ActionId::ReopenClosedTab)
+                                        });
+                                        if menu_row(ui, None, "Reopen Closed Tab", &reopen_sc, pal)
+                                        {
+                                            act.reopen_closed_tab = true;
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
+                            if has_file_path {
+                                menu_separator(ui, pal);
+                                if menu_row(ui, None, "Copy Path", "", pal) {
+                                    act.copy_path = Some((idx, CopyPathKind::Absolute));
+                                    ui.close();
+                                }
+                                if menu_row(ui, None, "Copy Relative Path", "", pal) {
+                                    act.copy_path = Some((idx, CopyPathKind::Relative));
+                                    ui.close();
+                                }
+                                menu_submenu(ui, "File", pal, |ui| {
+                                    if menu_row(ui, None, "Copy File Name", "", pal) {
+                                        act.copy_path = Some((idx, CopyPathKind::FileName));
+                                        ui.close();
+                                    }
+                                    menu_separator(ui, pal);
+                                    if is_in_project
+                                        && menu_row(ui, None, "Reveal in Project Panel", "", pal)
+                                    {
+                                        act.reveal_in_project = Some(idx);
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, None, reveal_in_os_label(), "", pal) {
+                                        act.reveal_in_os = Some(idx);
+                                        ui.close();
+                                    }
+                                    if !is_diff_tab {
+                                        menu_separator(ui, pal);
+                                        if menu_row(ui, None, "Reload from Disk", "", pal) {
+                                            act.reload_tab = Some(idx);
+                                            ui.close();
+                                        }
+                                        if menu_row(ui, Some(is_read_only), "Read-Only", "", pal) {
+                                            act.toggle_read_only = Some(idx);
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
                             menu_separator(ui, pal);
                             if menu_row(ui, None, "Split Right", "", pal) {
                                 act.activate_tab = Some(idx);
@@ -1104,6 +1223,11 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                             if menu_row(ui, None, "Split Down", "", pal) {
                                 act.activate_tab = Some(idx);
                                 act.split_down = true;
+                                ui.close();
+                            }
+                            if ctx.has_splits && menu_row(ui, None, "Merge Splits", "", pal) {
+                                act.activate_tab = Some(idx);
+                                act.unsplit = true;
                                 ui.close();
                             }
                             if !is_diff_tab {
@@ -1122,21 +1246,96 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                                     let history_sc = ctx.keymap.map_or_default(|km| {
                                         km.shortcut_label(crag_core::ActionId::GitShowHistory)
                                     });
+                                    let has_wt_changes = !matches!(
+                                        vcs_status,
+                                        FileVcsStatus::Clean | FileVcsStatus::Untracked
+                                    );
                                     menu_separator(ui, pal);
                                     if menu_row(ui, None, "Show Git History", &history_sc, pal) {
                                         act.show_git_history = Some(idx);
                                         ui.close();
                                     }
+                                    menu_submenu(ui, "Git", pal, |ui| {
+                                        if has_wt_changes
+                                            && menu_row(ui, None, "Show Git Diff", "", pal)
+                                        {
+                                            act.git_show_diff = Some(idx);
+                                            ui.close();
+                                        }
+                                        if menu_row(ui, None, "Show Git Blame", "", pal) {
+                                            act.git_show_blame = Some(idx);
+                                            ui.close();
+                                        }
+                                        if has_wt_changes
+                                            && menu_row(ui, None, "Revert File...", "", pal)
+                                        {
+                                            act.git_revert_file = Some(idx);
+                                            ui.close();
+                                        }
+                                    });
                                 }
                             }
                         });
                     }
                 };
 
+                let mut bg_new_file = false;
+                let mut bg_reopen_closed_tab = false;
+                let mut bg_close_unmodified = false;
+                let mut bg_close_all = false;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     render_tabs(ui);
+                    let rem_w = ui.available_width();
+                    if rem_w > 4.0 {
+                        let (_bg_r, bg_resp) =
+                            ui.allocate_exact_size(egui::vec2(rem_w, tab_h), Sense::click());
+                        let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
+                        bg_resp.context_menu(|ui| {
+                            if modal_open {
+                                ui.close();
+                                return;
+                            }
+                            let new_sc = ctx.keymap.map_or_default(|km| {
+                                km.shortcut_label(crag_core::ActionId::NewFile)
+                            });
+                            if menu_row(ui, None, "New File", &new_sc, pal) {
+                                bg_new_file = true;
+                                ui.close();
+                            }
+                            if ctx.can_reopen_closed_tab {
+                                let reopen_sc = ctx.keymap.map_or_default(|km| {
+                                    km.shortcut_label(crag_core::ActionId::ReopenClosedTab)
+                                });
+                                if menu_row(ui, None, "Reopen Closed Tab", &reopen_sc, pal) {
+                                    bg_reopen_closed_tab = true;
+                                    ui.close();
+                                }
+                            }
+                            menu_separator(ui, pal);
+                            if menu_row(ui, None, "Close Saved Tabs", "", pal) {
+                                bg_close_unmodified = true;
+                                ui.close();
+                            }
+                            if menu_row(ui, None, "Close All Tabs", "", pal) {
+                                bg_close_all = true;
+                                ui.close();
+                            }
+                        });
+                    }
                 });
+                if bg_new_file {
+                    act.new_file = true;
+                }
+                if bg_reopen_closed_tab {
+                    act.reopen_closed_tab = true;
+                }
+                if bg_close_unmodified {
+                    act.close_unmodified = true;
+                }
+                if bg_close_all {
+                    act.close_all = true;
+                }
 
                 // Tab drag-and-drop visual indicator & drop commit
                 if let Some(from) = dragging_idx {

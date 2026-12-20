@@ -2,6 +2,7 @@
 
 use super::layout::{SoftWrapLayout, VisibleLines};
 use super::{EditorViewState, EditorViewportContext, EditorViewportOutcome};
+use crate::platform_shell::reveal_in_os_label;
 use crate::widgets::menu_and_bars::{menu_row, menu_separator, menu_submenu};
 use crag_core::edit_ops::{
     backspace, delete_forward, delete_to_line_start, delete_word_backward, delete_word_forward,
@@ -623,9 +624,17 @@ pub(super) fn handle_editor_keyboard_for_platform(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EditorContextZone {
+    TextArea,
+    LineGutter(usize),
+}
+
 pub(super) fn show_editor_context_menu(
     resp: &egui::Response,
     view: &EditorViewState,
+    has_file_path: bool,
+    zone: EditorContextZone,
     ctx_data: &EditorViewportContext<'_>,
     outcome: &mut EditorViewportOutcome,
 ) {
@@ -649,9 +658,57 @@ pub(super) fn show_editor_context_menu(
                     ui.close();
                 }
             };
+        if let EditorContextZone::LineGutter(line_idx) = zone {
+            let bm_sc = keymap.shortcut_label(ActionId::ToggleBookmark);
+            if menu_row(ui, None, "Toggle Bookmark", &bm_sc, pal) {
+                outcome.toggle_bookmark_line = Some(line_idx);
+                ui.close();
+            }
+            emit(
+                ui,
+                None,
+                "Clear Bookmarks in File",
+                ActionId::ClearBookmarks,
+                &mut outcome.dispatched_actions,
+            );
+            if has_file_path && menu_row(ui, None, "Copy Path with Line", "", pal) {
+                outcome.copy_path_with_line = Some(line_idx + 1);
+                ui.close();
+            }
+            menu_separator(ui, pal);
+            emit(
+                ui,
+                Some(ctx_data.cfg.show_line_numbers),
+                "Show Line Numbers",
+                ActionId::ToggleLineNumbers,
+                &mut outcome.dispatched_actions,
+            );
+            emit(
+                ui,
+                Some(view.show_blame),
+                "Show Blame",
+                ActionId::GitShowBlame,
+                &mut outcome.dispatched_actions,
+            );
+            emit(
+                ui,
+                Some(ctx_data.cfg.soft_wrap),
+                "Soft-Wrap",
+                ActionId::ToggleSoftWrap,
+                &mut outcome.dispatched_actions,
+            );
+            return;
+        }
+
         let out = &mut outcome.dispatched_actions;
+        emit(ui, None, "Undo", ActionId::Undo, out);
+        emit(ui, None, "Redo", ActionId::Redo, out);
+        menu_separator(ui, pal);
         emit(ui, None, "Cut", ActionId::Cut, out);
         emit(ui, None, "Copy", ActionId::Copy, out);
+        emit(ui, None, "Paste", ActionId::Paste, out);
+        emit(ui, None, "Select All", ActionId::SelectAll, out);
+        menu_separator(ui, pal);
         emit(
             ui,
             None,
@@ -659,8 +716,73 @@ pub(super) fn show_editor_context_menu(
             ActionId::CopyPathReference,
             out,
         );
-        emit(ui, None, "Paste", ActionId::Paste, out);
+        menu_submenu(ui, "Copy Path / Reference", pal, |ui| {
+            emit(ui, None, "Copy Path", ActionId::CopyAbsolutePath, out);
+            emit(
+                ui,
+                None,
+                "Copy Relative Path",
+                ActionId::CopyPathReference,
+                out,
+            );
+            if has_file_path {
+                emit(
+                    ui,
+                    None,
+                    "Copy Path with Line",
+                    ActionId::CopyPathWithLine,
+                    out,
+                );
+            }
+            emit(ui, None, "Copy File Name", ActionId::CopyFileName, out);
+        });
         menu_separator(ui, pal);
+        emit(ui, None, "Find...", ActionId::FindInFile, out);
+        emit(ui, None, "Find in Files...", ActionId::FindInFiles, out);
+        menu_separator(ui, pal);
+        emit(
+            ui,
+            None,
+            "Toggle Line Comment",
+            ActionId::ToggleLineComment,
+            out,
+        );
+        emit(
+            ui,
+            None,
+            "Duplicate Line or Selection",
+            ActionId::DuplicateLineOrSelection,
+            out,
+        );
+        menu_submenu(ui, "Transform", pal, |ui| {
+            emit(ui, None, "Toggle Case", ActionId::ToggleCase, out);
+            menu_separator(ui, pal);
+            emit(ui, None, "Sort Lines (A-Z)", ActionId::SortLinesAsc, out);
+            emit(ui, None, "Sort Lines (Z-A)", ActionId::SortLinesDesc, out);
+            emit(ui, None, "Reverse Lines", ActionId::ReverseLines, out);
+            emit(
+                ui,
+                None,
+                "Delete Duplicate Lines",
+                ActionId::DeleteDuplicateLines,
+                out,
+            );
+            menu_separator(ui, pal);
+            emit(
+                ui,
+                None,
+                "Convert Indents to Spaces",
+                ActionId::ConvertIndentsToSpaces,
+                out,
+            );
+            emit(
+                ui,
+                None,
+                "Convert Indents to Tabs",
+                ActionId::ConvertIndentsToTabs,
+                out,
+            );
+        });
         emit(
             ui,
             Some(col_mode),
@@ -687,15 +809,53 @@ pub(super) fn show_editor_context_menu(
             menu_separator(ui, pal);
             emit(ui, None, "Toggle Bookmark", ActionId::ToggleBookmark, out);
             emit(ui, None, "Next Bookmark", ActionId::NextBookmark, out);
-        });
-        emit(ui, None, "Format JSON", ActionId::FormatJson, out);
-        if ctx_data.snap.language == LanguageId::Json {
-            emit(ui, None, "Copy JSON Path", ActionId::CopyJsonPath, out);
+            emit(ui, None, "Previous Bookmark", ActionId::PrevBookmark, out);
             emit(
                 ui,
                 None,
-                "Fold / Unfold JSON Container",
-                ActionId::FoldJsonAtCaret,
+                "Clear Bookmarks in File",
+                ActionId::ClearBookmarks,
+                out,
+            );
+            if has_file_path {
+                menu_separator(ui, pal);
+                emit(
+                    ui,
+                    None,
+                    "Reveal in Project Panel",
+                    ActionId::RevealInProject,
+                    out,
+                );
+                emit(
+                    ui,
+                    None,
+                    reveal_in_os_label(),
+                    ActionId::RevealInFileManager,
+                    out,
+                );
+            }
+        });
+        if ctx_data.snap.language == LanguageId::Json {
+            emit(ui, None, "Format JSON", ActionId::FormatJson, out);
+            menu_submenu(ui, "JSON", pal, |ui| {
+                emit(ui, None, "Sort JSON Keys", ActionId::SortJsonKeys, out);
+                emit(ui, None, "Minify JSON", ActionId::MinifyJson, out);
+                menu_separator(ui, pal);
+                emit(ui, None, "Copy JSON Path", ActionId::CopyJsonPath, out);
+                emit(
+                    ui,
+                    None,
+                    "Fold / Unfold JSON Container",
+                    ActionId::FoldJsonAtCaret,
+                    out,
+                );
+            });
+        } else if ctx_data.snap.language == LanguageId::Markdown {
+            emit(
+                ui,
+                None,
+                "Toggle Markdown Preview",
+                ActionId::ToggleMarkdownPreview,
                 out,
             );
         }

@@ -9,6 +9,7 @@ mod tests;
 
 pub(crate) use model::{CommitStagingModel, TriState};
 
+use crate::platform_shell::{reveal_in_os_label, CopyPathKind};
 use crate::theme::{compact_button, font_ui_medium, paint_list_row_bg, ThemePalette};
 use crate::widgets::icons::{
     format_git_sync_tooltip_with_note, paint_file_or_image_icon, paint_icon, toolbar_icon_button,
@@ -67,6 +68,13 @@ pub(crate) struct CommitPaneOutcome {
     pub(crate) resolve_conflict: Option<String>,
     pub(crate) open_file: Option<PathBuf>,
     pub(crate) rollback_file: Option<ChangedFileEntry>,
+    pub(crate) stage_file: Option<PathBuf>,
+    pub(crate) unstage_file: Option<PathBuf>,
+    pub(crate) show_git_history: Option<PathBuf>,
+    pub(crate) copy_path: Option<(PathBuf, CopyPathKind)>,
+    pub(crate) reveal_in_project: Option<PathBuf>,
+    pub(crate) reveal_in_os: Option<PathBuf>,
+    pub(crate) delete_untracked_file: Option<PathBuf>,
     pub(crate) commit: Option<(
         Vec<PartialCommitFile>,
         String,
@@ -1187,6 +1195,8 @@ impl CommitPaneState {
                 } else {
                     row_action = RowInteraction::Select;
                 }
+            } else if !ctx.modal_open && row_resp.secondary_clicked() {
+                row_action = RowInteraction::Select;
             }
 
             row_resp.context_menu(|ui| {
@@ -1209,12 +1219,48 @@ impl CommitPaneState {
                     outcome.open_file = Some(f.abs_path.clone());
                     ui.close();
                 }
+                menu_separator(ui, pal);
+                if menu_row(ui, None, "Stage File", "", pal) {
+                    outcome.stage_file = Some(f.abs_path.clone());
+                    ui.close();
+                }
                 if f.status != FileVcsStatus::Untracked {
-                    menu_separator(ui, pal);
+                    if menu_row(ui, None, "Unstage File", "", pal) {
+                        outcome.unstage_file = Some(f.abs_path.clone());
+                        ui.close();
+                    }
+                    let hist_sc = ctx.keymap.shortcut_label(ActionId::GitShowHistory);
+                    if menu_row(ui, None, "Show History", &hist_sc, pal) {
+                        outcome.show_git_history = Some(f.abs_path.clone());
+                        ui.close();
+                    }
+                }
+                menu_separator(ui, pal);
+                if menu_row(ui, None, "Copy Path", "", pal) {
+                    outcome.copy_path = Some((f.abs_path.clone(), CopyPathKind::Absolute));
+                    ui.close();
+                }
+                if menu_row(ui, None, "Copy Relative Path", "", pal) {
+                    outcome.copy_path = Some((f.abs_path.clone(), CopyPathKind::Relative));
+                    ui.close();
+                }
+                if menu_row(ui, None, "Reveal in Project Panel", "", pal) {
+                    outcome.reveal_in_project = Some(f.abs_path.clone());
+                    ui.close();
+                }
+                if menu_row(ui, None, reveal_in_os_label(), "", pal) {
+                    outcome.reveal_in_os = Some(f.abs_path.clone());
+                    ui.close();
+                }
+                menu_separator(ui, pal);
+                if f.status != FileVcsStatus::Untracked {
                     if menu_row(ui, None, "Revert File", "", pal) {
                         outcome.rollback_file = Some(f.clone());
                         ui.close();
                     }
+                } else if menu_row(ui, None, "Delete File...", "", pal) {
+                    outcome.delete_untracked_file = Some(f.abs_path.clone());
+                    ui.close();
                 }
             });
 

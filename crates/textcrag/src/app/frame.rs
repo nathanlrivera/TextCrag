@@ -889,7 +889,7 @@ impl TextCragApp {
 
         if self.cfg.show_navigation_bar {
             let active_diff_id = self.active_diff_tab_id();
-            let mut open_nav_file = None;
+            let mut nav_act = crate::widgets::menu_and_bars::NavBarAction::default();
             egui::Panel::top("nav_bar")
                 .exact_size(pal.m.nav_bar_h)
                 .frame(egui::Frame::NONE.fill(pal.chrome_bg))
@@ -902,7 +902,7 @@ impl TextCragApp {
                                 .and_then(|did| self.diff_merge.diff_tabs.get(&did))
                                 .and_then(|d| d.target_right_path.as_deref())
                         });
-                    open_nav_file = show_navigation_bar(
+                    nav_act = show_navigation_bar(
                         ui,
                         self.workspace.project_root.as_deref(),
                         active_path,
@@ -910,8 +910,43 @@ impl TextCragApp {
                     );
                 });
             if !any_modal_open {
-                if let Some(p) = open_nav_file {
+                if let Some(p) = nav_act.open_file {
                     self.open_file_at(&p, None, None);
+                }
+                if let Some((p, kind)) = nav_act.copy_path {
+                    self.copy_path_to_clipboard(&p, kind);
+                }
+                if let Some(p) = nav_act.reveal_in_project {
+                    self.reveal_path_in_project_tree(&p);
+                }
+                if let Some(p) = nav_act.reveal_in_os {
+                    self.reveal_path_in_file_manager(&p);
+                }
+                if let Some(p) = nav_act.open_in_terminal {
+                    self.open_path_in_terminal(&p);
+                }
+                if let Some(dir) = nav_act.find_in_folder {
+                    self.open_find_in_directory(&dir, false);
+                }
+                if let Some(parent_dir) = nav_act.new_file_in_dir {
+                    self.panels.open_left_tw = Some(ToolWindowId::Project);
+                    self.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Project);
+                    self.panels.project_tree.file_op_error = None;
+                    self.panels.project_tree.file_op_modal =
+                        Some(crate::tool_windows::project_tree::FileOpModal::NewFile {
+                            parent_dir,
+                            name: String::new(),
+                        });
+                }
+                if let Some(parent_dir) = nav_act.new_dir_in_dir {
+                    self.panels.open_left_tw = Some(ToolWindowId::Project);
+                    self.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Project);
+                    self.panels.project_tree.file_op_error = None;
+                    self.panels.project_tree.file_op_modal =
+                        Some(crate::tool_windows::project_tree::FileOpModal::NewDir {
+                            parent_dir,
+                            name: String::new(),
+                        });
                 }
             }
         }
@@ -1609,6 +1644,11 @@ impl TextCragApp {
                         actions: Vec::new(),
                     };
                     {
+                        let has_splits = !matches!(
+                            self.workspace.splits,
+                            crate::widgets::tabs_and_splits::SplitNode::Leaf(_)
+                        );
+                        let can_reopen_closed_tab = self.workspace.vfs.has_closed_tabs();
                         let mut deps = SplitCanvasDeps {
                             cfg: &self.cfg,
                             keymap: &self.keymap,
@@ -1619,6 +1659,9 @@ impl TextCragApp {
                             syntax: &self.syntax,
                             vcs: &self.vcs,
                             diff_merge: &mut self.diff_merge,
+                            project_root: self.workspace.project_root.as_deref(),
+                            has_splits,
+                            can_reopen_closed_tab,
                             focus: self.panels.focus,
                             any_modal_open,
                             window_focused: self.runtime.currently_focused,

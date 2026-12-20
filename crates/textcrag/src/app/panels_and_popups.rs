@@ -195,6 +195,21 @@ impl TextCragApp {
                 if let Some((p, l, c)) = act.open_match {
                     self.open_file_at(&p, Some(l), Some(c));
                 }
+                if let Some((p, l, c)) = act.open_match_to_side {
+                    self.open_file_to_the_side(&p, Some(l), Some(c));
+                }
+                if let Some((text, status)) = act.copy_text {
+                    self.copy_text_to_clipboard(text, status);
+                }
+                if let Some((p, kind)) = act.copy_path {
+                    self.copy_path_to_clipboard(&p, kind);
+                }
+                if let Some(p) = act.reveal_in_project {
+                    self.reveal_path_in_project_tree(&p);
+                }
+                if let Some(p) = act.reveal_in_os {
+                    self.reveal_path_in_file_manager(&p);
+                }
                 if act.rerun_search {
                     let vcs_set: HashSet<PathBuf> = self.vcs.vcs_statuses.keys().cloned().collect();
                     let scope = crate::widgets::find_preview::build_search_scope(
@@ -408,9 +423,33 @@ impl TextCragApp {
                 if let Some(p) = act.open_file {
                     self.open_file_at(&p, None, None);
                 }
+                if let Some(p) = act.stage_file {
+                    self.stage_or_unstage_path(&p, true);
+                }
+                if let Some(p) = act.unstage_file {
+                    self.stage_or_unstage_path(&p, false);
+                }
+                if let Some(p) = act.show_git_history {
+                    self.open_path_history(&p, false);
+                }
+                if let Some((p, kind)) = act.copy_path {
+                    self.copy_path_to_clipboard(&p, kind);
+                }
+                if let Some(p) = act.reveal_in_project {
+                    self.reveal_path_in_project_tree(&p);
+                }
+                if let Some(p) = act.reveal_in_os {
+                    self.reveal_path_in_file_manager(&p);
+                }
                 if let Some(entry) = act.rollback_file {
                     self.modals.pending_git_confirm =
                         Some(PendingGitConfirm::RollbackFile { entry });
+                }
+                if let Some(target) = act.delete_untracked_file {
+                    self.panels.project_tree.file_op_error = None;
+                    self.panels.project_tree.file_op_modal = Some(
+                        crate::tool_windows::project_tree::FileOpModal::ConfirmDelete { target },
+                    );
                 }
                 if let Some((sels, msg, amend, also_push)) = act.commit {
                     ui.ctx().request_repaint();
@@ -518,21 +557,44 @@ impl TextCragApp {
             self.workspace.workspace_index.update_file(&created_p);
             self.invalidate_markdown_image_path(&created_p);
         }
+        if act.copied_dir.is_some() {
+            if let Some(ref root) = self.workspace.project_root {
+                if self.runtime.in_memory_mode {
+                    self.workspace.workspace_index.rebuild_sync(root);
+                } else {
+                    self.workspace.workspace_index.rebuild_async(root.clone());
+                }
+            }
+        }
+        let mut deleted_any_needs_rebuild = false;
+        let mut all_deleted = act.deleted_files;
         if let Some((deleted_p, _)) = act.deleted_file {
+            all_deleted.push(deleted_p);
+        }
+        for deleted_p in all_deleted {
             self.invalidate_markdown_image_path(&deleted_p);
             let before_epoch = self.workspace.workspace_index.epoch();
             self.workspace.workspace_index.update_file(&deleted_p);
             if self.workspace.workspace_index.epoch() == before_epoch {
-                if let Some(ref root) = self.workspace.project_root {
-                    if self.runtime.in_memory_mode {
-                        self.workspace.workspace_index.rebuild_sync(root);
-                    } else {
-                        self.workspace.workspace_index.rebuild_async(root.clone());
-                    }
+                deleted_any_needs_rebuild = true;
+            }
+        }
+        if deleted_any_needs_rebuild {
+            if let Some(ref root) = self.workspace.project_root {
+                if self.runtime.in_memory_mode {
+                    self.workspace.workspace_index.rebuild_sync(root);
+                } else {
+                    self.workspace.workspace_index.rebuild_async(root.clone());
                 }
             }
         }
         if let Some(p) = act.open_file {
+            self.open_file_at(&p, None, None);
+        }
+        if let Some(p) = act.open_file_to_side {
+            self.open_file_to_the_side(&p, None, None);
+        }
+        for p in act.open_files {
             self.open_file_at(&p, None, None);
         }
         if let Some((a, b)) = act.compare_files {
@@ -549,8 +611,40 @@ impl TextCragApp {
                 self.open_compare_files(&p, &other);
             }
         }
+        if let Some(p) = act.compare_with_clipboard {
+            self.open_compare_file_with_clipboard(&p);
+        }
+        if let Some((paths, kind)) = act.copy_paths {
+            self.copy_paths_to_clipboard(&paths, kind);
+        }
+        if let Some(p) = act.reveal_in_os {
+            self.reveal_path_in_file_manager(&p);
+        }
+        if let Some(p) = act.open_in_terminal {
+            self.open_path_in_terminal(&p);
+        }
+        if let Some((dir, replace_mode)) = act.find_in_folder {
+            self.open_find_in_directory(&dir, replace_mode);
+        }
         if let Some((p, is_dir)) = act.show_git_history {
             self.open_path_history(&p, is_dir);
+        }
+        if let Some(p) = act.git_show_diff {
+            self.open_working_tree_diff_for_path(&p);
+            dispatched.retain(|a| *a != ActionId::CompareFiles);
+        }
+        if let Some(p) = act.git_stage_file {
+            self.stage_or_unstage_path(&p, true);
+        }
+        if let Some(p) = act.git_unstage_file {
+            self.stage_or_unstage_path(&p, false);
+        }
+        if let Some(p) = act.git_revert_file {
+            self.request_rollback_path(&p);
+        }
+        if act.reload_from_disk {
+            let n = self.reload_all_buffers_from_disk_and_invalidate();
+            self.runtime.status_msg = format!("Reloaded {n} clean buffer(s) from disk");
         }
         if let Some((old_p, new_p)) = act.renamed_file {
             self.workspace.vfs.rename_path(&old_p, &new_p);
@@ -659,6 +753,55 @@ impl TextCragApp {
         if let Some(oid) = act.copy_revision_hash {
             self.sync_clipboard_push(ClipboardPayload::plain(oid.clone()));
             self.runtime.status_msg = format!("Copied commit hash {}", &oid[..7.min(oid.len())]);
+        }
+        if let Some((text, status)) = act.copy_text {
+            self.copy_text_to_clipboard(text, status);
+        }
+        if let Some((oid, rel)) = act.compare_commit_file_with_local {
+            if let Some(abs_path) = self.resolve_safe_repo_path(&rel) {
+                dispatched.retain(|a| *a != ActionId::CompareFiles);
+                self.open_compare_commit_rel_with_local(&oid, &rel, &abs_path, &rel);
+            }
+        }
+        if let Some((oid, rel)) = act.open_commit_file_revision {
+            if self.resolve_safe_repo_path(&rel).is_some() {
+                self.open_history_revision_tab(&oid, &rel);
+            }
+        }
+        if let Some(rel) = act.open_working_file {
+            if let Some(abs_path) = self.resolve_safe_repo_path(&rel) {
+                if abs_path.is_file() {
+                    self.open_file_at(&abs_path, None, None);
+                } else {
+                    self.runtime.status_msg = format!("File no longer exists on disk: {rel}");
+                }
+            }
+        }
+        if let Some(rel) = act.show_file_history {
+            if let Some(abs_path) = self.resolve_safe_repo_path(&rel) {
+                self.open_path_history(&abs_path, false);
+            }
+        }
+        if let Some((rel, kind)) = act.copy_repo_rel_path {
+            if let Some(abs_path) = self.resolve_safe_repo_path(&rel) {
+                match kind {
+                    crate::platform_shell::CopyPathKind::Relative => {
+                        let msg = format!("Copied path: {rel}");
+                        self.copy_text_to_clipboard(rel, msg);
+                    }
+                    other => self.copy_path_to_clipboard(&abs_path, other),
+                }
+            }
+        }
+        if let Some(rel) = act.reveal_repo_file_in_project {
+            if let Some(abs_path) = self.resolve_safe_repo_path(&rel) {
+                self.reveal_path_in_project_tree(&abs_path);
+            }
+        }
+        if let Some(rel) = act.reveal_repo_file_in_os {
+            if let Some(abs_path) = self.resolve_safe_repo_path(&rel) {
+                self.reveal_path_in_file_manager(&abs_path);
+            }
         }
         if let Some((tab_id, oid, rel)) = act.open_history_file_diff {
             dispatched.retain(|a| *a != ActionId::CompareFiles);
@@ -839,6 +982,18 @@ impl TextCragApp {
         else {
             return;
         };
+        self.open_compare_commit_rel_with_local(oid, path_at_commit, &abs_path, &tab_rel);
+    }
+
+    fn open_compare_commit_rel_with_local(
+        &mut self,
+        oid: &str,
+        path_at_commit: &str,
+        abs_path: &Path,
+        tab_rel: &str,
+    ) {
+        let abs_path = abs_path.to_path_buf();
+        let tab_rel = tab_rel.to_string();
         let Some(git) = self.vcs.git.as_ref() else {
             return;
         };

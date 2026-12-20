@@ -2,6 +2,7 @@
 //! `crag-search`, and `crag-vcs` into the native Rust desktop editor.
 
 mod actions;
+mod context_actions;
 mod diff_ops;
 mod frame;
 mod panels_and_popups;

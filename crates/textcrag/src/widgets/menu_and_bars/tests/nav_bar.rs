@@ -34,7 +34,7 @@ fn navigation_bar_breadcrumbs_dropdown_and_external_file() {
                 egui::Panel::top("nav")
                     .exact_size(pal.m.nav_bar_h)
                     .show(ui, |ui| {
-                        open_req = show_navigation_bar(ui, root, active, &pal);
+                        open_req = show_navigation_bar(ui, root, active, &pal).open_file;
                     });
             },
         ));
@@ -117,7 +117,7 @@ fn navigation_bar_caches_breadcrumb_is_dir_probes_across_frames() {
         let _ =
             crate::test_support::run_frame_ui(&ctx, crate::test_support::raw_input(vec![]), |ui| {
                 egui::Panel::top("nav_cache_test").show(ui, |ui| {
-                    let _ = show_navigation_bar(ui, Some(&tmp), Some(&f1), &pal);
+                    let _ = show_navigation_bar(ui, Some(&tmp), Some(&f1), &pal).open_file;
                 });
             });
     }
@@ -130,10 +130,93 @@ fn navigation_bar_caches_breadcrumb_is_dir_probes_across_frames() {
     // Switching active_file invalidates cache and probes once for the new path
     let _ = crate::test_support::run_frame_ui(&ctx, crate::test_support::raw_input(vec![]), |ui| {
         egui::Panel::top("nav_cache_test").show(ui, |ui| {
-            let _ = show_navigation_bar(ui, Some(&tmp), Some(&f2), &pal);
+            let _ = show_navigation_bar(ui, Some(&tmp), Some(&f2), &pal).open_file;
         });
     });
     assert_eq!(nav_bar_is_dir_probes(), 6);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn navigation_bar_dual_popups_dir_dropdown_and_context_menus() {
+    let tmp = std::env::temp_dir().join(format!("textcrag_nav_ctx_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let sub = tmp.join("src");
+    std::fs::create_dir_all(&sub).unwrap();
+    let file_a = sub.join("main.rs");
+    let file_b = sub.join("lib.rs");
+    std::fs::write(&file_a, "fn main() {}\n").unwrap();
+    std::fs::write(&file_b, "pub fn lib() {}\n").unwrap();
+
+    let ctx = crate::theme::test_egui_ctx();
+    let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 500.0));
+    let pal = ThemePalette::for_theme(ThemeKind::GraphiteSlate, 15.0);
+
+    let run = |events: Vec<Event>| -> (NavBarAction, egui::FullOutput) {
+        let mut act = NavBarAction::default();
+        let out = crate::test_support::discard_textures(ctx.run_ui(
+            RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::Panel::top("nav_ctx_test")
+                    .exact_size(pal.m.nav_bar_h)
+                    .show(ui, |ui| {
+                        act = show_navigation_bar(ui, Some(&tmp), Some(&file_a), &pal);
+                    });
+            },
+        ));
+        (act, out)
+    };
+
+    let (_, f0) = run(vec![]);
+    let src_pos = find_text_center(&f0.shapes, "src").expect("src breadcrumb");
+    let main_pos = find_text_center(&f0.shapes, "main.rs").expect("main.rs breadcrumb");
+
+    // 1. Right-click directory pill opens context menu (NOT sibling dropdown).
+    let _ = run(crate::test_support::right_click_at(src_pos));
+    let (_, dir_menu) = run(vec![]);
+    let dir_texts = collect_all_texts(&dir_menu.shapes);
+    assert!(dir_texts.iter().any(|t| t == "Copy Path"));
+    assert!(dir_texts.iter().any(|t| t == "Copy Relative Path"));
+    assert!(dir_texts.iter().any(|t| t == "Find in Folder..."));
+    assert!(dir_texts.iter().any(|t| t == "New File..."));
+    assert!(dir_texts.iter().any(|t| t == "Open in Terminal"));
+    assert!(!dir_texts.iter().any(|t| t == "lib.rs"));
+
+    let find_pos = find_text_center(&dir_menu.shapes, "Find in Folder...").unwrap();
+    let (act_find, _) = run(click_at(find_pos));
+    assert_eq!(act_find.find_in_folder, Some(sub.clone()));
+
+    // 2. Left-click directory pill still opens sibling dropdown.
+    let _ = run(click_at(src_pos));
+    let (_, drop_out) = run(vec![]);
+    assert!(
+        find_text_center(&drop_out.shapes, "lib.rs").is_some(),
+        "left-click on dir breadcrumb must still open sibling dropdown"
+    );
+
+    // 3. Right-click file leaf opens file context menu without folder-only items.
+    let _ = run(crate::test_support::right_click_at(main_pos));
+    let (_, file_menu) = run(vec![]);
+    let file_texts = collect_all_texts(&file_menu.shapes);
+    assert!(file_texts.iter().any(|t| t == "Copy Relative Path"));
+    assert!(file_texts.iter().any(|t| t == "Reveal in Project Panel"));
+    assert!(!file_texts.iter().any(|t| t == "Find in Folder..."));
+    assert!(!file_texts.iter().any(|t| t == "Open in Terminal"));
+
+    let rel_pos = find_text_center(&file_menu.shapes, "Copy Relative Path").unwrap();
+    let (act_rel, _) = run(click_at(rel_pos));
+    assert_eq!(
+        act_rel.copy_path,
+        Some((
+            file_a.clone(),
+            crate::platform_shell::CopyPathKind::Relative
+        ))
+    );
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

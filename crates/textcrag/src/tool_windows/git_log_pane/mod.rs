@@ -17,6 +17,7 @@ use self::model::{
     CommitMetaCache,
 };
 pub(crate) use self::model::{GitPaneTab, HistoryTabState};
+use crate::platform_shell::{reveal_in_os_label, CopyPathKind};
 use crate::popups::code_popups::{paint_modal_footer, ModalDialog};
 use crate::theme::{dialog_button, font_ui_medium, paint_list_row_bg, ThemePalette};
 use crate::widgets::icons::{
@@ -96,6 +97,82 @@ pub(crate) struct GitLogAction {
     pub(crate) open_history_revision: Option<(u64, String, String)>,
     pub(crate) open_history_commit_file_diff: Option<(u64, String, String)>,
     pub(crate) copy_revision_hash: Option<String>,
+    pub(crate) copy_text: Option<(String, String)>,
+    pub(crate) compare_commit_file_with_local: Option<(String, String)>,
+    pub(crate) open_commit_file_revision: Option<(String, String)>,
+    pub(crate) open_working_file: Option<String>,
+    pub(crate) show_file_history: Option<String>,
+    pub(crate) copy_repo_rel_path: Option<(String, CopyPathKind)>,
+    pub(crate) reveal_repo_file_in_project: Option<String>,
+    pub(crate) reveal_repo_file_in_os: Option<String>,
+}
+
+pub(super) struct CommitFileMenuSpec<'a> {
+    pub(super) oid: &'a str,
+    pub(super) rel: &'a str,
+    pub(super) status: FileVcsStatus,
+    pub(super) modal_open: bool,
+}
+
+pub(super) fn render_commit_file_context_menu(
+    resp: &egui::Response,
+    spec: &CommitFileMenuSpec<'_>,
+    pal: &ThemePalette,
+    on_show_diff: impl FnOnce(&mut GitLogAction),
+    act: &mut GitLogAction,
+) {
+    let CommitFileMenuSpec {
+        oid,
+        rel,
+        status,
+        modal_open,
+    } = *spec;
+    let mut show_diff_fn = Some(on_show_diff);
+    resp.context_menu(|ui| {
+        if modal_open {
+            ui.close();
+            return;
+        }
+        if menu_row(ui, None, "Show Diff", "", pal) {
+            if let Some(f) = show_diff_fn.take() {
+                f(act);
+            }
+            ui.close();
+        }
+        if menu_row(ui, None, "Compare with Local", "", pal) {
+            act.compare_commit_file_with_local = Some((oid.to_string(), rel.to_string()));
+            ui.close();
+        }
+        if status != FileVcsStatus::Deleted && menu_row(ui, None, "Open Revision", "", pal) {
+            act.open_commit_file_revision = Some((oid.to_string(), rel.to_string()));
+            ui.close();
+        }
+        if menu_row(ui, None, "Open Current File", "", pal) {
+            act.open_working_file = Some(rel.to_string());
+            ui.close();
+        }
+        if menu_row(ui, None, "Show File History", "", pal) {
+            act.show_file_history = Some(rel.to_string());
+            ui.close();
+        }
+        menu_separator(ui, pal);
+        if menu_row(ui, None, "Copy Relative Path", "", pal) {
+            act.copy_repo_rel_path = Some((rel.to_string(), CopyPathKind::Relative));
+            ui.close();
+        }
+        if menu_row(ui, None, "Copy Path", "", pal) {
+            act.copy_repo_rel_path = Some((rel.to_string(), CopyPathKind::Absolute));
+            ui.close();
+        }
+        if menu_row(ui, None, "Reveal in Project Panel", "", pal) {
+            act.reveal_repo_file_in_project = Some(rel.to_string());
+            ui.close();
+        }
+        if menu_row(ui, None, reveal_in_os_label(), "", pal) {
+            act.reveal_repo_file_in_os = Some(rel.to_string());
+            ui.close();
+        }
+    });
 }
 
 /// Text labels for a single-input ref creation modal (New Branch / New Tag).
@@ -946,7 +1023,11 @@ impl GitLogPaneState {
                                 }
 
                                 let oid_clone = row.oid.clone();
-                                if !modal_open && resp.clicked() {
+                                let short_clone = row.short_oid.clone();
+                                let message_clone = row.message.clone();
+                                if !modal_open
+                                    && (resp.clicked() || (resp.secondary_clicked() && !is_sel))
+                                {
                                     self.selected_idx = idx;
                                     self.selected_oid = Some(oid_clone.clone());
                                     act.select_commit_oid = Some(oid_clone.clone());
@@ -1026,6 +1107,20 @@ impl GitLogPaneState {
                                     menu_separator(ui, pal);
                                     if menu_row(ui, None, "Copy Revision Hash", "", pal) {
                                         act.copy_revision_hash = Some(oid_clone.clone());
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, None, "Copy Short Hash", "", pal) {
+                                        act.copy_text = Some((
+                                            short_clone.clone(),
+                                            format!("Copied short hash {short_clone}"),
+                                        ));
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, None, "Copy Commit Message", "", pal) {
+                                        act.copy_text = Some((
+                                            message_clone.clone(),
+                                            "Copied commit message".to_string(),
+                                        ));
                                         ui.close();
                                     }
                                 });
@@ -1510,6 +1605,18 @@ impl GitLogPaneState {
                             if !modal_open && (resp.clicked() || resp.double_clicked()) {
                                 act.open_commit_file_diff = Some((sel.oid.clone(), rel.clone()));
                             }
+                            render_commit_file_context_menu(
+                                &resp,
+                                &CommitFileMenuSpec {
+                                    oid: &sel.oid,
+                                    rel,
+                                    status: *st,
+                                    modal_open,
+                                },
+                                pal,
+                                |a| a.open_commit_file_diff = Some((sel.oid.clone(), rel.clone())),
+                                act,
+                            );
                         }
                     });
             }

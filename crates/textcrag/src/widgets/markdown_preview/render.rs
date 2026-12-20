@@ -6,12 +6,13 @@ use super::parser::{
     MarkdownAlertKind, MarkdownBlock, MarkdownDocument, MarkdownInline, MarkdownListItem,
     MarkdownTableRow, SourceLineSpan, TableAlign, MAX_MARKDOWN_IMAGES, MAX_MARKDOWN_NESTING_DEPTH,
 };
+use crate::platform_shell::{reveal_in_os_label, CopyPathKind};
 use crate::theme::{compact_button, font_ui_medium, ThemePalette};
 use crate::widgets::icons::{paint_icon, UiIcon};
 use crate::widgets::image_viewer::{
     paint_checkerboard_backdrop, toolbar_segment_button, ImageLoadState, ImageTextureCache,
 };
-use crate::widgets::menu_and_bars::menu_row;
+use crate::widgets::menu_and_bars::{menu_row, menu_separator};
 use crag_core::{ActionId, KeymapRegistry, ResolvedTheme};
 use crag_syntax::{HighlightSpan, SyntaxSnapshot, TokenKind};
 use egui::text::{LayoutJob, TextFormat};
@@ -52,6 +53,8 @@ pub(crate) struct MarkdownPreviewCtx<'a> {
     pub(crate) editor_font_size: f32,
     pub(crate) is_read_only: bool,
     pub(crate) allow_input: bool,
+    pub(crate) has_file_path: bool,
+    pub(crate) in_project: bool,
     pub(crate) markdown_images: &'a HashMap<PathBuf, ImageLoadState>,
     pub(crate) pal: &'a ThemePalette,
 }
@@ -61,6 +64,9 @@ pub(crate) struct MarkdownPreviewCtx<'a> {
 pub(crate) enum MarkdownPreviewAction {
     ActivateLink(String),
     CopyRaw(String),
+    CopyPath(CopyPathKind),
+    RevealInProject,
+    RevealInOs,
     ToggleTaskCheckbox {
         marker_byte_offset: usize,
         marker_byte_len: usize,
@@ -538,6 +544,8 @@ pub(crate) fn show_markdown_preview(
                 code_font_size,
                 is_read_only: ctx_data.is_read_only,
                 allow_input: ctx_data.allow_input,
+                has_file_path: ctx_data.has_file_path,
+                in_project: ctx_data.in_project,
                 markdown_images: ctx_data.markdown_images,
                 inline_textures: &mut view.inline_image_textures,
                 visible_image_paths: &mut visible_image_paths,
@@ -855,6 +863,8 @@ struct BlockRenderCtx<'a> {
     code_font_size: f32,
     is_read_only: bool,
     allow_input: bool,
+    has_file_path: bool,
+    in_project: bool,
     markdown_images: &'a HashMap<PathBuf, ImageLoadState>,
     inline_textures: &'a mut HashMap<PathBuf, ImageTextureCache>,
     visible_image_paths: &'a mut HashSet<PathBuf>,
@@ -1346,6 +1356,7 @@ fn render_code_block(
                     .actions
                     .push(MarkdownPreviewAction::JumpToSourceLine(source_line));
             }
+            attach_code_block_context_menu(&hdr_resp, code, source_line, rctx);
 
             let hdr_inner = hdr_rect.shrink2(Vec2::new(10.0, 2.0));
             let mut h_ui = fui.new_child(
@@ -1403,6 +1414,7 @@ fn render_code_block(
                                         .actions
                                         .push(MarkdownPreviewAction::JumpToSourceLine(source_line));
                                 }
+                                attach_code_block_context_menu(&resp, code, source_line, rctx);
                             } else {
                                 sui.spacing_mut().item_spacing.y = 0.0;
                                 let line_h = sui.fonts_mut(|f| f.row_height(&code_font)).max(1.0);
@@ -1438,6 +1450,7 @@ fn render_code_block(
                                             MarkdownPreviewAction::JumpToSourceLine(source_line),
                                         );
                                     }
+                                    attach_code_block_context_menu(&resp, code, source_line, rctx);
                                 }
                                 if vis_end < total_lines {
                                     sui.allocate_space(Vec2::new(
@@ -1451,6 +1464,66 @@ fn render_code_block(
         });
 
     let _ = card;
+}
+
+fn append_markdown_file_context_items(mui: &mut Ui, rctx: &mut BlockRenderCtx<'_>) {
+    if !rctx.has_file_path {
+        return;
+    }
+    let pal = rctx.pal;
+    menu_separator(mui, pal);
+    if menu_row(mui, None, "Copy Path", "", pal) {
+        rctx.out
+            .actions
+            .push(MarkdownPreviewAction::CopyPath(CopyPathKind::Absolute));
+        mui.close();
+    }
+    if menu_row(mui, None, "Copy Relative Path", "", pal) {
+        rctx.out
+            .actions
+            .push(MarkdownPreviewAction::CopyPath(CopyPathKind::Relative));
+        mui.close();
+    }
+    if rctx.in_project && menu_row(mui, None, "Reveal in Project Panel", "", pal) {
+        rctx.out
+            .actions
+            .push(MarkdownPreviewAction::RevealInProject);
+        mui.close();
+    }
+    if menu_row(mui, None, reveal_in_os_label(), "", pal) {
+        rctx.out.actions.push(MarkdownPreviewAction::RevealInOs);
+        mui.close();
+    }
+}
+
+fn attach_code_block_context_menu(
+    resp: &egui::Response,
+    code: &str,
+    source_line: usize,
+    rctx: &mut BlockRenderCtx<'_>,
+) {
+    let modal_open = crate::theme::app_modal_open_this_pass(&resp.ctx);
+    let pal = rctx.pal;
+    resp.context_menu(|mui| {
+        if modal_open || !rctx.allow_input {
+            mui.close();
+            return;
+        }
+        if menu_row(mui, None, "Copy Code Block", "", pal) {
+            rctx.out
+                .actions
+                .push(MarkdownPreviewAction::CopyRaw(code.to_owned()));
+            mui.close();
+        }
+        menu_separator(mui, pal);
+        if menu_row(mui, None, "Jump to Source Line", "", pal) {
+            rctx.out
+                .actions
+                .push(MarkdownPreviewAction::JumpToSourceLine(source_line));
+            mui.close();
+        }
+        append_markdown_file_context_items(mui, rctx);
+    });
 }
 
 /// Builds a `LayoutJob` for lines in `line_range` of a fenced code block using `SyntaxSnapshot`
@@ -2041,12 +2114,15 @@ fn render_text_galley(
                 rctx.out.actions.push(MarkdownPreviewAction::CopyRaw(dest));
                 mui.close();
             }
-        } else if menu_row(mui, None, "Jump to Source Line", "", pal) {
+            menu_separator(mui, pal);
+        }
+        if menu_row(mui, None, "Jump to Source Line", "", pal) {
             rctx.out
                 .actions
                 .push(MarkdownPreviewAction::JumpToSourceLine(style.source_line));
             mui.close();
         }
+        append_markdown_file_context_items(mui, rctx);
     });
 }
 
@@ -2062,6 +2138,7 @@ struct MarkdownImageSpec<'a> {
 struct ImageInteractionSpec<'a> {
     link_dest: Option<&'a str>,
     link_menu_label: &'a str,
+    image_dest: Option<&'a str>,
     hover_detail: Option<&'a str>,
     source_line: usize,
 }
@@ -2121,7 +2198,9 @@ fn handle_image_interaction(
             mui.close();
             return;
         }
+        let mut had_top_items = false;
         if let Some(dest) = spec.link_dest {
+            had_top_items = true;
             if menu_row(mui, None, spec.link_menu_label, "", pal) {
                 rctx.out
                     .actions
@@ -2134,12 +2213,26 @@ fn handle_image_interaction(
                     .push(MarkdownPreviewAction::CopyRaw(dest.to_owned()));
                 mui.close();
             }
-        } else if menu_row(mui, None, "Jump to Source Line", "", pal) {
+        }
+        if let Some(img_dest) = spec.image_dest {
+            had_top_items = true;
+            if menu_row(mui, None, "Copy Image Path", "", pal) {
+                rctx.out
+                    .actions
+                    .push(MarkdownPreviewAction::CopyRaw(img_dest.to_owned()));
+                mui.close();
+            }
+        }
+        if had_top_items {
+            menu_separator(mui, pal);
+        }
+        if menu_row(mui, None, "Jump to Source Line", "", pal) {
             rctx.out
                 .actions
                 .push(MarkdownPreviewAction::JumpToSourceLine(spec.source_line));
             mui.close();
         }
+        append_markdown_file_context_items(mui, rctx);
     });
 }
 
@@ -2210,6 +2303,7 @@ fn render_markdown_image(ui: &mut Ui, spec: MarkdownImageSpec<'_>, rctx: &mut Bl
                     ImageInteractionSpec {
                         link_dest,
                         link_menu_label: "Open Link",
+                        image_dest: Some(raw_dest),
                         hover_detail: Some(&img_info),
                         source_line,
                     },
@@ -2229,6 +2323,7 @@ fn render_markdown_image(ui: &mut Ui, spec: MarkdownImageSpec<'_>, rctx: &mut Bl
                         is_error: false,
                         clickable_url: link_dest,
                         link_menu_label: "Open Link",
+                        image_dest: Some(raw_dest),
                         source_line,
                         id,
                     },
@@ -2249,6 +2344,7 @@ fn render_markdown_image(ui: &mut Ui, spec: MarkdownImageSpec<'_>, rctx: &mut Bl
                         is_error: true,
                         clickable_url: link_dest,
                         link_menu_label: "Open Link",
+                        image_dest: Some(raw_dest),
                         source_line,
                         id,
                     },
@@ -2278,6 +2374,7 @@ fn render_markdown_image(ui: &mut Ui, spec: MarkdownImageSpec<'_>, rctx: &mut Bl
                     is_error: false,
                     clickable_url: link_dest,
                     link_menu_label: "Open Link",
+                    image_dest: Some(display_dest),
                     source_line,
                     id,
                 },
@@ -2302,6 +2399,7 @@ fn render_markdown_image(ui: &mut Ui, spec: MarkdownImageSpec<'_>, rctx: &mut Bl
                     } else {
                         "Open Image URL"
                     },
+                    image_dest: Some(url.as_str()),
                     source_line,
                     id,
                 },
@@ -2321,6 +2419,7 @@ fn render_markdown_image(ui: &mut Ui, spec: MarkdownImageSpec<'_>, rctx: &mut Bl
                     is_error: false,
                     clickable_url: link_dest,
                     link_menu_label: "Open Link",
+                    image_dest: Some(dest.as_str()),
                     source_line,
                     id,
                 },
@@ -2335,6 +2434,7 @@ struct ImagePlaceholderSpec<'a> {
     is_error: bool,
     clickable_url: Option<&'a str>,
     link_menu_label: &'a str,
+    image_dest: Option<&'a str>,
     source_line: usize,
     id: Id,
 }
@@ -2400,6 +2500,7 @@ fn render_image_placeholder_card(
         ImageInteractionSpec {
             link_dest: spec.clickable_url,
             link_menu_label: spec.link_menu_label,
+            image_dest: spec.image_dest,
             hover_detail: None,
             source_line: spec.source_line,
         },

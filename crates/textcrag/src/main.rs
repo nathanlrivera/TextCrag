@@ -6,6 +6,7 @@ mod app;
 mod brand;
 mod input;
 mod macos_native;
+mod platform_shell;
 mod popups;
 mod self_test;
 mod system_theme;

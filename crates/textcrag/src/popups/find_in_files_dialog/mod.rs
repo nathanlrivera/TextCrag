@@ -140,6 +140,27 @@ impl FindInFilesDialog {
         self.validate_file_mask();
     }
 
+    /// Opens the dialog pre-scoped to `dir` (`Directory` scope tab, recursive enabled).
+    pub(crate) fn trigger_in_directory(
+        &mut self,
+        dir: &Path,
+        replace_mode: bool,
+        initial_query: Option<String>,
+    ) {
+        self.open = true;
+        self.replace_mode = replace_mode;
+        self.scope_tab = FindInFilesScopeTab::Directory;
+        self.dir_input = crag_core::format_copy_absolute_path(dir);
+        self.recursive = true;
+        if let Some(q) = initial_query {
+            if FindInFilesModel::should_accept_initial_query(&q) {
+                self.opts.query = q;
+            }
+        }
+        self.focus_query = true;
+        self.validate_file_mask();
+    }
+
     pub(crate) fn validate_file_mask(&mut self) -> bool {
         match FindInFilesModel::validate_file_mask(&self.file_mask) {
             Ok(()) => {

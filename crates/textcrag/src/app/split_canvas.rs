@@ -43,6 +43,10 @@ pub(super) enum SplitUiAction {
     UnstageBufferHunk(BufferId, crag_vcs::HunkSelection),
     StageBufferFile(BufferId),
     CopyRaw(String),
+    CopyTextWithStatus(String, String),
+    CopyBufferPath(BufferId, crate::platform_shell::CopyPathKind),
+    RevealBufferInProject(BufferId),
+    RevealBufferInOs(BufferId),
     JumpCommitOid(String),
     SelectAllFindMatches(u64),
     UpdateSplitRatio(Vec<bool>, f32),
@@ -99,6 +103,9 @@ pub(super) struct SplitCanvasDeps<'a> {
     pub(super) syntax: &'a SyntaxCacheState,
     pub(super) vcs: &'a VcsState,
     pub(super) diff_merge: &'a mut DiffMergeRegistry,
+    pub(super) project_root: Option<&'a Path>,
+    pub(super) has_splits: bool,
+    pub(super) can_reopen_closed_tab: bool,
     pub(super) focus: FocusTarget,
     pub(super) any_modal_open: bool,
     pub(super) window_focused: bool,
@@ -455,7 +462,10 @@ fn render_leaf_group(
                     diff_tabs: &deps.diff_merge.diff_tabs,
                     merge_tabs: &deps.diff_merge.merge_tabs,
                     vcs_statuses: &deps.vcs.vcs_statuses,
+                    project_root: deps.project_root,
                     git_workdir: deps.vcs.git.as_ref().map(crag_vcs::GitWorkspace::workdir),
+                    has_splits: deps.has_splits,
+                    can_reopen_closed_tab: deps.can_reopen_closed_tab,
                     keymap: Some(deps.keymap),
                     pal,
                 },
@@ -602,6 +612,16 @@ fn render_buffer_tab(
                 .entries
                 .get(&bid)
                 .map_or(&fallback_loading, |entry| &entry.state);
+            let (has_file_path, in_project) = deps
+                .vfs
+                .get(bid)
+                .and_then(|b| b.path.as_deref())
+                .map_or((false, false), |p| {
+                    let in_proj = deps.project_root.is_some_and(|root| {
+                        crag_core::is_path_inside_git_workdir(p, root) || p.starts_with(root)
+                    });
+                    (true, in_proj)
+                });
             let iv_out = show_image_viewer(
                 ui,
                 load_state,
@@ -611,6 +631,8 @@ fn render_buffer_tab(
                     id_salt: ui.scope_id().with(("img_vp", gid, bid.0)),
                     format_hint: fmt,
                     is_svg: false,
+                    has_file_path,
+                    in_project,
                     fallback_button_label,
                     is_focused,
                     allow_input: !deps.any_modal_open,
@@ -624,6 +646,15 @@ fn render_buffer_tab(
                 }
                 if let Some(img) = iv_out.copy_image {
                     sctx.actions.push(SplitUiAction::CopyImage(img));
+                }
+                if let Some(kind) = iv_out.copy_path {
+                    sctx.actions.push(SplitUiAction::CopyBufferPath(bid, kind));
+                }
+                if iv_out.reveal_in_project {
+                    sctx.actions.push(SplitUiAction::RevealBufferInProject(bid));
+                }
+                if iv_out.reveal_in_os {
+                    sctx.actions.push(SplitUiAction::RevealBufferInOs(bid));
                 }
                 if iv_out.switch_to_hex {
                     view.image_view.show_hex_fallback = true;
@@ -640,6 +671,17 @@ fn render_buffer_tab(
                         .entries
                         .get(&bid)
                         .map_or(&fallback_loading, |entry| &entry.state);
+                    let (has_file_path, in_project) = deps
+                        .vfs
+                        .get(bid)
+                        .and_then(|b| b.path.as_deref())
+                        .map_or((false, false), |p| {
+                            let in_proj = deps.project_root.is_some_and(|root| {
+                                crag_core::is_path_inside_git_workdir(p, root)
+                                    || p.starts_with(root)
+                            });
+                            (true, in_proj)
+                        });
                     let iv_out = show_image_viewer(
                         ui,
                         load_state,
@@ -649,6 +691,8 @@ fn render_buffer_tab(
                             id_salt: ui.scope_id().with(("svg_vp", gid, bid.0)),
                             format_hint: fmt,
                             is_svg: true,
+                            has_file_path,
+                            in_project,
                             fallback_button_label: None,
                             is_focused,
                             allow_input: !deps.any_modal_open,
@@ -662,6 +706,15 @@ fn render_buffer_tab(
                         }
                         if let Some(img) = iv_out.copy_image {
                             sctx.actions.push(SplitUiAction::CopyImage(img));
+                        }
+                        if let Some(kind) = iv_out.copy_path {
+                            sctx.actions.push(SplitUiAction::CopyBufferPath(bid, kind));
+                        }
+                        if iv_out.reveal_in_project {
+                            sctx.actions.push(SplitUiAction::RevealBufferInProject(bid));
+                        }
+                        if iv_out.reveal_in_os {
+                            sctx.actions.push(SplitUiAction::RevealBufferInOs(bid));
                         }
                     }
                     return;
@@ -757,6 +810,17 @@ fn render_buffer_tab(
                         .entries
                         .get(&bid)
                         .map_or(&fallback_loading, |entry| &entry.state);
+                    let (has_file_path, in_project) = deps
+                        .vfs
+                        .get(bid)
+                        .and_then(|b| b.path.as_deref())
+                        .map_or((false, false), |p| {
+                            let in_proj = deps.project_root.is_some_and(|root| {
+                                crag_core::is_path_inside_git_workdir(p, root)
+                                    || p.starts_with(root)
+                            });
+                            (true, in_proj)
+                        });
                     let iv_out = show_image_viewer(
                         &mut right_ui,
                         load_state,
@@ -766,6 +830,8 @@ fn render_buffer_tab(
                             id_salt: ui.scope_id().with(("svg_vp", gid, bid.0)),
                             format_hint: fmt,
                             is_svg: true,
+                            has_file_path,
+                            in_project,
                             fallback_button_label: None,
                             is_focused: false,
                             allow_input: !deps.any_modal_open,
@@ -779,6 +845,15 @@ fn render_buffer_tab(
                         }
                         if let Some(img) = iv_out.copy_image {
                             sctx.actions.push(SplitUiAction::CopyImage(img));
+                        }
+                        if let Some(kind) = iv_out.copy_path {
+                            sctx.actions.push(SplitUiAction::CopyBufferPath(bid, kind));
+                        }
+                        if iv_out.reveal_in_project {
+                            sctx.actions.push(SplitUiAction::RevealBufferInProject(bid));
+                        }
+                        if iv_out.reveal_in_os {
+                            sctx.actions.push(SplitUiAction::RevealBufferInOs(bid));
                         }
                     }
                     let _ = ui.allocate_rect(full_r, egui::Sense::hover());
@@ -886,6 +961,16 @@ fn render_buffer_tab(
                 let empty_doc = MarkdownDocument::default();
                 let doc_ref = cached_doc.as_deref().unwrap_or(&empty_doc);
                 let is_read_only = deps.vfs.get(bid).is_none_or(|b| b.read_only || b.is_binary);
+                let (has_file_path, in_project) = deps
+                    .vfs
+                    .get(bid)
+                    .and_then(|b| b.path.as_deref())
+                    .map_or((false, false), |p| {
+                        let in_proj = deps.project_root.is_some_and(|root| {
+                            crag_core::is_path_inside_git_workdir(p, root) || p.starts_with(root)
+                        });
+                        (true, in_proj)
+                    });
                 let md_out = show_markdown_preview(
                     ui,
                     doc_ref,
@@ -897,6 +982,8 @@ fn render_buffer_tab(
                         editor_font_size: deps.cfg.font_size,
                         is_read_only,
                         allow_input: !deps.any_modal_open,
+                        has_file_path,
+                        in_project,
                         markdown_images: &deps.image_cache.markdown_images,
                         pal,
                     },
@@ -1044,6 +1131,16 @@ fn render_buffer_tab(
                 let empty_doc = MarkdownDocument::default();
                 let doc_ref = cached_doc.as_deref().unwrap_or(&empty_doc);
                 let is_read_only = deps.vfs.get(bid).is_none_or(|b| b.read_only || b.is_binary);
+                let (has_file_path, in_project) = deps
+                    .vfs
+                    .get(bid)
+                    .and_then(|b| b.path.as_deref())
+                    .map_or((false, false), |p| {
+                        let in_proj = deps.project_root.is_some_and(|root| {
+                            crag_core::is_path_inside_git_workdir(p, root) || p.starts_with(root)
+                        });
+                        (true, in_proj)
+                    });
                 let md_out = show_markdown_preview(
                     &mut right_ui,
                     doc_ref,
@@ -1055,6 +1152,8 @@ fn render_buffer_tab(
                         editor_font_size: deps.cfg.font_size,
                         is_read_only,
                         allow_input: !deps.any_modal_open,
+                        has_file_path,
+                        in_project,
                         markdown_images: &deps.image_cache.markdown_images,
                         pal,
                     },
@@ -1155,6 +1254,15 @@ fn forward_markdown_preview_outcome(
             }
             MarkdownPreviewAction::CopyRaw(text) => {
                 sctx.actions.push(SplitUiAction::CopyRaw(text));
+            }
+            MarkdownPreviewAction::CopyPath(kind) => {
+                sctx.actions.push(SplitUiAction::CopyBufferPath(bid, kind));
+            }
+            MarkdownPreviewAction::RevealInProject => {
+                sctx.actions.push(SplitUiAction::RevealBufferInProject(bid));
+            }
+            MarkdownPreviewAction::RevealInOs => {
+                sctx.actions.push(SplitUiAction::RevealBufferInOs(bid));
             }
             MarkdownPreviewAction::ToggleTaskCheckbox {
                 marker_byte_offset,
@@ -1296,6 +1404,15 @@ fn render_text_editor_buffer_tab(
     }
     if let Some(oid) = ev_out.jump_to_commit_oid {
         actions.push(SplitUiAction::JumpCommitOid(oid));
+    }
+    if let Some(line_1based) = ev_out.copy_path_with_line {
+        actions.push(SplitUiAction::CopyBufferPath(
+            bid,
+            crate::platform_shell::CopyPathKind::WithLine(line_1based),
+        ));
+    }
+    if let Some((txt, status)) = ev_out.copy_text_with_status {
+        actions.push(SplitUiAction::CopyTextWithStatus(txt, status));
     }
     if ev_out.select_all_find_matches {
         actions.push(SplitUiAction::SelectAllFindMatches(gid));
@@ -1642,6 +1759,14 @@ impl TextCragApp {
                     self.request_close_multiple(gid, indices);
                     mutated = true;
                 }
+                if let Some(idx) = ta.close_tabs_to_right {
+                    self.close_tabs_on_side(gid, idx, true);
+                    mutated = true;
+                }
+                if let Some(idx) = ta.close_tabs_to_left {
+                    self.close_tabs_on_side(gid, idx, false);
+                    mutated = true;
+                }
                 if ta.close_all {
                     self.workspace.active_group_id = gid;
                     dispatched.push(ActionId::CloseAllTabs);
@@ -1650,6 +1775,16 @@ impl TextCragApp {
                 if ta.close_unmodified {
                     self.workspace.active_group_id = gid;
                     dispatched.push(ActionId::CloseUnmodifiedTabs);
+                    mutated = true;
+                }
+                if ta.reopen_closed_tab {
+                    self.workspace.active_group_id = gid;
+                    dispatched.push(ActionId::ReopenClosedTab);
+                    mutated = true;
+                }
+                if ta.new_file {
+                    self.workspace.active_group_id = gid;
+                    dispatched.push(ActionId::NewFile);
                     mutated = true;
                 }
                 if ta.split_right {
@@ -1662,6 +1797,50 @@ impl TextCragApp {
                     dispatched.push(ActionId::SplitDown);
                     mutated = true;
                 }
+                if ta.unsplit {
+                    self.workspace.active_group_id = gid;
+                    dispatched.push(ActionId::Unsplit);
+                    mutated = true;
+                }
+                if let Some((idx, kind)) = ta.copy_path {
+                    if let Some(path) = self.tab_buffer_path(gid, idx) {
+                        self.copy_path_to_clipboard(&path, kind);
+                        mutated = true;
+                    }
+                }
+                if let Some(idx) = ta.reveal_in_project {
+                    if let Some(path) = self.tab_buffer_path(gid, idx) {
+                        self.reveal_path_in_project_tree(&path);
+                        mutated = true;
+                    }
+                }
+                if let Some(idx) = ta.reveal_in_os {
+                    if let Some(path) = self.tab_buffer_path(gid, idx) {
+                        self.reveal_path_in_file_manager(&path);
+                        mutated = true;
+                    }
+                }
+                if let Some(idx) = ta.reload_tab {
+                    if let Some(bid) = self.tab_buffer_id(gid, idx) {
+                        self.reload_single_buffer_from_disk(bid);
+                        mutated = true;
+                    }
+                }
+                if let Some(idx) = ta.toggle_read_only {
+                    if let Some(bid) = self.tab_buffer_id(gid, idx) {
+                        if self.workspace.ephemeral_buffers.contains(&bid) {
+                            self.runtime.status_msg = "Git revision buffers are read-only".into();
+                        } else if let Some(b) = self.workspace.vfs.get_mut(bid) {
+                            b.read_only = !b.read_only;
+                            self.runtime.status_msg = if b.read_only {
+                                "Marked file Read-Only".into()
+                            } else {
+                                "Marked file Writable".into()
+                            };
+                        }
+                        mutated = true;
+                    }
+                }
                 if ta.compare_file_with_editor {
                     self.workspace.active_group_id = gid;
                     dispatched.push(ActionId::CompareFileWithEditor);
@@ -1672,16 +1851,40 @@ impl TextCragApp {
                     dispatched.push(ActionId::CompareWithClipboard);
                     mutated = true;
                 }
-                if let Some(idx) = ta.show_git_history {
-                    let target_path = self
+                if let Some(idx) = ta.git_show_diff {
+                    if let Some(path) = self.tab_buffer_path(gid, idx) {
+                        self.open_working_tree_diff_for_path(&path);
+                        dispatched.retain(|a| *a != ActionId::CompareFiles);
+                        mutated = true;
+                    }
+                }
+                if let Some(idx) = ta.git_show_blame {
+                    let path_opt = self.tab_buffer_path(gid, idx);
+                    let mut turning_on = false;
+                    if let Some(tab) = self
                         .workspace
                         .splits
-                        .find_group(gid)
-                        .and_then(|g| g.tabs.get(idx))
-                        .and_then(crate::widgets::tabs_and_splits::EditorTab::buffer_id)
-                        .and_then(|bid| self.workspace.vfs.get(bid))
-                        .and_then(|b| b.path.clone());
-                    if let Some(path) = target_path {
+                        .find_group_mut(gid)
+                        .and_then(|g| g.tabs.get_mut(idx))
+                    {
+                        tab.view.show_blame = !tab.view.show_blame;
+                        turning_on = tab.view.show_blame;
+                    }
+                    if turning_on {
+                        if let Some(path) = path_opt {
+                            self.request_blame_file(path);
+                        }
+                    }
+                    mutated = true;
+                }
+                if let Some(idx) = ta.git_revert_file {
+                    if let Some(path) = self.tab_buffer_path(gid, idx) {
+                        self.request_rollback_path(&path);
+                        mutated = true;
+                    }
+                }
+                if let Some(idx) = ta.show_git_history {
+                    if let Some(path) = self.tab_buffer_path(gid, idx) {
                         self.open_path_history(&path, false);
                         mutated = true;
                     }
@@ -1913,6 +2116,29 @@ impl TextCragApp {
             }
             SplitUiAction::CopyRaw(txt) => {
                 self.sync_clipboard_push(ClipboardPayload::plain(txt));
+                false
+            }
+            SplitUiAction::CopyTextWithStatus(txt, status) => {
+                self.copy_text_to_clipboard(txt, status);
+                false
+            }
+            SplitUiAction::CopyBufferPath(bid, kind) => {
+                if let Some(path) = self.workspace.vfs.get(bid).and_then(|b| b.path.clone()) {
+                    self.copy_path_to_clipboard(&path, kind);
+                }
+                false
+            }
+            SplitUiAction::RevealBufferInProject(bid) => {
+                if let Some(path) = self.workspace.vfs.get(bid).and_then(|b| b.path.clone()) {
+                    self.reveal_path_in_project_tree(&path);
+                    return true;
+                }
+                false
+            }
+            SplitUiAction::RevealBufferInOs(bid) => {
+                if let Some(path) = self.workspace.vfs.get(bid).and_then(|b| b.path.clone()) {
+                    self.reveal_path_in_file_manager(&path);
+                }
                 false
             }
             SplitUiAction::JumpCommitOid(oid) => {

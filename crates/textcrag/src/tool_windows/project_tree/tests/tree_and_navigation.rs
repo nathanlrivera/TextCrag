@@ -792,3 +792,50 @@ fn project_tree_context_menu_git_show_history_for_file_dir_root_and_non_repo() {
         "Git submenu must not appear when git_workdir is None"
     );
 }
+
+#[test]
+fn tree_model_expand_collapse_subtree_and_copy_dir_recursive() {
+    let tmp = TestTempDir::new("subtree_copy");
+    let root = tmp.path();
+    let sub_a = root.join("alpha");
+    let sub_a_nested = sub_a.join("nested");
+    let sub_b = root.join("beta");
+    fs::create_dir_all(&sub_a_nested).unwrap();
+    fs::create_dir_all(&sub_b).unwrap();
+    fs::write(sub_a_nested.join("deep.rs"), "fn deep() {}\n").unwrap();
+    fs::write(sub_b.join("b.txt"), "hi\n").unwrap();
+
+    let mut model = TreeModel::default();
+    let canon_root = model.sync_cache(Some(root), false).unwrap();
+    let mut expanded = HashSet::new();
+
+    model.expand_subtree(&canon_root, &mut expanded, false, 64);
+    assert!(expanded.contains(&canon_root));
+    assert!(expanded.contains(&crag_core::canonicalize_loose(&sub_a)));
+    assert!(expanded.contains(&crag_core::canonicalize_loose(&sub_a_nested)));
+    assert!(expanded.contains(&crag_core::canonicalize_loose(&sub_b)));
+
+    // Collapsing root collapses descendants but keeps root itself expanded.
+    model.collapse_subtree(&canon_root, Some(&canon_root), &mut expanded);
+    assert!(expanded.contains(&canon_root));
+    assert!(!expanded.contains(&crag_core::canonicalize_loose(&sub_a)));
+    assert!(!expanded.contains(&crag_core::canonicalize_loose(&sub_a_nested)));
+    assert!(!expanded.contains(&crag_core::canonicalize_loose(&sub_b)));
+
+    // Collapsing a non-root subtree removes it and its descendants.
+    model.expand_subtree(&sub_a, &mut expanded, false, 64);
+    assert!(expanded.contains(&crag_core::canonicalize_loose(&sub_a_nested)));
+    model.collapse_subtree(&sub_a, Some(&canon_root), &mut expanded);
+    assert!(expanded.contains(&canon_root));
+    assert!(!expanded.contains(&crag_core::canonicalize_loose(&sub_a)));
+    assert!(!expanded.contains(&crag_core::canonicalize_loose(&sub_a_nested)));
+
+    // Recursive directory copy succeeds for sibling destination and rejects self-nesting.
+    let copy_dest = root.join("alpha_copy");
+    model::copy_dir_recursive(&sub_a, &copy_dest).unwrap();
+    assert!(copy_dest.join("nested").join("deep.rs").is_file());
+    assert!(
+        model::copy_dir_recursive(&sub_a, &sub_a.join("into_self")).is_err(),
+        "copy_dir_recursive must reject copying a directory into itself"
+    );
+}
