@@ -80,14 +80,14 @@ pub(crate) fn color_image_to_unmultiplied_rgba(img: &egui::ColorImage) -> Vec<u8
     out
 }
 
-/// Lazily initializes a shared `usvg` font database seeded with `TextCrag`'s embedded IBM Plex & Noto
+/// Lazily initializes a shared `usvg` font resolver seeded with `TextCrag`'s embedded IBM Plex & Noto
 /// fonts, and optionally system fonts (skipped in headless/in-memory mode so startup/tests stay instant).
-fn shared_svg_fontdb(load_system_fonts: bool) -> Arc<resvg::usvg::fontdb::Database> {
-    static EMBEDDED_ONLY: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
-    static WITH_SYSTEM: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
+fn shared_svg_font_resolver(load_system_fonts: bool) -> &'static resvg::usvg::FontdbResolver {
+    static EMBEDDED_ONLY: OnceLock<resvg::usvg::FontdbResolver> = OnceLock::new();
+    static WITH_SYSTEM: OnceLock<resvg::usvg::FontdbResolver> = OnceLock::new();
 
     let build_embedded = || {
-        let mut db = resvg::usvg::fontdb::Database::new();
+        let mut db = fontdb::Database::new();
         db.load_font_data(IBM_PLEX_SANS_REGULAR_BYTES.to_vec());
         db.load_font_data(IBM_PLEX_SANS_MEDIUM_BYTES.to_vec());
         db.load_font_data(IBM_PLEX_MONO_REGULAR_BYTES.to_vec());
@@ -99,13 +99,15 @@ fn shared_svg_fontdb(load_system_fonts: bool) -> Arc<resvg::usvg::fontdb::Databa
     };
 
     if load_system_fonts {
-        Arc::clone(WITH_SYSTEM.get_or_init(|| {
-            let mut db = build_embedded();
-            db.load_system_fonts();
-            Arc::new(db)
-        }))
+        WITH_SYSTEM.get_or_init(|| {
+            resvg::usvg::FontdbResolver::new(move || {
+                let mut db = build_embedded();
+                db.load_system_fonts();
+                db
+            })
+        })
     } else {
-        Arc::clone(EMBEDDED_ONLY.get_or_init(|| Arc::new(build_embedded())))
+        EMBEDDED_ONLY.get_or_init(|| resvg::usvg::FontdbResolver::new(build_embedded))
     }
 }
 
@@ -571,7 +573,7 @@ fn is_safe_relative_svg_href(href: &str) -> bool {
 
 fn build_safe_svg_image_resolver() -> resvg::usvg::ImageHrefResolver<'static> {
     resvg::usvg::ImageHrefResolver {
-        resolve_data: Box::new(|mime: &str, data: Arc<Vec<u8>>, _opts| {
+        resolve_data: Box::new(|mime: &str, data: Arc<Vec<u8>>, _opts, _resolvers| {
             if mime.eq_ignore_ascii_case("image/svg+xml")
                 || data.len() as u64 > MAX_EMBEDDED_SVG_IMAGE_BYTES
             {
@@ -579,7 +581,7 @@ fn build_safe_svg_image_resolver() -> resvg::usvg::ImageHrefResolver<'static> {
             }
             validate_embedded_raster_kind(data)
         }),
-        resolve_string: Box::new(|href: &str, opts| {
+        resolve_string: Box::new(|href: &str, opts, _resolvers| {
             let base_dir = opts.resources_dir.as_deref()?;
             if !is_safe_relative_svg_href(href) {
                 return None;
@@ -616,16 +618,18 @@ pub(crate) fn decode_svg_bytes(
             super::model::format_byte_size(MAX_SVG_SOURCE_BYTES)
         ));
     }
-    let mut opt = resvg::usvg::Options {
-        fontdb: shared_svg_fontdb(load_system_fonts),
-        image_href_resolver: build_safe_svg_image_resolver(),
+    let opt = resvg::usvg::Options {
+        resources_dir: resources_dir
+            .filter(|p| p.is_absolute())
+            .map(Path::to_path_buf),
         ..resvg::usvg::Options::default()
     };
-    opt.resources_dir = resources_dir
-        .filter(|p| p.is_absolute())
-        .map(Path::to_path_buf);
+    let resolvers = resvg::usvg::Resolvers {
+        image_href: build_safe_svg_image_resolver(),
+        font: shared_svg_font_resolver(load_system_fonts),
+    };
 
-    let tree = resvg::usvg::Tree::from_data(bytes, &opt)
+    let tree = resvg::usvg::Tree::from_data(bytes, &opt, &resolvers)
         .map_err(|e| format!("Invalid SVG markup: {e}"))?;
     let size = tree.size();
     let nat_w_f = size.width();
