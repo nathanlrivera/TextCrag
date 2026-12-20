@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-20
+
+Native offline Markdown preview (`Code` / `Split` / `Preview`), cross-platform **Auto (System)** dark/light theme mode, Git remote sync toolbars with ahead/behind status indicators, branch publishing, push options, and full **Git Error** diagnostics, enriched right-click context menus across editor and tool panes, supply-chain hardening, and major dependency upgrades.
+
+### Added
+
+- **Native Offline Markdown Preview:** Added in-tab `Code` | `Split` | `Preview` Markdown rendering (`Ctrl+Shift+V` / `Cmd+Shift+V`, with native macOS menu integration) powered by `pulldown-cmark` and `crag-syntax` highlighting across 42 languages for fenced code blocks, offline local raster and SVG image decoding with strict workspace containment, interactive undoable GFM task checkboxes, virtualized Outline and viewport culling, two-way wrap/fold-aware scroll sync, and safe external link confirmation.
+- **Cross-Platform Auto (System) Dark/Light Theme Mode:** Added **Auto (System)** as the new default theme mode backed by `dark-light`, watching OS dark/light preference changes live across Windows, macOS, and Linux and pairing **Basalt Monolith** with **Limestone Light**.
+- **Git Remote Sync Toolbar, Ahead/Behind Indicators & Push Workflow:** Added `Fetch`, `Pull`, and `Push` toolbar actions to the **Commit** and **Git Log** panes (with adaptive layout, narrow-width scrolling, keyboard focus rings, and bounded virtualized branch selectors), compact ahead/behind indicators in the status bar, untracked local branch publishing (`-u`) to `origin/<branch>`, `--tags` and safe `--force-with-lease` push options (reset whenever the **Push** dialog closes), a single in-flight Git network operation guard, and a dismissible **Git Error** modal displaying full multi-line Git CLI failures.
+- **Enriched Right-Click Context Menus & OS Shell Actions:** Added cross-platform path copying (`Absolute`, `Relative`, `File Name`, `Path:Line`), OS file-manager reveal, **Open in Terminal**, directory-scoped Find/Replace, split open, side tab close, and **Reopen Closed Tab** actions, and upgraded context menus across the **Project Tree**, **Editor Tab Bar**, **Editor Viewport** and gutters, **Breadcrumb Navigation Bar**, **Commit** pane, **Find Results**, **Git Log** and **Path History**, **Image Viewer**, and **Markdown Preview**.
+
+### Changed
+
+- **Supply-Chain & Dependency Hardening:** Added a 7-day Cargo publish-age cooldown in `.cargo/config.toml`, Dependabot cooldowns and a `tree-sitter` dependency group, SHA-pinned GitHub Actions, a weekly RustSec advisory CI schedule, `actions/attest` build provenance attestations in `.github/workflows/release.yml`, `cargo-deny` advisories/bans checks with `yanked = "deny"`, and updated `about.toml` and `THIRD-PARTY-NOTICES.md`.
+- **Major Dependency Upgrades:** Upgraded `egui` / `eframe` (`0.31.1` → `0.38.1`), `tree-sitter` (`0.25.10` → `0.27.3`), `tree-sitter-c` (`0.23.4` → `0.24.2`), `tree-sitter-css` (`0.23.2` → `0.25.0`), `tree-sitter-go` (`0.23.4` → `0.25.0`), `tree-sitter-php` (`0.23.11` → `0.25.2`), `resvg` (`0.47.0` → `0.51.0`), `notify` (`8.2.2` → `9.0.1`), `similar` (`2.7.0` → `3.3.0`), `rfd` (`0.15.4` → `0.18.0`), and `fontdb` (`0.23.0` → `0.24.0`), and added `pulldown-cmark` (`0.13.6`) and `dark-light` (`3.0.0`).
+
+### Fixed
+
+- **Git Repo Safety, Amend Isolation & Push Validation:** Pinned `--git-dir` / `--work-tree` and guarded branch/tag mutations against removed nested repositories falling through to parent repos; added generation-tracked push preview validation with fail-closed confirmation, NUL-delimited effective push URL verification, credential redaction, and close/detach destination resets; pinned **Amend** target OIDs with isolated commondir gitdir execution and atomic `update-ref` CAS; and suppressed focused non-text widget shortcut double-dispatch on mapped/default `Enter` and `Space` chords.
+- **Cross-Platform Path, Shortcut & Async Image Hardening:** Fixed drive-root path normalization and non-Windows Clippy parity, kept `Ctrl/Cmd+Shift+V` clipboard-chord normalization working across `egui-winit`, migrated SVG font loading to `resvg::usvg::fontdb`, and stabilized async Markdown image cache tests.
+
 ## [1.4.1] - 2026-12-11
 
 Maintenance release updating Rust crate dependencies and GitHub Actions release workflow actions.
@@ -147,7 +168,8 @@ Initial MIT-licensed open-source release of **TextCrag**, a fast, native Rust co
 - **Six-Crate Rust Workspace:** Modular `crag-core`, `crag-lang`, `crag-syntax`, `crag-search`, `crag-vcs`, and `textcrag` crates targeting Windows, Linux (X11 & Wayland), and macOS, verified in GitHub Actions CI (`cargo fmt`, `cargo clippy`, workspace tests, and headless `--self-test`).
 - **Automated Release Packaging & Attribution:** Windows x64 static-CRT (`+crt-static`) GitHub Release workflow and deterministic packager (`scripts/package_release.py`) producing the clean Git source archive, binary ZIP with provenance verification, and `SHA256SUMS.txt`, alongside `cargo-deny` policy checks and full target-scoped third-party license bundles (`cargo-about`, SIL OFL 1.1 font licenses, adapted Tree-sitter highlight query notices, `regex-syntax` Unicode Data Files notice, Tree-sitter Unicode/ICU notice, and Rust standard-library notices).
 
-[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/nathanlrivera/TextCrag/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.2.0...v1.3.0

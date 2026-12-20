@@ -59,7 +59,7 @@ TextCrag ships six `.scm` highlight queries in `crates/crag-syntax/queries/`. `k
 ## 3. Unicode & ICU Data Notices (`regex-syntax` & `tree-sitter`)
 
 - **`regex-syntax` Unicode Data Files Notice**: `regex-syntax` `0.8.12` (with Unicode tables enabled via `regex`, `regex-automata`, `globset`, and `tree-sitter`) embeds Unicode character property tables governed by `src/unicode_tables/LICENSE-UNICODE` (`Copyright © 1991-2018 Unicode, Inc. All rights reserved.`). The verbatim upstream notice is extracted from the locked `regex-syntax` crate during packaging and ships in binary releases as `licenses/regex-syntax-UNICODE-LICENSE.txt`.
-- **Tree-sitter Bundled Unicode/ICU Lexer Notice**: `tree-sitter` `0.25.10` bundles Unicode/ICU character property tables (`src/unicode/LICENSE` in the published crate; `lib/src/unicode/LICENSE` upstream) inside its compiled lexer runtime. The full Unicode/ICU notice is extracted from the locked `tree-sitter` crate during packaging and ships separately in binary releases as `licenses/tree-sitter-ICU-LICENSE.txt`.
+- **Tree-sitter Bundled Unicode/ICU Lexer Notice**: `tree-sitter` `0.27.3` bundles Unicode/ICU character property tables (`src/unicode/LICENSE` in the published crate; `lib/src/unicode/LICENSE` upstream) inside its compiled lexer runtime. The full Unicode/ICU notice is extracted from the locked `tree-sitter` crate during packaging and ships separately in binary releases as `licenses/tree-sitter-ICU-LICENSE.txt`.
 
 ---
 
@@ -85,6 +85,7 @@ Full per-crate license texts and copyright notices—generated from the locked d
 | `objc2`, `objc2-foundation`, `objc2-app-kit` *(macOS)* | Native macOS AppKit menu bar & window integration | `MIT` (`objc2-app-kit`: `Zlib OR Apache-2.0 OR MIT`) |
 | `rfd` | Native file open/save dialogs | `MIT` |
 | `arboard` | Cross-platform clipboard | `MIT OR Apache-2.0` |
+| `dark-light` | Cross-platform OS dark/light theme detection and live change watching | `MIT OR Apache-2.0` |
 | `ropey` | UTF-8 rope text buffer | `MIT` |
 | `unicode-segmentation` | Grapheme & word boundary segmentation | `MIT OR Apache-2.0` |
 | `encoding_rs` | Character encoding detection & transcoding | `(Apache-2.0 OR MIT) AND BSD-3-Clause` |
