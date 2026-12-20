@@ -331,13 +331,22 @@ fn h3_lru_eviction_preserves_loading_slots_retires_worker_gens_and_handles_two_a
     async_app.open_file_at(&path_b, Some(0), Some(0));
     set_active_md_mode(&mut async_app, MarkdownViewMode::Preview);
 
-    // On macOS, FSEvents can flush delayed creation events for the just-written PNGs while
-    // the first async decode pass runs, causing frame #2 to clear `markdown_images` and
-    // re-enqueue the 80 decodes once. Pump bounded frame+idle cycles until the worker settles.
+    // On macOS/Windows, delayed watcher events for the just-written PNGs can flush while
+    // the first async decode pass runs, causing a subsequent frame to clear `markdown_images`
+    // and re-enqueue the 80 decodes. The image worker can also finish all 80 decodes before
+    // `run_frame` returns (leaving `is_busy() == false` while results remain queued in the
+    // worker channel and entries stay `Loading` until the next frame drains them). Pump
+    // bounded frame+idle cycles until the worker is idle and no entries remain `Loading`.
     let mut settled_after_frames = false;
     for _ in 0..4 {
         let _ = run_frame(&ctx, &mut async_app, make_raw(1400.0, 900.0));
-        if !async_app.workers.is_busy() {
+        let has_loading = async_app
+            .workspace
+            .image_cache
+            .markdown_images
+            .values()
+            .any(|st| matches!(st, ImageLoadState::Loading));
+        if !async_app.workers.is_busy() && !has_loading {
             settled_after_frames = true;
             break;
         }
