@@ -4,16 +4,26 @@ use std::error::Error as _;
 #[test]
 fn enum_all_and_labels_cover_every_variant() {
     let themes = ThemeKind::all();
-    assert_eq!(themes.len(), 4);
-    assert_eq!(ThemeKind::default(), ThemeKind::BasaltMonolith);
+    assert_eq!(themes.len(), 5);
+    assert_eq!(ThemeKind::default(), ThemeKind::Auto);
     let theme_labels: Vec<_> = themes.iter().copied().map(ThemeKind::label).collect();
     assert_eq!(
         theme_labels,
         vec![
+            "Auto (System)",
             "Basalt Monolith",
             "Graphite Slate",
             "Limestone Light",
             "High Contrast"
+        ]
+    );
+    assert_eq!(
+        ResolvedTheme::all(),
+        &[
+            ResolvedTheme::BasaltMonolith,
+            ResolvedTheme::GraphiteSlate,
+            ResolvedTheme::LimestoneLight,
+            ResolvedTheme::HighContrast,
         ]
     );
 
@@ -93,8 +103,80 @@ fn toml_deserialization_unknown_enum_values_fallback_to_default() {
         subword_navigation = true
     "#;
     let cfg: AppConfig = toml::from_str(raw).unwrap();
-    assert_eq!(cfg.theme, ThemeKind::BasaltMonolith);
+    assert_eq!(cfg.theme, ThemeKind::Auto);
     assert_eq!(cfg.keymap_preset, KeymapPreset::platform_default());
+}
+
+#[test]
+fn theme_kind_resolve_maps_auto_and_explicit_variants() {
+    let cases = [
+        (ThemeKind::Auto, None, ResolvedTheme::BasaltMonolith),
+        (
+            ThemeKind::Auto,
+            Some(SystemColorScheme::Dark),
+            ResolvedTheme::BasaltMonolith,
+        ),
+        (
+            ThemeKind::Auto,
+            Some(SystemColorScheme::Light),
+            ResolvedTheme::LimestoneLight,
+        ),
+        (
+            ThemeKind::BasaltMonolith,
+            None,
+            ResolvedTheme::BasaltMonolith,
+        ),
+        (
+            ThemeKind::BasaltMonolith,
+            Some(SystemColorScheme::Dark),
+            ResolvedTheme::BasaltMonolith,
+        ),
+        (
+            ThemeKind::BasaltMonolith,
+            Some(SystemColorScheme::Light),
+            ResolvedTheme::BasaltMonolith,
+        ),
+        (ThemeKind::GraphiteSlate, None, ResolvedTheme::GraphiteSlate),
+        (
+            ThemeKind::GraphiteSlate,
+            Some(SystemColorScheme::Dark),
+            ResolvedTheme::GraphiteSlate,
+        ),
+        (
+            ThemeKind::GraphiteSlate,
+            Some(SystemColorScheme::Light),
+            ResolvedTheme::GraphiteSlate,
+        ),
+        (
+            ThemeKind::LimestoneLight,
+            None,
+            ResolvedTheme::LimestoneLight,
+        ),
+        (
+            ThemeKind::LimestoneLight,
+            Some(SystemColorScheme::Dark),
+            ResolvedTheme::LimestoneLight,
+        ),
+        (
+            ThemeKind::LimestoneLight,
+            Some(SystemColorScheme::Light),
+            ResolvedTheme::LimestoneLight,
+        ),
+        (ThemeKind::HighContrast, None, ResolvedTheme::HighContrast),
+        (
+            ThemeKind::HighContrast,
+            Some(SystemColorScheme::Dark),
+            ResolvedTheme::HighContrast,
+        ),
+        (
+            ThemeKind::HighContrast,
+            Some(SystemColorScheme::Light),
+            ResolvedTheme::HighContrast,
+        ),
+    ];
+    for (kind, sys, expected) in cases {
+        assert_eq!(kind.resolve(sys), expected, "kind={kind:?}, sys={sys:?}");
+    }
 }
 
 #[test]
@@ -104,7 +186,7 @@ fn save_to_path_and_load_from_path_roundtrip_and_corrupt_fallback() {
 
     // Missing file falls back to defaults
     let missing = AppConfig::load_from_path(&nested);
-    assert_eq!(missing.theme, ThemeKind::BasaltMonolith);
+    assert_eq!(missing.theme, ThemeKind::Auto);
     assert_eq!(missing.tab_limit, 25);
     assert!(missing.show_line_numbers);
     assert!(missing.compact_folders);
@@ -143,11 +225,27 @@ fn save_to_path_and_load_from_path_roundtrip_and_corrupt_fallback() {
     let loaded_light = AppConfig::load_from_path(&light_path);
     assert_eq!(loaded_light.theme, ThemeKind::LimestoneLight);
 
+    // Explicit Auto roundtrip and preservation of saved BasaltMonolith
+    let auto_path = tmp.path().join("auto.toml");
+    AppConfig {
+        theme: ThemeKind::Auto,
+        ..Default::default()
+    }
+    .save_to_path(&auto_path)
+    .unwrap();
+    let loaded_auto = AppConfig::load_from_path(&auto_path);
+    assert_eq!(loaded_auto.theme, ThemeKind::Auto);
+
+    let basalt_path = tmp.path().join("basalt.toml");
+    fs::write(&basalt_path, "theme = \"BasaltMonolith\"\n").unwrap();
+    let loaded_basalt = AppConfig::load_from_path(&basalt_path);
+    assert_eq!(loaded_basalt.theme, ThemeKind::BasaltMonolith);
+
     // Corrupt TOML falls back to defaults cleanly and backs up corrupt file
     let bad_path = tmp.path().join("bad.toml");
     fs::write(&bad_path, "not valid = = toml [[[").unwrap();
     let fallback = AppConfig::load_from_path(&bad_path);
-    assert_eq!(fallback.theme, ThemeKind::BasaltMonolith);
+    assert_eq!(fallback.theme, ThemeKind::Auto);
     let backup_path = bad_path.with_extension("toml.bak");
     assert!(backup_path.is_file(), "corrupt config should be backed up");
     assert_eq!(
@@ -299,7 +397,7 @@ fn portable_config_save_and_load_child() {
 
     // First load before file exists returns defaults
     let initial = AppConfig::load();
-    assert_eq!(initial.theme, ThemeKind::BasaltMonolith);
+    assert_eq!(initial.theme, ThemeKind::Auto);
     assert_eq!(initial.font_size, 14.0);
 
     // save() writes into isolated portable_data/settings.toml and load() restores it

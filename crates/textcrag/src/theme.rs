@@ -1,8 +1,10 @@
 //! `TextCrag` UI Theme & Styling:
-//! Basalt Monolith (default), Graphite Slate, Limestone Light, WCAG High Contrast,
+//! Auto (System), Basalt Monolith, Graphite Slate, Limestone Light, WCAG High Contrast,
 //! `HiDPI` `UiMetrics`, Inverted-L surface & hairline tokens, and IBM Plex font weight hierarchy.
 
-use crag_core::{AppConfig, ThemeKind};
+#[cfg(test)]
+use crag_core::ThemeKind;
+use crag_core::{AppConfig, ResolvedTheme, SystemColorScheme};
 use crag_vcs::FileVcsStatus;
 use egui::{
     Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, Shadow,
@@ -67,6 +69,7 @@ impl UiMetrics {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ThemePalette {
+    pub(crate) resolved_theme: ResolvedTheme,
     pub(crate) is_light: bool,
     pub(crate) is_high_contrast: bool,
     pub(crate) m: UiMetrics,
@@ -150,10 +153,16 @@ pub(crate) struct ThemePalette {
 }
 
 impl ThemePalette {
+    #[cfg(test)]
     pub(crate) fn for_theme(theme: ThemeKind, ui_font_size: f32) -> Self {
+        Self::for_resolved(theme.resolve(None), ui_font_size)
+    }
+
+    pub(crate) fn for_resolved(theme: ResolvedTheme, ui_font_size: f32) -> Self {
         let m = UiMetrics::from_ui_font_size(ui_font_size);
         match theme {
-            ThemeKind::GraphiteSlate => Self {
+            ResolvedTheme::GraphiteSlate => Self {
+                resolved_theme: theme,
                 is_light: false,
                 is_high_contrast: false,
                 m,
@@ -228,7 +237,8 @@ impl ThemePalette {
                 dwm_caption_rgb: [0x1D, 0x20, 0x24],
                 dwm_border_rgb: [0x32, 0x36, 0x3C],
             },
-            ThemeKind::BasaltMonolith => Self {
+            ResolvedTheme::BasaltMonolith => Self {
+                resolved_theme: theme,
                 is_light: false,
                 is_high_contrast: false,
                 m,
@@ -303,7 +313,8 @@ impl ThemePalette {
                 dwm_caption_rgb: [0x0B, 0x0C, 0x0E],
                 dwm_border_rgb: [0x24, 0x26, 0x2D],
             },
-            ThemeKind::LimestoneLight => Self {
+            ResolvedTheme::LimestoneLight => Self {
+                resolved_theme: theme,
                 is_light: true,
                 is_high_contrast: false,
                 m,
@@ -378,7 +389,8 @@ impl ThemePalette {
                 dwm_caption_rgb: [0xF3, 0xF4, 0xF6],
                 dwm_border_rgb: [0xDC, 0xDF, 0xE5],
             },
-            ThemeKind::HighContrast => Self {
+            ResolvedTheme::HighContrast => Self {
+                resolved_theme: theme,
                 is_light: false,
                 is_high_contrast: true,
                 m,
@@ -1612,10 +1624,16 @@ pub(crate) fn install_app_fonts(ctx: &egui::Context) {
 }
 
 /// Applies `TextCrag` Inverted-L chrome styling, `HiDPI` `UiMetrics` typography,
-/// and theme palette colors globally (Basalt Monolith, Graphite Slate, Limestone Light, High Contrast).
-pub(crate) fn apply_app_theme(ctx: &egui::Context, cfg: &AppConfig) -> ThemePalette {
+/// and theme palette colors globally (Auto (System), Basalt Monolith, Graphite Slate,
+/// Limestone Light, High Contrast).
+pub(crate) fn apply_app_theme(
+    ctx: &egui::Context,
+    cfg: &AppConfig,
+    system_scheme: Option<SystemColorScheme>,
+) -> ThemePalette {
     sync_app_fonts(ctx, &cfg.editor_font_family);
-    let pal = ThemePalette::for_theme(cfg.theme, cfg.ui_font_size);
+    let resolved = cfg.theme.resolve(system_scheme);
+    let pal = ThemePalette::for_resolved(resolved, cfg.ui_font_size);
     let egui_theme = if pal.is_light {
         egui::Theme::Light
     } else {
@@ -1627,7 +1645,7 @@ pub(crate) fn apply_app_theme(ctx: &egui::Context, cfg: &AppConfig) -> ThemePale
         });
     }
     let theme_pref = egui::ThemePreference::from(egui_theme);
-    let style_key: (u8, u32) = (cfg.theme as u8, (cfg.ui_font_size * 10.0).round() as u32);
+    let style_key: (u8, u32) = (resolved as u8, (cfg.ui_font_size * 10.0).round() as u32);
     let key_id = egui::Id::unique("textcrag_theme_style_key");
     if ctx.options(|opt| opt.theme_preference == theme_pref)
         && ctx.data(|d| d.get_temp::<(u8, u32)>(key_id) == Some(style_key))
@@ -1662,7 +1680,7 @@ pub(crate) fn apply_app_theme(ctx: &egui::Context, cfg: &AppConfig) -> ThemePale
     // rubber-banding past edges and retaining spring velocity across offset resets.
     style.spacing.scroll.kinetic.rubber_band = false;
 
-    let mut vis = if cfg.theme == ThemeKind::LimestoneLight {
+    let mut vis = if resolved == ResolvedTheme::LimestoneLight {
         Visuals::light()
     } else {
         Visuals::dark()
@@ -1739,9 +1757,9 @@ pub(crate) fn apply_app_theme(ctx: &egui::Context, cfg: &AppConfig) -> ThemePale
     ctx.set_style_of(egui::Theme::Light, style);
     ctx.data_mut(|d| d.insert_temp(key_id, style_key));
 
-    // Sync the native OS window frame / Windows titlebar only when the active theme changes,
+    // Sync the native OS window frame / Windows titlebar only when the resolved theme changes,
     // avoiding redundant `SetTheme` / `SetWindowTheme` calls on DPI or UI font size changes.
-    let theme_key = cfg.theme as u8;
+    let theme_key = resolved as u8;
     let native_theme_id = egui::Id::unique("textcrag_native_theme_key");
     if ctx.data(|d| d.get_temp::<u8>(native_theme_id) != Some(theme_key)) {
         let sys_theme = if pal.is_light {
@@ -1953,7 +1971,7 @@ mod tests {
         };
         let _ =
             crate::test_support::discard_textures(ctx.run_pass(egui::RawInput::default(), |ctx| {
-                let pal = apply_app_theme(ctx, &hc_cfg);
+                let pal = apply_app_theme(ctx, &hc_cfg, None);
                 let menu_r = ctx.global_style().visuals.menu_corner_radius;
                 assert!(
                     menu_r.nw <= pal.popup_radius

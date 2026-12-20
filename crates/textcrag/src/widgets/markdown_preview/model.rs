@@ -6,7 +6,7 @@
 
 use crate::widgets::image_viewer::{detect_image_format_from_path, ImageTextureCache};
 use crag_core::ropey::Rope;
-use crag_core::ThemeKind;
+use crag_core::ResolvedTheme;
 use crag_syntax::{parse_goto_suffix, LanguageId};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -62,7 +62,7 @@ pub(crate) struct MarkdownViewState {
     pub(crate) cached_block_heights: Vec<f32>,
     pub(crate) cached_layout_width_bits: u32,
     pub(crate) cached_layout_font_bits: (u32, u32),
-    pub(crate) cached_layout_theme: Option<ThemeKind>,
+    pub(crate) cached_layout_theme: Option<ResolvedTheme>,
     pub(crate) preview_content_height: f32,
     pub(crate) preview_viewport_height: f32,
     pub(crate) inline_image_textures: HashMap<PathBuf, ImageTextureCache>,

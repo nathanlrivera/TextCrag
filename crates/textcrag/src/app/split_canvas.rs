@@ -893,7 +893,7 @@ fn render_buffer_tab(
                     &MarkdownPreviewCtx {
                         id_salt: ui.scope_id().with(("md_vp", gid, bid.0)),
                         doc_version: cached_doc_version,
-                        theme: deps.cfg.theme,
+                        theme: pal.resolved_theme,
                         editor_font_size: deps.cfg.font_size,
                         is_read_only,
                         allow_input: !deps.any_modal_open,
@@ -1051,7 +1051,7 @@ fn render_buffer_tab(
                     &MarkdownPreviewCtx {
                         id_salt: ui.scope_id().with(("md_vp", gid, bid.0)),
                         doc_version: cached_doc_version,
-                        theme: deps.cfg.theme,
+                        theme: pal.resolved_theme,
                         editor_font_size: deps.cfg.font_size,
                         is_read_only,
                         allow_input: !deps.any_modal_open,

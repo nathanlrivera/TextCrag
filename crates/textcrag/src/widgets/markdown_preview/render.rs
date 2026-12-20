@@ -12,7 +12,7 @@ use crate::widgets::image_viewer::{
     paint_checkerboard_backdrop, toolbar_segment_button, ImageLoadState, ImageTextureCache,
 };
 use crate::widgets::menu_and_bars::menu_row;
-use crag_core::{ActionId, KeymapRegistry, ThemeKind};
+use crag_core::{ActionId, KeymapRegistry, ResolvedTheme};
 use crag_syntax::{HighlightSpan, SyntaxSnapshot, TokenKind};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
@@ -48,7 +48,7 @@ pub(crate) struct MarkdownHeaderOutcome {
 pub(crate) struct MarkdownPreviewCtx<'a> {
     pub(crate) id_salt: Id,
     pub(crate) doc_version: u64,
-    pub(crate) theme: ThemeKind,
+    pub(crate) theme: ResolvedTheme,
     pub(crate) editor_font_size: f32,
     pub(crate) is_read_only: bool,
     pub(crate) allow_input: bool,
@@ -851,7 +851,7 @@ fn enforce_inline_texture_cap(
 
 struct BlockRenderCtx<'a> {
     base_id: Id,
-    theme: ThemeKind,
+    theme: ResolvedTheme,
     code_font_size: f32,
     is_read_only: bool,
     allow_input: bool,
@@ -1458,7 +1458,7 @@ fn render_code_block(
 fn build_highlighted_code_job_range(
     code: &str,
     syntax: Option<&SyntaxSnapshot>,
-    theme: ThemeKind,
+    theme: ResolvedTheme,
     font: &FontId,
     line_range: Range<usize>,
 ) -> LayoutJob {
@@ -1511,7 +1511,7 @@ fn append_highlighted_code_line(
     job: &mut LayoutJob,
     line: &str,
     spans: &[HighlightSpan],
-    theme: ThemeKind,
+    theme: ResolvedTheme,
     font: &FontId,
     default_col: Color32,
 ) {

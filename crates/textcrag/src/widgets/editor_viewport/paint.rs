@@ -26,7 +26,7 @@ pub(super) struct CachedLargeSlice {
 
 /// Visual styling and cell metrics for [`paint_highlighted_line`].
 pub(crate) struct LinePaintStyle<'a> {
-    pub(crate) theme: crag_core::ThemeKind,
+    pub(crate) theme: crag_core::ResolvedTheme,
     pub(crate) font: &'a FontId,
     pub(crate) char_w: f32,
     pub(crate) tab_width: usize,
@@ -763,7 +763,7 @@ pub(super) fn paint_editor_canvas(
                 .map_or(&[], |s| s.as_slice())
         };
         let line_style = LinePaintStyle {
-            theme: cfg.theme,
+            theme: pal.resolved_theme,
             font: font_id,
             char_w: char_width,
             tab_width,

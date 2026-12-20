@@ -346,8 +346,28 @@ impl TextCragApp {
         });
     }
 
+    pub(crate) fn resolved_theme(&self) -> crag_core::ResolvedTheme {
+        self.cfg.theme.resolve(self.runtime.system_color_scheme)
+    }
+
+    pub(crate) fn set_system_color_scheme(&mut self, scheme: Option<crag_core::SystemColorScheme>) {
+        self.runtime.system_color_scheme = scheme;
+    }
+
+    pub(crate) fn start_system_theme_watcher(&mut self, ctx: egui::Context) {
+        if self.runtime.in_memory_mode {
+            return;
+        }
+        self.runtime.system_theme_watcher = crate::system_theme::SystemThemeWatcher::start(ctx);
+    }
+
     pub(super) fn poll_background_workers(&mut self, ctx: &egui::Context) {
         self.workers.register_repaint_ctx(ctx);
+        if let Some(watcher) = &self.runtime.system_theme_watcher {
+            if let Some(latest) = watcher.poll_latest() {
+                self.runtime.system_color_scheme = latest;
+            }
+        }
         if !self.runtime.fs_wake_registered {
             self.runtime.fs_wake_registered = true;
             let wake_ctx = ctx.clone();
@@ -3577,7 +3597,7 @@ impl eframe::App for TextCragApp {
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        let c = ThemePalette::for_theme(self.cfg.theme, self.cfg.ui_font_size).chrome_bg;
+        let c = ThemePalette::for_resolved(self.resolved_theme(), self.cfg.ui_font_size).chrome_bg;
         let [r, g, b, _] = c.to_normalized_gamma_f32();
         [r, g, b, 1.0]
     }
@@ -3598,6 +3618,7 @@ impl eframe::App for TextCragApp {
         }
         let _ = self.save_session();
         self.save_config();
+        self.runtime.system_theme_watcher = None;
         #[cfg(target_os = "macos")]
         {
             self.runtime.native_macos_window = None;

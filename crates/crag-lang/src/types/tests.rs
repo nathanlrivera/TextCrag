@@ -39,13 +39,6 @@ fn token_kind_predicates_and_rgb_across_all_themes() {
         TokenKind::LogWarn,
         TokenKind::LogInfo,
     ];
-    let themes = [
-        ThemeKind::GraphiteSlate,
-        ThemeKind::BasaltMonolith,
-        ThemeKind::LimestoneLight,
-        ThemeKind::HighContrast,
-    ];
-
     for tok in all_tokens {
         assert_eq!(
             tok.is_comment(),
@@ -55,7 +48,7 @@ fn token_kind_predicates_and_rgb_across_all_themes() {
             tok.is_string(),
             matches!(tok, TokenKind::String | TokenKind::StringEscape)
         );
-        for theme in themes {
+        for &theme in ResolvedTheme::all() {
             let rgb = tok.rgb(theme);
             // Ensure every token returns a valid RGB triple
             assert_eq!(rgb.len(), 3);

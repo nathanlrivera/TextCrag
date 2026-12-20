@@ -28,6 +28,7 @@ resvg = { version = "0.47", default-features = false, features = ["text", "syste
 raw-window-handle = "0.6"
 rfd = "0.18"
 arboard = "3.4"
+dark-light = "3.0"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false }
 objc2-app-kit = { version = "0.3", default-features = false }

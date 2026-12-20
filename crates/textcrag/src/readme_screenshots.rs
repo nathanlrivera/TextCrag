@@ -852,7 +852,7 @@ fn generate_readme_screenshots() {
         .ok()
         .and_then(|src| {
             src.lines()
-                .position(|l| l.contains("ThemeKind::BasaltMonolith => Self"))
+                .position(|l| l.contains("ResolvedTheme::BasaltMonolith => Self"))
         })
         .unwrap_or(0);
     if cargo_toml.is_file() {

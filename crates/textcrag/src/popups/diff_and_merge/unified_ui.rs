@@ -315,7 +315,7 @@ fn paint_unified_visual_row(
     }
 
     let line_style = LinePaintStyle {
-        theme: pane_cfg.theme,
+        theme: pal.resolved_theme,
         font: layout.font_id,
         char_w: layout.char_w,
         tab_width: TAB_WIDTH,

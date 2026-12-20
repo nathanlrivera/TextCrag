@@ -517,7 +517,7 @@ fn typing_over_multiline_selection_recomputes_layout_without_panic() {
 fn replace_in_selection_multiline_highlight_and_column_mode() {
     let ctx = crate::theme::test_egui_ctx();
     let cfg = AppConfig::default();
-    let pal = crate::theme::apply_app_theme(&ctx, &cfg);
+    let pal = crate::theme::apply_app_theme(&ctx, &cfg, None);
     let snap = SyntaxSnapshot::empty(LanguageId::PlainLog, 0, 8);
     let mut t = 1.0f64;
 

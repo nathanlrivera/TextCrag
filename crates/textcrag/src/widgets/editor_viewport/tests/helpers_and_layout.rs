@@ -5,7 +5,7 @@ use crate::widgets::editor_viewport::layout::{
     GutterMetricsInput, VisibleLines,
 };
 use crate::widgets::editor_viewport::paint::paint_highlighted_line;
-use crag_core::{BufferId, ThemeKind};
+use crag_core::{BufferId, ResolvedTheme};
 use crag_search::{find_all_in_buffer, SearchOptions};
 use crag_syntax::{analyze_document, FoldKind, HighlightSpan, TokenKind};
 use crag_vcs::{GutterHunk, HunkKind, HunkSelection};
@@ -656,7 +656,7 @@ fn regression_paint_highlighted_line_guards_malformed_syntax_spans() {
     let pal = test_pal(false);
     let font = FontId::monospace(14.0);
     let style = LinePaintStyle {
-        theme: ThemeKind::BasaltMonolith,
+        theme: ResolvedTheme::BasaltMonolith,
         font: &font,
         char_w: 8.0,
         tab_width: 4,
@@ -793,7 +793,7 @@ fn paint_line_run_places_non_ascii_width_1_glyphs_on_exact_grid() {
     let font = FontId::monospace(14.0);
     let char_w = 8.0;
     let style = LinePaintStyle {
-        theme: ThemeKind::BasaltMonolith,
+        theme: ResolvedTheme::BasaltMonolith,
         font: &font,
         char_w,
         tab_width: 4,

@@ -8,6 +8,7 @@ mod input;
 mod macos_native;
 mod popups;
 mod self_test;
+mod system_theme;
 mod theme;
 mod tool_windows;
 mod widgets;
@@ -809,7 +810,10 @@ fn main() {
                 let ns_win = macos_native::extract_macos_window(cc);
                 app.enable_macos_native_chrome(cc.egui_ctx.clone(), ns_win);
             }
-            theme::apply_app_theme(&cc.egui_ctx, &app.cfg);
+            let initial_system_theme = system_theme::detect_system_color_scheme();
+            app.set_system_color_scheme(initial_system_theme);
+            app.start_system_theme_watcher(cc.egui_ctx.clone());
+            theme::apply_app_theme(&cc.egui_ctx, &app.cfg, app.runtime.system_color_scheme);
             Ok(Box::new(app))
         }),
     ) {

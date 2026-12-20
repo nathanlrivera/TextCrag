@@ -240,7 +240,7 @@ fn native_window_theme_syncs_with_app_theme() {
     for (theme_kind, expected_sys) in cases {
         cfg.theme = theme_kind;
         let out = test_support::discard_textures(ctx.run_pass(egui::RawInput::default(), |ctx| {
-            let _ = theme::apply_app_theme(ctx, &cfg);
+            let _ = theme::apply_app_theme(ctx, &cfg, None);
         }));
         let cmds = &out
             .viewport_output
@@ -274,7 +274,7 @@ fn dpi_scale_change_does_not_reemit_native_set_theme() {
 
     // Initial frame syncs native theme once.
     let init_out = test_support::discard_textures(ctx.run_pass(make_ppp_input(1.0), |ctx| {
-        let _ = theme::apply_app_theme(ctx, &cfg);
+        let _ = theme::apply_app_theme(ctx, &cfg, None);
     }));
     let init_cmds = &init_out
         .viewport_output
@@ -286,7 +286,7 @@ fn dpi_scale_change_does_not_reemit_native_set_theme() {
     // Cross-monitor DPI scale changes must not re-emit `ViewportCommand::SetTheme`.
     for ppp in [1.5, 2.25, 1.0] {
         let out = test_support::discard_textures(ctx.run_pass(make_ppp_input(ppp), |ctx| {
-            let _ = theme::apply_app_theme(ctx, &cfg);
+            let _ = theme::apply_app_theme(ctx, &cfg, None);
         }));
         let cmds = &out
             .viewport_output
@@ -304,7 +304,7 @@ fn dpi_scale_change_does_not_reemit_native_set_theme() {
     // Actual theme change still emits `ViewportCommand::SetTheme`.
     cfg.theme = crag_core::ThemeKind::LimestoneLight;
     let changed_out = test_support::discard_textures(ctx.run_pass(make_ppp_input(1.0), |ctx| {
-        let _ = theme::apply_app_theme(ctx, &cfg);
+        let _ = theme::apply_app_theme(ctx, &cfg, None);
     }));
     let changed_cmds = &changed_out
         .viewport_output
@@ -335,12 +335,12 @@ fn startup_theme_ignores_mismatched_os_system_theme_on_first_frame() {
         theme: crag_core::ThemeKind::BasaltMonolith,
         ..Default::default()
     };
-    let pal = theme::apply_app_theme(&ctx, &cfg);
+    let pal = theme::apply_app_theme(&ctx, &cfg, None);
 
     let _ = test_support::discard_textures(ctx.run_pass(
         make_input(1.5, Some(egui::Theme::Light)),
         |ctx| {
-            let _ = theme::apply_app_theme(ctx, &cfg);
+            let _ = theme::apply_app_theme(ctx, &cfg, None);
         },
     ));
     assert_eq!(
@@ -362,7 +362,7 @@ fn startup_theme_ignores_mismatched_os_system_theme_on_first_frame() {
         (1.0, Some(egui::Theme::Light)),
     ] {
         let out = test_support::discard_textures(ctx.run_pass(make_input(ppp, sys), |ctx| {
-            let _ = theme::apply_app_theme(ctx, &cfg);
+            let _ = theme::apply_app_theme(ctx, &cfg, None);
         }));
         let cmds = &out
             .viewport_output
@@ -393,12 +393,12 @@ fn startup_theme_ignores_mismatched_os_system_theme_on_first_frame() {
         theme: crag_core::ThemeKind::LimestoneLight,
         ..Default::default()
     };
-    let light_pal = theme::apply_app_theme(&light_ctx, &light_cfg);
+    let light_pal = theme::apply_app_theme(&light_ctx, &light_cfg, None);
 
     let _ = test_support::discard_textures(light_ctx.run_pass(
         make_input(1.5, Some(egui::Theme::Dark)),
         |ctx| {
-            let _ = theme::apply_app_theme(ctx, &light_cfg);
+            let _ = theme::apply_app_theme(ctx, &light_cfg, None);
         },
     ));
     assert_eq!(
@@ -683,4 +683,214 @@ fn checkboxes_and_radios_never_clip_on_hover() {
         }
         app.modals.update_dialog.open = false;
     }
+}
+
+#[test]
+fn auto_theme_resolves_live_switches_and_updates_markdown_cache_and_clear_color() {
+    use crag_core::{ResolvedTheme, SystemColorScheme, ThemeKind};
+    use eframe::App as _;
+
+    let ctx = egui::Context::default();
+    init_app_context(&ctx);
+    let mut app = TextCragApp::new(None, None, None, true);
+    assert_eq!(app.cfg.theme, ThemeKind::Auto);
+    let md_bid = app
+        .workspace
+        .vfs
+        .new_untitled("README.md", "# Title\n\nBody\n");
+    app.open_buffer_in_active_group(md_bid);
+    let md_tab = app
+        .workspace
+        .splits
+        .find_group_mut(app.workspace.active_group_id)
+        .and_then(|g| g.active_tab_mut())
+        .expect("markdown tab");
+    md_tab
+        .view
+        .markdown_view
+        .set_mode(widgets::markdown_preview::MarkdownViewMode::Preview);
+
+    let run_one = |app: &mut TextCragApp| {
+        let inp = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            ..Default::default()
+        };
+        test_support::discard_textures(ctx.run_ui(inp, |ui| app.render_frame(ui)))
+    };
+
+    // 1. Auto + None falls back to Dark (BasaltMonolith)
+    app.set_system_color_scheme(None);
+    let out_none = run_one(&mut app);
+    assert_eq!(app.resolved_theme(), ResolvedTheme::BasaltMonolith);
+    assert!(ctx.global_style().visuals.dark_mode);
+    let dark_clear = app.clear_color(&ctx.global_style().visuals);
+    let basalt_bg =
+        theme::ThemePalette::for_resolved(ResolvedTheme::BasaltMonolith, app.cfg.ui_font_size)
+            .chrome_bg
+            .to_normalized_gamma_f32();
+    assert_eq!(dark_clear, [basalt_bg[0], basalt_bg[1], basalt_bg[2], 1.0]);
+    let cmds_none = &out_none
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .expect("root vp")
+        .commands;
+    assert!(cmds_none.contains(&egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark)));
+
+    // 2. Auto + live switch Dark -> Light updates visuals, SetTheme, clear_color, and Markdown cache
+    app.set_system_color_scheme(Some(SystemColorScheme::Light));
+    let out_light = run_one(&mut app);
+    assert_eq!(app.resolved_theme(), ResolvedTheme::LimestoneLight);
+    assert!(!ctx.global_style().visuals.dark_mode);
+    let light_clear = app.clear_color(&ctx.global_style().visuals);
+    let limestone_bg =
+        theme::ThemePalette::for_resolved(ResolvedTheme::LimestoneLight, app.cfg.ui_font_size)
+            .chrome_bg
+            .to_normalized_gamma_f32();
+    assert_eq!(
+        light_clear,
+        [limestone_bg[0], limestone_bg[1], limestone_bg[2], 1.0]
+    );
+    let cmds_light = &out_light
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .expect("root vp")
+        .commands;
+    assert!(cmds_light.contains(&egui::ViewportCommand::SetTheme(egui::SystemTheme::Light)));
+    let md_cached_theme = app
+        .workspace
+        .splits
+        .find_group(app.workspace.active_group_id)
+        .and_then(|g| g.active_tab())
+        .and_then(|t| t.view.markdown_view.cached_layout_theme);
+    assert_eq!(md_cached_theme, Some(ResolvedTheme::LimestoneLight));
+
+    // 3. Auto + live switch Light -> Dark switches back
+    app.set_system_color_scheme(Some(SystemColorScheme::Dark));
+    let out_dark = run_one(&mut app);
+    assert_eq!(app.resolved_theme(), ResolvedTheme::BasaltMonolith);
+    assert!(ctx.global_style().visuals.dark_mode);
+    let cmds_dark = &out_dark
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .expect("root vp")
+        .commands;
+    assert!(cmds_dark.contains(&egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark)));
+    let md_cached_dark = app
+        .workspace
+        .splits
+        .find_group(app.workspace.active_group_id)
+        .and_then(|g| g.active_tab())
+        .and_then(|t| t.view.markdown_view.cached_layout_theme);
+    assert_eq!(md_cached_dark, Some(ResolvedTheme::BasaltMonolith));
+}
+
+#[test]
+fn explicit_themes_ignore_live_system_color_scheme_changes() {
+    use crag_core::{ResolvedTheme, SystemColorScheme, ThemeKind};
+
+    for (theme_kind, expected_resolved, expected_sys) in [
+        (
+            ThemeKind::BasaltMonolith,
+            ResolvedTheme::BasaltMonolith,
+            egui::SystemTheme::Dark,
+        ),
+        (
+            ThemeKind::GraphiteSlate,
+            ResolvedTheme::GraphiteSlate,
+            egui::SystemTheme::Dark,
+        ),
+        (
+            ThemeKind::LimestoneLight,
+            ResolvedTheme::LimestoneLight,
+            egui::SystemTheme::Light,
+        ),
+        (
+            ThemeKind::HighContrast,
+            ResolvedTheme::HighContrast,
+            egui::SystemTheme::Dark,
+        ),
+    ] {
+        let ctx = egui::Context::default();
+        init_app_context(&ctx);
+        let cfg = crag_core::AppConfig {
+            theme: theme_kind,
+            ..Default::default()
+        };
+        let init_out =
+            test_support::discard_textures(ctx.run_pass(egui::RawInput::default(), |c| {
+                let _ = theme::apply_app_theme(c, &cfg, Some(SystemColorScheme::Dark));
+            }));
+        let init_cmds = &init_out
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .expect("root vp")
+            .commands;
+        assert!(init_cmds.contains(&egui::ViewportCommand::SetTheme(expected_sys)));
+        assert_eq!(
+            cfg.theme.resolve(Some(SystemColorScheme::Dark)),
+            expected_resolved
+        );
+
+        for sys in [
+            Some(SystemColorScheme::Light),
+            Some(SystemColorScheme::Dark),
+            None,
+        ] {
+            let out =
+                test_support::discard_textures(ctx.run_pass(egui::RawInput::default(), |c| {
+                    let pal = theme::apply_app_theme(c, &cfg, sys);
+                    assert_eq!(pal.resolved_theme, expected_resolved);
+                }));
+            let cmds = &out
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .expect("root vp")
+                .commands;
+            assert!(
+                !cmds
+                    .iter()
+                    .any(|c| matches!(c, egui::ViewportCommand::SetTheme(_))),
+                "Explicit {theme_kind:?} must not re-emit SetTheme on OS switch to {sys:?}, got {cmds:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn live_watcher_update_switches_auto_theme_in_poll_background_workers() {
+    use crag_core::{ResolvedTheme, SystemColorScheme, ThemeKind};
+
+    let ctx = egui::Context::default();
+    init_app_context(&ctx);
+    let mut app = TextCragApp::new(None, None, None, true);
+    app.cfg.theme = ThemeKind::Auto;
+    let (tx, rx) = crossbeam_channel::unbounded();
+    app.runtime.system_theme_watcher = Some(system_theme::SystemThemeWatcher::from_receiver(rx));
+
+    tx.send(Some(SystemColorScheme::Dark)).unwrap();
+    tx.send(Some(SystemColorScheme::Light)).unwrap();
+
+    let inp = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(800.0, 600.0),
+        )),
+        ..Default::default()
+    };
+    let out = test_support::discard_textures(ctx.run_ui(inp, |ui| app.render_frame(ui)));
+    assert_eq!(
+        app.runtime.system_color_scheme,
+        Some(SystemColorScheme::Light)
+    );
+    assert_eq!(app.resolved_theme(), ResolvedTheme::LimestoneLight);
+    assert!(!ctx.global_style().visuals.dark_mode);
+    let cmds = &out
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .expect("root vp")
+        .commands;
+    assert!(cmds.contains(&egui::ViewportCommand::SetTheme(egui::SystemTheme::Light)));
 }

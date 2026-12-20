@@ -54,26 +54,26 @@ impl TextCragApp {
             });
         }
         self.poll_background_workers(&ctx);
-        let pal = apply_app_theme(&ctx, &self.cfg);
+        let pal = apply_app_theme(&ctx, &self.cfg, self.runtime.system_color_scheme);
         if let Some(hwnd) = self.runtime.native_hwnd {
-            if self.runtime.last_dwm_theme != Some(self.cfg.theme) {
+            if self.runtime.last_dwm_theme != Some(pal.resolved_theme) {
                 crate::win_dwm::sync_dwm_window_colors(
                     hwnd,
                     pal.dwm_caption_rgb,
                     pal.dwm_border_rgb,
                     !pal.is_light,
                 );
-                self.runtime.last_dwm_theme = Some(self.cfg.theme);
+                self.runtime.last_dwm_theme = Some(pal.resolved_theme);
             }
         }
         #[cfg(target_os = "macos")]
         if let Some(ref ns_win) = self.runtime.native_macos_window {
-            if self.runtime.last_macos_theme != Some(self.cfg.theme) {
+            if self.runtime.last_macos_theme != Some(pal.resolved_theme) {
                 ns_win.sync_appearance(
                     [pal.chrome_bg.r(), pal.chrome_bg.g(), pal.chrome_bg.b()],
                     !pal.is_light,
                 );
-                self.runtime.last_macos_theme = Some(self.cfg.theme);
+                self.runtime.last_macos_theme = Some(pal.resolved_theme);
             }
         }
         let in_dpi_transition = self.sync_window_and_dpi(&ctx);

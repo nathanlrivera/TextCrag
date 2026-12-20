@@ -25,6 +25,7 @@ resvg.workspace = true
 raw-window-handle.workspace = true
 rfd.workspace = true
 arboard.workspace = true
+dark-light.workspace = true
 time.workspace = true
 pulldown-cmark.workspace = true
 

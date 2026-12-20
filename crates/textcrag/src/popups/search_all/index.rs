@@ -76,8 +76,8 @@ impl SearchAllIndex {
                 bits |= 1u32 << i;
             }
         }
-        bits |= ((cfg.theme as u32) & 0x3) << 16;
-        bits |= ((cfg.keymap_preset as u32) & 0x3) << 18;
+        bits |= ((cfg.theme as u32) & 0x7) << 12;
+        bits |= ((cfg.keymap_preset as u32) & 0x3) << 15;
         let mut custom_mix = cfg.custom_shortcuts.len() as u32;
         for (k, v) in &cfg.custom_shortcuts {
             let mut h = 0x811c_9dc5_u32;
@@ -87,7 +87,7 @@ impl SearchAllIndex {
             }
             custom_mix = custom_mix.wrapping_add(h);
         }
-        bits |= (custom_mix & 0x0FFF) << 20;
+        bits |= (custom_mix & 0x7FFF) << 17;
         bits
     }
 

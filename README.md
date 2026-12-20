@@ -110,7 +110,7 @@ textcrag --install-git-tools       # Register globally as git difftool & mergeto
 </p>
 
 ### Themes, Keymaps & Portable Mode
-- **4 Built-In Palettes:** **Basalt Monolith** (default), **Graphite Slate**, **Limestone Light**, and **High Contrast**, paired with bundled IBM Plex Mono and IBM Plex Sans fonts (plus Noto symbol/emoji fallback fonts).
+- **Auto Mode & 4 Built-In Palettes:** **Auto (System)** (default — follows OS dark/light mode live across Windows, macOS, and Linux, pairing **Basalt Monolith** and **Limestone Light**), plus **Basalt Monolith**, **Graphite Slate**, **Limestone Light**, and **High Contrast**, paired with bundled IBM Plex Mono and IBM Plex Sans fonts (plus Noto symbol/emoji fallback fonts).
 - **3 Keymap Presets:** **Standard (VS Code / Sublime Text style)** (default), **Crag Classic (Windows/Linux)**, and **Crag Classic (macOS)**, all customizable via user overrides.
 - **Portable Mode:** Place a `textcrag.portable` marker file or a `portable_data/` directory next to the `textcrag` executable to keep configuration (`settings.toml`) and session state beside the binary. *(On macOS, avoid placing portable files inside a signed `TextCrag.app/Contents/MacOS/` bundle because modifying bundle contents invalidates its code signature; use standard macOS Application Support storage for signed `.app` bundles, or use a standalone binary / unsigned bundle if you need Portable Mode.)*
 

@@ -1,4 +1,4 @@
-//! Persistent `TextCrag` application preferences (`Ctrl+Alt+S`), defaulting to Basalt Monolith & explicit Save (Auto-Save OFF).
+//! Persistent `TextCrag` application preferences (`Ctrl+Alt+S`), defaulting to Auto (System) theme & explicit Save (Auto-Save OFF).
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -53,9 +53,37 @@ impl From<toml::ser::Error> for ConfigError {
     }
 }
 
+/// Detected OS dark/light appearance preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SystemColorScheme {
+    Dark,
+    Light,
+}
+
+/// Concrete resolved palette selected for rendering (never `Auto`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ResolvedTheme {
+    BasaltMonolith,
+    GraphiteSlate,
+    LimestoneLight,
+    HighContrast,
+}
+
+impl ResolvedTheme {
+    pub fn all() -> &'static [ResolvedTheme] {
+        &[
+            ResolvedTheme::BasaltMonolith,
+            ResolvedTheme::GraphiteSlate,
+            ResolvedTheme::LimestoneLight,
+            ResolvedTheme::HighContrast,
+        ]
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ThemeKind {
     #[default]
+    Auto,
     BasaltMonolith,
     GraphiteSlate,
     LimestoneLight,
@@ -65,6 +93,7 @@ pub enum ThemeKind {
 impl ThemeKind {
     pub fn label(self) -> &'static str {
         match self {
+            ThemeKind::Auto => "Auto (System)",
             ThemeKind::BasaltMonolith => "Basalt Monolith",
             ThemeKind::GraphiteSlate => "Graphite Slate",
             ThemeKind::LimestoneLight => "Limestone Light",
@@ -74,11 +103,25 @@ impl ThemeKind {
 
     pub fn all() -> &'static [ThemeKind] {
         &[
+            ThemeKind::Auto,
             ThemeKind::BasaltMonolith,
             ThemeKind::GraphiteSlate,
             ThemeKind::LimestoneLight,
             ThemeKind::HighContrast,
         ]
+    }
+
+    pub fn resolve(self, system_scheme: Option<SystemColorScheme>) -> ResolvedTheme {
+        match self {
+            ThemeKind::Auto => match system_scheme {
+                Some(SystemColorScheme::Light) => ResolvedTheme::LimestoneLight,
+                Some(SystemColorScheme::Dark) | None => ResolvedTheme::BasaltMonolith,
+            },
+            ThemeKind::BasaltMonolith => ResolvedTheme::BasaltMonolith,
+            ThemeKind::GraphiteSlate => ResolvedTheme::GraphiteSlate,
+            ThemeKind::LimestoneLight => ResolvedTheme::LimestoneLight,
+            ThemeKind::HighContrast => ResolvedTheme::HighContrast,
+        }
     }
 }
 
@@ -223,7 +266,7 @@ impl Default for AppConfig {
             confirm_exit: false,
             reopen_last_project: true,
 
-            theme: ThemeKind::BasaltMonolith,
+            theme: ThemeKind::Auto,
             show_navigation_bar: true,
             show_status_bar: true,
             compact_folders: true,

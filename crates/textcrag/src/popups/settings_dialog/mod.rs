@@ -63,7 +63,7 @@ impl SettingsSection {
                 "system settings autosave auto save focus loss idle trailing whitespace newline startup reopen last project confirm exit portable storage data directory"
             }
             SettingsSection::Appearance => {
-                "appearance theme basalt monolith graphite slate limestone light high contrast ui font size scale zoom navigation status bar compact project tree"
+                "appearance theme auto system dark light basalt monolith graphite slate limestone light high contrast ui font size scale zoom navigation status bar compact project tree"
             }
             SettingsSection::EditorGeneral => {
                 "editor general smart keys soft wrap highlight"
@@ -634,7 +634,7 @@ fn show_appearance_section(
     let mut changed = false;
     if matches_filter(
         q,
-        "appearance theme basalt monolith graphite slate limestone light high contrast",
+        "appearance theme auto system dark light basalt monolith graphite slate limestone light high contrast",
     ) {
         ui.horizontal_wrapped(|ui| {
             ui.label("Theme:");

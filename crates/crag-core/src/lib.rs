@@ -43,7 +43,7 @@ pub use caret::{Caret, CaretSet};
 pub use clipboard::ClipboardPayload;
 pub use config::{
     config_dir_path, is_portable_mode, local_data_dir_path, portable_data_dir, AppConfig,
-    ConfigError, KeymapPreset, ThemeKind, TrimWhitespaceMode,
+    ConfigError, KeymapPreset, ResolvedTheme, SystemColorScheme, ThemeKind, TrimWhitespaceMode,
 };
 pub use editorconfig::EditorConfigProps;
 pub use history::{NavHistory, NavLocation};

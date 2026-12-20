@@ -1032,3 +1032,58 @@ fn keymap_search_by_shortcut_and_rebind_are_mutually_exclusive() {
         "enabling Search by Shortcut must cancel active rebinding_action"
     );
 }
+
+#[test]
+fn appearance_theme_supports_auto_search_selection_and_cancel_rollback() {
+    let ctx = crate::test_support::make_ctx();
+    let pal = test_pal();
+    let mut cfg = AppConfig {
+        theme: ThemeKind::GraphiteSlate,
+        ..Default::default()
+    };
+    let mut keymap = KeymapRegistry::from_preset(cfg.keymap_preset, &cfg.custom_shortcuts);
+    let mut dlg = SettingsDialog {
+        open: true,
+        section: SettingsSection::EditorGeneral,
+        ..Default::default()
+    };
+
+    for q in ["auto", "system"] {
+        assert!(
+            SettingsSection::Appearance.search_keywords().contains(q),
+            "Appearance search keywords should include {q:?}"
+        );
+        assert_eq!(
+            SettingsDraft::resolve_search_section(SettingsSection::Appearance, q),
+            None,
+            "query {q:?} should stay on Appearance"
+        );
+    }
+    assert_eq!(
+        SettingsDraft::resolve_search_section(SettingsSection::EditorGeneral, "auto system"),
+        Some(SettingsSection::Appearance),
+        "query \"auto system\" should jump to Appearance"
+    );
+
+    dlg.section = SettingsSection::Appearance;
+    dlg.search_query = "auto".into();
+    let (f_open, _) = settle(&ctx, |c| dlg.show(c, &mut cfg, &mut keymap, &pal));
+    let combo = find_exact(&f_open, cfg.theme.label()).expect("theme combo");
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(combo)), |c| {
+        let _ = dlg.show(c, &mut cfg, &mut keymap, &pal);
+    }));
+    let (f_menu, _) = settle(&ctx, |c| dlg.show(c, &mut cfg, &mut keymap, &pal));
+    let auto_item = find_exact(&f_menu, ThemeKind::Auto.label()).expect("Auto (System) menu row");
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(auto_item)), |c| {
+        let _ = dlg.show(c, &mut cfg, &mut keymap, &pal);
+    }));
+    assert_eq!(cfg.theme, ThemeKind::Auto);
+
+    // Cancel rolls back to GraphiteSlate
+    let (f_cancel, _) = settle(&ctx, |c| dlg.show(c, &mut cfg, &mut keymap, &pal));
+    let cancel_btn = find_exact(&f_cancel, "Cancel").expect("Cancel button");
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(cancel_btn)), |c| {
+        let _ = dlg.show(c, &mut cfg, &mut keymap, &pal);
+    }));
+    assert_eq!(cfg.theme, ThemeKind::GraphiteSlate);
+}

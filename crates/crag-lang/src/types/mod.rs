@@ -2,7 +2,7 @@
 //! syntax diagnostics, and AST ranges.
 
 use crate::language::LanguageId;
-use crag_core::ThemeKind;
+use crag_core::ResolvedTheme;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -56,9 +56,9 @@ impl TokenKind {
     }
 
     /// Syntax token RGB colors for Basalt Monolith, Graphite Slate, Limestone Light, and High Contrast.
-    pub fn rgb(self, theme: ThemeKind) -> [u8; 3] {
+    pub fn rgb(self, theme: ResolvedTheme) -> [u8; 3] {
         match theme {
-            ThemeKind::GraphiteSlate => match self {
+            ResolvedTheme::GraphiteSlate => match self {
                 TokenKind::Normal
                 | TokenKind::Variable
                 | TokenKind::Parameter
@@ -93,7 +93,7 @@ impl TokenKind {
                 TokenKind::LogWarn => [214, 170, 80],
                 TokenKind::LogInfo => [130, 176, 150],
             },
-            ThemeKind::BasaltMonolith => match self {
+            ResolvedTheme::BasaltMonolith => match self {
                 TokenKind::Normal
                 | TokenKind::Variable
                 | TokenKind::Parameter
@@ -124,7 +124,7 @@ impl TokenKind {
                 TokenKind::Error => [255, 110, 107],                            // #FF6E6B
                 TokenKind::LogWarn => [224, 175, 62],
             },
-            ThemeKind::LimestoneLight => match self {
+            ResolvedTheme::LimestoneLight => match self {
                 TokenKind::Normal
                 | TokenKind::Variable
                 | TokenKind::Parameter
@@ -156,7 +156,7 @@ impl TokenKind {
                 TokenKind::CsvCol4 => [148, 96, 18],
                 TokenKind::LogWarn => [176, 120, 0],
             },
-            ThemeKind::HighContrast => match self {
+            ResolvedTheme::HighContrast => match self {
                 TokenKind::Normal
                 | TokenKind::Variable
                 | TokenKind::Parameter

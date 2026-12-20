@@ -812,9 +812,11 @@ pub(crate) struct RuntimeHostState {
     #[cfg(any(target_os = "macos", test))]
     pub(crate) macos_menu: crate::macos_native::MacMenuHost,
     pub(crate) keymap_revision: u64,
-    pub(crate) last_dwm_theme: Option<crag_core::ThemeKind>,
+    pub(crate) last_dwm_theme: Option<crag_core::ResolvedTheme>,
     #[cfg(target_os = "macos")]
-    pub(crate) last_macos_theme: Option<crag_core::ThemeKind>,
+    pub(crate) last_macos_theme: Option<crag_core::ResolvedTheme>,
+    pub(crate) system_color_scheme: Option<crag_core::SystemColorScheme>,
+    pub(crate) system_theme_watcher: Option<crate::system_theme::SystemThemeWatcher>,
     #[cfg(any(target_os = "macos", test))]
     pub(crate) last_macos_document_edited: Option<bool>,
     #[cfg(any(target_os = "macos", test))]
@@ -871,6 +873,8 @@ impl RuntimeHostState {
             last_dwm_theme: None,
             #[cfg(target_os = "macos")]
             last_macos_theme: None,
+            system_color_scheme: None,
+            system_theme_watcher: None,
             #[cfg(any(target_os = "macos", test))]
             last_macos_document_edited: None,
             #[cfg(any(target_os = "macos", test))]

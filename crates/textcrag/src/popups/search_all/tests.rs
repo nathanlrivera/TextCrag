@@ -916,3 +916,63 @@ fn search_all_cache_invalidates_on_project_root_switch_with_same_recent_files() 
     );
     assert_eq!(sub_b, file_in_a.display().to_string());
 }
+
+#[test]
+fn config_toggle_bits_distinguish_all_five_themes_and_auto_palette_selection() {
+    let mut bits_set = std::collections::HashSet::new();
+    for &theme in ThemeKind::all() {
+        let cfg = AppConfig {
+            theme,
+            ..Default::default()
+        };
+        bits_set.insert(SearchAllIndex::config_toggle_bits(&cfg));
+    }
+    assert_eq!(
+        bits_set.len(),
+        ThemeKind::all().len(),
+        "config_toggle_bits must produce a unique cache key for every ThemeKind variant"
+    );
+
+    let ctx = crate::theme::test_egui_ctx();
+    let cfg = AppConfig {
+        theme: ThemeKind::GraphiteSlate,
+        ..Default::default()
+    };
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0);
+    let keymap = KeymapRegistry::from_preset(cfg.keymap_preset, &cfg.custom_shortcuts);
+    let index = WorkspaceIndex::default();
+    let mut se = SearchAllState::default();
+    se.open_with(SearchAllTab::Actions);
+    se.query = "Theme: Auto".into();
+
+    let (_, _) = settle(&ctx, |ctx| {
+        se.show(
+            ctx,
+            &SearchAllContext {
+                index: &index,
+                recent_files: &[],
+                project_root: None,
+                keymap: &keymap,
+                cfg: &cfg,
+                pal: &pal,
+            },
+        )
+    });
+    let mut out = SearchAllOutcome::default();
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(vec![key_ev(Key::Enter)]), |ctx| {
+            out = se.show(
+                ctx,
+                &SearchAllContext {
+                    index: &index,
+                    recent_files: &[],
+                    project_root: None,
+                    keymap: &keymap,
+                    cfg: &cfg,
+                    pal: &pal,
+                },
+            );
+        }));
+    assert_eq!(out.set_theme, Some(ThemeKind::Auto));
+    assert!(!se.open);
+}

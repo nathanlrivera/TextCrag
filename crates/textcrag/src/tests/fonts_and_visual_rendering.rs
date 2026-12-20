@@ -997,7 +997,7 @@ fn diff_inline_highlight_aligns_horizontally_and_vertically_with_ibm_plex_mono_a
                         );
 
                         let style = LinePaintStyle {
-                            theme: cfg.theme,
+                            theme: cfg.theme.resolve(None),
                             font: &font_id,
                             char_w,
                             tab_width: 4,
