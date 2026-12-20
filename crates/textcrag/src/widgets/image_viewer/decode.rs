@@ -82,12 +82,12 @@ pub(crate) fn color_image_to_unmultiplied_rgba(img: &egui::ColorImage) -> Vec<u8
 
 /// Lazily initializes a shared `usvg` font database seeded with `TextCrag`'s embedded IBM Plex & Noto
 /// fonts, and optionally system fonts (skipped in headless/in-memory mode so startup/tests stay instant).
-fn shared_svg_fontdb(load_system_fonts: bool) -> Arc<fontdb::Database> {
-    static EMBEDDED_ONLY: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
-    static WITH_SYSTEM: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
+fn shared_svg_fontdb(load_system_fonts: bool) -> Arc<resvg::usvg::fontdb::Database> {
+    static EMBEDDED_ONLY: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
+    static WITH_SYSTEM: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
 
     let build_embedded = || {
-        let mut db = fontdb::Database::new();
+        let mut db = resvg::usvg::fontdb::Database::new();
         db.load_font_data(IBM_PLEX_SANS_REGULAR_BYTES.to_vec());
         db.load_font_data(IBM_PLEX_SANS_MEDIUM_BYTES.to_vec());
         db.load_font_data(IBM_PLEX_MONO_REGULAR_BYTES.to_vec());
