@@ -276,6 +276,12 @@ fn follow_tail_discarded_reload_surfaces_conflict_and_preserves_draft_on_same_si
         "conflict surfaced from worker result must not spin verification"
     );
 
+    // Disable follow-tail on Part 1's buffer and discard any leftover held jobs so periodic
+    // polling cannot bleed into Part 2's watcher-triggered job count on slow CI runners.
+    app.execute_action(&ctx, ActionId::ToggleFollowTail);
+    assert!(!app.workspace.vfs.get(bid).unwrap().follow_tail);
+    let _ = app.workers.take_held_tail_jobs();
+
     // 2. Round-trip line ending back to clean before RotatedReload arrives: saved_version
     //    changes so the reload is discarded, keeping watcher verification pending for the next poll.
     let clean_log = tmp.path().join("discarded_reload_clean_version.log");
@@ -294,7 +300,12 @@ fn follow_tail_discarded_reload_surfaces_conflict_and_preserves_draft_on_same_si
         .unwrap();
     app.workspace.vfs.notify_fs_path_changed(clean_log.clone());
     let _ = run_frame(&ctx, &mut app, make_raw(1200.0, 800.0));
-    let held_clean = app.workers.take_held_tail_jobs();
+    let held_clean: Vec<_> = app
+        .workers
+        .take_held_tail_jobs()
+        .into_iter()
+        .filter(|j| j.bid == clean_bid)
+        .collect();
     assert_eq!(held_clean.len(), 1);
     let clean_result =
         BackgroundWorkers::execute_held_tail_job(held_clean.into_iter().next().unwrap());
