@@ -1,3 +1,8 @@
+# Require newly resolved crate versions to be at least 7 days old before Cargo
+# adopts them (Rust 1.100+ native cooldown; existing Cargo.lock entries are exempt).
+[registry]
+global-min-publish-age = "7 days"
+
 # Statically link the MSVC C runtime (VCRUNTIME + UCRT) on Windows MSVC targets
 # so standalone/portable textcrag.exe binaries run without requiring vc_redist,
 # and strip absolute host PDB paths from the PE debug directory.
