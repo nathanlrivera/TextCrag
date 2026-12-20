@@ -39,8 +39,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use workers::{
-    execute_git_job, CommitOutcome, GitJob, GitResult, ImageDecodeJob, ImageDecodeResult,
-    ImageDecodeSource, SyntaxInputKey, SyntaxJob, SyntaxResult,
+    execute_git_job, CommitOutcome, GitJob, GitResult, GitSubmitOutcome, ImageDecodeJob,
+    ImageDecodeResult, ImageDecodeSource, SyntaxInputKey, SyntaxJob, SyntaxResult,
 };
 
 fn absolutize_cli_path(path: &Path) -> PathBuf {
@@ -239,8 +239,22 @@ impl TextCragApp {
     }
 
     pub(crate) fn attach_discovered_git(&mut self, gw: GitWorkspace) {
-        self.vcs.cached_branch = Some(gw.current_branch());
-        self.vcs.git = Some(gw);
+        let st = gw.head_branch_status();
+        if st.valid_worktree {
+            self.vcs.cached_branch = Some(st.branch);
+            self.vcs.cached_ahead_behind = st.ahead_behind;
+            self.vcs.git = Some(gw);
+        } else {
+            self.detach_missing_git_repo();
+        }
+    }
+
+    fn detach_missing_git_repo(&mut self) {
+        self.vcs.clear_for_project_close();
+        self.workers.bump_git_repo_gen();
+        self.diff_merge.clear_staged_hunk_caches();
+        self.panels.clear_git_ui_state_preserving_draft();
+        self.modals.clear_git_dialogs_for_project_close();
     }
 
     pub(crate) fn auto_save_enabled(&self) -> bool {
@@ -1323,9 +1337,44 @@ impl TextCragApp {
                 {
                     return;
                 }
+                self.runtime.last_branch_poll = std::time::Instant::now();
+                if !snap.repo_valid {
+                    self.detach_missing_git_repo();
+                    return;
+                }
+                if !snap.status_ok {
+                    return;
+                }
                 self.vcs.cached_branch = Some(snap.current_branch);
+                self.vcs.cached_ahead_behind = snap.ahead_behind;
                 self.vcs.vcs_statuses = snap.vcs_statuses;
-                self.panels.commit_pane.head_commit = snap.head_commit;
+                self.panels
+                    .commit_pane
+                    .latch_amend_target_before_refresh(snap.head_oid.as_deref());
+                if snap.head_commit_ok {
+                    self.panels.commit_pane.head_oid = snap.head_oid;
+                    self.panels.commit_pane.head_commit = snap.head_commit;
+                    self.panels.commit_pane.head_commit_unverified = false;
+                } else {
+                    let same_head = match (
+                        self.panels.commit_pane.head_oid.as_deref(),
+                        snap.head_oid.as_deref(),
+                    ) {
+                        (Some(prev), Some(cur)) => prev == cur,
+                        (None, Some(cur)) => self
+                            .panels
+                            .commit_pane
+                            .head_commit
+                            .as_ref()
+                            .is_some_and(|(short, _)| cur.starts_with(short.as_str())),
+                        _ => false,
+                    };
+                    if !same_head {
+                        self.panels.commit_pane.head_commit = None;
+                    }
+                    self.panels.commit_pane.head_oid = snap.head_oid;
+                    self.panels.commit_pane.head_commit_unverified = true;
+                }
                 self.panels.commit_pane.is_merging = snap.is_merging;
                 self.panels.commit_pane.is_cherry_picking = snap.is_cherry_picking;
                 self.panels.commit_pane.is_reverting = snap.is_reverting;
@@ -1506,9 +1555,23 @@ impl TextCragApp {
                     );
                 }
             }
-            GitResult::BranchPolled { repo_gen, branch } => {
-                if repo_gen == self.workers.git_repo_gen() {
-                    self.vcs.cached_branch = Some(branch);
+            GitResult::BranchPolled {
+                refresh_gen,
+                repo_gen,
+                branch,
+                ahead_behind,
+                repo_valid,
+                status_ok,
+            } => {
+                if repo_gen == self.workers.git_repo_gen()
+                    && refresh_gen == self.workers.git_refresh_gen()
+                {
+                    if !repo_valid {
+                        self.detach_missing_git_repo();
+                    } else if status_ok {
+                        self.vcs.cached_branch = Some(branch);
+                        self.vcs.cached_ahead_behind = ahead_behind;
+                    }
                 }
             }
             GitResult::GutterHunks {
@@ -1605,12 +1668,30 @@ impl TextCragApp {
             }
             GitResult::PushPreviewLoaded {
                 repo_gen,
-                branch,
-                outgoing,
+                preview_gen,
+                result,
             } => {
-                if repo_gen == self.workers.git_repo_gen() {
-                    self.modals.push_dialog.branch = branch;
-                    self.modals.push_dialog.outgoing = outgoing;
+                if repo_gen == self.workers.git_repo_gen()
+                    && preview_gen == self.modals.push_dialog.preview_gen
+                {
+                    match result {
+                        Ok(data) => {
+                            self.modals.push_dialog.branch = data.branch;
+                            self.modals.push_dialog.head_oid = Some(data.head_oid);
+                            self.modals.push_dialog.destination = data.destination;
+                            self.modals.push_dialog.outgoing = data.outgoing;
+                            self.modals.push_dialog.preview_failed = false;
+                            self.modals.push_dialog.preview_error = None;
+                        }
+                        Err(err) => {
+                            self.modals.push_dialog.head_oid = None;
+                            self.modals.push_dialog.destination = None;
+                            self.modals.push_dialog.outgoing.clear();
+                            self.modals.push_dialog.preview_failed = true;
+                            self.modals.push_dialog.preview_error = Some(err);
+                        }
+                    }
+                    self.modals.push_dialog.loading = false;
                 }
             }
             GitResult::StashListLoaded { repo_gen, entries } => {
@@ -1631,13 +1712,17 @@ impl TextCragApp {
                     CommitOutcome::Committed(oid) => {
                         self.panels.commit_pane.message.clear();
                         self.panels.commit_pane.amend = false;
+                        self.panels.commit_pane.amend_target_oid = None;
                         self.panels.commit_pane.pre_amend_draft = None;
                         self.refresh_git_state();
                         let verb = if amend { "Amended commit" } else { "Committed" };
                         self.runtime.status_msg = format!("{verb} {}", &oid[..7.min(oid.len())]);
                         if also_push {
-                            self.modals.push_dialog.open = true;
-                            self.request_push_preview();
+                            if self.any_modal_open() || self.workers.is_git_network_in_flight() {
+                                self.modals.pending_push_dialog_after_commit = true;
+                            } else {
+                                self.open_push_dialog();
+                            }
                         }
                     }
                     CommitOutcome::IndexSyncFailed {
@@ -1647,6 +1732,7 @@ impl TextCragApp {
                     } => {
                         self.panels.commit_pane.message.clear();
                         self.panels.commit_pane.amend = false;
+                        self.panels.commit_pane.amend_target_oid = None;
                         self.panels.commit_pane.pre_amend_draft = None;
                         self.refresh_git_state();
                         let short_oid = &commit_oid[..7.min(commit_oid.len())];
@@ -1675,7 +1761,9 @@ impl TextCragApp {
                         } else {
                             summary.lines().next().unwrap_or(summary).to_string()
                         };
-                        let _ = self.reload_all_buffers_from_disk_and_invalidate();
+                        if op == "Pull" {
+                            let _ = self.reload_all_buffers_from_disk_and_invalidate();
+                        }
                         self.refresh_git_state();
                     }
                     Err(e) => {
@@ -1781,6 +1869,34 @@ impl TextCragApp {
                     self.open_history_commit_file_diff_tab(tab_id, &oid, &rel);
                 }
             }
+            GitResult::WorkerDisconnected {
+                repo_gen,
+                had_network,
+                had_commit,
+            } => {
+                if repo_gen == self.workers.git_repo_gen() {
+                    if self.modals.push_dialog.open && self.modals.push_dialog.loading {
+                        self.modals.push_dialog.loading = false;
+                        self.modals.push_dialog.head_oid = None;
+                        self.modals.push_dialog.destination = None;
+                        self.modals.push_dialog.outgoing.clear();
+                        self.modals.push_dialog.preview_failed = true;
+                        self.modals.push_dialog.preview_error =
+                            Some("Background Git worker terminated unexpectedly.".into());
+                    }
+                    for tab in &mut self.panels.git_log_pane.history_tabs {
+                        if tab.loading {
+                            tab.loading = false;
+                            tab.error =
+                                Some("Background Git worker terminated unexpectedly.".into());
+                        }
+                    }
+                }
+                if had_network || had_commit {
+                    self.runtime.status_msg =
+                        "Git error: background Git worker terminated unexpectedly".into();
+                }
+            }
         }
     }
 
@@ -1792,6 +1908,7 @@ impl TextCragApp {
         self.panels.project_tree.invalidate_dir_cache();
         let Some(git) = self.vcs.git.clone() else {
             self.vcs.cached_branch = None;
+            self.vcs.cached_ahead_behind = (0, 0);
             self.vcs.vcs_statuses.clear();
             self.diff_merge.clear_staged_hunk_caches();
             self.panels.commit_pane.head_commit = None;
@@ -1864,9 +1981,11 @@ impl TextCragApp {
         self.runtime.last_branch_poll = std::time::Instant::now();
         let Some(git) = self.vcs.git.clone() else {
             self.vcs.cached_branch = None;
+            self.vcs.cached_ahead_behind = (0, 0);
             return;
         };
         let job = GitJob::PollBranch {
+            refresh_gen: self.workers.git_refresh_gen(),
             repo_gen: self.workers.git_repo_gen(),
             git,
         };
@@ -1924,8 +2043,32 @@ impl TextCragApp {
         }
     }
 
-    pub(super) fn request_push_preview(&mut self) {
+    pub(super) fn open_push_dialog(&mut self) {
+        if self.vcs.git.is_none() {
+            return;
+        }
+        if self.workers.is_git_network_in_flight() {
+            self.runtime.status_msg = "Git network operation already in progress...".into();
+            return;
+        }
+        self.close_transient_popups();
+        self.modals.next_push_preview_gen =
+            self.modals.next_push_preview_gen.wrapping_add(1).max(1);
+        let preview_gen = self.modals.next_push_preview_gen;
+        let branch_hint = self.vcs.cached_branch.clone().unwrap_or_default();
+        self.modals
+            .push_dialog
+            .begin_loading(branch_hint, preview_gen);
+        self.request_push_preview_for(preview_gen);
+    }
+
+    fn request_push_preview_for(&mut self, preview_gen: u64) {
         let Some(git) = self.vcs.git.clone() else {
+            self.modals.push_dialog.loading = false;
+            self.modals.push_dialog.head_oid = None;
+            self.modals.push_dialog.destination = None;
+            self.modals.push_dialog.preview_failed = true;
+            self.modals.push_dialog.preview_error = Some("No active Git repository.".into());
             return;
         };
         if let Some(ref branch) = self.vcs.cached_branch {
@@ -1933,10 +2076,23 @@ impl TextCragApp {
         }
         let job = GitJob::PushPreview {
             repo_gen: self.workers.git_repo_gen(),
+            preview_gen,
             git,
         };
-        if let Some(res) = self.workers.submit_git(job) {
-            self.apply_git_result(res);
+        match self.workers.submit_git_checked(job) {
+            GitSubmitOutcome::Sync(res) => self.apply_git_result(res),
+            GitSubmitOutcome::Queued | GitSubmitOutcome::Busy => {}
+            GitSubmitOutcome::Disconnected => {
+                self.modals.push_dialog.loading = false;
+                self.modals.push_dialog.head_oid = None;
+                self.modals.push_dialog.destination = None;
+                self.modals.push_dialog.preview_failed = true;
+                self.modals.push_dialog.preview_error = Some(
+                    "Unable to load outgoing commits: background Git worker unavailable.".into(),
+                );
+                self.runtime.status_msg =
+                    "Push preview error: background Git worker unavailable".into();
+            }
         }
     }
 
@@ -1968,6 +2124,43 @@ impl TextCragApp {
         let Some(git) = self.vcs.git.clone() else {
             return;
         };
+        let expected_amend_head_oid = if amend {
+            if self.panels.commit_pane.is_amend_target_stale() {
+                self.runtime.status_msg = "Amend blocked: HEAD changed since Amend was enabled — uncheck and re-enable Amend to review the new HEAD commit"
+                    .into();
+                return;
+            }
+            if self.panels.commit_pane.head_commit_unverified
+                || self.panels.commit_pane.head_commit.is_none()
+            {
+                self.runtime.status_msg =
+                    "Amend blocked: HEAD commit metadata is unverified — refresh Git state first"
+                        .into();
+                return;
+            }
+            let Some(oid) = self
+                .panels
+                .commit_pane
+                .amend_target_oid
+                .clone()
+                .or_else(|| self.panels.commit_pane.head_oid.clone())
+                .or_else(|| {
+                    self.panels
+                        .commit_pane
+                        .head_commit
+                        .as_ref()
+                        .map(|(short, _)| short.clone())
+                })
+            else {
+                self.runtime.status_msg =
+                    "Amend blocked: HEAD commit metadata is unverified — refresh Git state first"
+                        .into();
+                return;
+            };
+            Some(oid)
+        } else {
+            None
+        };
         self.runtime.status_msg = if amend {
             "Amending commit...".into()
         } else {
@@ -1980,6 +2173,7 @@ impl TextCragApp {
             preserve_partial_paths,
             message,
             amend,
+            expected_amend_head_oid,
             also_push,
         };
         if let Some(res) = self.workers.submit_git(job) {
@@ -1991,20 +2185,26 @@ impl TextCragApp {
         let Some(git) = self.vcs.git.clone() else {
             return;
         };
+        if self.workers.is_git_network_in_flight() {
+            self.runtime.status_msg = "Git network operation already in progress...".into();
+            return;
+        }
         self.runtime.status_msg = "Fetching from remotes...".into();
         let job = GitJob::Fetch {
             repo_gen: self.workers.git_repo_gen(),
             git,
         };
-        if let Some(res) = self.workers.submit_git(job) {
-            self.apply_git_result(res);
-        }
+        self.dispatch_git_network_job("Fetch", job);
     }
 
     pub(super) fn request_git_pull(&mut self, rebase: bool) {
         let Some(git) = self.vcs.git.clone() else {
             return;
         };
+        if self.workers.is_git_network_in_flight() {
+            self.runtime.status_msg = "Git network operation already in progress...".into();
+            return;
+        }
         self.runtime.status_msg = if rebase {
             "Pulling (rebase)...".into()
         } else {
@@ -2015,22 +2215,48 @@ impl TextCragApp {
             git,
             rebase,
         };
-        if let Some(res) = self.workers.submit_git(job) {
-            self.apply_git_result(res);
-        }
+        self.dispatch_git_network_job("Pull", job);
     }
 
+    #[cfg(test)]
     pub(super) fn request_git_push(&mut self) {
+        self.request_git_push_checked(None, None, None);
+    }
+
+    pub(super) fn request_git_push_checked(
+        &mut self,
+        expected_branch: Option<String>,
+        expected_head_oid: Option<String>,
+        expected_destination: Option<crag_vcs::PushDestination>,
+    ) {
         let Some(git) = self.vcs.git.clone() else {
             return;
         };
+        if self.workers.is_git_network_in_flight() {
+            self.runtime.status_msg = "Git network operation already in progress...".into();
+            return;
+        }
         self.runtime.status_msg = "Pushing...".into();
         let job = GitJob::Push {
             repo_gen: self.workers.git_repo_gen(),
             git,
+            expected_branch,
+            expected_head_oid,
+            expected_destination,
         };
-        if let Some(res) = self.workers.submit_git(job) {
-            self.apply_git_result(res);
+        self.dispatch_git_network_job("Push", job);
+    }
+
+    fn dispatch_git_network_job(&mut self, op: &'static str, job: GitJob) {
+        match self.workers.submit_git_checked(job) {
+            GitSubmitOutcome::Sync(res) => self.apply_git_result(res),
+            GitSubmitOutcome::Queued => {}
+            GitSubmitOutcome::Busy => {
+                self.runtime.status_msg = "Git network operation already in progress...".into();
+            }
+            GitSubmitOutcome::Disconnected => {
+                self.runtime.status_msg = format!("{op} error: background Git worker unavailable");
+            }
         }
     }
 

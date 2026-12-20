@@ -75,7 +75,7 @@ impl TextCragApp {
             }
         }
         let in_dpi_transition = self.sync_window_and_dpi(ctx);
-        let idle_poll_interval = self.poll_autosave_and_fs(ctx, in_dpi_transition);
+        let idle_poll_wait = self.poll_autosave_and_fs(ctx, in_dpi_transition);
 
         // Guard OS window close when dirty buffers/tabs remain (attempting Auto-Save first if enabled)
         if ctx.input(|i| i.viewport().close_requested()) && !self.runtime.allow_immediate_close {
@@ -110,6 +110,15 @@ impl TextCragApp {
             }
             ctx.request_repaint();
         }
+        if self.modals.pending_push_dialog_after_commit {
+            if self.vcs.git.is_none() {
+                self.modals.pending_push_dialog_after_commit = false;
+            } else if !self.any_modal_open() && !self.workers.is_git_network_in_flight() {
+                self.modals.pending_push_dialog_after_commit = false;
+                self.open_push_dialog();
+                ctx.request_repaint();
+            }
+        }
         crate::theme::finish_app_modal_layer_frame(ctx, modal_open_at_start, self.any_modal_open());
         self.commit_unfocused_diff_inline_edits(ctx);
         self.request_diff_tab_staged_hunks_refresh();
@@ -126,11 +135,8 @@ impl TextCragApp {
         // Follow Tail log updates, and idle Auto-Save run without waiting for keyboard input.
         // Scheduling at the end of `render_frame` with a 50ms floor ensures slow frames never
         // expire the timer before `ctx.run` finishes (preserving `repaint_delay > 0`).
-        if let Some(poll_interval) = idle_poll_interval {
-            let remaining = poll_interval
-                .saturating_sub(self.runtime.last_fs_poll.elapsed())
-                .max(Duration::from_millis(50));
-            ctx.request_repaint_after(remaining);
+        if let Some(wait) = idle_poll_wait {
+            ctx.request_repaint_after(wait);
         }
     }
 
@@ -513,6 +519,8 @@ impl TextCragApp {
         let timer_due = self.runtime.last_fs_poll.elapsed() >= poll_interval;
         let has_pending_fs = self.workspace.vfs.has_pending_fs_events();
 
+        let git_poll_due = self.vcs.git.is_some()
+            && self.runtime.last_branch_poll.elapsed() >= GIT_BRANCH_POLL_INTERVAL;
         if timer_due || has_pending_fs || has_tail_verify_needed {
             if timer_due {
                 self.runtime.last_fs_poll = Instant::now();
@@ -609,14 +617,31 @@ impl TextCragApp {
                     );
                 }
                 self.refresh_git_state();
-            } else if timer_due
-                && self.runtime.last_branch_poll.elapsed() >= GIT_BRANCH_POLL_INTERVAL
-            {
+            } else if timer_due && git_poll_due {
                 self.request_git_branch_poll();
             }
+        } else if git_poll_due {
+            self.request_git_branch_poll();
         }
 
-        (has_follow_tail || has_disk_buffer).then_some(poll_interval)
+        let fs_wait = (has_follow_tail || has_disk_buffer).then(|| {
+            poll_interval
+                .saturating_sub(self.runtime.last_fs_poll.elapsed())
+                .max(Duration::from_millis(50))
+        });
+        let git_wait = (self.vcs.git.is_some()
+            && !self.workers.is_branch_poll_in_flight()
+            && !self.workers.is_git_refresh_in_flight())
+        .then(|| {
+            GIT_BRANCH_POLL_INTERVAL
+                .saturating_sub(self.runtime.last_branch_poll.elapsed())
+                .max(Duration::from_millis(50))
+        });
+        match (fs_wait, git_wait) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }
     }
 
     fn collect_frame_shortcuts(&mut self, ctx: &egui::Context, dispatched: &mut Vec<ActionId>) {
@@ -954,6 +979,7 @@ impl TextCragApp {
                                         as u32,
                                 })
                             });
+                    let git_busy_note = self.workers.git_network_busy_note();
                     sb_act = show_status_bar(
                         ui,
                         &StatusBarContext {
@@ -963,6 +989,10 @@ impl TextCragApp {
                             active_image_info,
                             carets: active_carets,
                             git_branch: self.vcs.cached_branch.as_deref(),
+                            git_ahead_behind: self.vcs.cached_ahead_behind,
+                            git_network_in_flight: self.workers.is_git_network_in_flight(),
+                            git_busy_note: git_busy_note.as_deref(),
+                            modal_open: any_modal_open,
                             indexing,
                             cfg: &self.cfg,
                             pal,
@@ -980,10 +1010,10 @@ impl TextCragApp {
                 if sb_act.open_branches {
                     dispatched.push(ActionId::GitBranchesPopup);
                 }
-                if sb_act.git_pull {
+                if sb_act.git_pull && !self.workers.is_git_network_in_flight() {
                     dispatched.push(ActionId::GitPull);
                 }
-                if sb_act.git_push {
+                if sb_act.git_push && !self.workers.is_git_network_in_flight() {
                     dispatched.push(ActionId::GitPush);
                 }
                 if let Some(bid) = active_bid {

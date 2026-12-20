@@ -211,7 +211,7 @@ cargo install --locked cargo-deny cargo-about
 **Package for your current machine (recommended):**
 
 ```sh
-cargo deny check licenses sources
+cargo deny check advisories bans licenses sources
 cargo build --release --locked -p textcrag
 python scripts/package_release.py
 ```
@@ -222,12 +222,12 @@ python scripts/package_release.py
 
 ```sh
 # Example: Windows x64 (binary ZIP + source ZIP + SHA256SUMS.txt)
-cargo deny check licenses sources
+cargo deny check advisories bans licenses sources
 cargo build --release --locked --target x86_64-pc-windows-msvc -p textcrag
 python scripts/package_release.py --target x86_64-pc-windows-msvc
 
 # Example: macOS Apple Silicon (.app + verified drag-to-Applications .dmg with full release notices)
-cargo deny check licenses sources
+cargo deny check advisories bans licenses sources
 MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release --locked --target aarch64-apple-darwin -p textcrag
 python3 scripts/build_macos_app.py --target aarch64-apple-darwin --skip-build --release-notices --dmg --out-dir target/release-dist
 ```

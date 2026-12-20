@@ -582,3 +582,313 @@ pub(crate) fn step_selection(
     }
     None
 }
+
+/// Exact horizontal width occupied by `[Fetch] [Pull] [Push] | [Refresh]` inside a Git toolbar.
+pub(super) fn action_toolbar_width(btn_w: f32, spacing: f32) -> f32 {
+    4.0 * btn_w + 1.0 + 4.0 * spacing
+}
+
+/// Computes the per-button width for `[Fetch] [Pull] [Push] | [Refresh]` so the four action
+/// controls fit inside `total_inner_w` even at very narrow pane widths or 24pt UI fonts.
+pub(super) fn fit_action_btn_w(total_inner_w: f32, default_btn_w: f32, spacing: f32) -> f32 {
+    if action_toolbar_width(default_btn_w, spacing) <= total_inner_w {
+        default_btn_w
+    } else {
+        ((total_inner_w - 1.0 - 4.0 * spacing) / 4.0)
+            .floor()
+            .clamp(18.0, default_btn_w)
+    }
+}
+
+/// Pure horizontal layout plan for the `Git Log` filter toolbar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct FilterToolbarLayout {
+    pub(super) stack_actions_row: bool,
+    pub(super) single_field_rows: bool,
+    pub(super) two_row: bool,
+    pub(super) item_spacing: f32,
+    pub(super) group_gap: f32,
+    pub(super) action_btn_w: f32,
+    pub(super) action_w: f32,
+    pub(super) action_reserve: f32,
+    pub(super) search_w: f32,
+    pub(super) branch_w: f32,
+    pub(super) author_w: f32,
+    pub(super) path_w: f32,
+}
+
+/// Computes a collision-free filter toolbar layout by reserving the action group plus breathing gap
+/// first, smoothly fitting all four fields onto one row, splitting into two balanced rows, or
+/// placing the action strip on its own top row when the pane is too narrow to pair them.
+pub(super) fn compute_filter_toolbar_layout(
+    total_inner_w: f32,
+    labels_w: [f32; 4],
+    default_btn_w: f32,
+    text_edit_pad_x: f32,
+    scale: f32,
+) -> FilterToolbarLayout {
+    let action_spacing = 4.0;
+    let action_btn_w = fit_action_btn_w(total_inner_w, default_btn_w, action_spacing);
+    let action_w = action_toolbar_width(action_btn_w, action_spacing);
+    let action_reserve = action_w + (10.0 * scale).round();
+    let left_budget = (total_inner_w - action_reserve).max(0.0);
+    let labels_sum: f32 = labels_w.iter().sum();
+    let base = [156.0 * scale, 116.0 * scale, 108.0 * scale, 116.0 * scale];
+    let base_sum: f32 = base.iter().sum();
+    // Account for 3 TextEdit horizontal margins, internal ComboBox border slack, and safety padding.
+    let edit_overhead = 3.0 * text_edit_pad_x + 8.0;
+
+    let spacious_spacing = 6.0;
+    let spacious_gap = 10.0;
+    let spacious_overhead =
+        labels_sum + edit_overhead + 7.0 * spacious_spacing + 3.0 * spacious_gap;
+    if left_budget >= spacious_overhead + base_sum {
+        return FilterToolbarLayout {
+            stack_actions_row: false,
+            single_field_rows: false,
+            two_row: false,
+            item_spacing: spacious_spacing,
+            group_gap: spacious_gap,
+            action_btn_w,
+            action_w,
+            action_reserve,
+            search_w: base[0].round(),
+            branch_w: base[1].round(),
+            author_w: base[2].round(),
+            path_w: base[3].round(),
+        };
+    }
+
+    let compact_spacing = 4.0;
+    let compact_gap = 4.0;
+    let compact_overhead = labels_sum + edit_overhead + 7.0 * compact_spacing + 3.0 * compact_gap;
+    let fields_budget = left_budget - compact_overhead;
+    let min_one_row_sum = 228.0 * scale;
+    if fields_budget >= min_one_row_sum {
+        let ratio = (fields_budget / base_sum).clamp(0.45, 1.0);
+        let search_w = (base[0] * ratio).floor().max(48.0 * scale);
+        let branch_w = (base[1] * ratio).floor().max(52.0 * scale);
+        let author_w = (base[2] * ratio).floor().max(38.0 * scale);
+        let used = search_w + branch_w + author_w;
+        let path_w = (fields_budget - used)
+            .floor()
+            .clamp(38.0 * scale, base[3].round());
+        return FilterToolbarLayout {
+            stack_actions_row: false,
+            single_field_rows: false,
+            two_row: false,
+            item_spacing: compact_spacing,
+            group_gap: compact_gap,
+            action_btn_w,
+            action_w,
+            action_reserve,
+            search_w,
+            branch_w,
+            author_w,
+            path_w,
+        };
+    }
+
+    // Two-row fallback: Row 1 = [Search] [Branch] beside actions (or full width below a dedicated
+    // action row when the pane is too narrow to hold both); Row 2 = [User] [Path]. When even two
+    // fields cannot fit side-by-side (e.g. 220-360pt pane at 24pt font), switch to one field per row.
+    let row1_overhead =
+        labels_w[0] + labels_w[1] + text_edit_pad_x + 3.0 * compact_spacing + compact_gap + 6.0;
+    let row2_overhead = labels_w[2]
+        + labels_w[3]
+        + 2.0 * text_edit_pad_x
+        + 3.0 * compact_spacing
+        + compact_gap
+        + 6.0;
+    let mut stack_actions_row = left_budget < row1_overhead + 72.0 * scale;
+    let row1_avail = if stack_actions_row {
+        total_inner_w
+    } else {
+        left_budget
+    };
+    let single_field_rows =
+        row1_avail < row1_overhead + 84.0 || total_inner_w < row2_overhead + 84.0;
+    if single_field_rows {
+        stack_actions_row = true;
+        return FilterToolbarLayout {
+            stack_actions_row,
+            single_field_rows: true,
+            two_row: true,
+            item_spacing: compact_spacing,
+            group_gap: compact_gap,
+            action_btn_w,
+            action_w,
+            action_reserve,
+            search_w: (total_inner_w - labels_w[0] - compact_spacing - text_edit_pad_x - 4.0)
+                .floor()
+                .clamp(24.0, base[0].round()),
+            branch_w: (total_inner_w - labels_w[1] - compact_spacing - 4.0)
+                .floor()
+                .clamp(36.0, base[1].round()),
+            author_w: (total_inner_w - labels_w[2] - compact_spacing - text_edit_pad_x - 4.0)
+                .floor()
+                .clamp(24.0, base[2].round()),
+            path_w: (total_inner_w - labels_w[3] - compact_spacing - text_edit_pad_x - 4.0)
+                .floor()
+                .clamp(24.0, base[3].round()),
+        };
+    }
+    let row1_budget = (row1_avail - row1_overhead).max(48.0);
+    let r1_ratio = (row1_budget / (base[0] + base[1])).clamp(0.15, 1.0);
+    let search_w = (base[0] * r1_ratio).floor().max(24.0);
+    let branch_w = (row1_budget - search_w)
+        .floor()
+        .clamp(24.0, base[1].round());
+
+    let row2_budget = (total_inner_w - row2_overhead).max(48.0);
+    let r2_ratio = (row2_budget / (base[2] + base[3])).clamp(0.15, 1.0);
+    let author_w = (base[2] * r2_ratio).floor().max(24.0);
+    let path_w = (row2_budget - author_w)
+        .floor()
+        .clamp(24.0, base[3].round());
+
+    FilterToolbarLayout {
+        stack_actions_row,
+        single_field_rows: false,
+        two_row: true,
+        item_spacing: compact_spacing,
+        group_gap: compact_gap,
+        action_btn_w,
+        action_w,
+        action_reserve,
+        search_w,
+        branch_w,
+        author_w,
+        path_w,
+    }
+}
+
+/// Returns `Some(max_filters_scroll_h)` when the 4 stacked single-field filter rows would
+/// otherwise overflow `pane_avail_h` or crowd out the commit graph in a short docked panel
+/// (such as the default 260pt bottom panel height at a 24pt UI font).
+pub(super) fn compute_narrow_filter_scroll_max_height(
+    pane_avail_h: f32,
+    action_row_h: f32,
+    row_h: f32,
+) -> Option<f32> {
+    let natural_filters_h = 4.0 * row_h + 3.0 * 4.0;
+    let toolbar_chrome_h = 16.0 + action_row_h + 4.0 + 1.0;
+    let min_graph_h = 56.0_f32;
+    let max_for_filters = (pane_avail_h - toolbar_chrome_h - min_graph_h).max(row_h);
+    (natural_filters_h > max_for_filters + 0.5).then_some(max_for_filters)
+}
+
+/// Display mode for the `Follow Renames` checkbox in the file-history toolbar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FollowCheckboxMode {
+    Hidden,
+    Full,
+    Short,
+    IconOnly,
+}
+
+/// Pure horizontal layout plan for the `History` sub-tab toolbar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct HistoryToolbarLayout {
+    pub(super) stack_actions_row: bool,
+    pub(super) stack_branch_row: bool,
+    pub(super) action_btn_w: f32,
+    pub(super) action_w: f32,
+    pub(super) action_reserve: f32,
+    pub(super) path_max_w: f32,
+    pub(super) branch_w: f32,
+    pub(super) follow_mode: FollowCheckboxMode,
+}
+
+/// Computes bounded widths for the file/directory History toolbar after reserving the right-hand
+/// action buttons (or stacking the action strip on its own top row at very narrow widths),
+/// ensuring long paths and long branch names never overlap sync controls.
+pub(super) fn compute_history_toolbar_layout(
+    total_inner_w: f32,
+    icon_slot_w: f32,
+    branch_label_w: f32,
+    follow_widths: Option<(f32, f32, f32)>,
+    default_btn_w: f32,
+    scale: f32,
+) -> HistoryToolbarLayout {
+    let action_spacing = 4.0;
+    let action_btn_w = fit_action_btn_w(total_inner_w, default_btn_w, action_spacing);
+    let action_w = action_toolbar_width(action_btn_w, action_spacing);
+    let action_reserve = action_w + (10.0 * scale).round();
+    let inline_budget = (total_inner_w - action_reserve).max(0.0);
+    let spacing = 6.0;
+    let fixed_base = icon_slot_w + branch_label_w + 26.0;
+    let min_path_w = (44.0 * scale).round();
+    let max_branch_w = (116.0 * scale).round();
+    let min_branch_w = (60.0 * scale).round();
+    let stack_actions_row = inline_budget < fixed_base + min_path_w + min_branch_w;
+    let stack_branch_row =
+        stack_actions_row && total_inner_w < fixed_base + min_path_w + min_branch_w;
+    if stack_branch_row {
+        let path_max_w = (total_inner_w - icon_slot_w - 8.0).max(24.0).floor();
+        let branch_budget = (total_inner_w - branch_label_w - 10.0).max(36.0);
+        let floor_branch = min_branch_w.min(branch_budget);
+        let (follow_mode, follow_w) = match follow_widths {
+            None => (FollowCheckboxMode::Hidden, 0.0),
+            Some((full_w, short_w, icon_w)) => {
+                if branch_budget >= max_branch_w + full_w + spacing {
+                    (FollowCheckboxMode::Full, full_w + spacing)
+                } else if branch_budget >= floor_branch + short_w + spacing {
+                    (FollowCheckboxMode::Short, short_w + spacing)
+                } else if branch_budget >= floor_branch + icon_w + spacing {
+                    (FollowCheckboxMode::IconOnly, icon_w + spacing)
+                } else {
+                    (FollowCheckboxMode::Hidden, 0.0)
+                }
+            }
+        };
+        let branch_w = (branch_budget - follow_w).clamp(24.0, max_branch_w).floor();
+        return HistoryToolbarLayout {
+            stack_actions_row: true,
+            stack_branch_row: true,
+            action_btn_w,
+            action_w,
+            action_reserve,
+            path_max_w,
+            branch_w,
+            follow_mode,
+        };
+    }
+    let left_budget = if stack_actions_row {
+        total_inner_w
+    } else {
+        inline_budget
+    };
+
+    let (follow_mode, follow_w) = match follow_widths {
+        None => (FollowCheckboxMode::Hidden, 0.0),
+        Some((full_w, short_w, icon_w)) => {
+            if left_budget >= fixed_base + min_path_w + max_branch_w + full_w + spacing {
+                (FollowCheckboxMode::Full, full_w + spacing)
+            } else if left_budget >= fixed_base + min_path_w + min_branch_w + short_w + spacing {
+                (FollowCheckboxMode::Short, short_w + spacing)
+            } else if left_budget >= fixed_base + min_path_w + min_branch_w + icon_w + spacing {
+                (FollowCheckboxMode::IconOnly, icon_w + spacing)
+            } else {
+                (FollowCheckboxMode::Hidden, 0.0)
+            }
+        }
+    };
+
+    let avail_for_path_and_branch = (left_budget - fixed_base - follow_w).max(0.0);
+    let branch_w = (avail_for_path_and_branch - min_path_w)
+        .clamp(min_branch_w.min(avail_for_path_and_branch), max_branch_w)
+        .floor();
+    let path_max_w = (avail_for_path_and_branch - branch_w).max(0.0).floor();
+
+    HistoryToolbarLayout {
+        stack_actions_row,
+        stack_branch_row: false,
+        action_btn_w,
+        action_w,
+        action_reserve,
+        path_max_w,
+        branch_w,
+        follow_mode,
+    }
+}

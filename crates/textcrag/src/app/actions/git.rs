@@ -14,16 +14,17 @@ impl TextCragApp {
         match action {
             ActionId::GitCommit => self.toggle_tool_window(ToolWindowId::Commit),
             ActionId::GitPush => {
-                if self.vcs.git.is_some() {
-                    self.close_transient_popups();
-                    self.modals.push_dialog.open = true;
-                    self.request_push_preview();
-                }
+                self.open_push_dialog();
             }
             ActionId::GitPull => {
                 if self.vcs.git.is_some() {
-                    self.close_transient_popups();
-                    self.modals.update_dialog.open = true;
+                    if self.workers.is_git_network_in_flight() {
+                        self.runtime.status_msg =
+                            "Git network operation already in progress...".into();
+                    } else {
+                        self.close_transient_popups();
+                        self.modals.update_dialog.open = true;
+                    }
                 }
             }
             ActionId::GitFetch => {
@@ -143,6 +144,7 @@ impl TextCragApp {
                     match GitWorkspace::init_repo(&root) {
                         Ok(gw) => {
                             self.vcs.git = Some(gw);
+                            self.vcs.cached_ahead_behind = (0, 0);
                             self.workers.bump_git_repo_gen();
                             self.vcs.blame_cache.clear();
                             self.vcs.blame_versions.clear();

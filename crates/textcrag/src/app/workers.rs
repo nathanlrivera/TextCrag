@@ -24,7 +24,7 @@ use crag_vcs::{
     FileVcsStatus, GitWorkspace, GutterHunk, LogFilter, PartialCommitFile, PathHistoryPage,
     PathHistoryQuery, StashEntry, VcsError,
 };
-use crossbeam_channel::{unbounded, Receiver, Sender};
+use crossbeam_channel::{unbounded, Receiver, Sender, TryRecvError};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -123,9 +123,14 @@ pub(super) struct HeadImageDiffUpdate {
 pub(super) struct GitStateSnapshot {
     pub(super) refresh_gen: u64,
     pub(super) repo_gen: u64,
+    pub(super) repo_valid: bool,
+    pub(super) status_ok: bool,
     pub(super) current_branch: String,
+    pub(super) ahead_behind: (usize, usize),
     pub(super) vcs_statuses: HashMap<PathBuf, FileVcsStatus>,
+    pub(super) head_oid: Option<String>,
     pub(super) head_commit: Option<(String, String)>,
+    pub(super) head_commit_ok: bool,
     pub(super) is_merging: bool,
     pub(super) is_cherry_picking: bool,
     pub(super) is_reverting: bool,
@@ -154,6 +159,7 @@ pub(super) enum GitJob {
         head_image_diff_paths: Vec<PathBuf>,
     },
     PollBranch {
+        refresh_gen: u64,
         repo_gen: u64,
         git: GitWorkspace,
     },
@@ -192,6 +198,7 @@ pub(super) enum GitJob {
     },
     PushPreview {
         repo_gen: u64,
+        preview_gen: u64,
         git: GitWorkspace,
     },
     StashList {
@@ -205,6 +212,7 @@ pub(super) enum GitJob {
         preserve_partial_paths: HashSet<String>,
         message: String,
         amend: bool,
+        expected_amend_head_oid: Option<String>,
         also_push: bool,
     },
     Fetch {
@@ -219,6 +227,9 @@ pub(super) enum GitJob {
     Push {
         repo_gen: u64,
         git: GitWorkspace,
+        expected_branch: Option<String>,
+        expected_head_oid: Option<String>,
+        expected_destination: Option<crag_vcs::PushDestination>,
     },
     FilterGraph {
         repo_gen: u64,
@@ -245,13 +256,26 @@ pub(super) enum GitJob {
     },
 }
 
+/// Verified branch identity and outgoing commit list loaded for the Push dialog preview.
+#[derive(Debug, Clone)]
+pub(super) struct PushPreviewData {
+    pub(super) branch: String,
+    pub(super) head_oid: String,
+    pub(super) destination: Option<crag_vcs::PushDestination>,
+    pub(super) outgoing: Vec<CommitGraphRow>,
+}
+
 /// Completed Git worker result delivered back to the UI thread.
 #[derive(Debug)]
 pub(super) enum GitResult {
     StateRefreshed(Box<GitStateSnapshot>),
     BranchPolled {
+        refresh_gen: u64,
         repo_gen: u64,
         branch: String,
+        ahead_behind: (usize, usize),
+        repo_valid: bool,
+        status_ok: bool,
     },
     GutterHunks {
         refresh_gen: u64,
@@ -285,8 +309,8 @@ pub(super) enum GitResult {
     },
     PushPreviewLoaded {
         repo_gen: u64,
-        branch: String,
-        outgoing: Vec<CommitGraphRow>,
+        preview_gen: u64,
+        result: Result<PushPreviewData, String>,
     },
     StashListLoaded {
         repo_gen: u64,
@@ -326,6 +350,11 @@ pub(super) enum GitResult {
         oid: String,
         files: Vec<(String, FileVcsStatus)>,
     },
+    WorkerDisconnected {
+        repo_gen: u64,
+        had_network: bool,
+        had_commit: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,6 +366,15 @@ pub(super) enum CommitOutcome {
         detail: String,
     },
     Failed(String),
+}
+
+/// Outcome of submitting a [`GitJob`] to [`BackgroundWorkers`].
+#[derive(Debug)]
+pub(super) enum GitSubmitOutcome {
+    Sync(GitResult),
+    Queued,
+    Busy,
+    Disconnected,
 }
 
 pub(super) const MAX_IN_FLIGHT_TAIL_JOBS: usize = 8;
@@ -442,6 +480,75 @@ fn execute_syntax_job(tree_cache: &Mutex<IncrementalTreeCache>, job: &SyntaxJob)
     }
 }
 
+fn validate_pushable_head(st: &crag_vcs::HeadBranchStatus) -> Result<String, String> {
+    let Some(ref oid) = st.head_oid else {
+        return Err("Cannot push an unborn branch with no commits.".to_string());
+    };
+    if st.branch.is_empty() || oid.is_empty() {
+        return Err("Unable to determine current branch and HEAD commit.".to_string());
+    }
+    if st.detached {
+        return Err(
+            "Cannot push from a detached HEAD — switch to a local branch first.".to_string(),
+        );
+    }
+    Ok(oid.clone())
+}
+
+pub(super) fn load_consistent_push_preview_with<FStatus, FOut>(
+    mut read_status: FStatus,
+    mut read_outgoing: FOut,
+) -> Result<PushPreviewData, String>
+where
+    FStatus: FnMut() -> Result<crag_vcs::HeadBranchStatus, String>,
+    FOut: FnMut() -> Result<(Option<crag_vcs::PushDestination>, Vec<CommitGraphRow>), String>,
+{
+    let st1 = read_status()?;
+    let oid1 = validate_pushable_head(&st1)?;
+    let (dest1, outgoing1) = read_outgoing()?;
+    let st2 = read_status()?;
+    if st2.branch == st1.branch && st2.head_oid == st1.head_oid {
+        return Ok(PushPreviewData {
+            branch: st1.branch,
+            head_oid: oid1,
+            destination: dest1,
+            outgoing: outgoing1,
+        });
+    }
+    let oid2 = validate_pushable_head(&st2)?;
+    let (dest2, outgoing2) = read_outgoing()?;
+    let st3 = read_status()?;
+    if st3.branch == st2.branch && st3.head_oid == st2.head_oid {
+        return Ok(PushPreviewData {
+            branch: st2.branch,
+            head_oid: oid2,
+            destination: dest2,
+            outgoing: outgoing2,
+        });
+    }
+    Err("HEAD changed while loading outgoing commits — reopen Push to retry.".to_string())
+}
+
+fn load_consistent_push_preview(git: &GitWorkspace) -> Result<PushPreviewData, String> {
+    let data = load_consistent_push_preview_with(
+        || git.head_branch_status_checked().map_err(|e| e.to_string()),
+        || {
+            git.outgoing_commits_with_destination()
+                .map_err(|e| e.to_string())
+        },
+    )?;
+    let current_dest = git
+        .resolve_push_destination(&data.branch)
+        .map_err(|e| e.to_string())?;
+    if current_dest != data.destination {
+        return Err(
+            "Push destination changed while loading outgoing commits — reopen Push to retry."
+                .to_string(),
+        );
+    }
+    Ok(data)
+}
+
 pub(super) fn execute_git_job(job: GitJob) -> GitResult {
     match job {
         GitJob::RefreshState {
@@ -454,10 +561,47 @@ pub(super) fn execute_git_job(job: GitJob) -> GitResult {
             head_diff_paths,
             head_image_diff_paths,
         } => {
+            let empty_snap = |repo_valid: bool| {
+                GitResult::StateRefreshed(Box::new(GitStateSnapshot {
+                    refresh_gen,
+                    repo_gen,
+                    repo_valid,
+                    status_ok: false,
+                    current_branch: String::new(),
+                    ahead_behind: (0, 0),
+                    vcs_statuses: HashMap::new(),
+                    head_oid: None,
+                    head_commit: None,
+                    head_commit_ok: false,
+                    is_merging: false,
+                    is_cherry_picking: false,
+                    is_reverting: false,
+                    has_unresolved_conflicts: false,
+                    changed_files: Vec::new(),
+                    head_diff_updates: Vec::new(),
+                    head_image_diff_updates: Vec::new(),
+                    head_diff_staged: Vec::new(),
+                    branches: None,
+                    commit_graph_rows: None,
+                    selected_commit_oid: None,
+                    selected_commit_files: None,
+                }))
+            };
+            if !git.is_repo_present() {
+                return empty_snap(false);
+            }
+            let Ok(head_status) = git.head_branch_status_checked() else {
+                return empty_snap(git.is_repo_present());
+            };
             let wt = git.working_tree_snapshot();
-            let current_branch = wt.current_branch;
             let vcs_statuses = wt.file_statuses;
-            let head_commit = git.head_commit_info();
+            let (head_commit, head_commit_ok) = match head_status.head_oid.as_deref() {
+                None => (None, true),
+                Some(oid) => match git.head_commit_info_for_oid(oid) {
+                    Ok(info) => (Some(info), true),
+                    Err(_) => (None, false),
+                },
+            };
             let is_merging = git.is_merging();
             let is_cherry_picking = git.is_cherry_picking();
             let is_reverting = git.is_reverting();
@@ -495,6 +639,8 @@ pub(super) fn execute_git_job(job: GitJob) -> GitResult {
                 });
             }
             let branches = git.list_branches().ok();
+            let current_branch = head_status.branch;
+            let ahead_behind = head_status.ahead_behind;
             let commit_graph_rows = git.commit_graph(&filter, 250).ok();
             let target_row = commit_graph_rows.as_ref().and_then(|rows| {
                 selected_oid
@@ -509,9 +655,14 @@ pub(super) fn execute_git_job(job: GitJob) -> GitResult {
             GitResult::StateRefreshed(Box::new(GitStateSnapshot {
                 refresh_gen,
                 repo_gen,
+                repo_valid: true,
+                status_ok: true,
                 current_branch,
+                ahead_behind,
                 vcs_statuses,
+                head_oid: head_status.head_oid,
                 head_commit,
+                head_commit_ok,
                 is_merging,
                 is_cherry_picking,
                 is_reverting,
@@ -526,9 +677,27 @@ pub(super) fn execute_git_job(job: GitJob) -> GitResult {
                 selected_commit_files,
             }))
         }
-        GitJob::PollBranch { repo_gen, git } => GitResult::BranchPolled {
+        GitJob::PollBranch {
+            refresh_gen,
             repo_gen,
-            branch: git.current_branch(),
+            git,
+        } => match git.head_branch_status_checked() {
+            Ok(st) => GitResult::BranchPolled {
+                refresh_gen,
+                repo_gen,
+                branch: st.branch,
+                ahead_behind: st.ahead_behind,
+                repo_valid: true,
+                status_ok: true,
+            },
+            Err(_) => GitResult::BranchPolled {
+                refresh_gen,
+                repo_gen,
+                branch: String::new(),
+                ahead_behind: (0, 0),
+                repo_valid: git.is_repo_present(),
+                status_ok: false,
+            },
         },
         GitJob::GutterHunks {
             refresh_gen,
@@ -611,10 +780,14 @@ pub(super) fn execute_git_job(job: GitJob) -> GitResult {
                 files,
             }
         }
-        GitJob::PushPreview { repo_gen, git } => GitResult::PushPreviewLoaded {
+        GitJob::PushPreview {
             repo_gen,
-            branch: git.current_branch(),
-            outgoing: git.outgoing_commits().unwrap_or_default(),
+            preview_gen,
+            git,
+        } => GitResult::PushPreviewLoaded {
+            repo_gen,
+            preview_gen,
+            result: load_consistent_push_preview(&git),
         },
         GitJob::StashList { repo_gen, git } => GitResult::StashListLoaded {
             repo_gen,
@@ -627,16 +800,18 @@ pub(super) fn execute_git_job(job: GitJob) -> GitResult {
             preserve_partial_paths,
             message,
             amend,
+            expected_amend_head_oid,
             also_push,
         } => GitResult::CommitFinished {
             repo_gen,
             amend,
             also_push,
-            outcome: match git.commit_selected(
+            outcome: match git.commit_selected_checked(
                 &selections,
                 &preserve_partial_paths,
                 &message,
                 amend,
+                expected_amend_head_oid.as_deref(),
             ) {
                 Ok(oid) => CommitOutcome::Committed(oid),
                 Err(VcsError::CommitIndexSyncFailed {
@@ -665,10 +840,22 @@ pub(super) fn execute_git_job(job: GitJob) -> GitResult {
             op: "Pull",
             result: git.pull(rebase).map_err(|e| e.to_string()),
         },
-        GitJob::Push { repo_gen, git } => GitResult::NetworkFinished {
+        GitJob::Push {
+            repo_gen,
+            git,
+            expected_branch,
+            expected_head_oid,
+            expected_destination,
+        } => GitResult::NetworkFinished {
             repo_gen,
             op: "Push",
-            result: git.push().map_err(|e| e.to_string()),
+            result: git
+                .push_checked_to(
+                    expected_branch.as_deref(),
+                    expected_head_oid.as_deref(),
+                    expected_destination.as_ref(),
+                )
+                .map_err(|e| e.to_string()),
         },
         GitJob::FilterGraph {
             repo_gen,
@@ -1060,20 +1247,43 @@ impl GitWorkerHandle {
                     }
                     for job in batch {
                         let is_commit = matches!(job, GitJob::Commit { .. });
-                        let res = execute_git_job(job);
-                        let _ = res_tx.send(res);
-                        if is_commit {
-                            commit_in_flight_bg.store(false, Ordering::Release);
+                        // Note: root Cargo.toml sets `panic = "abort"` in `[profile.release]`.
+                        // `catch_unwind` provides defense-in-depth under unwind profiles
+                        // (dev/test), while channel-disconnect recovery handles worker
+                        // unavailability/termination across all profiles.
+                        let outcome =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                execute_git_job(job)
+                            }));
+                        match outcome {
+                            Ok(res) => {
+                                // Publish the result BEFORE reporting the worker idle so
+                                // `wait_until_idle()` callers cannot observe an empty channel.
+                                let _ = res_tx.send(res);
+                                if is_commit {
+                                    commit_in_flight_bg.store(false, Ordering::Release);
+                                }
+                                in_flight_bg.fetch_sub(1, Ordering::AcqRel);
+                                wake_ui(&repaint_ctx);
+                            }
+                            Err(_) => {
+                                drop(res_tx);
+                                if is_commit {
+                                    commit_in_flight_bg.store(false, Ordering::Release);
+                                }
+                                in_flight_bg.fetch_sub(1, Ordering::AcqRel);
+                                wake_ui(&repaint_ctx);
+                                return;
+                            }
                         }
-                        in_flight_bg.fetch_sub(1, Ordering::AcqRel);
-                        wake_ui(&repaint_ctx);
                     }
                 }
             })
             .ok();
 
+        let tx = join.is_some().then_some(job_tx);
         Self {
-            tx: Some(job_tx),
+            tx,
             rx: res_rx,
             in_flight,
             commit_in_flight,
@@ -1081,20 +1291,23 @@ impl GitWorkerHandle {
         }
     }
 
-    fn send(&self, job: GitJob) {
+    fn send(&self, job: GitJob) -> Result<(), Box<GitJob>> {
         if let Some(ref tx) = self.tx {
             let is_commit = matches!(job, GitJob::Commit { .. });
             if is_commit {
                 self.commit_in_flight.store(true, Ordering::Release);
             }
             self.in_flight.fetch_add(1, Ordering::AcqRel);
-            if tx.send(job).is_err() {
+            if let Err(err) = tx.send(job) {
                 if is_commit {
                     self.commit_in_flight.store(false, Ordering::Release);
                 }
                 self.in_flight.fetch_sub(1, Ordering::AcqRel);
+                return Err(Box::new(err.0));
             }
+            return Ok(());
         }
+        Err(Box::new(job))
     }
 }
 
@@ -1433,6 +1646,11 @@ pub(crate) struct BackgroundWorkers {
     git_filter_gen: u64,
     git_refresh_in_flight: bool,
     commit_pending: bool,
+    network_in_flight_count: usize,
+    network_in_flight_meta: Option<(u64, String)>,
+    pending_git_results: Vec<GitResult>,
+    #[cfg(test)]
+    fail_git_respawn_for_test: bool,
 }
 
 impl BackgroundWorkers {
@@ -1481,6 +1699,11 @@ impl BackgroundWorkers {
             git_filter_gen: 1,
             git_refresh_in_flight: false,
             commit_pending: false,
+            network_in_flight_count: 0,
+            network_in_flight_meta: None,
+            pending_git_results: Vec::new(),
+            #[cfg(test)]
+            fail_git_respawn_for_test: false,
         }
     }
 
@@ -1495,6 +1718,7 @@ impl BackgroundWorkers {
         if sync_mode {
             self.syntax = None;
             self.git = None;
+            self.pending_git_results.clear();
             self.tail = None;
             self.image = None;
             self.pending_image.clear();
@@ -1508,6 +1732,9 @@ impl BackgroundWorkers {
             self.branch_poll_in_flight = false;
             self.git_refresh_in_flight = false;
             self.commit_pending = false;
+            self.network_in_flight_count = 0;
+            self.network_in_flight_meta = None;
+            self.fail_git_respawn_for_test = false;
         }
     }
 
@@ -1740,6 +1967,88 @@ impl BackgroundWorkers {
         self.commit_pending
     }
 
+    pub(crate) fn is_git_network_in_flight(&self) -> bool {
+        self.network_in_flight_count > 0
+    }
+
+    /// Returns the user-facing busy tooltip note when a Git network operation is running,
+    /// naming the originating repository when the user has since switched to another repo.
+    pub(crate) fn git_network_busy_note(&self) -> Option<String> {
+        if !self.is_git_network_in_flight() {
+            return None;
+        }
+        if let Some((origin_gen, ref repo_name)) = self.network_in_flight_meta {
+            if origin_gen != self.git_repo_gen && !repo_name.is_empty() {
+                return Some(format!("Git network operation in progress ({repo_name})"));
+            }
+        }
+        Some("Git network operation in progress".to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_git_network_in_flight_for_test(&mut self, active: bool) {
+        self.network_in_flight_count = usize::from(active);
+        if !active {
+            self.network_in_flight_meta = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_branch_poll_in_flight_for_test(&mut self, active: bool) {
+        self.branch_poll_in_flight = active;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_git_network_in_flight_origin_for_test(
+        &mut self,
+        repo_gen: u64,
+        repo_name: impl Into<String>,
+    ) {
+        self.network_in_flight_count = 1;
+        self.network_in_flight_meta = Some((repo_gen, repo_name.into()));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn break_git_worker_channel_for_test(&mut self, fail_respawn: bool) {
+        self.fail_git_respawn_for_test = fail_respawn;
+        let (_, rx) = unbounded::<GitResult>();
+        self.git = Some(GitWorkerHandle {
+            tx: None,
+            rx,
+            in_flight: Arc::new(AtomicUsize::new(0)),
+            commit_in_flight: Arc::new(AtomicBool::new(false)),
+            join: None,
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn simulate_post_submit_git_worker_crash_for_test(&mut self) {
+        self.fail_git_respawn_for_test = false;
+        let (_, rx) = unbounded::<GitResult>();
+        self.git = Some(GitWorkerHandle {
+            tx: None,
+            rx,
+            in_flight: Arc::new(AtomicUsize::new(0)),
+            commit_in_flight: Arc::new(AtomicBool::new(false)),
+            join: None,
+        });
+    }
+
+    fn spawn_git_worker(&self) -> GitWorkerHandle {
+        #[cfg(test)]
+        if self.fail_git_respawn_for_test {
+            let (_, rx) = unbounded::<GitResult>();
+            return GitWorkerHandle {
+                tx: None,
+                rx,
+                in_flight: Arc::new(AtomicUsize::new(0)),
+                commit_in_flight: Arc::new(AtomicBool::new(false)),
+                join: None,
+            };
+        }
+        GitWorkerHandle::spawn(Arc::clone(&self.repaint_ctx))
+    }
+
     #[cfg(test)]
     pub(super) fn is_busy(&self) -> bool {
         let syn_busy = self
@@ -1881,40 +2190,66 @@ impl BackgroundWorkers {
     }
 
     pub(super) fn submit_git(&mut self, job: GitJob) -> Option<GitResult> {
+        match self.submit_git_checked(job) {
+            GitSubmitOutcome::Sync(res) => Some(res),
+            GitSubmitOutcome::Queued | GitSubmitOutcome::Busy | GitSubmitOutcome::Disconnected => {
+                None
+            }
+        }
+    }
+
+    pub(super) fn submit_git_checked(&mut self, job: GitJob) -> GitSubmitOutcome {
         #[cfg(test)]
         if matches!(job, GitJob::PollBranch { .. }) {
             self.branch_poll_submissions += 1;
         }
         if self.sync_mode {
-            return Some(execute_git_job(job));
+            return GitSubmitOutcome::Sync(execute_git_job(job));
         }
         if matches!(job, GitJob::Commit { .. }) && self.commit_pending {
-            return None;
+            return GitSubmitOutcome::Busy;
         }
-        match &job {
-            GitJob::RefreshState { .. } => self.git_refresh_in_flight = true,
-            GitJob::PollBranch { .. } => self.branch_poll_in_flight = true,
-            GitJob::Commit { .. } => self.commit_pending = true,
-            GitJob::GutterHunks { bid, version, .. } => {
-                self.pending_gutter.insert(*bid, *version);
+        let network_meta: Option<(u64, String)> = match &job {
+            GitJob::Fetch { repo_gen, git }
+            | GitJob::Pull { repo_gen, git, .. }
+            | GitJob::Push { repo_gen, git, .. } => {
+                let name = git
+                    .workdir()
+                    .file_name()
+                    .map_or_default(|s| s.to_string_lossy().into_owned());
+                Some((*repo_gen, name))
             }
+            _ => None,
+        };
+        if network_meta.is_some() && self.is_git_network_in_flight() {
+            return GitSubmitOutcome::Busy;
+        }
+        enum PendingTrack {
+            None,
+            Refresh,
+            BranchPoll,
+            Commit,
+            Gutter(BufferId, u64),
+            DiffStaged(DiffTabId, u64, StagedHunkKey),
+            Blame(PathBuf, u64, u64),
+        }
+        let track = match &job {
+            GitJob::RefreshState { .. } => PendingTrack::Refresh,
+            GitJob::PollBranch { .. } => PendingTrack::BranchPoll,
+            GitJob::Commit { .. } => PendingTrack::Commit,
+            GitJob::GutterHunks { bid, version, .. } => PendingTrack::Gutter(*bid, *version),
             GitJob::DiffTabStagedHunks {
                 refresh_gen,
                 did,
                 key,
                 ..
-            } => {
-                self.pending_diff_staged.insert(*did, (*refresh_gen, *key));
-            }
+            } => PendingTrack::DiffStaged(*did, *refresh_gen, *key),
             GitJob::BlameFile {
                 refresh_gen,
                 buf_version,
                 path,
                 ..
-            } => {
-                self.pending_blame
-                    .insert(path.clone(), (*refresh_gen, *buf_version));
-            }
+            } => PendingTrack::Blame(path.clone(), *refresh_gen, *buf_version),
             GitJob::CommitFiles { .. }
             | GitJob::PushPreview { .. }
             | GitJob::StashList { .. }
@@ -1923,14 +2258,48 @@ impl BackgroundWorkers {
             | GitJob::Push { .. }
             | GitJob::FilterGraph { .. }
             | GitJob::LoadPathHistory { .. }
-            | GitJob::HistoryCommitFiles { .. } => {}
+            | GitJob::HistoryCommitFiles { .. } => PendingTrack::None,
+        };
+        if self.git.is_none() {
+            self.git = Some(self.spawn_git_worker());
         }
-        let repaint = Arc::clone(&self.repaint_ctx);
-        let worker = self
-            .git
-            .get_or_insert_with(|| GitWorkerHandle::spawn(repaint));
-        worker.send(job);
-        None
+        let first_err = match self.git.as_ref() {
+            Some(worker) => worker.send(job).err(),
+            None => Some(Box::new(job)),
+        };
+        if let Some(retry_job) = first_err {
+            // Drain any buffered results, reconcile in-flight tracking, and evict the dead handle
+            // before attempting one respawn so a non-network submit racing ahead of
+            // `drain_git_results()` cannot orphan `network_in_flight_count`.
+            self.evict_disconnected_git_worker();
+            let respawned = self.spawn_git_worker();
+            let retry_res = respawned.send(*retry_job);
+            if retry_res.is_ok() {
+                self.git = Some(respawned);
+            } else {
+                return GitSubmitOutcome::Disconnected;
+            }
+        }
+        match track {
+            PendingTrack::None => {}
+            PendingTrack::Refresh => self.git_refresh_in_flight = true,
+            PendingTrack::BranchPoll => self.branch_poll_in_flight = true,
+            PendingTrack::Commit => self.commit_pending = true,
+            PendingTrack::Gutter(bid, version) => {
+                self.pending_gutter.insert(bid, version);
+            }
+            PendingTrack::DiffStaged(did, refresh_gen, key) => {
+                self.pending_diff_staged.insert(did, (refresh_gen, key));
+            }
+            PendingTrack::Blame(path, refresh_gen, buf_version) => {
+                self.pending_blame.insert(path, (refresh_gen, buf_version));
+            }
+        }
+        if let Some(meta) = network_meta {
+            self.network_in_flight_count = self.network_in_flight_count.saturating_add(1);
+            self.network_in_flight_meta = Some(meta);
+        }
+        GitSubmitOutcome::Queued
     }
 
     pub(super) fn submit_tail(
@@ -2028,60 +2397,115 @@ impl BackgroundWorkers {
         out
     }
 
-    pub(super) fn drain_git_results(&mut self) -> Vec<GitResult> {
-        let mut out = Vec::new();
-        if let Some(ref worker) = self.git {
-            while let Ok(res) = worker.rx.try_recv() {
-                match &res {
-                    GitResult::StateRefreshed(snap) => {
-                        if snap.repo_gen == self.git_repo_gen {
-                            if snap.refresh_gen == self.git_refresh_gen {
-                                self.git_refresh_in_flight = false;
-                            }
-                            self.branch_poll_in_flight = false;
-                        }
+    fn apply_drained_git_result_tracking(&mut self, res: &GitResult) {
+        match res {
+            GitResult::StateRefreshed(snap) => {
+                if snap.repo_gen == self.git_repo_gen {
+                    if snap.refresh_gen == self.git_refresh_gen {
+                        self.git_refresh_in_flight = false;
                     }
-                    GitResult::BranchPolled { .. } => {
-                        self.branch_poll_in_flight = false;
-                    }
-                    GitResult::GutterHunks { bid, version, .. } => {
-                        if self.pending_gutter.get(bid) == Some(version) {
-                            self.pending_gutter.remove(bid);
-                        }
-                    }
-                    GitResult::DiffTabStagedHunks {
-                        refresh_gen,
-                        did,
-                        key,
-                        ..
-                    } => {
-                        if self.pending_diff_staged.get(did) == Some(&(*refresh_gen, *key)) {
-                            self.pending_diff_staged.remove(did);
-                        }
-                    }
-                    GitResult::BlameLoaded {
-                        refresh_gen,
-                        buf_version,
-                        path,
-                        ..
-                    } => {
-                        if self.pending_blame.get(path) == Some(&(*refresh_gen, *buf_version)) {
-                            self.pending_blame.remove(path);
-                        }
-                    }
-                    GitResult::CommitFinished { .. } => {
-                        self.commit_pending = false;
-                    }
-                    GitResult::CommitFilesLoaded { .. }
-                    | GitResult::PushPreviewLoaded { .. }
-                    | GitResult::StashListLoaded { .. }
-                    | GitResult::NetworkFinished { .. }
-                    | GitResult::GraphFiltered { .. }
-                    | GitResult::PathHistoryLoaded { .. }
-                    | GitResult::HistoryCommitFilesLoaded { .. } => {}
+                    self.branch_poll_in_flight = false;
                 }
-                out.push(res);
             }
+            GitResult::BranchPolled { .. } => {
+                self.branch_poll_in_flight = false;
+            }
+            GitResult::GutterHunks { bid, version, .. } => {
+                if self.pending_gutter.get(bid) == Some(version) {
+                    self.pending_gutter.remove(bid);
+                }
+            }
+            GitResult::DiffTabStagedHunks {
+                refresh_gen,
+                did,
+                key,
+                ..
+            } => {
+                if self.pending_diff_staged.get(did) == Some(&(*refresh_gen, *key)) {
+                    self.pending_diff_staged.remove(did);
+                }
+            }
+            GitResult::BlameLoaded {
+                refresh_gen,
+                buf_version,
+                path,
+                ..
+            } => {
+                if self.pending_blame.get(path) == Some(&(*refresh_gen, *buf_version)) {
+                    self.pending_blame.remove(path);
+                }
+            }
+            GitResult::CommitFinished { .. } => {
+                self.commit_pending = false;
+            }
+            GitResult::NetworkFinished { .. } => {
+                self.network_in_flight_count = self.network_in_flight_count.saturating_sub(1);
+                if self.network_in_flight_count == 0 {
+                    self.network_in_flight_meta = None;
+                }
+            }
+            GitResult::CommitFilesLoaded { .. }
+            | GitResult::PushPreviewLoaded { .. }
+            | GitResult::StashListLoaded { .. }
+            | GitResult::GraphFiltered { .. }
+            | GitResult::PathHistoryLoaded { .. }
+            | GitResult::HistoryCommitFilesLoaded { .. }
+            | GitResult::WorkerDisconnected { .. } => {}
+        }
+    }
+
+    fn evict_disconnected_git_worker(&mut self) {
+        let mut buffered = Vec::new();
+        if let Some(worker) = self.git.take() {
+            while let Ok(res) = worker.rx.try_recv() {
+                buffered.push(res);
+            }
+        }
+        for res in buffered {
+            self.apply_drained_git_result_tracking(&res);
+            self.pending_git_results.push(res);
+        }
+        let had_network = self.network_in_flight_count > 0;
+        let had_commit = self.commit_pending;
+        self.network_in_flight_count = 0;
+        self.network_in_flight_meta = None;
+        self.git_refresh_in_flight = false;
+        self.branch_poll_in_flight = false;
+        self.commit_pending = false;
+        self.pending_gutter.clear();
+        self.pending_diff_staged.clear();
+        self.pending_blame.clear();
+        self.pending_git_results
+            .push(GitResult::WorkerDisconnected {
+                repo_gen: self.git_repo_gen,
+                had_network,
+                had_commit,
+            });
+    }
+
+    pub(super) fn drain_git_results(&mut self) -> Vec<GitResult> {
+        let mut out = std::mem::take(&mut self.pending_git_results);
+        let mut disconnected = false;
+        let mut received = Vec::new();
+        if let Some(ref worker) = self.git {
+            loop {
+                match worker.rx.try_recv() {
+                    Ok(res) => received.push(res),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        for res in received {
+            self.apply_drained_git_result_tracking(&res);
+            out.push(res);
+        }
+        if disconnected {
+            self.evict_disconnected_git_worker();
+            out.append(&mut self.pending_git_results);
         }
         out
     }
@@ -2196,6 +2620,7 @@ mod tests {
         let (tx, rx) = unbounded();
 
         let first = GitJob::PollBranch {
+            refresh_gen: 1,
             repo_gen: 1,
             git: ws.clone(),
         };
@@ -2289,6 +2714,7 @@ mod tests {
         let mut workers = BackgroundWorkers::new(false);
         assert!(workers
             .submit_git(GitJob::PollBranch {
+                refresh_gen: 1,
                 repo_gen: 1,
                 git: ws.clone(),
             })
@@ -2366,6 +2792,7 @@ mod tests {
             preserve_partial_paths: HashSet::new(),
             message: "commit 1".into(),
             amend: false,
+            expected_amend_head_oid: None,
             also_push: false,
         });
         assert!(r1.is_none());
@@ -2381,6 +2808,7 @@ mod tests {
             preserve_partial_paths: HashSet::new(),
             message: "duplicate".into(),
             amend: false,
+            expected_amend_head_oid: None,
             also_push: false,
         });
         assert!(r2.is_none());

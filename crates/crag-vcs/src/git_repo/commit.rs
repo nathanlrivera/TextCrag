@@ -2,19 +2,22 @@
 
 use super::hunk_staging::build_selected_hunks_raw_bytes;
 use super::plumbing::{
-    clean_working_bytes_for_git, create_replacement_index_guard, create_temp_index_guard,
-    decode_blob_text, ensure_git_author_identity, has_head_commit, index_env_for,
-    index_has_unresolved_conflicts, is_bare_repo, is_same_case_only_rename, normalize_rel,
-    path_in_head, path_in_index, read_blob_by_oid, read_index_stage0_entry, read_porcelain_entries,
-    read_porcelain_entries_checked, read_raw_commit_blob, read_raw_head_blob,
-    restore_path_to_head_in_index_in, validate_absent_rename_source, validate_repo_rel_path,
+    clean_working_bytes_for_git, create_isolated_amend_gitdir_guard,
+    create_replacement_index_guard, create_temp_index_guard, decode_blob_text,
+    ensure_git_author_identity, has_head_commit, index_env_for, index_has_unresolved_conflicts,
+    is_bare_repo, is_same_case_only_rename, normalize_rel, path_in_head, path_in_index,
+    read_blob_by_oid, read_consistent_head_target, read_index_stage0_entry, read_porcelain_entries,
+    read_porcelain_entries_checked, read_raw_commit_blob, restore_path_to_treeish_in_index_in,
+    symbolic_ref_head, validate_absent_rename_source, validate_repo_rel_path,
     write_raw_blob_to_index, LiveIndexLockGuard, TempIndexGuard,
 };
+#[cfg(test)]
+use super::plumbing::{invoke_before_amend_cas_publish_hook, invoke_before_amend_spawn_hook};
 use super::{FileVcsStatus, GitWorkspace, PartialCommitFile};
 use crate::error::{VcsError, VcsResult};
 use crate::git_cli::{
-    extract_cli_error, git_path, run_git_raw_with_env, run_git_stdout, run_git_stdout_with_env,
-    run_git_text,
+    extract_cli_error, git_path, resolve_git_dir, run_git_raw, run_git_raw_with_env,
+    run_git_raw_with_git_dir, run_git_stdout, run_git_stdout_with_env, run_git_text,
 };
 use crate::git_graph::{build_commit_graph, CommitGraphRow, LogFilter};
 use std::collections::{HashMap, HashSet};
@@ -89,6 +92,25 @@ impl GitWorkspace {
         preserve_partial_index_paths: &HashSet<String>,
         message: &str,
         amend: bool,
+    ) -> VcsResult<String> {
+        self.commit_selected_checked(
+            selections,
+            preserve_partial_index_paths,
+            message,
+            amend,
+            None,
+        )
+    }
+
+    /// Like [`Self::commit_selected`], but when `amend` is `true` and `expected_amend_head_oid`
+    /// is supplied, verifies `HEAD` still matches before touching the index or amending.
+    pub fn commit_selected_checked(
+        &self,
+        selections: &[PartialCommitFile],
+        preserve_partial_index_paths: &HashSet<String>,
+        message: &str,
+        amend: bool,
+        expected_amend_head_oid: Option<&str>,
     ) -> VcsResult<String> {
         if !self.is_valid_worktree() || is_bare_repo(&self.workdir) {
             return Err(VcsError::from(
@@ -166,9 +188,32 @@ impl GitWorkspace {
         if selections.is_empty() && !amend && !use_native_whole_index {
             return Err(VcsError::from("No files selected to commit"));
         }
-        if amend && !has_head_commit(&self.workdir) {
-            return Err(VcsError::from("No previous commit to amend"));
-        }
+        let (orig_sym_ref, old_head_oid) = read_consistent_head_target(&self.workdir)?;
+        let pinned_amend_oid = if amend {
+            let Some(ref cur_head) = old_head_oid else {
+                return Err(VcsError::from("No previous commit to amend"));
+            };
+            if let Some(exp_raw) = expected_amend_head_oid {
+                let exp = exp_raw.trim();
+                let matches = exp.is_ascii()
+                    && if exp.len() >= 40 {
+                        cur_head.eq_ignore_ascii_case(exp)
+                    } else {
+                        exp.len() >= 7
+                            && cur_head.len() >= exp.len()
+                            && cur_head[..exp.len()].eq_ignore_ascii_case(exp)
+                    };
+                if !matches {
+                    return Err(VcsError::Message(
+                        "Amend aborted: HEAD changed since the amended commit was loaded — refresh and review HEAD before amending"
+                            .to_string(),
+                    ));
+                }
+            }
+            Some(cur_head.clone())
+        } else {
+            None
+        };
 
         // For ordinary partial commits (`!use_native_whole_index`), reserve the live `.git/index`
         // via Git's `.lock` file before advancing `HEAD`, prepare both the commit index and a
@@ -177,10 +222,6 @@ impl GitWorkspace {
         let mut commit_index_guard: Option<TempIndexGuard> = None;
         let mut live_index_lock: Option<LiveIndexLockGuard> = None;
         let mut replacement_index_guard: Option<TempIndexGuard> = None;
-        let old_head_oid = run_git_text(&self.workdir, ["rev-parse", "--verify", "HEAD"])
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
         let mut selected_paths: HashSet<String> = HashSet::new();
 
         if !use_native_whole_index {
@@ -219,7 +260,7 @@ impl GitWorkspace {
                 }
             }
 
-            let guard = create_temp_index_guard(&self.workdir, old_head_oid.is_some())?;
+            let guard = create_temp_index_guard(&self.workdir, old_head_oid.as_deref())?;
             let index_env = [("GIT_INDEX_FILE", guard.path().as_os_str())];
 
             for sel in selections {
@@ -301,10 +342,12 @@ impl GitWorkspace {
                     .map_err(|e| VcsError::Message(format!("Failed reading {rel_norm}: {e}")))?;
                 let work_blob_bytes =
                     clean_working_bytes_for_git(&self.workdir, &rel_norm, &raw_working_bytes)?;
-                let raw_head = renamed_orig_by_rel.get(&rel_norm).map_or_else(
-                    || read_raw_head_blob(&self.workdir, &rel_norm),
-                    |orig_rel| read_raw_head_blob(&self.workdir, orig_rel),
-                );
+                let raw_head = old_head_oid.as_deref().and_then(|oid| {
+                    renamed_orig_by_rel.get(&rel_norm).map_or_else(
+                        || read_raw_commit_blob(&self.workdir, oid, &rel_norm),
+                        |orig_rel| read_raw_commit_blob(&self.workdir, oid, orig_rel),
+                    )
+                });
                 let head_bytes = raw_head.as_deref().unwrap_or(&[]);
                 let staged_bytes =
                     build_selected_hunks_raw_bytes(head_bytes, &work_blob_bytes, hunk_ids)?;
@@ -323,10 +366,97 @@ impl GitWorkspace {
 
         ensure_git_author_identity(&self.workdir)?;
         let index_override = commit_index_guard.as_ref().map(TempIndexGuard::path);
-        run_git_commit_cli(&self.workdir, index_override, &clean_msg, amend)?;
-        let new_head_oid = run_git_text(&self.workdir, ["rev-parse", "HEAD"])?
-            .trim()
-            .to_string();
+        let new_head_oid = if let Some(ref pinned_oid) = pinned_amend_oid {
+            #[cfg(test)]
+            invoke_before_amend_spawn_hook(&self.workdir)?;
+            let (cur_sym, cur_oid) = read_consistent_head_target(&self.workdir)?;
+            if cur_sym != orig_sym_ref || cur_oid.as_deref() != Some(pinned_oid.as_str()) {
+                return Err(VcsError::Message(
+                    "Amend aborted: HEAD changed while preparing the amended commit — refresh and review HEAD before amending"
+                        .to_string(),
+                ));
+            }
+            let amend_gitdir = create_isolated_amend_gitdir_guard(&self.workdir, pinned_oid)?;
+            run_git_commit_cli(
+                &self.workdir,
+                Some(&amend_gitdir.0),
+                index_override,
+                &clean_msg,
+                true,
+            )?;
+            let amended_out = run_git_raw_with_git_dir(
+                &self.workdir,
+                &amend_gitdir.0,
+                ["rev-parse", "--verify", "HEAD^{commit}"],
+                None,
+                &[],
+            )?;
+            if !amended_out.status.success() {
+                return Err(VcsError::Git(extract_cli_error(&amended_out)));
+            }
+            let amended_oid = String::from_utf8_lossy(&amended_out.stdout)
+                .trim()
+                .to_string();
+            #[cfg(test)]
+            invoke_before_amend_cas_publish_hook(&self.workdir)?;
+            let sym_matches = symbolic_ref_head(&self.workdir)? == orig_sym_ref
+                && (orig_sym_ref.is_some()
+                    || !resolve_git_dir(&self.workdir)
+                        .and_then(|d| fs::read(d.join("HEAD")).ok())
+                        .is_some_and(|b| b.starts_with(b"ref:")));
+            if !sym_matches {
+                return Err(VcsError::Message(
+                    "Amend aborted: HEAD changed while amending — refresh and review HEAD before amending"
+                        .to_string(),
+                ));
+            }
+            let subject = clean_msg
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("")
+                .trim();
+            let reflog_msg = format!("commit (amend): {subject}");
+            let cas_out = if let Some(ref branch_ref) = orig_sym_ref {
+                run_git_raw(
+                    &self.workdir,
+                    [
+                        "update-ref",
+                        "-m",
+                        &reflog_msg,
+                        branch_ref,
+                        &amended_oid,
+                        pinned_oid,
+                    ],
+                    None,
+                )?
+            } else {
+                run_git_raw(
+                    &self.workdir,
+                    [
+                        "update-ref",
+                        "--no-deref",
+                        "-m",
+                        &reflog_msg,
+                        "HEAD",
+                        &amended_oid,
+                        pinned_oid,
+                    ],
+                    None,
+                )?
+            };
+            if !cas_out.status.success() {
+                return Err(VcsError::Message(
+                    "Amend aborted: HEAD changed while amending — refresh and review HEAD before amending"
+                        .to_string(),
+                ));
+            }
+            amended_oid
+        } else {
+            run_git_commit_cli(&self.workdir, None, index_override, &clean_msg, false)?;
+            run_git_text(&self.workdir, ["rev-parse", "HEAD"])?
+                .trim()
+                .to_string()
+        };
 
         if !use_native_whole_index {
             let sync_result: VcsResult<()> = (|| {
@@ -377,7 +507,12 @@ impl GitWorkspace {
                     }
                 }
                 for rel_norm in sync_paths {
-                    restore_path_to_head_in_index_in(&self.workdir, Some(repl.path()), &rel_norm)?;
+                    restore_path_to_treeish_in_index_in(
+                        &self.workdir,
+                        Some(repl.path()),
+                        Some(&new_head_oid),
+                        &rel_norm,
+                    )?;
                 }
                 lock.publish_from_index_file(repl.path())
             })();
@@ -731,6 +866,7 @@ fn read_commit_diff_tree_entries(
 /// Invokes system `git commit --file=-` (plus `--amend` when requested), optionally using an isolated index.
 fn run_git_commit_cli(
     workdir: &Path,
+    git_dir_override: Option<&Path>,
     index_file: Option<&Path>,
     message: &str,
     amend: bool,
@@ -740,7 +876,12 @@ fn run_git_commit_cli(
         args.push("--amend");
     }
     let envs_buf = index_env_for(index_file);
-    let output = run_git_raw_with_env(workdir, args, Some(message.as_bytes()), &envs_buf)?;
+    let output = match git_dir_override {
+        Some(git_dir) => {
+            run_git_raw_with_git_dir(workdir, git_dir, args, Some(message.as_bytes()), &envs_buf)?
+        }
+        None => run_git_raw_with_env(workdir, args, Some(message.as_bytes()), &envs_buf)?,
+    };
     if output.status.success() {
         Ok(())
     } else {

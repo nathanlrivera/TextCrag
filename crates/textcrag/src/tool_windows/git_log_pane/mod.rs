@@ -11,15 +11,20 @@ mod model;
 mod tests;
 
 use self::model::{
-    clamp_selected_idx, commit_body, compute_commit_row_columns, display_short_oid,
-    prev_incoming_edge_color, prev_lane_has_incoming_edge, row_has_straight_dot_edge, short_oid,
-    step_selection, CommitMetaCache,
+    clamp_selected_idx, commit_body, compute_commit_row_columns, compute_filter_toolbar_layout,
+    compute_narrow_filter_scroll_max_height, display_short_oid, prev_incoming_edge_color,
+    prev_lane_has_incoming_edge, row_has_straight_dot_edge, short_oid, step_selection,
+    CommitMetaCache,
 };
 pub(crate) use self::model::{GitPaneTab, HistoryTabState};
 use crate::popups::code_popups::{paint_modal_footer, ModalDialog};
 use crate::theme::{dialog_button, font_ui_medium, paint_list_row_bg, ThemePalette};
-use crate::widgets::icons::{icon_button, paint_file_or_image_icon, UiIcon};
+use crate::widgets::icons::{
+    ellipsize_text_to_width, format_git_sync_tooltip_with_note, paint_file_or_image_icon,
+    toolbar_icon_button, ToolbarButtonMetrics, ToolbarButtonSpec, UiIcon,
+};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator, menu_submenu};
+use crag_core::{ActionId, KeymapRegistry};
 use crag_syntax::LanguageId;
 use crag_vcs::{
     CommitGraphRow, FileVcsStatus, GitResetMode, HistoryTargetKind, LogFilter, RefKind,
@@ -47,6 +52,17 @@ pub(crate) struct GitLogPaneState {
     nav_scroll_needed: bool,
 }
 
+/// Read-only inputs required to render one frame of the `Git` panel.
+pub(crate) struct GitLogPaneContext<'a> {
+    pub(crate) focused: bool,
+    pub(crate) modal_open: bool,
+    pub(crate) git_active: bool,
+    pub(crate) git_network_in_flight: bool,
+    pub(crate) git_busy_note: Option<&'a str>,
+    pub(crate) keymap: &'a KeymapRegistry,
+    pub(crate) pal: &'a ThemePalette,
+}
+
 /// Right-side commit row metadata and short hash inputs for shared row painting.
 pub(super) struct CommitRowRightMeta<'a> {
     pub(super) meta_txt: &'a str,
@@ -56,10 +72,13 @@ pub(super) struct CommitRowRightMeta<'a> {
     pub(super) focused: bool,
 }
 
-/// Actions emitted by a single frame of [`GitLogPaneState::show`].
+/// Actions emitted by a single frame of [`GitLogPaneState::show_with_ctx`].
 #[derive(Debug, Default)]
 pub(crate) struct GitLogAction {
     pub(crate) refresh_graph: bool,
+    pub(crate) fetch_requested: bool,
+    pub(crate) pull_requested: bool,
+    pub(crate) push_requested: bool,
     pub(crate) filter_changed: bool,
     pub(crate) select_commit_oid: Option<String>,
     pub(crate) open_commit_file_diff: Option<(String, String)>,
@@ -101,6 +120,135 @@ fn layout_single_line_ellipsized(
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(max_width.max(1.0));
     painter.layout_job(job)
+}
+
+/// Parameters for [`render_bounded_branch_combo`].
+pub(super) struct BranchComboSpec<'a> {
+    pub(super) selected_full: &'a str,
+    pub(super) width: f32,
+    pub(super) row_h: f32,
+    pub(super) modal_open: bool,
+}
+
+/// Renders a width-bounded branch selector `ComboBox` that ellipsizes its selected label so long
+/// branch names cannot push sibling controls off the toolbar, showing the full name on hover.
+pub(super) fn render_bounded_branch_combo(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash,
+    spec: &BranchComboSpec<'_>,
+    pal: &ThemePalette,
+    add_menu: impl FnOnce(&mut Ui),
+) {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text_max_w = (spec.width - (28.0 * pal.m.scale).round()).max(14.0);
+    let (display_lbl, truncated) =
+        ellipsize_text_to_width(ui.painter(), spec.selected_full, font, text_max_w);
+    ui.allocate_ui_with_layout(
+        egui::vec2(spec.width, spec.row_h),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_max_width(spec.width);
+            let combo_resp = egui::ComboBox::from_id_salt(id_salt)
+                .selected_text(display_lbl)
+                .width(spec.width)
+                .truncate()
+                .show_ui(ui, |ui| {
+                    if spec.modal_open {
+                        ui.memory_mut(egui::Memory::close_popup);
+                        return;
+                    }
+                    add_menu(ui);
+                });
+            let resp = if truncated {
+                combo_resp.response.on_hover_text(spec.selected_full)
+            } else {
+                combo_resp.response
+            };
+            if spec.modal_open && resp.clicked() {
+                ui.memory_mut(egui::Memory::close_popup);
+            }
+        },
+    );
+}
+
+/// Renders right-to-left `[Fetch] [Pull] [Push] | [Refresh]` toolbar controls
+/// (allocating `Refresh` first so it stays pinned to the far right edge).
+pub(super) fn render_toolbar_actions(
+    ui: &mut Ui,
+    ctx: &GitLogPaneContext<'_>,
+    modal_open: bool,
+    refresh_tooltip: &str,
+    action_btn_w: f32,
+    act: &mut GitLogAction,
+) -> bool {
+    let pal = ctx.pal;
+    let std_metrics = ToolbarButtonMetrics::standard(pal);
+    let metrics = if action_btn_w + 0.5 < std_metrics.min_width {
+        ToolbarButtonMetrics {
+            icon_sz: std_metrics.icon_sz.min((action_btn_w - 6.0).max(11.0)),
+            min_width: action_btn_w,
+            height: action_btn_w,
+            pad_left: 2.0,
+            pad_right: 2.0,
+            label_gap: 0.0,
+            font_size: pal.m.font_sm,
+        }
+    } else {
+        std_metrics
+    };
+    let sync_enabled = ctx.git_active && !modal_open && !ctx.git_network_in_flight;
+    let busy_note = ctx.git_busy_note.or_else(|| {
+        ctx.git_network_in_flight
+            .then_some("Git network operation in progress")
+    });
+    let fetch_tip =
+        format_git_sync_tooltip_with_note("Fetch", ActionId::GitFetch, ctx.keymap, busy_note);
+    let pull_tip =
+        format_git_sync_tooltip_with_note("Pull...", ActionId::GitPull, ctx.keymap, busy_note);
+    let push_tip =
+        format_git_sync_tooltip_with_note("Push...", ActionId::GitPush, ctx.keymap, busy_note);
+    let mut refresh_clicked = false;
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let btn = |ui: &mut Ui, icon: UiIcon, tooltip: &str, enabled: bool| {
+            toolbar_icon_button(
+                ui,
+                &ToolbarButtonSpec {
+                    icon,
+                    icon_color: pal.text_primary,
+                    label: None,
+                    tooltip,
+                    metrics,
+                    enabled,
+                },
+                pal,
+            )
+        };
+        if btn(ui, UiIcon::Refresh, refresh_tooltip, !modal_open) {
+            refresh_clicked = true;
+        }
+        let (sr, _) = ui.allocate_exact_size(
+            egui::vec2(1.0, (metrics.icon_sz + 2.0).round()),
+            Sense::hover(),
+        );
+        ui.painter().line_segment(
+            [
+                Pos2::new(sr.center().x, sr.min.y),
+                Pos2::new(sr.center().x, sr.max.y),
+            ],
+            Stroke::new(1.0_f32, pal.border_dark),
+        );
+        if btn(ui, UiIcon::PushUp, &push_tip, sync_enabled) {
+            act.push_requested = true;
+        }
+        if btn(ui, UiIcon::PullDown, &pull_tip, sync_enabled) {
+            act.pull_requested = true;
+        }
+        if btn(ui, UiIcon::FetchDown, &fetch_tip, sync_enabled) {
+            act.fetch_requested = true;
+        }
+    });
+    refresh_clicked
 }
 
 fn ref_badge_accent(kind: RefKind, pal: &ThemePalette) -> Color32 {
@@ -189,23 +337,43 @@ impl GitLogPaneState {
     /// Renders the `Git` panel and returns any triggered actions.
     #[cfg(test)]
     pub(super) fn show(&mut self, ui: &mut Ui, focused: bool, pal: &ThemePalette) -> GitLogAction {
-        self.show_with_modal(ui, focused, false, pal)
+        static TEST_KEYMAP: std::sync::OnceLock<KeymapRegistry> = std::sync::OnceLock::new();
+        let keymap = TEST_KEYMAP.get_or_init(|| {
+            KeymapRegistry::from_preset(
+                crag_core::KeymapPreset::Standard,
+                &std::collections::HashMap::new(),
+            )
+        });
+        self.show_with_ctx(
+            ui,
+            &GitLogPaneContext {
+                focused,
+                modal_open: false,
+                git_active: true,
+                git_network_in_flight: false,
+                git_busy_note: None,
+                keymap,
+                pal,
+            },
+        )
     }
 
-    /// Renders the `Git` panel, disabling and surrendering filter `TextEdit` focus while `modal_open`.
-    pub(crate) fn show_with_modal(
+    /// Renders the `Git` panel, disabling sync actions while inactive/busy/modal and surrendering
+    /// filter `TextEdit` focus while `modal_open`.
+    pub(crate) fn show_with_ctx(
         &mut self,
         ui: &mut Ui,
-        focused: bool,
-        modal_open: bool,
-        pal: &ThemePalette,
+        ctx: &GitLogPaneContext<'_>,
     ) -> GitLogAction {
+        let focused = ctx.focused;
+        let pal = ctx.pal;
         let mut act = GitLogAction::default();
         if self.has_open_modal() {
             crate::theme::mark_app_modal_open_this_pass(ui.ctx());
         }
-        let modal_open =
-            modal_open || self.has_open_modal() || crate::theme::background_blocked_by_modal(ui);
+        let modal_open = ctx.modal_open
+            || self.has_open_modal()
+            || crate::theme::background_blocked_by_modal(ui);
 
         if !self.history_tabs.is_empty() {
             self.render_sub_tab_strip(ui, focused, modal_open, pal);
@@ -213,14 +381,14 @@ impl GitLogPaneState {
 
         if let GitPaneTab::History(tab_id) = self.active_tab {
             if self.history_tab(tab_id).is_some() {
-                self.render_history_tab(ui, tab_id, focused, modal_open, pal, &mut act);
+                self.render_history_tab(ui, tab_id, ctx, modal_open, &mut act);
                 self.render_ref_modals(ui.ctx(), pal, &mut act);
                 return act;
             }
             self.active_tab = GitPaneTab::Log;
         }
 
-        self.render_filter_toolbar(ui, modal_open, pal, &mut act);
+        self.render_filter_toolbar(ui, ctx, modal_open, &mut act);
 
         if self.rows.is_empty() {
             self.meta_cache.sync_len(0);
@@ -266,8 +434,8 @@ impl GitLogPaneState {
                         self.nav_scroll_needed = true;
                         act.select_commit_oid = Some(oid);
                     }
-                } else if i.key_pressed(egui::Key::Enter)
-                    || ((i.modifiers.ctrl || i.modifiers.mac_cmd) && i.key_pressed(egui::Key::D))
+                } else if crate::input::input_has_unmodified_enter(i, ctx.keymap)
+                    || crate::input::input_matches_compare_files(i, ctx.keymap)
                 {
                     if let (Some(row), Some((rel, _))) = (
                         self.rows.get(self.selected_idx),
@@ -311,29 +479,58 @@ impl GitLogPaneState {
     fn render_filter_toolbar(
         &mut self,
         ui: &mut Ui,
+        ctx: &GitLogPaneContext<'_>,
         modal_open: bool,
-        pal: &ThemePalette,
         act: &mut GitLogAction,
     ) {
+        let pal = ctx.pal;
+        let panel_x = ui.max_rect().x_range();
+        let pane_avail_h = ui.available_height();
         let tb_resp = egui::Frame::NONE
             .fill(Color32::TRANSPARENT)
             .inner_margin(egui::Margin::symmetric(12, 8))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let mut changed = false;
-                    let text_id = ui.id().with("git_log_filter_text");
-                    let author_id = ui.id().with("git_log_filter_author");
-                    let path_id = ui.id().with("git_log_filter_path");
-                    if modal_open {
-                        ui.ctx().memory_mut(|m| {
-                            for id in [text_id, author_id, path_id] {
-                                if m.has_focus(id) {
-                                    m.surrender_focus(id);
-                                }
+                let total_inner_w = ui.available_width().max(96.0);
+                ui.set_min_width(total_inner_w);
+                let scale = pal.m.scale;
+                let btn_w = pal.m.row_h.max((pal.m.icon_sz + 12.0).round());
+                let row_h = btn_w.max(pal.m.row_h);
+                let sm_font = FontId::proportional(pal.m.font_sm);
+                let measure_w = |s: &str| {
+                    ui.painter()
+                        .layout_no_wrap(s.to_string(), sm_font.clone(), Color32::TRANSPARENT)
+                        .size()
+                        .x
+                };
+                let labels_w = [
+                    measure_w("Search:"),
+                    measure_w("Branch:"),
+                    measure_w("User:"),
+                    measure_w("Path:"),
+                ];
+                let layout =
+                    compute_filter_toolbar_layout(total_inner_w, labels_w, btn_w, 16.0, scale);
+
+                let text_id = ui.id().with("git_log_filter_text");
+                let author_id = ui.id().with("git_log_filter_author");
+                let path_id = ui.id().with("git_log_filter_path");
+                if modal_open {
+                    ui.ctx().memory_mut(|m| {
+                        for id in [text_id, author_id, path_id] {
+                            if m.has_focus(id) {
+                                m.surrender_focus(id);
                             }
-                        });
-                    }
+                        }
+                    });
+                }
+
+                let mut changed = false;
+                let filter_text = &mut self.filter.text;
+                let filter_branch = &mut self.filter.branch;
+                let filter_author = &mut self.filter.author;
+                let filter_path = &mut self.filter.path;
+                let branch_list = &self.branch_list;
+                let mut draw_search = |ui: &mut Ui, field_w: f32, changed: &mut bool| {
                     ui.label(
                         egui::RichText::new("Search:")
                             .size(pal.m.font_sm)
@@ -341,54 +538,63 @@ impl GitLogPaneState {
                     );
                     if ui
                         .add(
-                            egui::TextEdit::singleline(&mut self.filter.text)
+                            egui::TextEdit::singleline(filter_text)
                                 .id(text_id)
                                 .interactive(!modal_open)
                                 .font(FontId::proportional(pal.m.font_sm))
                                 .margin(egui::Margin::symmetric(8, 5))
-                                .desired_width((156.0 * pal.m.scale).round())
+                                .desired_width(field_w)
                                 .hint_text("Message or hash"),
                         )
                         .changed()
                     {
-                        changed = true;
+                        *changed = true;
                     }
-                    ui.add_space(10.0);
+                };
+                let mut draw_branch = |ui: &mut Ui, field_w: f32, changed: &mut bool| {
                     ui.label(
                         egui::RichText::new("Branch:")
                             .size(pal.m.font_sm)
                             .color(pal.text_muted),
                     );
-                    let cur_br = self
-                        .filter
-                        .branch
-                        .clone()
-                        .unwrap_or_else(|| "All".to_string());
-                    let combo_resp = egui::ComboBox::from_id_salt("git_log_branch")
-                        .selected_text(&cur_br)
-                        .width((116.0 * pal.m.scale).round())
-                        .show_ui(ui, |ui| {
-                            if modal_open {
-                                ui.memory_mut(egui::Memory::close_popup);
-                                return;
-                            }
+                    let cur_br = filter_branch.clone().unwrap_or_else(|| "All".to_string());
+                    render_bounded_branch_combo(
+                        ui,
+                        "git_log_branch",
+                        &BranchComboSpec {
+                            selected_full: &cur_br,
+                            width: field_w,
+                            row_h,
+                            modal_open,
+                        },
+                        pal,
+                        |ui| {
                             if menu_row(ui, Some(cur_br == "All"), "All", "", pal) {
-                                self.filter.branch = None;
-                                changed = true;
+                                *filter_branch = None;
+                                *changed = true;
                                 ui.close_menu();
                             }
-                            for b in &self.branch_list {
-                                if menu_row(ui, Some(&cur_br == b), b, "", pal) {
-                                    self.filter.branch = Some(b.clone());
-                                    changed = true;
-                                    ui.close_menu();
-                                }
+                            if !branch_list.is_empty() {
+                                let menu_h = pal.m.row_h.round();
+                                egui::ScrollArea::vertical()
+                                    .id_salt("git_log_branch_menu_scroll")
+                                    .max_height((260.0 * pal.m.scale).round())
+                                    .show_rows(ui, menu_h, branch_list.len(), |ui, range| {
+                                        ui.spacing_mut().item_spacing.y = 0.0;
+                                        let end = range.end.min(branch_list.len());
+                                        for b in &branch_list[range.start..end] {
+                                            if menu_row(ui, Some(&cur_br == b), b, "", pal) {
+                                                *filter_branch = Some(b.clone());
+                                                *changed = true;
+                                                ui.close_menu();
+                                            }
+                                        }
+                                    });
                             }
-                        });
-                    if modal_open && combo_resp.response.clicked() {
-                        ui.memory_mut(egui::Memory::close_popup);
-                    }
-                    ui.add_space(10.0);
+                        },
+                    );
+                };
+                let mut draw_author = |ui: &mut Ui, field_w: f32, changed: &mut bool| {
                     ui.label(
                         egui::RichText::new("User:")
                             .size(pal.m.font_sm)
@@ -396,19 +602,20 @@ impl GitLogPaneState {
                     );
                     if ui
                         .add(
-                            egui::TextEdit::singleline(&mut self.filter.author)
+                            egui::TextEdit::singleline(filter_author)
                                 .id(author_id)
                                 .interactive(!modal_open)
                                 .font(FontId::proportional(pal.m.font_sm))
                                 .margin(egui::Margin::symmetric(8, 5))
-                                .desired_width((108.0 * pal.m.scale).round())
+                                .desired_width(field_w)
                                 .hint_text("Author"),
                         )
                         .changed()
                     {
-                        changed = true;
+                        *changed = true;
                     }
-                    ui.add_space(10.0);
+                };
+                let mut draw_path = |ui: &mut Ui, field_w: f32, changed: &mut bool| {
                     ui.label(
                         egui::RichText::new("Path:")
                             .size(pal.m.font_sm)
@@ -416,46 +623,217 @@ impl GitLogPaneState {
                     );
                     if ui
                         .add(
-                            egui::TextEdit::singleline(&mut self.filter.path)
+                            egui::TextEdit::singleline(filter_path)
                                 .id(path_id)
                                 .interactive(!modal_open)
                                 .font(FontId::proportional(pal.m.font_sm))
                                 .margin(egui::Margin::symmetric(8, 5))
-                                .desired_width((116.0 * pal.m.scale).round())
+                                .desired_width(field_w)
                                 .hint_text("Filter path"),
                         )
                         .changed()
                     {
-                        changed = true;
+                        *changed = true;
                     }
-                    ui.add_space(10.0);
-                    let mut refresh_clicked = false;
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icon_button(
-                            ui,
-                            UiIcon::Refresh,
-                            pal.text_primary,
-                            None,
-                            "Refresh Git Log",
-                            pal,
-                        ) && !modal_open
-                        {
-                            refresh_clicked = true;
-                        }
-                    });
-                    if refresh_clicked {
+                };
+                let alloc_clipped_row =
+                    |ui: &mut Ui,
+                     salt: &str,
+                     row_w: f32,
+                     item_spacing: f32,
+                     h: f32,
+                     body: &mut dyn FnMut(&mut Ui)| {
+                        let (r, _) = ui.allocate_exact_size(egui::vec2(row_w, h), Sense::hover());
+                        let mut child = ui.new_child(
+                            egui::UiBuilder::new()
+                                .id_salt(salt)
+                                .max_rect(r)
+                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        );
+                        child.set_clip_rect(r.intersect(ui.clip_rect()));
+                        child.set_max_width(r.width());
+                        child.spacing_mut().item_spacing.x = item_spacing;
+                        body(&mut child);
+                    };
+
+                if layout.single_field_rows {
+                    let (act_rect, _) = ui.allocate_exact_size(
+                        egui::vec2(total_inner_w, layout.action_btn_w),
+                        Sense::hover(),
+                    );
+                    let mut right_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt("git_log_tb_row1_right")
+                            .max_rect(act_rect)
+                            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                    );
+                    right_ui.set_clip_rect(act_rect.intersect(ui.clip_rect()));
+                    if render_toolbar_actions(
+                        &mut right_ui,
+                        ctx,
+                        modal_open,
+                        "Refresh Git Log",
+                        layout.action_btn_w,
+                        act,
+                    ) {
                         act.refresh_graph = true;
                     }
-                    if changed {
-                        act.filter_changed = true;
+                    ui.add_space(4.0);
+                    let mut draw_four_rows =
+                        |ui: &mut Ui, row_w: f32, rl: model::FilterToolbarLayout| {
+                            let mut draw_se =
+                                |u: &mut Ui| draw_search(u, rl.search_w, &mut changed);
+                            alloc_clipped_row(
+                                ui,
+                                "git_log_tb_r_search",
+                                row_w,
+                                rl.item_spacing,
+                                row_h,
+                                &mut draw_se,
+                            );
+                            ui.add_space(4.0);
+                            let mut draw_br =
+                                |u: &mut Ui| draw_branch(u, rl.branch_w, &mut changed);
+                            alloc_clipped_row(
+                                ui,
+                                "git_log_tb_r_branch",
+                                row_w,
+                                rl.item_spacing,
+                                row_h,
+                                &mut draw_br,
+                            );
+                            ui.add_space(4.0);
+                            let mut draw_au =
+                                |u: &mut Ui| draw_author(u, rl.author_w, &mut changed);
+                            alloc_clipped_row(
+                                ui,
+                                "git_log_tb_r_author",
+                                row_w,
+                                rl.item_spacing,
+                                row_h,
+                                &mut draw_au,
+                            );
+                            ui.add_space(4.0);
+                            let mut draw_pa = |u: &mut Ui| draw_path(u, rl.path_w, &mut changed);
+                            alloc_clipped_row(
+                                ui,
+                                "git_log_tb_r_path",
+                                row_w,
+                                rl.item_spacing,
+                                row_h,
+                                &mut draw_pa,
+                            );
+                        };
+                    if let Some(max_h) = compute_narrow_filter_scroll_max_height(
+                        pane_avail_h,
+                        layout.action_btn_w,
+                        row_h,
+                    ) {
+                        egui::ScrollArea::vertical()
+                            .id_salt("git_log_narrow_filters_scroll")
+                            .animated(false)
+                            .max_height(max_h)
+                            .show(ui, |ui| {
+                                let scroll_w = ui.available_width().max(64.0);
+                                let row_layout = compute_filter_toolbar_layout(
+                                    scroll_w, labels_w, btn_w, 16.0, scale,
+                                );
+                                draw_four_rows(ui, scroll_w, row_layout);
+                            });
+                    } else {
+                        draw_four_rows(ui, total_inner_w, layout);
                     }
-                });
+                } else {
+                    let (left_rect, right_rect) = if layout.stack_actions_row {
+                        let (act_rect, _) = ui.allocate_exact_size(
+                            egui::vec2(total_inner_w, layout.action_btn_w),
+                            Sense::hover(),
+                        );
+                        ui.add_space(4.0);
+                        let (r1, _) = ui
+                            .allocate_exact_size(egui::vec2(total_inner_w, row_h), Sense::hover());
+                        (r1, act_rect)
+                    } else {
+                        let (row1_rect, _) = ui
+                            .allocate_exact_size(egui::vec2(total_inner_w, row_h), Sense::hover());
+                        let left_max_x =
+                            (row1_rect.max.x - layout.action_reserve).max(row1_rect.min.x);
+                        let l = Rect::from_min_max(
+                            row1_rect.min,
+                            Pos2::new(left_max_x, row1_rect.max.y),
+                        );
+                        let right_min_x = (row1_rect.max.x - layout.action_w).max(row1_rect.min.x);
+                        let r = Rect::from_min_max(
+                            Pos2::new(right_min_x, row1_rect.min.y),
+                            row1_rect.max,
+                        );
+                        (l, r)
+                    };
+
+                    let mut left_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt("git_log_tb_row1_left")
+                            .max_rect(left_rect)
+                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    );
+                    left_ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+                    left_ui.set_max_width(left_rect.width());
+                    left_ui.spacing_mut().item_spacing.x = layout.item_spacing;
+                    draw_search(&mut left_ui, layout.search_w, &mut changed);
+                    left_ui.add_space(layout.group_gap);
+                    draw_branch(&mut left_ui, layout.branch_w, &mut changed);
+                    if !layout.two_row {
+                        left_ui.add_space(layout.group_gap);
+                        draw_author(&mut left_ui, layout.author_w, &mut changed);
+                        left_ui.add_space(layout.group_gap);
+                        draw_path(&mut left_ui, layout.path_w, &mut changed);
+                    }
+
+                    let mut right_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt("git_log_tb_row1_right")
+                            .max_rect(right_rect)
+                            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                    );
+                    right_ui.set_clip_rect(right_rect.intersect(ui.clip_rect()));
+                    if render_toolbar_actions(
+                        &mut right_ui,
+                        ctx,
+                        modal_open,
+                        "Refresh Git Log",
+                        layout.action_btn_w,
+                        act,
+                    ) {
+                        act.refresh_graph = true;
+                    }
+
+                    if layout.two_row {
+                        ui.add_space(4.0);
+                        let mut draw_r2 = |u: &mut Ui| {
+                            draw_author(u, layout.author_w, &mut changed);
+                            u.add_space(layout.group_gap);
+                            draw_path(u, layout.path_w, &mut changed);
+                        };
+                        alloc_clipped_row(
+                            ui,
+                            "git_log_tb_row2",
+                            total_inner_w,
+                            layout.item_spacing,
+                            row_h,
+                            &mut draw_r2,
+                        );
+                    }
+                }
+
+                if changed {
+                    act.filter_changed = true;
+                }
             });
         let tbr = tb_resp.response.rect;
         ui.painter().line_segment(
             [
-                Pos2::new(tbr.min.x, tbr.max.y - 0.5),
-                Pos2::new(tbr.max.x, tbr.max.y - 0.5),
+                Pos2::new(panel_x.min, tbr.max.y - 0.5),
+                Pos2::new(panel_x.max, tbr.max.y - 0.5),
             ],
             Stroke::new(1.0_f32, pal.border_dark),
         );

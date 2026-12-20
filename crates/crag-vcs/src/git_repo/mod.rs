@@ -9,13 +9,17 @@ mod hunk_staging;
 mod plumbing;
 
 pub use commit::{CommitFileDiff, CommitFileRawDiff};
+pub use history_and_remote::PushDestination;
 pub(crate) use plumbing::validate_repo_rel_path;
 
 use crate::diff_engine::{
     compute_diff_with_options, DiffHighlightMode, DiffHunk, DiffIgnoreMode, DiffOptions, HunkKind,
 };
-use crate::error::VcsResult;
-use crate::git_cli::{git_path, run_git_stdout, run_git_text};
+use crate::error::{VcsError, VcsResult};
+use crate::git_cli::{
+    git_path, resolve_git_dir, run_git_stdout, run_git_text, run_git_unscoped_stdout,
+    run_git_unscoped_text,
+};
 use plumbing::{
     read_head_blob, read_head_blobs_batched, read_index_blob, read_porcelain_entries,
     read_raw_head_blob, read_raw_head_blob_resolving_rename, read_working_file_bounded,
@@ -29,6 +33,17 @@ use std::path::{Path, PathBuf};
 /// Maximum file size (in bytes) decoded and diffed eagerly by [`GitWorkspace::changed_files`].
 /// Larger or binary files are still reported with accurate VCS status and an empty diff payload.
 pub const MAX_CHANGED_FILE_DIFF_BYTES: u64 = crag_core::LARGE_FILE_THRESHOLD_BYTES;
+
+/// Atomic snapshot of `HEAD` branch label, full commit OID (when born), and `(ahead, behind)`
+/// counts read from a single `git status --porcelain=v2 --branch --untracked-files=no` query.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeadBranchStatus {
+    pub branch: String,
+    pub head_oid: Option<String>,
+    pub ahead_behind: (usize, usize),
+    pub detached: bool,
+    pub valid_worktree: bool,
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct WorkingTreeSnapshot {
@@ -127,11 +142,11 @@ impl GitWorkspace {
         while !probe.is_dir() {
             probe = probe.parent()?.to_path_buf();
         }
-        let inside = run_git_text(&probe, ["rev-parse", "--is-inside-work-tree"]).ok()?;
+        let inside = run_git_unscoped_text(&probe, ["rev-parse", "--is-inside-work-tree"]).ok()?;
         if inside.trim() != "true" {
             return None;
         }
-        let toplevel = run_git_text(&probe, ["rev-parse", "--show-toplevel"]).ok()?;
+        let toplevel = run_git_unscoped_text(&probe, ["rev-parse", "--show-toplevel"]).ok()?;
         let top_path = Path::new(toplevel.trim());
         if top_path.as_os_str().is_empty() {
             return None;
@@ -148,7 +163,7 @@ impl GitWorkspace {
             .filter(|p| p.is_dir())
             .map_or_else(std::env::temp_dir, Path::to_path_buf);
         let target_str = workdir.to_string_lossy().into_owned();
-        run_git_stdout(&base_dir, ["init", "--", &target_str])?;
+        run_git_unscoped_stdout(&base_dir, ["init", "--", &target_str])?;
         Ok(Self {
             workdir: crag_core::canonicalize_loose(workdir),
         })
@@ -159,21 +174,101 @@ impl GitWorkspace {
     }
 
     pub(super) fn is_valid_worktree(&self) -> bool {
-        self.workdir.join(".git").exists()
+        resolve_git_dir(&self.workdir).is_some()
     }
 
-    pub fn current_branch(&self) -> String {
+    /// Returns `true` when `self.workdir` still contains a resolvable `.git` directory or gitfile.
+    pub fn has_valid_worktree(&self) -> bool {
+        self.is_valid_worktree()
+    }
+
+    /// Returns `false` only when `self.workdir`'s `.git` metadata is genuinely absent/invalid on
+    /// disk or `rev-parse --show-toplevel` succeeds and points to a different directory. Transient
+    /// `git` process failures (e.g. spawn contention) while `.git` remains intact return `true` so
+    /// periodic polling does not detach the workspace and discard user drafts.
+    pub fn is_repo_present(&self) -> bool {
+        use std::io::ErrorKind;
+        let dot_git = self.workdir.join(".git");
+        match fs::symlink_metadata(&dot_git) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return false,
+            Ok(meta) if meta.is_dir() => {
+                let head_missing = fs::symlink_metadata(dot_git.join("HEAD"))
+                    .is_err_and(|e| e.kind() == ErrorKind::NotFound);
+                let common_missing = fs::symlink_metadata(dot_git.join("commondir"))
+                    .is_err_and(|e| e.kind() == ErrorKind::NotFound);
+                if head_missing && common_missing {
+                    return false;
+                }
+            }
+            Ok(meta) if meta.is_file() => {
+                if let Ok(content) = fs::read_to_string(&dot_git) {
+                    let Some(raw) = content
+                        .lines()
+                        .find(|l| !l.trim().is_empty())
+                        .and_then(|l| l.trim().strip_prefix("gitdir:"))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        return false;
+                    };
+                    let path = PathBuf::from(raw);
+                    let resolved = if path.is_absolute() {
+                        path
+                    } else {
+                        self.workdir.join(path)
+                    };
+                    if fs::symlink_metadata(&resolved)
+                        .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+                    {
+                        return false;
+                    }
+                }
+            }
+            Err(_) | Ok(_) => {}
+        }
+        match run_git_text(&self.workdir, ["rev-parse", "--show-toplevel"]) {
+            Ok(top) => {
+                let top_path = Path::new(top.trim());
+                !top_path.as_os_str().is_empty()
+                    && crag_core::paths_resolve_to_same_file(top_path, &self.workdir)
+            }
+            Err(_) => true,
+        }
+    }
+
+    /// Verifies that `self.workdir` still owns its Git repository root and has not fallen through
+    /// to an ancestor repository after its `.git` entry was removed or moved.
+    pub fn ensure_valid_worktree(&self) -> VcsResult<()> {
         if !self.is_valid_worktree() {
-            return String::new();
+            return Err(VcsError::Message(format!(
+                "Git repository is no longer present at {}",
+                self.workdir.display()
+            )));
         }
-        if let Some(branch) = resolve_branch_from_git_dir(&self.workdir) {
-            return branch;
+        let top = run_git_text(&self.workdir, ["rev-parse", "--show-toplevel"]).map_err(|_| {
+            VcsError::Message(format!(
+                "Git repository is no longer valid at {}",
+                self.workdir.display()
+            ))
+        })?;
+        let top_path = Path::new(top.trim());
+        if top_path.as_os_str().is_empty()
+            || !crag_core::paths_resolve_to_same_file(top_path, &self.workdir)
+        {
+            return Err(VcsError::Message(format!(
+                "Git repository is no longer valid at {}",
+                self.workdir.display()
+            )));
         }
-        self.current_branch_via_git()
+        Ok(())
     }
 
-    fn current_branch_via_git(&self) -> String {
-        let Ok(out) = run_git_text(
+    /// Reads the current branch label, full `HEAD` OID, and `(ahead, behind)` counts atomically
+    /// from a single `git status --porcelain=v2 --branch --untracked-files=no` invocation,
+    /// returning `Err` if worktree validation or `git status` fails.
+    pub fn head_branch_status_checked(&self) -> VcsResult<HeadBranchStatus> {
+        self.ensure_valid_worktree()?;
+        let out = run_git_text(
             &self.workdir,
             [
                 "status",
@@ -181,16 +276,28 @@ impl GitWorkspace {
                 "--branch",
                 "--untracked-files=no",
             ],
-        ) else {
-            return String::new();
-        };
+        )?;
         let mut oid = "";
         let mut head = "";
+        let mut ahead_behind = (0usize, 0usize);
         for line in out.lines() {
             if let Some(rest) = line.strip_prefix("# branch.oid ") {
                 oid = rest.trim();
             } else if let Some(rest) = line.strip_prefix("# branch.head ") {
                 head = rest.trim();
+            } else if let Some(rest) = line.strip_prefix("# branch.ab ") {
+                let mut parts = rest.split_whitespace();
+                let a = parts
+                    .next()
+                    .and_then(|s| s.strip_prefix('+'))
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let b = parts
+                    .next()
+                    .and_then(|s| s.strip_prefix('-'))
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(0);
+                ahead_behind = (a, b);
             } else if !line.starts_with('#') {
                 break;
             }
@@ -201,15 +308,55 @@ impl GitWorkspace {
             } else {
                 head
             };
-            return format!("{branch} (unborn)");
+            return Ok(HeadBranchStatus {
+                branch: format!("{branch} (unborn)"),
+                head_oid: None,
+                ahead_behind: (0, 0),
+                detached: false,
+                valid_worktree: true,
+            });
         }
         if head == "(detached)" || head.is_empty() {
-            if oid.len() >= 7 {
-                return format!("HEAD@{}", &oid[..7]);
-            }
-            return "HEAD".to_string();
+            let branch = if oid.len() >= 7 {
+                format!("HEAD@{}", &oid[..7])
+            } else {
+                "HEAD".to_string()
+            };
+            return Ok(HeadBranchStatus {
+                branch,
+                head_oid: Some(oid.to_string()),
+                ahead_behind: (0, 0),
+                detached: true,
+                valid_worktree: true,
+            });
         }
-        head.to_string()
+        Ok(HeadBranchStatus {
+            branch: head.to_string(),
+            head_oid: Some(oid.to_string()),
+            ahead_behind,
+            detached: false,
+            valid_worktree: true,
+        })
+    }
+
+    /// Reads the current branch label, full `HEAD` OID, and `(ahead, behind)` counts atomically
+    /// from a single `git status --porcelain=v2 --branch --untracked-files=no` invocation.
+    pub fn head_branch_status(&self) -> HeadBranchStatus {
+        self.head_branch_status_checked()
+            .unwrap_or_else(|_| HeadBranchStatus {
+                valid_worktree: self.is_repo_present(),
+                ..HeadBranchStatus::default()
+            })
+    }
+
+    pub fn current_branch(&self) -> String {
+        if !self.is_valid_worktree() {
+            return String::new();
+        }
+        if let Some(branch) = resolve_branch_from_git_dir(&self.workdir) {
+            return branch;
+        }
+        self.head_branch_status().branch
     }
 
     pub fn file_statuses(&self) -> HashMap<PathBuf, FileVcsStatus> {
@@ -335,19 +482,44 @@ impl GitWorkspace {
             .is_ok_and(|out| !out.is_empty())
     }
 
-    /// Returns `(short_oid, full_message)` for the current `HEAD` commit, or `None` on an unborn branch.
-    pub fn head_commit_info(&self) -> Option<(String, String)> {
-        if !self.is_valid_worktree() {
-            return None;
+    /// Returns `(short_oid, full_message)` for `commit_oid`, propagating any Git CLI error.
+    pub fn head_commit_info_for_oid(&self, commit_oid: &str) -> VcsResult<(String, String)> {
+        self.ensure_valid_worktree()?;
+        if commit_oid.trim().is_empty() {
+            return Err(VcsError::Message("empty commit OID for HEAD lookup".into()));
         }
-        let out = run_git_text(&self.workdir, ["log", "-1", "--format=%H%x00%B", "HEAD"]).ok()?;
-        let (oid, body) = out.split_once('\0')?;
+        let out = run_git_text(
+            &self.workdir,
+            ["log", "-1", "--format=%H%x00%B", commit_oid],
+        )?;
+        let Some((oid, body)) = out.split_once('\0') else {
+            return Err(VcsError::Message(
+                "malformed git log output for HEAD".into(),
+            ));
+        };
         let short_oid: String = oid.trim().chars().take(7).collect();
         if short_oid.is_empty() {
-            return None;
+            return Err(VcsError::Message(
+                "empty OID in git log output for HEAD".into(),
+            ));
         }
         let message = body.trim_end_matches(['\r', '\n']).to_string();
-        Some((short_oid, message))
+        Ok((short_oid, message))
+    }
+
+    /// Returns `Ok(None)` only for a confirmed unborn branch, `Ok(Some(..))` for a born `HEAD`,
+    /// and `Err` when checking `HEAD` status or running `git log` fails transiently.
+    pub fn head_commit_info_checked(&self) -> VcsResult<Option<(String, String)>> {
+        let st = self.head_branch_status_checked()?;
+        match st.head_oid {
+            None => Ok(None),
+            Some(oid) => self.head_commit_info_for_oid(&oid).map(Some),
+        }
+    }
+
+    /// Returns `(short_oid, full_message)` for the current `HEAD` commit, or `None` on an unborn branch.
+    pub fn head_commit_info(&self) -> Option<(String, String)> {
+        self.head_commit_info_checked().ok().flatten()
     }
 
     /// Computes `current_branch`, `file_statuses`, and `changed_files` from a single porcelain pass.
@@ -475,31 +647,6 @@ impl GitWorkspace {
             .ok()
             .map(|p| p.to_string_lossy().replace('\\', "/"))
     }
-}
-
-fn resolve_git_dir(workdir: &Path) -> Option<PathBuf> {
-    let dot_git = workdir.join(".git");
-    if dot_git.is_dir() {
-        return Some(dot_git);
-    }
-    if dot_git.is_file() {
-        let content = fs::read_to_string(&dot_git).ok()?;
-        let line = content.lines().find(|l| !l.trim().is_empty())?;
-        let raw = line.trim().strip_prefix("gitdir:")?.trim();
-        if raw.is_empty() {
-            return None;
-        }
-        let path = PathBuf::from(raw);
-        let resolved = if path.is_absolute() {
-            path
-        } else {
-            workdir.join(path)
-        };
-        if resolved.is_dir() {
-            return Some(resolved);
-        }
-    }
-    None
 }
 
 fn resolve_common_git_dir(git_dir: &Path) -> PathBuf {

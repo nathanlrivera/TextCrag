@@ -5,8 +5,8 @@ use super::{FileVcsStatus, PorcelainEntry};
 use crate::diff_engine::normalize_lf;
 use crate::error::{VcsError, VcsResult};
 use crate::git_cli::{
-    git_path, run_git_raw, run_git_stdout, run_git_stdout_with_env, run_git_text,
-    run_git_with_stdin, run_git_with_stdin_and_env,
+    extract_cli_error, git_path, resolve_git_dir, run_git_raw, run_git_stdout,
+    run_git_stdout_with_env, run_git_text, run_git_with_stdin, run_git_with_stdin_and_env,
 };
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -659,6 +659,49 @@ fn invoke_before_live_index_publish_hook(live_index: &Path, lock_path: &Path) ->
     Ok(())
 }
 
+#[cfg(test)]
+pub(super) type AmendLifecycleHook = Box<dyn FnMut(&Path) -> VcsResult<()>>;
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_AMEND_SPAWN_HOOK: std::cell::RefCell<Option<AmendLifecycleHook>> =
+        std::cell::RefCell::new(None);
+    static BEFORE_AMEND_CAS_PUBLISH_HOOK: std::cell::RefCell<Option<AmendLifecycleHook>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+pub(super) fn set_before_amend_spawn_hook(hook: Option<AmendLifecycleHook>) {
+    BEFORE_AMEND_SPAWN_HOOK.with(|cell| {
+        *cell.borrow_mut() = hook;
+    });
+}
+
+#[cfg(test)]
+pub(super) fn set_before_amend_cas_publish_hook(hook: Option<AmendLifecycleHook>) {
+    BEFORE_AMEND_CAS_PUBLISH_HOOK.with(|cell| {
+        *cell.borrow_mut() = hook;
+    });
+}
+
+#[cfg(test)]
+pub(super) fn invoke_before_amend_spawn_hook(workdir: &Path) -> VcsResult<()> {
+    let mut hook = BEFORE_AMEND_SPAWN_HOOK.with(|cell| cell.borrow_mut().take());
+    if let Some(ref mut f) = hook {
+        f(workdir)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn invoke_before_amend_cas_publish_hook(workdir: &Path) -> VcsResult<()> {
+    let mut hook = BEFORE_AMEND_CAS_PUBLISH_HOOK.with(|cell| cell.borrow_mut().take());
+    if let Some(ref mut f) = hook {
+        f(workdir)?;
+    }
+    Ok(())
+}
+
 /// Exclusive lockfile reservation on the repository's live `.git/index` using `.git/index.lock`.
 /// Only removes `.git/index.lock` on drop if this guard created it.
 pub(super) struct LiveIndexLockGuard {
@@ -758,7 +801,7 @@ pub(super) fn create_replacement_index_guard(
 
 pub(super) fn create_temp_index_guard(
     workdir: &Path,
-    from_head: bool,
+    base_treeish: Option<&str>,
 ) -> VcsResult<TempIndexGuard> {
     let live_index = git_path(workdir, "index")?;
     let parent = live_index
@@ -768,10 +811,88 @@ pub(super) fn create_temp_index_guard(
     let dir = create_exclusive_temp_dir(parent, "textcrag-commit-index")?;
     let index_path = dir.join("index");
     let guard = TempIndexGuard { dir, index_path };
-    if from_head {
+    if let Some(treeish) = base_treeish {
         let envs = [("GIT_INDEX_FILE", guard.path().as_os_str())];
-        run_git_stdout_with_env(workdir, ["read-tree", "HEAD"], &envs)?;
+        run_git_stdout_with_env(workdir, ["read-tree", treeish], &envs)?;
     }
+    Ok(guard)
+}
+
+pub(super) fn symbolic_ref_head(workdir: &Path) -> VcsResult<Option<String>> {
+    let out = run_git_raw(workdir, ["symbolic-ref", "-q", "HEAD"], None)?;
+    if out.status.success() {
+        let trimmed = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Ok((!trimmed.is_empty()).then_some(trimmed))
+    } else if out.status.code() == Some(1) && out.stderr.is_empty() {
+        Ok(None)
+    } else {
+        Err(VcsError::Git(extract_cli_error(&out)))
+    }
+}
+
+pub(super) fn read_consistent_head_target(
+    workdir: &Path,
+) -> VcsResult<(Option<String>, Option<String>)> {
+    for _ in 0..4 {
+        let sym1 = symbolic_ref_head(workdir)?;
+        let spec = match sym1.as_deref() {
+            Some(r) => format!("{r}^{{commit}}"),
+            None => "HEAD^{commit}".to_string(),
+        };
+        let oid_out = run_git_raw(workdir, ["rev-parse", "--verify", "-q", &spec], None)?;
+        let oid = if oid_out.status.success() {
+            let trimmed = String::from_utf8_lossy(&oid_out.stdout).trim().to_string();
+            (!trimmed.is_empty()).then_some(trimmed)
+        } else {
+            None
+        };
+        let sym2 = symbolic_ref_head(workdir)?;
+        if sym1 == sym2 {
+            return Ok((sym1, oid));
+        }
+    }
+    Err(VcsError::Message(
+        "Amend aborted: HEAD is changing concurrently — refresh and review HEAD before amending"
+            .to_string(),
+    ))
+}
+
+pub(super) fn create_isolated_amend_gitdir_guard(
+    workdir: &Path,
+    pinned_head_oid: &str,
+) -> VcsResult<TempDirGuard> {
+    let real_git_dir = resolve_git_dir(workdir)
+        .ok_or_else(|| VcsError::from("Cannot commit in an invalid or bare repository"))?;
+    let commondir_bytes = if !real_git_dir.join("commondir").is_file() {
+        b"..\n".to_vec()
+    } else {
+        let out = run_git_raw(
+            workdir,
+            ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            None,
+        )?;
+        if !out.status.success() {
+            return Err(VcsError::Git(extract_cli_error(&out)));
+        }
+        let trimmed = out.stdout.strip_suffix(b"\n").unwrap_or(&out.stdout);
+        let trimmed = trimmed.strip_suffix(b"\r").unwrap_or(trimmed);
+        if trimmed.is_empty() {
+            return Err(VcsError::from("Could not resolve Git common directory"));
+        }
+        let mut raw = trimmed.to_vec();
+        raw.push(b'\n');
+        raw
+    };
+    let guard = TempDirGuard(create_exclusive_temp_dir(
+        &real_git_dir,
+        "textcrag-amend-gitdir",
+    )?);
+    fs::write(guard.0.join("commondir"), &commondir_bytes)?;
+    let wt_cfg = real_git_dir.join("config.worktree");
+    if wt_cfg.is_file() {
+        fs::copy(&wt_cfg, guard.0.join("config.worktree"))?;
+    }
+    fs::write(guard.0.join("HEAD"), format!("{pinned_head_oid}\n"))?;
     Ok(guard)
 }
 
@@ -845,12 +966,26 @@ pub(super) fn restore_path_to_head_in_index_in(
     index_file: Option<&Path>,
     rel_norm: &str,
 ) -> VcsResult<()> {
+    restore_path_to_treeish_in_index_in(
+        workdir,
+        index_file,
+        has_head_commit(workdir).then_some("HEAD"),
+        rel_norm,
+    )
+}
+
+pub(super) fn restore_path_to_treeish_in_index_in(
+    workdir: &Path,
+    index_file: Option<&Path>,
+    treeish: Option<&str>,
+    rel_norm: &str,
+) -> VcsResult<()> {
     let rel_norm = rel_norm
         .replace('\\', "/")
         .trim_end_matches('/')
         .to_string();
     let envs_buf = index_env_for(index_file);
-    if has_head_commit(workdir) {
+    if let Some(treeish) = treeish {
         let bytes = run_git_stdout(
             workdir,
             [
@@ -859,7 +994,7 @@ pub(super) fn restore_path_to_head_in_index_in(
                 "core.quotepath=false",
                 "ls-tree",
                 "-z",
-                "HEAD",
+                treeish,
                 "--",
                 &rel_norm,
             ],

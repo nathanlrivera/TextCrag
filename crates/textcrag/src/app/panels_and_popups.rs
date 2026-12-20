@@ -268,17 +268,33 @@ impl TextCragApp {
                 }
             }
             ToolWindowId::Commit => {
+                let git_busy_note = self.workers.git_network_busy_note();
                 let act = self.panels.commit_pane.show(
                     ui,
                     &CommitPaneContext {
                         focused: body_focused,
                         modal_open,
+                        git_active: self.vcs.git.is_some(),
+                        git_network_in_flight: self.workers.is_git_network_in_flight(),
+                        git_busy_note: git_busy_note.as_deref(),
                         keymap: &self.keymap,
                         pal,
                     },
                 );
                 if modal_open {
                     return;
+                }
+                for (flag, action) in [
+                    (act.fetch_requested, ActionId::GitFetch),
+                    (act.pull_requested, ActionId::GitPull),
+                    (act.push_requested, ActionId::GitPush),
+                ] {
+                    if flag
+                        && !self.workers.is_git_network_in_flight()
+                        && !dispatched.contains(&action)
+                    {
+                        dispatched.push(action);
+                    }
                 }
                 if act.refresh_requested {
                     if self.auto_save_enabled() {
@@ -461,10 +477,19 @@ impl TextCragApp {
                 } else {
                     (None, None)
                 };
-                let act =
-                    self.panels
-                        .git_log_pane
-                        .show_with_modal(ui, body_focused, modal_open, pal);
+                let git_busy_note = self.workers.git_network_busy_note();
+                let act = self.panels.git_log_pane.show_with_ctx(
+                    ui,
+                    &crate::tool_windows::git_log_pane::GitLogPaneContext {
+                        focused: body_focused,
+                        modal_open,
+                        git_active: self.vcs.git.is_some(),
+                        git_network_in_flight: self.workers.is_git_network_in_flight(),
+                        git_busy_note: git_busy_note.as_deref(),
+                        keymap: &self.keymap,
+                        pal,
+                    },
+                );
                 if suspended_branch_oid.is_some()
                     && self.panels.git_log_pane.modal_new_branch_oid.is_none()
                 {
@@ -600,6 +625,15 @@ impl TextCragApp {
             self.refresh_git_state();
         } else if act.filter_changed {
             self.request_git_log_filter();
+        }
+        for (flag, action) in [
+            (act.fetch_requested, ActionId::GitFetch),
+            (act.pull_requested, ActionId::GitPull),
+            (act.push_requested, ActionId::GitPush),
+        ] {
+            if flag && !self.workers.is_git_network_in_flight() && !dispatched.contains(&action) {
+                dispatched.push(action);
+            }
         }
         if let Some(oid) = act.select_commit_oid {
             self.request_commit_files(oid);
@@ -1387,7 +1421,29 @@ impl TextCragApp {
         }
 
         if self.modals.push_dialog.show(ctx, pal) {
-            self.request_git_push();
+            let expected_branch = (!self.modals.push_dialog.branch.is_empty())
+                .then(|| self.modals.push_dialog.branch.clone());
+            let expected_head_oid = self
+                .modals
+                .push_dialog
+                .head_oid
+                .clone()
+                .filter(|s| !s.is_empty());
+            let expected_destination = self.modals.push_dialog.destination.clone();
+            if self.modals.push_dialog.preview_gen > 0
+                && (expected_branch.is_none()
+                    || expected_head_oid.is_none()
+                    || expected_destination.is_none())
+            {
+                self.runtime.status_msg =
+                    "Push error: outgoing preview was not verified — reopen Push to retry".into();
+            } else {
+                self.request_git_push_checked(
+                    expected_branch,
+                    expected_head_oid,
+                    expected_destination,
+                );
+            }
         }
         if let Some(rebase) = self.modals.update_dialog.show(ctx, pal) {
             self.request_git_pull(rebase);

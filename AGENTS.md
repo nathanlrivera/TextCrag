@@ -16,7 +16,7 @@ textcrag    ──► egui/eframe desktop binary (UI, app state, workers, CLI, s
 - **Non-UI crates stay 100% free of `egui`/`eframe`/`winit`.**
 - **Never let `crag-search` depend on `crag-syntax` or `tree-sitter-*`.** Pass `DocAnalyzer` (`fn(LanguageId, &str, u64) -> SyntaxSnapshot`) from callers so `crag-search`, `crag-vcs`, and `crag-syntax` compile in parallel.
 - **Keep `FORBIDDEN_DEPS` (`git2`, `libgit2-sys`, `libz-sys`) out of the dependency graph.** Git integration uses the system `git` CLI exclusively.
-- **Sync release metadata on topology/dep changes:** if workspace crates are added, split, or renamed, update `WORKSPACE_CRATES` in `scripts/package_release.py`. Any dependency or feature change must comply with `deny.toml` (`cargo deny check licenses sources`) and preserve `BUILD_PROVENANCE_MARKER`.
+- **Sync release metadata on topology/dep changes:** if workspace crates are added, split, or renamed, update `WORKSPACE_CRATES` in `scripts/package_release.py`. Any dependency or feature change must comply with `deny.toml` (`cargo deny check advisories bans licenses sources`) and preserve `BUILD_PROVENANCE_MARKER`.
 
 ## 2. Hard Architectural Rules
 
@@ -86,5 +86,5 @@ textcrag    ──► egui/eframe desktop binary (UI, app state, workers, CLI, s
   cargo test --workspace --locked
   cargo run -p textcrag --locked -- --self-test
   ```
-  Run `cargo test -p textcrag --no-run --locked` if touching `readme_screenshots`/app APIs, and `cargo deny check licenses sources` + `cargo build --release --locked` if changing `Cargo.toml`/`Cargo.lock` or release paths.
+  Run `cargo test -p textcrag --no-run --locked` if touching `readme_screenshots`/app APIs, and `cargo deny check advisories bans licenses sources` + `cargo build --release --locked` if changing `Cargo.toml`/`Cargo.lock` or release paths.
 - **Git safety:** never push, force-push, amend pushed commits, or reset/discard unrelated user changes. Only create commits when requested, using conventional commit messages (e.g., `fix(crag-vcs): ...`, `refactor(textcrag): ...`).

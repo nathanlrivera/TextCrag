@@ -34,6 +34,98 @@ pub(super) fn reset_nav_bar_is_dir_probes() {
 pub(super) const PULL_BUTTON_TOOLTIP: &str = "Pull changes";
 pub(super) const GOTO_LINE_TOOLTIP: &str = "Go to Line : Column";
 
+struct StatusSyncPillSpec<'a> {
+    icon: UiIcon,
+    badge: Option<(String, Color32)>,
+    tooltip: &'a str,
+    enabled: bool,
+    pill_h: f32,
+}
+
+fn status_bar_git_sync_button(
+    ui: &mut Ui,
+    spec: &StatusSyncPillSpec<'_>,
+    pal: &ThemePalette,
+) -> bool {
+    let sync_ic_sz = (pal.m.icon_sz - 2.0).max(13.0);
+    let pad_x = 5.0_f32;
+    let gap = 3.0_f32;
+    let galley = spec.badge.as_ref().map(|(text, _)| {
+        ui.painter().layout_no_wrap(
+            text.clone(),
+            font_ui_medium(pal.m.font_xs),
+            Color32::PLACEHOLDER,
+        )
+    });
+    let width = match &galley {
+        Some(g) => (pad_x + sync_ic_sz + gap + g.size().x + pad_x)
+            .round()
+            .max(spec.pill_h + 2.0),
+        None => spec.pill_h + 2.0,
+    };
+    let sense = if spec.enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, spec.pill_h), sense);
+    let highlighted = spec.enabled && (resp.hovered() || resp.has_focus());
+    if highlighted {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(pal.control_radius),
+            pal.stripe_hover,
+        );
+    }
+    if spec.enabled && resp.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(pal.control_radius),
+            Stroke::new(1.0_f32, pal.text_accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let base_ic_col = if highlighted {
+        pal.text_bright
+    } else if let Some((_, accent)) = &spec.badge {
+        *accent
+    } else {
+        pal.text_muted
+    };
+    let ic_col = if spec.enabled {
+        base_ic_col
+    } else {
+        base_ic_col.gamma_multiply(0.45)
+    };
+    let ic_center = match &galley {
+        Some(_) => Pos2::new(rect.min.x + pad_x + sync_ic_sz * 0.5, rect.center().y),
+        None => rect.center(),
+    };
+    paint_icon(ui.painter(), ic_center, sync_ic_sz, spec.icon, ic_col);
+    if let (Some(g), Some((_, accent))) = (galley, &spec.badge) {
+        let base_txt_col = if highlighted {
+            pal.text_bright
+        } else {
+            *accent
+        };
+        let txt_col = if spec.enabled {
+            base_txt_col
+        } else {
+            base_txt_col.gamma_multiply(0.45)
+        };
+        ui.painter().galley(
+            Pos2::new(
+                rect.min.x + pad_x + sync_ic_sz + gap,
+                (rect.center().y - g.size().y * 0.5).round(),
+            ),
+            g,
+            txt_col,
+        );
+    }
+    let resp = resp.on_hover_text(spec.tooltip);
+    spec.enabled && resp.clicked()
+}
+
 fn paint_status_sep(ui: &mut Ui, pal: &ThemePalette) {
     let (r, _) = ui.allocate_exact_size(
         Vec2::new(
@@ -241,6 +333,10 @@ pub(crate) struct StatusBarContext<'a> {
     pub(crate) active_image_info: Option<StatusBarImageInfo>,
     pub(crate) carets: Option<&'a CaretSet>,
     pub(crate) git_branch: Option<&'a str>,
+    pub(crate) git_ahead_behind: (usize, usize),
+    pub(crate) git_network_in_flight: bool,
+    pub(crate) git_busy_note: Option<&'a str>,
+    pub(crate) modal_open: bool,
     pub(crate) indexing: bool,
     pub(crate) cfg: &'a AppConfig,
     pub(crate) pal: &'a ThemePalette,
@@ -279,32 +375,6 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
         Pos2::new(bar_rect.min.x + inset_x, bar_rect.min.y + 1.0),
         Pos2::new(bar_rect.max.x - inset_x, bar_rect.max.y),
     );
-    let mut sb_left = ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt("status_bar_left")
-            .max_rect(inner)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    {
-        let ui = &mut sb_left;
-        ui.spacing_mut().item_spacing.x = 4.0;
-        ui.visuals_mut().button_frame = false;
-
-        ui.label(
-            egui::RichText::new(ctx.status_msg)
-                .font(FontId::proportional(pal.m.font_sm))
-                .color(pal.text_primary),
-        );
-        if ctx.indexing {
-            paint_status_sep(ui, pal);
-            ui.label(
-                egui::RichText::new("Indexing files...")
-                    .size(pal.m.font_sm)
-                    .color(pal.text_accent),
-            );
-        }
-    }
-
     let pill_h = (pal.m.status_bar_h - 6.0).max(22.0);
     let pill_pad = (8.0 * pal.m.scale).round();
 
@@ -314,6 +384,7 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
             .max_rect(inner)
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
+    sb_right.set_clip_rect(inner.intersect(ui.clip_rect()));
     sb_right.visuals_mut().button_frame = false;
     {
         let ui = &mut sb_right;
@@ -329,61 +400,78 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
         }
         paint_status_sep(ui, pal);
 
-        // Git Branch widget + compact Push / Pull icon buttons
+        // Git Branch widget + compact Push / Pull icon buttons (vector arrow + numeric count when > 0)
         if let Some(br) = ctx.git_branch {
-            let sync_ic_sz = (pal.m.icon_sz - 2.0).max(13.0);
-            // Right-to-left order: Push (rightmost), Pull, then Git: <branch>
-            let (push_r, push_resp) =
-                ui.allocate_exact_size(Vec2::new(pill_h + 2.0, pill_h), Sense::click());
-            if push_resp.hovered() {
-                ui.painter().rect_filled(
-                    push_r,
-                    CornerRadius::same(pal.control_radius),
-                    pal.stripe_hover,
-                );
+            let (ahead, behind) = ctx.git_ahead_behind;
+            let sync_enabled = !ctx.modal_open && !ctx.git_network_in_flight;
+            let busy_note = ctx.git_busy_note.or_else(|| {
+                ctx.git_network_in_flight
+                    .then_some("Git network operation in progress")
+            });
+            let mut push_tip = if ahead > 0 {
+                format!("Push commits ({ahead} ahead)")
+            } else {
+                "Push commits".to_string()
+            };
+            if let Some(note) = busy_note {
+                push_tip.push_str(" — ");
+                push_tip.push_str(note);
             }
-            paint_icon(
-                ui.painter(),
-                push_r.center(),
-                sync_ic_sz,
-                UiIcon::PushUp,
-                if push_resp.hovered() {
-                    pal.text_bright
-                } else {
-                    pal.text_muted
+            let mut pull_tip = if behind > 0 {
+                format!("{PULL_BUTTON_TOOLTIP} ({behind} behind)")
+            } else {
+                PULL_BUTTON_TOOLTIP.to_string()
+            };
+            if let Some(note) = busy_note {
+                pull_tip.push_str(" — ");
+                pull_tip.push_str(note);
+            }
+
+            // Right-to-left order: Push (rightmost), Pull, then Git: <branch>
+            if status_bar_git_sync_button(
+                ui,
+                &StatusSyncPillSpec {
+                    icon: UiIcon::PushUp,
+                    badge: (ahead > 0).then(|| (ahead.to_string(), pal.vcs_modified)),
+                    tooltip: &push_tip,
+                    enabled: sync_enabled,
+                    pill_h,
                 },
-            );
-            if push_resp.on_hover_text("Push commits").clicked() {
+                pal,
+            ) {
                 act.git_push = true;
             }
 
-            let (pull_r, pull_resp) =
-                ui.allocate_exact_size(Vec2::new(pill_h + 2.0, pill_h), Sense::click());
-            if pull_resp.hovered() {
-                ui.painter().rect_filled(
-                    pull_r,
-                    CornerRadius::same(pal.control_radius),
-                    pal.stripe_hover,
-                );
-            }
-            paint_icon(
-                ui.painter(),
-                pull_r.center(),
-                sync_ic_sz,
-                UiIcon::PullDown,
-                if pull_resp.hovered() {
-                    pal.text_bright
-                } else {
-                    pal.text_muted
+            if status_bar_git_sync_button(
+                ui,
+                &StatusSyncPillSpec {
+                    icon: UiIcon::PullDown,
+                    badge: (behind > 0).then(|| (behind.to_string(), pal.warn_color)),
+                    tooltip: &pull_tip,
+                    enabled: sync_enabled,
+                    pill_h,
                 },
-            );
-            if pull_resp.on_hover_text(PULL_BUTTON_TOOLTIP).clicked() {
+                pal,
+            ) {
                 act.git_pull = true;
             }
 
-            let lbl = format!("Git: {br}");
+            let full_lbl = format!("Git: {br}");
             let font = FontId::proportional(pal.m.font_sm);
             let ic_sz = (pal.m.icon_sz - 2.0).max(13.0);
+            let base_git_cap = (200.0 * pal.m.scale).round();
+            let min_git_cap = (72.0 * pal.m.scale).round();
+            let max_git_lbl_w = if ctx.active_buf.is_some() || ctx.active_image_info.is_some() {
+                (inner.width() - (720.0 * pal.m.scale).round()).clamp(min_git_cap, base_git_cap)
+            } else {
+                base_git_cap.min((inner.width() * 0.28).max(min_git_cap))
+            };
+            let (lbl, branch_truncated) = crate::widgets::icons::ellipsize_text_to_width(
+                ui.painter(),
+                &full_lbl,
+                font.clone(),
+                max_git_lbl_w,
+            );
             let g = ui.painter().layout_no_wrap(lbl, font, Color32::PLACEHOLDER);
             let (r, resp) = ui.allocate_exact_size(
                 Vec2::new(
@@ -419,10 +507,12 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
                 g,
                 col,
             );
-            if resp
-                .on_hover_text("Click to open Git Branches popup")
-                .clicked()
-            {
+            let br_tip = if branch_truncated {
+                format!("Click to open Git Branches popup ({br})")
+            } else {
+                "Click to open Git Branches popup".to_string()
+            };
+            if resp.on_hover_text(br_tip).clicked() {
                 act.open_branches = true;
             }
             paint_status_sep(ui, pal);
@@ -633,6 +723,85 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
                     act.goto_line = true;
                 }
             }
+        }
+    }
+
+    // Measure the leftmost pixel occupied by right-hand status controls before laying out the
+    // left status message so long/multiline text truncates cleanly without overlapping pills.
+    let right_used_min_x = if sb_right.min_rect().width() > 0.0 {
+        sb_right.min_rect().min.x
+    } else {
+        inner.max.x
+    };
+    let left_rect = Rect::from_min_max(
+        inner.min,
+        Pos2::new(
+            (right_used_min_x - (10.0 * pal.m.scale).round()).max(inner.min.x),
+            inner.max.y,
+        ),
+    );
+    let mut sb_left = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("status_bar_left")
+            .max_rect(left_rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    sb_left.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+    sb_left.set_max_width(left_rect.width());
+    {
+        let ui = &mut sb_left;
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.visuals_mut().button_frame = false;
+
+        let single_line: std::borrow::Cow<'_, str> = if ctx.status_msg.contains(['\r', '\n']) {
+            let mut cleaned = String::with_capacity(ctx.status_msg.len());
+            for part in ctx.status_msg.split_whitespace() {
+                if !cleaned.is_empty() {
+                    cleaned.push(' ');
+                }
+                cleaned.push_str(part);
+            }
+            std::borrow::Cow::Owned(cleaned)
+        } else {
+            std::borrow::Cow::Borrowed(ctx.status_msg)
+        };
+        let is_multiline = matches!(single_line, std::borrow::Cow::Owned(_));
+        let idx_reserve = if ctx.indexing {
+            (116.0 * pal.m.scale).round()
+        } else {
+            0.0
+        };
+        let msg_max_w = (ui.available_width() - idx_reserve).max(0.0);
+        if msg_max_w >= 8.0 {
+            let msg_font = FontId::proportional(pal.m.font_sm);
+            let (shown, msg_truncated) = crate::widgets::icons::ellipsize_text_to_width(
+                ui.painter(),
+                single_line.as_ref(),
+                msg_font.clone(),
+                msg_max_w,
+            );
+            let resp = ui.add(
+                egui::Label::new(
+                    egui::RichText::new(shown)
+                        .font(msg_font)
+                        .color(pal.text_primary),
+                )
+                .truncate(),
+            );
+            if (is_multiline || msg_truncated) && !ctx.status_msg.is_empty() {
+                resp.on_hover_text(ctx.status_msg);
+            }
+        }
+        if ctx.indexing && ui.available_width() >= 24.0 {
+            paint_status_sep(ui, pal);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new("Indexing files...")
+                        .size(pal.m.font_sm)
+                        .color(pal.text_accent),
+                )
+                .truncate(),
+            );
         }
     }
 

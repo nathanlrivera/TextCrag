@@ -10,12 +10,19 @@ mod tests;
 pub(crate) use model::{CommitStagingModel, TriState};
 
 use crate::theme::{compact_button, font_ui_medium, paint_list_row_bg, ThemePalette};
-use crate::widgets::icons::{icon_button, paint_file_or_image_icon, paint_icon, UiIcon};
+use crate::widgets::icons::{
+    format_git_sync_tooltip_with_note, paint_file_or_image_icon, paint_icon, toolbar_icon_button,
+    ToolbarButtonMetrics, ToolbarButtonSpec, UiIcon,
+};
 use crate::widgets::menu_and_bars::{menu_row, menu_separator};
 use crag_core::{ActionId, KeymapRegistry};
 use crag_syntax::LanguageId;
 use crag_vcs::{ChangedFileEntry, FileVcsStatus, PartialCommitFile};
 use egui::{Color32, CornerRadius, FontId, Key, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use model::{
+    pick_commit_toolbar_density, CommitButtonMetrics, CommitCheckboxMetrics, CommitToolbarDensity,
+    CommitToolbarLabelWidths, CommitToolbarScaleInput,
+};
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 
@@ -53,6 +60,9 @@ impl DerefMut for CommitPaneState {
 #[derive(Debug, Default)]
 pub(crate) struct CommitPaneOutcome {
     pub(crate) refresh_requested: bool,
+    pub(crate) fetch_requested: bool,
+    pub(crate) pull_requested: bool,
+    pub(crate) push_requested: bool,
     pub(crate) open_diff: Option<ChangedFileEntry>,
     pub(crate) resolve_conflict: Option<String>,
     pub(crate) open_file: Option<PathBuf>,
@@ -69,8 +79,32 @@ pub(crate) struct CommitPaneOutcome {
 pub(crate) struct CommitPaneContext<'a> {
     pub(crate) focused: bool,
     pub(crate) modal_open: bool,
+    pub(crate) git_active: bool,
+    pub(crate) git_network_in_flight: bool,
+    pub(crate) git_busy_note: Option<&'a str>,
     pub(crate) keymap: &'a KeymapRegistry,
     pub(crate) pal: &'a ThemePalette,
+}
+
+fn toolbar_scale_input(pal: &ThemePalette) -> CommitToolbarScaleInput {
+    CommitToolbarScaleInput {
+        scale: pal.m.scale,
+        icon_sz: pal.m.icon_sz,
+        row_h: pal.m.row_h,
+        font_sm: pal.m.font_sm,
+    }
+}
+
+fn to_toolbar_button_metrics(m: CommitButtonMetrics) -> ToolbarButtonMetrics {
+    ToolbarButtonMetrics {
+        icon_sz: m.icon_sz,
+        min_width: m.min_width,
+        height: m.height,
+        pad_left: m.pad_left,
+        pad_right: m.pad_right,
+        label_gap: m.label_gap,
+        font_size: m.font_size,
+    }
 }
 
 /// Descriptor for a tri-state checkbox with an inline label and optional badge.
@@ -92,9 +126,10 @@ enum RowInteraction {
 impl CommitPaneState {
     /// Renders the `Commit` panel and returns any triggered actions.
     pub(crate) fn show(&mut self, ui: &mut Ui, ctx: &CommitPaneContext<'_>) -> CommitPaneOutcome {
-        let pal = ctx.pal;
         let mut outcome = CommitPaneOutcome::default();
-        self.model.normalize_amend_state();
+        if ctx.git_active {
+            self.model.normalize_amend_state();
+        }
 
         if ctx.focused
             && !ctx.modal_open
@@ -114,29 +149,9 @@ impl CommitPaneState {
                     }
                 } else if i.key_pressed(Key::Space) {
                     self.model.toggle_selected_checked();
-                } else if i.events.iter().any(|ev| {
-                    matches!(
-                        ev,
-                        egui::Event::Key {
-                            key: Key::Enter,
-                            pressed: true,
-                            modifiers,
-                            ..
-                        } if !modifiers.ctrl
-                            && !modifiers.mac_cmd
-                            && !modifiers.command
-                            && !modifiers.alt
-                    ) || matches!(
-                        ev,
-                        egui::Event::Key {
-                            key: Key::D,
-                            pressed: true,
-                            modifiers,
-                            ..
-                        } if (modifiers.command || modifiers.ctrl || modifiers.mac_cmd)
-                            && !modifiers.alt
-                    )
-                }) {
+                } else if crate::input::input_has_unmodified_enter(i, ctx.keymap)
+                    || crate::input::input_matches_compare_files(i, ctx.keymap)
+                {
                     if let Some(idx) = self.model.selected_index() {
                         outcome.open_diff = Some(self.model.files[idx].clone());
                     }
@@ -147,7 +162,7 @@ impl CommitPaneState {
         self.render_toolbar(ui, ctx, &mut outcome);
         self.render_file_groups(ui, ctx, &mut outcome);
         self.nav_scroll_needed = false;
-        self.render_commit_footer(ui, ctx.focused, ctx.modal_open, pal, &mut outcome);
+        self.render_commit_footer(ui, ctx, &mut outcome);
 
         outcome
     }
@@ -165,16 +180,55 @@ impl CommitPaneState {
         } else {
             format!("Show Diff ({diff_sc})")
         };
+        let busy_note = ctx.git_busy_note.or_else(|| {
+            ctx.git_network_in_flight
+                .then_some("Git network operation in progress")
+        });
+        let fetch_tip =
+            format_git_sync_tooltip_with_note("Fetch", ActionId::GitFetch, ctx.keymap, busy_note);
+        let pull_tip =
+            format_git_sync_tooltip_with_note("Pull...", ActionId::GitPull, ctx.keymap, busy_note);
+        let push_tip =
+            format_git_sync_tooltip_with_note("Push...", ActionId::GitPush, ctx.keymap, busy_note);
+        let sel_idx = self.model.selected_index();
+        let scale_inp = toolbar_scale_input(pal);
+        let measure_labels = |font_size: f32| {
+            let measure = |s: &str| {
+                ui.painter()
+                    .layout_no_wrap(
+                        s.to_string(),
+                        FontId::proportional(font_size),
+                        Color32::TRANSPARENT,
+                    )
+                    .size()
+                    .x
+            };
+            CommitToolbarLabelWidths {
+                select_all: measure("Select All"),
+                refresh: measure("Refresh"),
+                diff: measure("Diff"),
+            }
+        };
+        let spacious_spec = CommitToolbarDensity::spacious(scale_inp);
+        let cozy_spec = CommitToolbarDensity::cozy(scale_inp);
+        let density = pick_commit_toolbar_density(
+            ui.available_width(),
+            sel_idx.is_some(),
+            scale_inp,
+            measure_labels(spacious_spec.button.font_size),
+            measure_labels(cozy_spec.button.font_size),
+        );
+        let btn_metrics = to_toolbar_button_metrics(density.button);
+        let sync_enabled = ctx.git_active && !ctx.modal_open && !ctx.git_network_in_flight;
+        let panel_x = ui.max_rect().x_range();
         let tb_resp = egui::Frame::NONE
             .fill(Color32::TRANSPARENT)
-            .inner_margin(egui::Margin::symmetric(8, 6))
+            .inner_margin(egui::Margin::symmetric(density.margin_x, density.margin_y))
             .show(ui, |ui| {
-                let compact = ui.available_width() < (255.0 * pal.m.scale);
+                ui.set_min_width(ui.available_width());
                 let paint_vsep = |ui: &mut Ui| {
-                    let (sr, _) = ui.allocate_exact_size(
-                        Vec2::new(1.0, (pal.m.icon_sz + 2.0).round()),
-                        Sense::hover(),
-                    );
+                    let (sr, _) =
+                        ui.allocate_exact_size(Vec2::new(1.0, density.sep_h), Sense::hover());
                     ui.painter().line_segment(
                         [
                             Pos2::new(sr.center().x, sr.min.y),
@@ -184,7 +238,7 @@ impl CommitPaneState {
                     );
                 };
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.spacing_mut().item_spacing.x = density.item_spacing;
                     let all_state = self.model.all_tri_state();
                     let has_files = !self.model.files.is_empty();
                     let whole_index_op = self.model.whole_index_op_label();
@@ -203,43 +257,97 @@ impl CommitPaneState {
                     } else {
                         "Select All: check all changed and untracked files"
                     };
-                    if Self::interactive_checkbox_label(
+                    if Self::interactive_checkbox_label_with_metrics(
                         ui,
                         &CheckboxLabelSpec {
                             state: all_state,
-                            label: if compact { "" } else { "Select All" },
+                            label: if density.show_labels {
+                                "Select All"
+                            } else {
+                                ""
+                            },
                             badge: None,
                             enabled: has_files && whole_index_op.is_none(),
                             tooltip: tip,
                         },
+                        density.checkbox,
                         pal,
                     ) && !ctx.modal_open
                     {
                         self.model.set_all_checked(all_state != TriState::Checked);
                     }
                     paint_vsep(ui);
-                    if icon_button(
+                    if toolbar_icon_button(
                         ui,
-                        UiIcon::Refresh,
-                        pal.text_primary,
-                        (!compact).then_some("Refresh"),
-                        "Refresh Git status",
+                        &ToolbarButtonSpec {
+                            icon: UiIcon::Refresh,
+                            icon_color: pal.text_primary,
+                            label: density.show_labels.then_some("Refresh"),
+                            tooltip: "Refresh Git status",
+                            metrics: btn_metrics,
+                            enabled: !ctx.modal_open,
+                        },
                         pal,
-                    ) && !ctx.modal_open
-                    {
+                    ) {
                         outcome.refresh_requested = true;
                     }
-                    if let Some(sel_idx) = self.model.selected_index() {
+                    paint_vsep(ui);
+                    if toolbar_icon_button(
+                        ui,
+                        &ToolbarButtonSpec {
+                            icon: UiIcon::FetchDown,
+                            icon_color: pal.text_primary,
+                            label: None,
+                            tooltip: &fetch_tip,
+                            metrics: btn_metrics,
+                            enabled: sync_enabled,
+                        },
+                        pal,
+                    ) {
+                        outcome.fetch_requested = true;
+                    }
+                    if toolbar_icon_button(
+                        ui,
+                        &ToolbarButtonSpec {
+                            icon: UiIcon::PullDown,
+                            icon_color: pal.text_primary,
+                            label: None,
+                            tooltip: &pull_tip,
+                            metrics: btn_metrics,
+                            enabled: sync_enabled,
+                        },
+                        pal,
+                    ) {
+                        outcome.pull_requested = true;
+                    }
+                    if toolbar_icon_button(
+                        ui,
+                        &ToolbarButtonSpec {
+                            icon: UiIcon::PushUp,
+                            icon_color: pal.text_primary,
+                            label: None,
+                            tooltip: &push_tip,
+                            metrics: btn_metrics,
+                            enabled: sync_enabled,
+                        },
+                        pal,
+                    ) {
+                        outcome.push_requested = true;
+                    }
+                    if let Some(sel_idx) = sel_idx {
                         paint_vsep(ui);
-                        if icon_button(
+                        if toolbar_icon_button(
                             ui,
-                            UiIcon::DiffArrows,
-                            pal.text_accent,
-                            (!compact).then_some("Diff"),
-                            &diff_tip,
+                            &ToolbarButtonSpec {
+                                icon: UiIcon::DiffArrows,
+                                icon_color: pal.text_accent,
+                                label: density.show_labels.then_some("Diff"),
+                                tooltip: &diff_tip,
+                                metrics: btn_metrics,
+                                enabled: !ctx.modal_open,
+                            },
                             pal,
-                        ) && !ctx.modal_open
-                        {
+                        ) {
                             outcome.open_diff = Some(self.model.files[sel_idx].clone());
                         }
                     }
@@ -248,8 +356,8 @@ impl CommitPaneState {
         let tbr = tb_resp.response.rect;
         ui.painter().line_segment(
             [
-                Pos2::new(tbr.min.x, tbr.max.y - 0.5),
-                Pos2::new(tbr.max.x, tbr.max.y - 0.5),
+                Pos2::new(panel_x.min, tbr.max.y - 0.5),
+                Pos2::new(panel_x.max, tbr.max.y - 0.5),
             ],
             Stroke::new(1.0_f32, pal.border_dark),
         );
@@ -432,11 +540,13 @@ impl CommitPaneState {
     fn render_commit_footer(
         &mut self,
         ui: &mut Ui,
-        focused: bool,
-        modal_open: bool,
-        pal: &ThemePalette,
+        ctx: &CommitPaneContext<'_>,
         outcome: &mut CommitPaneOutcome,
     ) {
+        let focused = ctx.focused;
+        let modal_open = ctx.modal_open;
+        let can_push = ctx.git_active && !ctx.git_network_in_flight;
+        let pal = ctx.pal;
         // Single 1px divider above commit message area
         let sep_w = ui.available_width().max(100.0);
         let (sep_r, _) = ui.allocate_exact_size(Vec2::new(sep_w, 1.0), Sense::hover());
@@ -455,9 +565,17 @@ impl CommitPaneState {
                 ui.spacing_mut().item_spacing.y = 10.0;
                 ui.horizontal(|ui| {
                     let whole_index_op = self.model.whole_index_op_label();
-                    let can_amend = self.model.head_commit.is_some() && whole_index_op.is_none();
+                    let can_amend =
+                        (self.model.head_commit.is_some() || self.model.amend)
+                            && whole_index_op.is_none();
                     let amend_tip = if let Some(op) = whole_index_op {
                         format!("Cannot amend while a {op} is in progress")
+                    } else if self.model.amend && self.model.is_amend_target_stale() {
+                        "HEAD changed since Amend was enabled — uncheck and re-enable Amend to review the new HEAD commit"
+                            .to_string()
+                    } else if self.model.amend && self.model.head_commit_unverified {
+                        "HEAD commit metadata could not be verified — uncheck to stop amending or refresh Git state"
+                            .to_string()
                     } else {
                         match &self.model.head_commit {
                             Some((oid, msg)) => {
@@ -519,15 +637,12 @@ impl CommitPaneState {
                     }
                 });
 
-                let commit_sc = if cfg!(target_os = "macos") {
-                    "Cmd+Enter"
-                } else {
-                    "Ctrl+Enter"
-                };
-                let hint = if self.model.amend {
-                    format!("Amend commit message... ({commit_sc} to commit)")
-                } else {
-                    format!("Commit Message... ({commit_sc} to commit)")
+                let commit_sc = crate::input::default_commit_enter_shortcut_label(ctx.keymap);
+                let hint = match (self.model.amend, commit_sc.as_deref()) {
+                    (true, Some(sc)) => format!("Amend commit message... ({sc} to commit)"),
+                    (true, None) => "Amend commit message...".to_string(),
+                    (false, Some(sc)) => format!("Commit Message... ({sc} to commit)"),
+                    (false, None) => "Commit Message...".to_string(),
                 };
                 let msg_id = ui.id().with("commit_msg_edit");
                 if modal_open {
@@ -538,20 +653,8 @@ impl CommitPaneState {
                     });
                 }
                 let msg_has_focus = !modal_open && ui.ctx().memory(|m| m.has_focus(msg_id));
-                let is_ctrl_enter = |ev: &egui::Event| -> bool {
-                    matches!(
-                        ev,
-                        egui::Event::Key {
-                            key,
-                            physical_key,
-                            pressed: true,
-                            modifiers,
-                            ..
-                        } if (*key == Key::Enter || *physical_key == Some(Key::Enter))
-                            && (modifiers.ctrl || modifiers.mac_cmd || modifiers.command)
-                            && !modifiers.alt
-                    )
-                };
+                let is_ctrl_enter =
+                    |ev: &egui::Event| crate::input::is_unbound_commit_enter_event(ev, ctx.keymap);
                 let overlay_open = crate::theme::any_overlay_menu_or_popup_open(ui.ctx());
                 let mut ctrl_enter_commit = false;
                 if !modal_open
@@ -622,29 +725,67 @@ impl CommitPaneState {
                     let can_commit = self.model.can_commit();
                     let primary_lbl = "Commit";
                     let push_lbl = "Commit & Push...";
-                    let commit_tip = if self.model.amend {
-                        format!("Amend the last commit with the selected changes ({commit_sc})")
+                    let amend_paused = self.model.amend
+                        && (self.model.is_amend_target_stale()
+                            || self.model.head_commit_unverified);
+                    let commit_tip = if self.model.amend && self.model.is_amend_target_stale() {
+                        "Amend paused: HEAD changed since Amend was enabled — uncheck and re-enable Amend to review the new HEAD commit"
+                            .to_string()
+                    } else if self.model.amend && self.model.head_commit_unverified {
+                        "Amend paused: HEAD commit metadata could not be verified — refresh Git state first"
+                            .to_string()
                     } else {
-                        format!("Commit selected changes ({commit_sc})")
+                        match (self.model.amend, commit_sc.as_deref()) {
+                            (true, Some(sc)) => {
+                                format!("Amend the last commit with the selected changes ({sc})")
+                            }
+                            (true, None) => {
+                                "Amend the last commit with the selected changes".to_string()
+                            }
+                            (false, Some(sc)) => format!("Commit selected changes ({sc})"),
+                            (false, None) => "Commit selected changes".to_string(),
+                        }
                     };
                     ui.add_enabled_ui(can_commit, |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        if compact_button(ui, primary_lbl, true, pal)
-                            .on_hover_text(commit_tip)
-                            .clicked()
-                            && !modal_open
-                        {
+                        let commit_resp = compact_button(ui, primary_lbl, true, pal)
+                            .on_hover_text(commit_tip.clone());
+                        let commit_resp = if amend_paused {
+                            commit_resp.on_disabled_hover_text(commit_tip.clone())
+                        } else {
+                            commit_resp
+                        };
+                        if commit_resp.clicked() && !modal_open {
                             let sels = self.model.build_commit_selections();
                             let msg = self.model.message.clone();
                             self.model.push_history(&msg);
                             outcome.commit = Some((sels, msg, self.model.amend, false));
                         }
-                        if compact_button(ui, push_lbl, false, pal).clicked() && !modal_open {
-                            let sels = self.model.build_commit_selections();
-                            let msg = self.model.message.clone();
-                            self.model.push_history(&msg);
-                            outcome.commit = Some((sels, msg, self.model.amend, true));
-                        }
+                        ui.add_enabled_ui(can_commit && can_push, |ui| {
+                            let push_resp = compact_button(ui, push_lbl, false, pal);
+                            let push_resp = if ctx.git_network_in_flight {
+                                let note = ctx
+                                    .git_busy_note
+                                    .unwrap_or("Git network operation in progress");
+                                push_resp.on_hover_text(note).on_disabled_hover_text(note)
+                            } else if !ctx.git_active {
+                                push_resp
+                                    .on_hover_text("No active Git repository")
+                                    .on_disabled_hover_text("No active Git repository")
+                            } else if amend_paused {
+                                push_resp
+                                    .on_hover_text(commit_tip.clone())
+                                    .on_disabled_hover_text(commit_tip.clone())
+                            } else {
+                                push_resp
+                            };
+                            if can_push && push_resp.clicked() && !modal_open {
+                                let sels = self.model.build_commit_selections();
+                                let msg = self.model.message.clone();
+                                self.model.push_history(&msg);
+                                outcome.commit = Some((sels, msg, self.model.amend, true));
+                            }
+                        });
                     });
                 });
             });
@@ -655,19 +796,36 @@ impl CommitPaneState {
         spec: &CheckboxLabelSpec<'_>,
         pal: &ThemePalette,
     ) -> bool {
-        let cb_sz = (14.0 * pal.m.scale).round();
-        let h = (pal.m.row_h - 2.0).max(22.0);
-        let pad_x = 4.0;
+        Self::interactive_checkbox_label_with_metrics(
+            ui,
+            spec,
+            CommitToolbarDensity::spacious(toolbar_scale_input(pal)).checkbox,
+            pal,
+        )
+    }
+
+    fn interactive_checkbox_label_with_metrics(
+        ui: &mut Ui,
+        spec: &CheckboxLabelSpec<'_>,
+        metrics: CommitCheckboxMetrics,
+        pal: &ThemePalette,
+    ) -> bool {
+        let cb_sz = metrics.cb_sz;
+        let h = metrics.height;
+        let pad_x = metrics.pad_x;
         let lbl_col = if spec.enabled {
             pal.text_primary
         } else {
             pal.text_muted
         };
-        let lbl_g = ui.painter().layout_no_wrap(
-            spec.label.to_string(),
-            FontId::proportional(pal.m.font_sm),
-            lbl_col,
-        );
+        let lbl_g = (!spec.label.is_empty()).then(|| {
+            ui.painter().layout_no_wrap(
+                spec.label.to_string(),
+                FontId::proportional(metrics.font_size),
+                lbl_col,
+            )
+        });
+        let lbl_w = lbl_g.as_ref().map_or(0.0, |g| g.size().x);
         let badge_g = spec.badge.map(|b| {
             ui.painter().layout_no_wrap(
                 b.to_string(),
@@ -676,8 +834,12 @@ impl CommitPaneState {
             )
         });
         let badge_w = badge_g.as_ref().map_or(0.0, |g| g.size().x + 6.0);
-        let label_gap = if spec.label.is_empty() { 0.0 } else { 6.0 };
-        let total_w = (pad_x + cb_sz + label_gap + lbl_g.size().x + badge_w + pad_x).round();
+        let label_gap = if lbl_g.is_some() {
+            metrics.label_gap
+        } else {
+            0.0
+        };
+        let total_w = (pad_x + cb_sz + label_gap + lbl_w + badge_w + pad_x).round();
         let (rect, resp) = ui.allocate_exact_size(
             Vec2::new(total_w, h),
             if spec.enabled {
@@ -700,13 +862,14 @@ impl CommitPaneState {
             Vec2::splat(cb_sz),
         );
         Self::paint_tri_checkbox(ui.painter(), cb_rect, spec.state, false, spec.enabled, pal);
-        let lbl_x = cb_rect.max.x + 6.0;
-        let lbl_w = lbl_g.size().x;
-        ui.painter().galley(
-            Pos2::new(lbl_x, rect.center().y - lbl_g.size().y * 0.5),
-            lbl_g,
-            Color32::TRANSPARENT,
-        );
+        let lbl_x = cb_rect.max.x + label_gap;
+        if let Some(g) = lbl_g {
+            ui.painter().galley(
+                Pos2::new(lbl_x, rect.center().y - g.size().y * 0.5),
+                g,
+                Color32::TRANSPARENT,
+            );
+        }
         if let Some(bg) = badge_g {
             ui.painter().galley(
                 Pos2::new(lbl_x + lbl_w + 6.0, rect.center().y - bg.size().y * 0.5),
@@ -1001,7 +1164,22 @@ impl CommitPaneState {
             }
 
             let mut row_action = RowInteraction::None;
-            if !ctx.modal_open && row_resp.clicked() {
+            if !ctx.modal_open && row_resp.double_clicked() {
+                let ppos = row_resp.interact_pointer_pos();
+                let on_control = ppos.is_some_and(|p| cb_hit.contains(p));
+                if on_control && !self.model.is_whole_index_commit_mode() {
+                    row_action = RowInteraction::ToggleCheck(file_state != TriState::Checked);
+                } else {
+                    row_action = RowInteraction::Select;
+                    if !on_control {
+                        if f.status == FileVcsStatus::Conflicted {
+                            outcome.resolve_conflict = Some(f.rel_path.clone());
+                        } else {
+                            outcome.open_diff = Some(f.clone());
+                        }
+                    }
+                }
+            } else if !ctx.modal_open && row_resp.clicked() {
                 let ppos = row_resp.interact_pointer_pos();
                 if ppos.is_some_and(|p| cb_hit.contains(p))
                     && !self.model.is_whole_index_commit_mode()
@@ -1009,17 +1187,6 @@ impl CommitPaneState {
                     row_action = RowInteraction::ToggleCheck(file_state != TriState::Checked);
                 } else {
                     row_action = RowInteraction::Select;
-                }
-            }
-            if !ctx.modal_open && row_resp.double_clicked() {
-                let ppos = row_resp.interact_pointer_pos();
-                let on_control = ppos.is_some_and(|p| cb_hit.contains(p));
-                if !on_control {
-                    if f.status == FileVcsStatus::Conflicted {
-                        outcome.resolve_conflict = Some(f.rel_path.clone());
-                    } else {
-                        outcome.open_diff = Some(f.clone());
-                    }
                 }
             }
 

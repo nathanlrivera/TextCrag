@@ -645,6 +645,7 @@ fn branch_tree_model_filtering_and_git_dialog_titles_omit_hardcoded_shortcuts() 
         open: true,
         branch: "main".into(),
         outgoing: Vec::new(),
+        ..PushDialog::default()
     };
     let (f_push, _) = settle(&ctx, |c| push.show(c, &pal));
     assert!(find_text(&f_push, "Push Commits").is_some());
