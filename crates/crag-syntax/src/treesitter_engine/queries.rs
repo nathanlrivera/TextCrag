@@ -315,7 +315,7 @@ fn run_highlight_query<T, I, D, P>(
         cursor.set_byte_range(range);
         let mut captures = cursor.captures(&compiled.query, root, text_provider);
         while let Some((mat, cap_idx)) = captures.next() {
-            let Some(capture) = mat.captures.get(*cap_idx) else {
+            let Some(capture) = mat.captures().get(*cap_idx) else {
                 continue;
             };
             let Some(mut kind) = compiled
