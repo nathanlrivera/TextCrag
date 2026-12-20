@@ -197,7 +197,7 @@ fn bare_repo_errors_missing_identity_and_run_git_error() {
 
     // run_git_network error when current_dir does not exist
     let missing_dir = bare_dir.path().join("does_not_exist_crag_xyz");
-    let err = run_git_network(&missing_dir, &["status"]).unwrap_err();
+    let err = run_git_network(&missing_dir, ["status"]).unwrap_err();
     assert!(err.to_string().contains("Failed invoking git"));
 }
 

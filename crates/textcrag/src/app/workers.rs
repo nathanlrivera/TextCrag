@@ -230,6 +230,7 @@ pub(super) enum GitJob {
         expected_branch: Option<String>,
         expected_head_oid: Option<String>,
         expected_destination: Option<crag_vcs::PushDestination>,
+        options: crag_vcs::PushOptions,
     },
     FilterGraph {
         repo_gen: u64,
@@ -262,6 +263,8 @@ pub(super) struct PushPreviewData {
     pub(super) branch: String,
     pub(super) head_oid: String,
     pub(super) destination: Option<crag_vcs::PushDestination>,
+    pub(super) publish_destination: Option<crag_vcs::PushDestination>,
+    pub(super) has_upstream: bool,
     pub(super) outgoing: Vec<CommitGraphRow>,
 }
 
@@ -371,7 +374,7 @@ pub(super) enum CommitOutcome {
 /// Outcome of submitting a [`GitJob`] to [`BackgroundWorkers`].
 #[derive(Debug)]
 pub(super) enum GitSubmitOutcome {
-    Sync(GitResult),
+    Sync(Box<GitResult>),
     Queued,
     Busy,
     Disconnected,
@@ -501,29 +504,33 @@ pub(super) fn load_consistent_push_preview_with<FStatus, FOut>(
 ) -> Result<PushPreviewData, String>
 where
     FStatus: FnMut() -> Result<crag_vcs::HeadBranchStatus, String>,
-    FOut: FnMut() -> Result<(Option<crag_vcs::PushDestination>, Vec<CommitGraphRow>), String>,
+    FOut: FnMut() -> Result<crag_vcs::PushPreviewInfo, String>,
 {
     let st1 = read_status()?;
     let oid1 = validate_pushable_head(&st1)?;
-    let (dest1, outgoing1) = read_outgoing()?;
+    let info1 = read_outgoing()?;
     let st2 = read_status()?;
     if st2.branch == st1.branch && st2.head_oid == st1.head_oid {
         return Ok(PushPreviewData {
             branch: st1.branch,
             head_oid: oid1,
-            destination: dest1,
-            outgoing: outgoing1,
+            destination: info1.configured_destination,
+            publish_destination: info1.publish_destination,
+            has_upstream: info1.has_upstream,
+            outgoing: info1.outgoing,
         });
     }
     let oid2 = validate_pushable_head(&st2)?;
-    let (dest2, outgoing2) = read_outgoing()?;
+    let info2 = read_outgoing()?;
     let st3 = read_status()?;
     if st3.branch == st2.branch && st3.head_oid == st2.head_oid {
         return Ok(PushPreviewData {
             branch: st2.branch,
             head_oid: oid2,
-            destination: dest2,
-            outgoing: outgoing2,
+            destination: info2.configured_destination,
+            publish_destination: info2.publish_destination,
+            has_upstream: info2.has_upstream,
+            outgoing: info2.outgoing,
         });
     }
     Err("HEAD changed while loading outgoing commits — reopen Push to retry.".to_string())
@@ -532,15 +539,21 @@ where
 fn load_consistent_push_preview(git: &GitWorkspace) -> Result<PushPreviewData, String> {
     let data = load_consistent_push_preview_with(
         || git.head_branch_status_checked().map_err(|e| e.to_string()),
-        || {
-            git.outgoing_commits_with_destination()
-                .map_err(|e| e.to_string())
-        },
+        || git.push_preview_info().map_err(|e| e.to_string()),
     )?;
-    let current_dest = git
-        .resolve_push_destination(&data.branch)
+    let (current_dest, current_has_upstream) = git
+        .resolve_push_destination_with_upstream(&data.branch)
         .map_err(|e| e.to_string())?;
-    if current_dest != data.destination {
+    let current_publish = if current_dest.is_none() {
+        git.resolve_origin_publish_destination(&data.branch)
+            .map_err(|e| e.to_string())?
+    } else {
+        None
+    };
+    if current_dest != data.destination
+        || current_has_upstream != data.has_upstream
+        || current_publish != data.publish_destination
+    {
         return Err(
             "Push destination changed while loading outgoing commits — reopen Push to retry."
                 .to_string(),
@@ -846,14 +859,16 @@ pub(super) fn execute_git_job(job: GitJob) -> GitResult {
             expected_branch,
             expected_head_oid,
             expected_destination,
+            options,
         } => GitResult::NetworkFinished {
             repo_gen,
             op: "Push",
             result: git
-                .push_checked_to(
+                .push_checked_to_with_options(
                     expected_branch.as_deref(),
                     expected_head_oid.as_deref(),
                     expected_destination.as_ref(),
+                    options,
                 )
                 .map_err(|e| e.to_string()),
         },
@@ -2191,7 +2206,7 @@ impl BackgroundWorkers {
 
     pub(super) fn submit_git(&mut self, job: GitJob) -> Option<GitResult> {
         match self.submit_git_checked(job) {
-            GitSubmitOutcome::Sync(res) => Some(res),
+            GitSubmitOutcome::Sync(res) => Some(*res),
             GitSubmitOutcome::Queued | GitSubmitOutcome::Busy | GitSubmitOutcome::Disconnected => {
                 None
             }
@@ -2202,9 +2217,6 @@ impl BackgroundWorkers {
         #[cfg(test)]
         if matches!(job, GitJob::PollBranch { .. }) {
             self.branch_poll_submissions += 1;
-        }
-        if self.sync_mode {
-            return GitSubmitOutcome::Sync(execute_git_job(job));
         }
         if matches!(job, GitJob::Commit { .. }) && self.commit_pending {
             return GitSubmitOutcome::Busy;
@@ -2223,6 +2235,9 @@ impl BackgroundWorkers {
         };
         if network_meta.is_some() && self.is_git_network_in_flight() {
             return GitSubmitOutcome::Busy;
+        }
+        if self.sync_mode {
+            return GitSubmitOutcome::Sync(Box::new(execute_git_job(job)));
         }
         enum PendingTrack {
             None,

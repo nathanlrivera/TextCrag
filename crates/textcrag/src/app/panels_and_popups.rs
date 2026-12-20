@@ -125,7 +125,8 @@ impl TextCragApp {
             }
         }
 
-        let blocking_confirm = self.modals.blocking_confirm_modal_open();
+        let blocking_confirm =
+            self.modals.blocking_confirm_modal_open() || self.modals.git_error_dialog.open;
         let modal_open = modal_open_at_start || self.any_modal_open();
         if modal_open {
             crate::theme::mark_app_modal_open_this_pass(ui.ctx());
@@ -1169,6 +1170,21 @@ impl TextCragApp {
             }
             return;
         }
+        if self.modals.git_error_dialog.open {
+            self.modals.branches_popup.suspend_for_blocking_modal();
+            self.panels.project_tree.reset_file_op_modal_focus();
+            self.panels.git_log_pane.reset_ref_modal_focus();
+            self.modals.search_all.suspend_for_blocking_modal();
+            let err_out = self.modals.git_error_dialog.show(ctx, pal);
+            if let Some(copy_text) = err_out.copy_text {
+                self.sync_clipboard_push(ClipboardPayload::plain(copy_text));
+                self.runtime.status_msg = "Copied Git error output to clipboard".into();
+            }
+            if err_out.dismissed || !self.modals.git_error_dialog.open {
+                ctx.request_repaint();
+            }
+            return;
+        }
 
         // Render any orphaned tool-window modal whose owning panel is hidden so it remains
         // visible/dismissable and can never deadlock `any_modal_open()`.
@@ -1420,7 +1436,7 @@ impl TextCragApp {
             return;
         }
 
-        if self.modals.push_dialog.show(ctx, pal) {
+        if let Some(push_opts) = self.modals.push_dialog.show(ctx, pal) {
             let expected_branch = (!self.modals.push_dialog.branch.is_empty())
                 .then(|| self.modals.push_dialog.branch.clone());
             let expected_head_oid = self
@@ -1429,7 +1445,11 @@ impl TextCragApp {
                 .head_oid
                 .clone()
                 .filter(|s| !s.is_empty());
-            let expected_destination = self.modals.push_dialog.destination.clone();
+            let expected_destination = self
+                .modals
+                .push_dialog
+                .effective_destination_for(push_opts.set_upstream)
+                .cloned();
             if self.modals.push_dialog.preview_gen > 0
                 && (expected_branch.is_none()
                     || expected_head_oid.is_none()
@@ -1442,6 +1462,7 @@ impl TextCragApp {
                     expected_branch,
                     expected_head_oid,
                     expected_destination,
+                    push_opts,
                 );
             }
         }

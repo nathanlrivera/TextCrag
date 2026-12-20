@@ -9,7 +9,7 @@ mod hunk_staging;
 mod plumbing;
 
 pub use commit::{CommitFileDiff, CommitFileRawDiff};
-pub use history_and_remote::PushDestination;
+pub use history_and_remote::{PushDestination, PushOptions, PushPreviewInfo};
 pub(crate) use plumbing::validate_repo_rel_path;
 
 use crate::diff_engine::{

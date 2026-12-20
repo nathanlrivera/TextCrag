@@ -21,8 +21,8 @@ pub use git_graph::{
 };
 pub use git_repo::{
     BlameLine, BranchInfo, ChangedFileEntry, CommitFileDiff, CommitFileRawDiff, FileVcsStatus,
-    GitResetMode, GitWorkspace, HeadBranchStatus, PartialCommitFile, PushDestination, StashEntry,
-    WorkingTreeSnapshot, MAX_CHANGED_FILE_DIFF_BYTES,
+    GitResetMode, GitWorkspace, HeadBranchStatus, PartialCommitFile, PushDestination, PushOptions,
+    PushPreviewInfo, StashEntry, WorkingTreeSnapshot, MAX_CHANGED_FILE_DIFF_BYTES,
 };
 pub use merge3::{
     merge_non_overlapping_blobs, MergeRegion, MergeRegionKind, MergeResolution, ThreeWayDocument,

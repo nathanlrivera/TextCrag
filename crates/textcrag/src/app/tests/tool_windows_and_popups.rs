@@ -295,14 +295,20 @@ fn render_all_popups_and_tool_window_outcomes_end_to_end() {
     assert!(app.runtime.status_msg.contains("Dropped stash"));
     app.modals.stash_dialog.open = false;
 
-    // 16. PushDialog & UpdateProjectDialog (gracefully handle no remote!)
+    // 16. PushDialog & UpdateProjectDialog (surface Git Error dialog cleanly with no remote!)
     app.modals.push_dialog.open = true;
     assert!(click_label(&ctx, &mut app, "Push", 1400.0, 900.0));
     assert!(!app.modals.push_dialog.open);
+    assert!(app.modals.git_error_dialog.open);
+    assert!(click_label(&ctx, &mut app, "Close", 1400.0, 900.0));
+    assert!(!app.modals.git_error_dialog.open);
 
     app.modals.update_dialog.open = true;
     assert!(click_label(&ctx, &mut app, "OK", 1400.0, 900.0));
     assert!(!app.modals.update_dialog.open);
+    assert!(app.modals.git_error_dialog.open);
+    assert!(click_label(&ctx, &mut app, "Close", 1400.0, 900.0));
+    assert!(!app.modals.git_error_dialog.open);
 
     // 17. CommitPane end-to-end: modify file -> Commit via CommitPane UI!
     std::fs::write(&main_rs, "fn main() { println!(\"committed via ui\"); }\n").unwrap();

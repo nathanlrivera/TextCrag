@@ -1678,6 +1678,9 @@ impl TextCragApp {
                             self.modals.push_dialog.branch = data.branch;
                             self.modals.push_dialog.head_oid = Some(data.head_oid);
                             self.modals.push_dialog.destination = data.destination;
+                            self.modals.push_dialog.publish_destination = data.publish_destination;
+                            self.modals.push_dialog.has_upstream = data.has_upstream;
+                            self.modals.push_dialog.set_upstream = !data.has_upstream;
                             self.modals.push_dialog.outgoing = data.outgoing;
                             self.modals.push_dialog.preview_failed = false;
                             self.modals.push_dialog.preview_error = None;
@@ -1685,6 +1688,9 @@ impl TextCragApp {
                         Err(err) => {
                             self.modals.push_dialog.head_oid = None;
                             self.modals.push_dialog.destination = None;
+                            self.modals.push_dialog.publish_destination = None;
+                            self.modals.push_dialog.has_upstream = false;
+                            self.modals.push_dialog.set_upstream = false;
                             self.modals.push_dialog.outgoing.clear();
                             self.modals.push_dialog.preview_failed = true;
                             self.modals.push_dialog.preview_error = Some(err);
@@ -1766,7 +1772,14 @@ impl TextCragApp {
                         self.refresh_git_state();
                     }
                     Err(e) => {
-                        self.runtime.status_msg = format!("{op} error: {e}");
+                        let first_line = e
+                            .trim()
+                            .lines()
+                            .map(str::trim)
+                            .find(|l| !l.is_empty())
+                            .unwrap_or("Git command failed");
+                        self.runtime.status_msg = format!("{op} error: {first_line}");
+                        self.modals.git_error_dialog.show_error(op, e);
                         self.refresh_git_state();
                     }
                 }
@@ -1878,6 +1891,9 @@ impl TextCragApp {
                         self.modals.push_dialog.loading = false;
                         self.modals.push_dialog.head_oid = None;
                         self.modals.push_dialog.destination = None;
+                        self.modals.push_dialog.publish_destination = None;
+                        self.modals.push_dialog.has_upstream = false;
+                        self.modals.push_dialog.set_upstream = false;
                         self.modals.push_dialog.outgoing.clear();
                         self.modals.push_dialog.preview_failed = true;
                         self.modals.push_dialog.preview_error =
@@ -2066,6 +2082,9 @@ impl TextCragApp {
             self.modals.push_dialog.loading = false;
             self.modals.push_dialog.head_oid = None;
             self.modals.push_dialog.destination = None;
+            self.modals.push_dialog.publish_destination = None;
+            self.modals.push_dialog.has_upstream = false;
+            self.modals.push_dialog.set_upstream = false;
             self.modals.push_dialog.preview_failed = true;
             self.modals.push_dialog.preview_error = Some("No active Git repository.".into());
             return;
@@ -2079,12 +2098,15 @@ impl TextCragApp {
             git,
         };
         match self.workers.submit_git_checked(job) {
-            GitSubmitOutcome::Sync(res) => self.apply_git_result(res),
+            GitSubmitOutcome::Sync(res) => self.apply_git_result(*res),
             GitSubmitOutcome::Queued | GitSubmitOutcome::Busy => {}
             GitSubmitOutcome::Disconnected => {
                 self.modals.push_dialog.loading = false;
                 self.modals.push_dialog.head_oid = None;
                 self.modals.push_dialog.destination = None;
+                self.modals.push_dialog.publish_destination = None;
+                self.modals.push_dialog.has_upstream = false;
+                self.modals.push_dialog.set_upstream = false;
                 self.modals.push_dialog.preview_failed = true;
                 self.modals.push_dialog.preview_error = Some(
                     "Unable to load outgoing commits: background Git worker unavailable.".into(),
@@ -2219,7 +2241,7 @@ impl TextCragApp {
 
     #[cfg(test)]
     pub(super) fn request_git_push(&mut self) {
-        self.request_git_push_checked(None, None, None);
+        self.request_git_push_checked(None, None, None, crag_vcs::PushOptions::default());
     }
 
     pub(super) fn request_git_push_checked(
@@ -2227,6 +2249,7 @@ impl TextCragApp {
         expected_branch: Option<String>,
         expected_head_oid: Option<String>,
         expected_destination: Option<crag_vcs::PushDestination>,
+        options: crag_vcs::PushOptions,
     ) {
         let Some(git) = self.vcs.git.clone() else {
             return;
@@ -2242,13 +2265,14 @@ impl TextCragApp {
             expected_branch,
             expected_head_oid,
             expected_destination,
+            options,
         };
         self.dispatch_git_network_job("Push", job);
     }
 
     fn dispatch_git_network_job(&mut self, op: &'static str, job: GitJob) {
         match self.workers.submit_git_checked(job) {
-            GitSubmitOutcome::Sync(res) => self.apply_git_result(res),
+            GitSubmitOutcome::Sync(res) => self.apply_git_result(*res),
             GitSubmitOutcome::Queued => {}
             GitSubmitOutcome::Busy => {
                 self.runtime.status_msg = "Git network operation already in progress...".into();

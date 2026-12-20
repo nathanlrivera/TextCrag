@@ -321,7 +321,7 @@ fn local_bare_remote_push_fetch_pull_rebase_and_outgoing_commits() {
     assert!(ws_a.pull(false).is_err());
     assert!(ws_a.pull(true).is_err());
     // Direct run_git_network Ok path with non-empty stdout
-    let rev_out = run_git_network(dir_a.path(), &["rev-parse", "--short", "HEAD"]).unwrap();
+    let rev_out = run_git_network(dir_a.path(), ["rev-parse", "--short", "HEAD"]).unwrap();
     assert!(!rev_out.trim().is_empty());
 
     // Detached HEAD -> outgoing_commits returns Err

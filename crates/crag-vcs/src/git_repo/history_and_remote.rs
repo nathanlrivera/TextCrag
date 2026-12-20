@@ -11,9 +11,52 @@ use crate::error::{VcsError, VcsResult};
 use crate::git_cli::{extract_cli_error, run_git_raw, run_git_stdout, run_git_text};
 use crate::git_graph::{parse_log_records, CommitGraphRow};
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 use time::OffsetDateTime;
+
+/// Options controlling optional flags passed to `git push`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PushOptions {
+    pub set_upstream: bool,
+    pub push_tags: bool,
+    pub force_with_lease: bool,
+}
+
+/// Resolved push preview state distinguishing an already-configured destination from a
+/// fallback `origin/<branch>` publish target for untracked branches.
+#[derive(Debug, Clone, Default)]
+pub struct PushPreviewInfo {
+    pub configured_destination: Option<PushDestination>,
+    pub publish_destination: Option<PushDestination>,
+    pub has_upstream: bool,
+    pub outgoing: Vec<CommitGraphRow>,
+}
+
+pub(super) struct PushTarget<'a> {
+    pub(super) remote: &'a str,
+    pub(super) refspec: String,
+}
+
+pub(super) fn build_push_args(opts: PushOptions, target: Option<&PushTarget<'_>>) -> Vec<String> {
+    let mut args = vec!["push".to_string()];
+    if opts.set_upstream {
+        args.push("-u".to_string());
+    }
+    if opts.push_tags {
+        args.push("--tags".to_string());
+    }
+    if opts.force_with_lease {
+        args.push("--force-with-lease".to_string());
+    }
+    if let Some(t) = target {
+        args.push("--".to_string());
+        args.push(t.remote.to_string());
+        args.push(t.refspec.clone());
+    }
+    args
+}
 
 /// Resolved target remote, full destination branch ref (`refs/heads/...`), and exact raw
 /// effective push URL bytes (`git remote get-url --push --all`) for a branch push.
@@ -314,14 +357,13 @@ impl GitWorkspace {
         ))
     }
 
-    /// Resolves the configured push destination `(remote, remote_ref)` for `branch_name` using
-    /// `branch.<name>.pushRemote`, then `remote.pushDefault`, then `branch.<name>.remote` +
-    /// `branch.<name>.merge`. Returns `Ok(None)` when no upstream tracking branch or push remote
-    /// is configured, and propagates real `git config` errors.
-    pub fn resolve_push_destination(
+    /// Resolves the configured push destination `(remote, remote_ref)` for `branch_name` along
+    /// with whether the branch currently has an upstream tracking branch configured
+    /// (`branch.<name>.remote` + `branch.<name>.merge`).
+    pub fn resolve_push_destination_with_upstream(
         &self,
         branch_name: &str,
-    ) -> VcsResult<Option<PushDestination>> {
+    ) -> VcsResult<(Option<PushDestination>, bool)> {
         self.ensure_valid_worktree()?;
         if branch_name.trim().is_empty() {
             return Err(VcsError::Message(
@@ -347,6 +389,7 @@ impl GitWorkspace {
         let push_default_remote = get_cfg("remote.pushDefault")?;
         let track_remote = get_cfg(&format!("branch.{branch_name}.remote"))?;
         let merge_ref = get_cfg(&format!("branch.{branch_name}.merge"))?;
+        let has_upstream = !track_remote.is_empty() && merge_ref.starts_with("refs/heads/");
         let remote = if !branch_push_remote.is_empty() {
             branch_push_remote.as_str()
         } else if !push_default_remote.is_empty() {
@@ -356,21 +399,67 @@ impl GitWorkspace {
         };
         if !remote.is_empty() && remote == track_remote && merge_ref.starts_with("refs/heads/") {
             let push_urls = self.resolve_effective_push_urls(remote)?;
-            return Ok(Some(PushDestination {
-                remote: remote.to_string(),
-                remote_ref: merge_ref,
-                push_urls,
-            }));
+            return Ok((
+                Some(PushDestination {
+                    remote: remote.to_string(),
+                    remote_ref: merge_ref,
+                    push_urls,
+                }),
+                has_upstream,
+            ));
         }
         if !branch_push_remote.is_empty() || !push_default_remote.is_empty() {
             let push_urls = self.resolve_effective_push_urls(remote)?;
-            return Ok(Some(PushDestination {
-                remote: remote.to_string(),
-                remote_ref: format!("refs/heads/{branch_name}"),
-                push_urls,
-            }));
+            return Ok((
+                Some(PushDestination {
+                    remote: remote.to_string(),
+                    remote_ref: format!("refs/heads/{branch_name}"),
+                    push_urls,
+                }),
+                has_upstream,
+            ));
         }
-        Ok(None)
+        Ok((None, has_upstream))
+    }
+
+    /// Resolves the configured push destination `(remote, remote_ref)` for `branch_name` using
+    /// `branch.<name>.pushRemote`, then `remote.pushDefault`, then `branch.<name>.remote` +
+    /// `branch.<name>.merge`. Returns `Ok(None)` when no upstream tracking branch or push remote
+    /// is configured, and propagates real `git config` errors.
+    pub fn resolve_push_destination(
+        &self,
+        branch_name: &str,
+    ) -> VcsResult<Option<PushDestination>> {
+        self.resolve_push_destination_with_upstream(branch_name)
+            .map(|(dest, _)| dest)
+    }
+
+    /// Resolves the fallback `origin/<branch>` destination for publishing an untracked local
+    /// branch. Returns `Ok(None)` when no `origin` remote URL is configured.
+    pub fn resolve_origin_publish_destination(
+        &self,
+        branch_name: &str,
+    ) -> VcsResult<Option<PushDestination>> {
+        self.ensure_valid_worktree()?;
+        if branch_name.trim().is_empty() {
+            return Err(VcsError::Message(
+                "Push aborted: unable to determine current branch".to_string(),
+            ));
+        }
+        let cfg_out = run_git_raw(&self.workdir, ["config", "--null", "--list"], None)?;
+        if !cfg_out.status.success() {
+            return Err(VcsError::Git(extract_cli_error(&cfg_out)));
+        }
+        let parsed = parse_null_push_url_config(&cfg_out.stdout, "origin")?;
+        if parsed.raw_pushurls.is_empty() && parsed.raw_urls.is_empty() {
+            return Ok(None);
+        }
+        let push_urls = self.resolve_effective_push_urls("origin")?;
+        Ok(Some(PushDestination {
+            remote: "origin".to_string(),
+            remote_ref: format!("refs/heads/{branch_name}"),
+            push_urls,
+        }))
     }
 
     fn resolve_effective_push_urls(&self, remote: &str) -> VcsResult<Vec<Vec<u8>>> {
@@ -505,25 +594,11 @@ impl GitWorkspace {
             })
     }
 
-    /// Outgoing commits ahead of the resolved push destination, paired with that destination
-    /// (for the Push Preview dialog). When no upstream or push remote is configured yet, returns
-    /// `(None, commits)` listing up to 100 commits reachable from `HEAD`.
-    pub fn outgoing_commits_with_destination(
+    fn outgoing_commits_for_destination(
         &self,
-    ) -> VcsResult<(Option<PushDestination>, Vec<CommitGraphRow>)> {
-        self.ensure_valid_worktree()?;
-        run_git_text(&self.workdir, ["rev-parse", "--verify", "HEAD"])?;
-        let branch_raw = run_git_text(&self.workdir, ["symbolic-ref", "--short", "-q", "HEAD"])
-            .map_err(|_| VcsError::from("Detached HEAD has no local branch"))?;
-        let branch_name = branch_raw.trim();
-        if branch_name.is_empty() {
-            return Err(VcsError::from("Detached HEAD has no local branch"));
-        }
-
-        let dest = self.resolve_push_destination(branch_name)?;
-        let base_oid = dest
-            .as_ref()
-            .and_then(|d| self.resolve_destination_base_oid(d));
+        dest: Option<&PushDestination>,
+    ) -> VcsResult<Vec<CommitGraphRow>> {
+        let base_oid = dest.and_then(|d| self.resolve_destination_base_oid(d));
         let range = base_oid.map_or_else(|| "HEAD".to_string(), |u| format!("{u}..HEAD"));
         let raw_log = run_git_text(
             &self.workdir,
@@ -536,7 +611,7 @@ impl GitWorkspace {
             ],
         )?;
 
-        let out = parse_log_records(&raw_log)
+        Ok(parse_log_records(&raw_log)
             .into_iter()
             .map(|c| CommitGraphRow {
                 short_oid: c.oid.chars().take(7).collect(),
@@ -553,7 +628,54 @@ impl GitWorkspace {
                 edges: Vec::new(),
                 refs: Vec::new(),
             })
-            .collect();
+            .collect())
+    }
+
+    fn current_push_branch(&self) -> VcsResult<String> {
+        self.ensure_valid_worktree()?;
+        run_git_text(&self.workdir, ["rev-parse", "--verify", "HEAD"])?;
+        let branch_raw = run_git_text(&self.workdir, ["symbolic-ref", "--short", "-q", "HEAD"])
+            .map_err(|_| VcsError::from("Detached HEAD has no local branch"))?;
+        let branch_name = branch_raw.trim();
+        if branch_name.is_empty() {
+            return Err(VcsError::from("Detached HEAD has no local branch"));
+        }
+        Ok(branch_name.to_string())
+    }
+
+    /// Loads full Push dialog preview information, including any configured destination,
+    /// whether the branch tracks an upstream, and a fallback `origin/<branch>` publish target.
+    pub fn push_preview_info(&self) -> VcsResult<PushPreviewInfo> {
+        let branch_name = self.current_push_branch()?;
+        let (configured_destination, has_upstream) =
+            self.resolve_push_destination_with_upstream(&branch_name)?;
+        let publish_destination = if configured_destination.is_none() {
+            self.resolve_origin_publish_destination(&branch_name)?
+        } else {
+            None
+        };
+        let outgoing = self.outgoing_commits_for_destination(
+            configured_destination
+                .as_ref()
+                .or(publish_destination.as_ref()),
+        )?;
+        Ok(PushPreviewInfo {
+            configured_destination,
+            publish_destination,
+            has_upstream,
+            outgoing,
+        })
+    }
+
+    /// Outgoing commits ahead of the resolved push destination, paired with that destination
+    /// (for the Push Preview dialog). When no upstream or push remote is configured yet, returns
+    /// `(None, commits)` listing up to 100 commits reachable from `HEAD`.
+    pub fn outgoing_commits_with_destination(
+        &self,
+    ) -> VcsResult<(Option<PushDestination>, Vec<CommitGraphRow>)> {
+        let branch_name = self.current_push_branch()?;
+        let dest = self.resolve_push_destination(&branch_name)?;
+        let out = self.outgoing_commits_for_destination(dest.as_ref())?;
         Ok((dest, out))
     }
 
@@ -565,28 +687,33 @@ impl GitWorkspace {
 
     pub fn fetch(&self) -> VcsResult<String> {
         self.ensure_valid_worktree()?;
-        run_git_network(&self.workdir, &["fetch", "--all", "--prune"])
+        run_git_network(&self.workdir, ["fetch", "--all", "--prune"])
     }
 
     pub fn pull(&self, rebase: bool) -> VcsResult<String> {
         self.ensure_valid_worktree()?;
         if rebase {
-            run_git_network(&self.workdir, &["pull", "--rebase"])
+            run_git_network(&self.workdir, ["pull", "--rebase"])
         } else {
-            run_git_network(&self.workdir, &["pull", "--no-rebase"])
+            run_git_network(&self.workdir, ["pull", "--no-rebase"])
         }
     }
 
-    /// Pushes the current branch after verifying the worktree is still valid. When any of
-    /// `expected_branch`, `expected_head_oid`, or `expected_destination` is supplied, validates
-    /// `HEAD`, the named local branch tip, and the resolved push destination (never falling back
-    /// to unqualified `git push`), and pushes the exact `<oid>:<dest_ref>` refspec. Unqualified
-    /// `git push` is retained only when callers supply `(None, None, None)`.
-    pub fn push_checked_to(
+    /// Pushes the current branch with optional `-u`, `--tags`, and `--force-with-lease` flags
+    /// after verifying the worktree is still valid. When any of `expected_branch`,
+    /// `expected_head_oid`, or `expected_destination` is supplied, validates `HEAD`, the named
+    /// local branch tip, and the resolved push destination (allowing `origin/<branch>` when
+    /// `options.set_upstream` is `true` and no destination is configured yet).
+    ///
+    /// When `options.set_upstream` is `true`, uses `refs/heads/<branch>:<dest_ref>` because
+    /// `git push -u` only configures upstream tracking when the source ref starts with
+    /// `refs/heads/`. Otherwise pins the exact `<oid>:<dest_ref>` refspec.
+    pub fn push_checked_to_with_options(
         &self,
         expected_branch: Option<&str>,
         expected_head_oid: Option<&str>,
         expected_destination: Option<&PushDestination>,
+        options: PushOptions,
     ) -> VcsResult<String> {
         self.ensure_valid_worktree()?;
         if expected_branch.is_some()
@@ -640,10 +767,20 @@ impl GitWorkspace {
                         .to_string(),
                 ));
             }
-            let Some(cur_dest) = self.resolve_push_destination(branch_name)? else {
-                return Err(VcsError::Message(format!(
-                    "Push aborted: branch '{branch_name}' has no configured upstream tracking branch or push remote"
-                )));
+            let cur_dest = match self.resolve_push_destination(branch_name)? {
+                Some(dest) => dest,
+                None if options.set_upstream => self
+                    .resolve_origin_publish_destination(branch_name)?
+                    .ok_or_else(|| {
+                        VcsError::Message(
+                            "Push aborted: remote 'origin' is not configured".to_string(),
+                        )
+                    })?,
+                None => {
+                    return Err(VcsError::Message(format!(
+                        "Push aborted: branch '{branch_name}' has no configured upstream tracking branch or push remote"
+                    )));
+                }
             };
             if let Some(exp_dest) = expected_destination {
                 if exp_dest.remote.is_empty()
@@ -681,10 +818,64 @@ impl GitWorkspace {
                     return Err(VcsError::Message(msg));
                 }
             }
-            let refspec = format!("{oid}:{}", cur_dest.remote_ref);
-            return run_git_network(&self.workdir, &["push", "--", &cur_dest.remote, &refspec]);
+            let refspec = if options.set_upstream {
+                format!("refs/heads/{branch_name}:{}", cur_dest.remote_ref)
+            } else {
+                format!("{oid}:{}", cur_dest.remote_ref)
+            };
+            let args = build_push_args(
+                options,
+                Some(&PushTarget {
+                    remote: &cur_dest.remote,
+                    refspec,
+                }),
+            );
+            return run_git_network(&self.workdir, &args);
         }
-        run_git_network(&self.workdir, &["push"])
+        if options.set_upstream {
+            let cur = self.head_branch_status_checked()?;
+            if cur.detached {
+                return Err(VcsError::Message(
+                    "Push aborted: repository is on a detached HEAD — switch to a local branch first"
+                        .to_string(),
+                ));
+            }
+            if cur.head_oid.is_none() || cur.branch.is_empty() {
+                return Err(VcsError::Message(
+                    "Push aborted: cannot push an unborn branch with no commits".to_string(),
+                ));
+            }
+            let (remote, remote_ref) = match self.resolve_push_destination(&cur.branch)? {
+                Some(dest) => (dest.remote, dest.remote_ref),
+                None => ("origin".to_string(), format!("refs/heads/{}", cur.branch)),
+            };
+            let refspec = format!("refs/heads/{}:{remote_ref}", cur.branch);
+            let args = build_push_args(
+                options,
+                Some(&PushTarget {
+                    remote: &remote,
+                    refspec,
+                }),
+            );
+            return run_git_network(&self.workdir, &args);
+        }
+        let args = build_push_args(options, None);
+        run_git_network(&self.workdir, &args)
+    }
+
+    /// Convenience wrapper around [`Self::push_checked_to_with_options`] with default options.
+    pub fn push_checked_to(
+        &self,
+        expected_branch: Option<&str>,
+        expected_head_oid: Option<&str>,
+        expected_destination: Option<&PushDestination>,
+    ) -> VcsResult<String> {
+        self.push_checked_to_with_options(
+            expected_branch,
+            expected_head_oid,
+            expected_destination,
+            PushOptions::default(),
+        )
     }
 
     /// Convenience wrapper around [`Self::push_checked_to`] without an expected destination.
@@ -696,8 +887,12 @@ impl GitWorkspace {
         self.push_checked_to(expected_branch, expected_head_oid, None)
     }
 
+    pub fn push_with_options(&self, options: PushOptions) -> VcsResult<String> {
+        self.push_checked_to_with_options(None, None, None, options)
+    }
+
     pub fn push(&self) -> VcsResult<String> {
-        self.push_checked(None, None)
+        self.push_with_options(PushOptions::default())
     }
 }
 
@@ -853,21 +1048,42 @@ fn project_blame_to_working(
     out
 }
 
-pub(super) fn run_git_network(workdir: &Path, args: &[&str]) -> VcsResult<String> {
+pub(super) fn format_network_error(
+    status: std::process::ExitStatus,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> String {
+    let stdout_str = String::from_utf8_lossy(stdout);
+    let stderr_str = String::from_utf8_lossy(stderr);
+    let err_trimmed = stderr_str.trim();
+    let out_trimmed = stdout_str.trim();
+    match (err_trimmed.is_empty(), out_trimmed.is_empty()) {
+        (false, false) => format!("{err_trimmed}\n{out_trimmed}"),
+        (false, true) => err_trimmed.to_string(),
+        (true, false) => out_trimmed.to_string(),
+        (true, true) => format!("git exited with status {status}"),
+    }
+}
+
+pub(super) fn run_git_network<I, S>(workdir: &Path, args: I) -> VcsResult<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let output = run_git_raw(workdir, args, None)?;
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     if output.status.success() {
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
         Ok(if stdout.trim().is_empty() {
             stderr
         } else {
             stdout
         })
     } else {
-        Err(VcsError::Message(if stderr.trim().is_empty() {
-            stdout
-        } else {
-            stderr
-        }))
+        Err(VcsError::Message(format_network_error(
+            output.status,
+            &output.stdout,
+            &output.stderr,
+        )))
     }
 }

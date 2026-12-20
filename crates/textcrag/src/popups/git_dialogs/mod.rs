@@ -1,8 +1,9 @@
 //! Git Popups & Dialogs:
 //! - Git Branches Popup with Quick Filter (*Checkout*, *New Branch*, *Merge*, *Delete*)
-//! - Push Dialog with Outgoing Commits Preview
+//! - Push Dialog with Outgoing Commits Preview and Push Options
 //! - Pull Dialog (Merge vs Rebase)
 //! - Stash / Unstash Dialog
+//! - Git Error Dialog with full multi-line CLI output
 
 mod branches;
 mod model;
@@ -13,10 +14,10 @@ pub(crate) use branches::BranchesPopup;
 #[cfg(test)]
 use model::BranchTreeModel;
 
-use crate::popups::code_popups::dialog_frame;
+use crate::popups::code_popups::{dialog_frame, paint_modal_footer, ModalDialog};
 use crate::theme::{dialog_button, paint_list_row_bg, paint_modal_scrim, ThemePalette};
 use crate::widgets::icons::{paint_icon, UiIcon};
-use crag_vcs::{CommitGraphRow, PushDestination, StashEntry};
+use crag_vcs::{CommitGraphRow, PushDestination, PushOptions, StashEntry};
 use egui::{Color32, FontId, Key, Margin, Pos2, Rect, Sense, Stroke, Vec2};
 
 #[derive(Debug, Default)]
@@ -25,6 +26,11 @@ pub(crate) struct PushDialog {
     pub(crate) branch: String,
     pub(crate) head_oid: Option<String>,
     pub(crate) destination: Option<PushDestination>,
+    pub(crate) publish_destination: Option<PushDestination>,
+    pub(crate) has_upstream: bool,
+    pub(crate) set_upstream: bool,
+    pub(crate) push_tags: bool,
+    pub(crate) force_with_lease: bool,
     pub(crate) outgoing: Vec<CommitGraphRow>,
     pub(crate) loading: bool,
     pub(crate) preview_failed: bool,
@@ -39,6 +45,10 @@ impl PushDialog {
         self.branch = branch_hint;
         self.head_oid = None;
         self.destination = None;
+        self.publish_destination = None;
+        self.has_upstream = false;
+        self.set_upstream = false;
+        self.force_with_lease = false;
         self.outgoing.clear();
         self.loading = true;
         self.preview_failed = false;
@@ -46,9 +56,47 @@ impl PushDialog {
         self.preview_gen = preview_gen;
     }
 
+    /// Closes the Push dialog and resets `force_with_lease` so force-push never persists.
+    pub(crate) fn close(&mut self) {
+        self.open = false;
+        self.force_with_lease = false;
+    }
+
+    /// Resets all cached Push dialog state when closing a project or detaching a repository.
+    pub(crate) fn clear_for_project_close(&mut self) {
+        self.open = false;
+        self.branch.clear();
+        self.head_oid = None;
+        self.destination = None;
+        self.publish_destination = None;
+        self.has_upstream = false;
+        self.set_upstream = false;
+        self.push_tags = false;
+        self.force_with_lease = false;
+        self.preview_gen = 0;
+        self.outgoing.clear();
+        self.loading = false;
+        self.preview_failed = false;
+        self.preview_error = None;
+    }
+
+    /// Resolves the destination that would be pushed when `set_upstream` has the given value.
+    pub(crate) fn effective_destination_for(&self, set_upstream: bool) -> Option<&PushDestination> {
+        self.destination.as_ref().or_else(|| {
+            set_upstream
+                .then_some(self.publish_destination.as_ref())
+                .flatten()
+        })
+    }
+
+    /// Resolves the active push destination based on the current `set_upstream` checkbox state.
+    pub(crate) fn effective_destination(&self) -> Option<&PushDestination> {
+        self.effective_destination_for(self.set_upstream)
+    }
+
     /// Returns `true` only when Push confirmation is safe: not loading, no preview error, and
     /// (for all dialogs opened via [`Self::begin_loading`] with `preview_gen > 0`) a verified
-    /// non-empty branch name and `HEAD` commit OID.
+    /// non-empty branch name, `HEAD` commit OID, and effective push destination.
     pub(crate) fn can_confirm(&self) -> bool {
         if self.loading || self.preview_failed || self.preview_error.is_some() {
             return false;
@@ -56,17 +104,18 @@ impl PushDialog {
         if self.preview_gen > 0 {
             return !self.branch.is_empty()
                 && self.head_oid.as_deref().is_some_and(|oid| !oid.is_empty())
-                && self.destination.is_some();
+                && self.effective_destination().is_some();
         }
         true
     }
 
-    /// Returns `true` if user confirmed Push.
-    pub(crate) fn show(&mut self, ctx: &egui::Context, pal: &ThemePalette) -> bool {
+    /// Returns `Some(options)` if user confirmed Push.
+    pub(crate) fn show(&mut self, ctx: &egui::Context, pal: &ThemePalette) -> Option<PushOptions> {
         if !self.open {
-            return false;
+            self.force_with_lease = false;
+            return None;
         }
-        let mut do_push = false;
+        let mut confirmed: Option<PushOptions> = None;
         let mut close = false;
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             close = true;
@@ -101,7 +150,7 @@ impl PushDialog {
                             .strong()
                             .color(pal.text_accent),
                     );
-                    if let Some(ref dest) = self.destination {
+                    if let Some(dest) = self.effective_destination() {
                         let target = if dest.remote == "." {
                             format!("→ {}", dest.short_branch())
                         } else {
@@ -117,15 +166,18 @@ impl PushDialog {
                 if !self.loading
                     && !self.preview_failed
                     && self.preview_gen > 0
-                    && self.destination.is_none()
+                    && self.effective_destination().is_none()
                 {
+                    let hint = if self.publish_destination.is_some() {
+                        "No upstream tracking branch configured — check 'Set upstream (-u)' to publish to origin/<branch>."
+                    } else {
+                        "No upstream tracking branch or 'origin' remote configured."
+                    };
                     ui.add_space(4.0);
                     ui.label(
-                        egui::RichText::new(
-                            "No upstream tracking branch or push remote configured.",
-                        )
-                        .size(pal.m.font_sm)
-                        .color(pal.warn_color),
+                        egui::RichText::new(hint)
+                            .size(pal.m.font_sm)
+                            .color(pal.warn_color),
                     );
                 }
                 ui.add_space(8.0);
@@ -227,6 +279,29 @@ impl PushDialog {
                             });
                         }
                     });
+                ui.add_space(8.0);
+                ui.add_enabled_ui(!self.loading, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 14.0;
+                        ui.checkbox(&mut self.set_upstream, "Set upstream (-u)")
+                            .on_hover_text(
+                                "Set upstream tracking branch (auto-targets origin/<branch> when untracked)",
+                            );
+                        ui.checkbox(&mut self.push_tags, "Push tags").on_hover_text(
+                            "Push all local tags alongside the branch (git push --tags)",
+                        );
+                        let force_label = if self.force_with_lease {
+                            egui::RichText::new("Force (--force-with-lease)")
+                                .color(pal.warn_color)
+                        } else {
+                            egui::RichText::new("Force (--force-with-lease)")
+                        };
+                        ui.checkbox(&mut self.force_with_lease, force_label)
+                            .on_hover_text(
+                                "Safely overwrite remote history only if the remote tip has not moved (resets on dialog close)",
+                            );
+                    });
+                });
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -235,7 +310,11 @@ impl PushDialog {
                         ui.add_enabled_ui(can_push, |ui| {
                             let push_clicked = dialog_button(ui, "Push", true, pal).clicked();
                             if can_push && push_clicked {
-                                do_push = true;
+                                confirmed = Some(PushOptions {
+                                    set_upstream: self.set_upstream,
+                                    push_tags: self.push_tags,
+                                    force_with_lease: self.force_with_lease,
+                                });
                                 close = true;
                             }
                         });
@@ -246,11 +325,120 @@ impl PushDialog {
                 });
             });
         if close {
-            self.open = false;
+            self.close();
             crate::theme::clear_egui_focus(ctx);
             ctx.request_repaint();
         }
-        do_push
+        confirmed
+    }
+}
+
+/// Outcome returned by a single frame of [`GitErrorDialog::show`].
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct GitErrorOutcome {
+    pub(crate) copy_text: Option<String>,
+    pub(crate) dismissed: bool,
+}
+
+/// Dismissible modal displaying the full multi-line Git CLI error output from a failed operation.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct GitErrorDialog {
+    pub(crate) open: bool,
+    pub(crate) operation: String,
+    pub(crate) details: String,
+}
+
+impl GitErrorDialog {
+    /// Opens the error dialog with normalized LF line endings while preserving full multi-line output.
+    pub(crate) fn show_error(&mut self, operation: impl Into<String>, details: impl Into<String>) {
+        let raw = details.into();
+        let normalized = crag_core::normalize_to_lf(&raw)
+            .trim_end_matches('\n')
+            .to_string();
+        self.open = true;
+        self.operation = operation.into();
+        self.details = normalized;
+    }
+
+    /// Closes the error dialog and clears stored operation/output text.
+    pub(crate) fn clear(&mut self) {
+        self.open = false;
+        self.operation.clear();
+        self.details.clear();
+    }
+
+    /// Renders the Git Error modal when open and returns copy/dismiss actions for this frame.
+    pub(crate) fn show(&mut self, ctx: &egui::Context, pal: &ThemePalette) -> GitErrorOutcome {
+        let mut out = GitErrorOutcome::default();
+        if !self.open {
+            return out;
+        }
+        let heading = if self.operation.trim().is_empty() {
+            "Git operation failed".to_string()
+        } else {
+            format!("Git {} failed", self.operation.trim())
+        };
+        let body_text = if self.details.trim().is_empty() {
+            "Git command failed with no output."
+        } else {
+            self.details.as_str()
+        };
+        let safe_screen = ctx.content_rect().shrink(12.0);
+        let max_h = (260.0 * pal.m.scale).min(safe_screen.height() * 0.45);
+        let mut clicked_close = false;
+        let mut clicked_copy = false;
+
+        let outcome =
+            ModalDialog::new("git_error_dialog", "Git Error", 560.0).show(ctx, pal, |ui| {
+                ui.label(
+                    egui::RichText::new(&heading)
+                        .size(pal.m.font_md)
+                        .strong()
+                        .color(pal.error_color),
+                );
+                ui.add_space(8.0);
+                egui::Frame::NONE
+                    .fill(pal.editor_bg)
+                    .stroke(Stroke::new(1.0_f32, pal.border_dark))
+                    .inner_margin(Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        egui::ScrollArea::vertical()
+                            .id_salt("git_error_details_scroll")
+                            .max_height(max_h)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(body_text)
+                                            .font(FontId::monospace(pal.m.font_sm))
+                                            .color(pal.text_primary),
+                                    )
+                                    .wrap()
+                                    .selectable(true),
+                                );
+                            });
+                    });
+                paint_modal_footer(ui, |ui| {
+                    if dialog_button(ui, "Close", true, pal).clicked() {
+                        clicked_close = true;
+                    }
+                    if dialog_button(ui, "Copy Error", false, pal).clicked() {
+                        clicked_copy = true;
+                    }
+                });
+            });
+
+        if clicked_copy {
+            out.copy_text = Some(body_text.to_string());
+        }
+        if outcome.dismissed || clicked_close {
+            self.clear();
+            out.dismissed = true;
+            crate::theme::clear_egui_focus(ctx);
+            ctx.request_repaint();
+        }
+        out
     }
 }
 

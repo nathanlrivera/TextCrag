@@ -268,12 +268,12 @@ fn push_dialog_empty_nonempty_push_cancel_and_escape() {
     let pal = test_pal();
     let mut dlg = PushDialog::default();
 
-    // Closed returns false
-    let mut pushed = false;
+    // Closed returns None
+    let mut pushed = None;
     let _ = crate::test_support::discard_textures(
         ctx.run_pass(raw(vec![]), |ctx| pushed = dlg.show(ctx, &pal)),
     );
-    assert!(!pushed);
+    assert!(pushed.is_none());
 
     // Empty outgoing commits + Cancel
     dlg.open = true;
@@ -285,7 +285,7 @@ fn push_dialog_empty_nonempty_push_cancel_and_escape() {
         crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(cancel_pos)), |ctx| {
             pushed = dlg.show(ctx, &pal);
         }));
-    assert!(!pushed);
+    assert!(pushed.is_none());
     assert!(!dlg.open);
 
     // Non-empty outgoing commits + hover + Push
@@ -317,7 +317,7 @@ fn push_dialog_empty_nonempty_push_cancel_and_escape() {
     let _ = crate::test_support::discard_textures(
         ctx.run_pass(raw(click_evs(push_pos)), |ctx| pushed = dlg.show(ctx, &pal)),
     );
-    assert!(pushed);
+    assert_eq!(pushed, Some(PushOptions::default()));
     assert!(!dlg.open);
 
     // Escape closes
@@ -328,7 +328,7 @@ fn push_dialog_empty_nonempty_push_cancel_and_escape() {
             pushed = dlg.show(ctx, &pal);
         },
     ));
-    assert!(!pushed);
+    assert!(pushed.is_none());
     assert!(!dlg.open);
 }
 
@@ -1005,4 +1005,189 @@ fn branches_popup_outside_click_closes_only_open_submenu_first() {
         !popup.open,
         "Second outside click (with no submenu open) must dismiss BranchesPopup"
     );
+}
+
+#[test]
+fn push_dialog_options_publish_target_and_force_reset_on_close() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = test_pal();
+    let pub_dest = PushDestination {
+        remote: "origin".into(),
+        remote_ref: "refs/heads/feat/new".into(),
+        push_urls: vec![b"/virtual/origin.git".to_vec()],
+    };
+
+    // 1. Untracked branch with publish_destination: auto-checked `set_upstream`, shows origin/<branch>,
+    //    no remote selector dropdown, unchecking disables Push and shows hint.
+    let mut dlg = PushDialog {
+        open: true,
+        branch: "feat/new".into(),
+        head_oid: Some("1234567890abcdef".into()),
+        destination: None,
+        publish_destination: Some(pub_dest.clone()),
+        has_upstream: false,
+        set_upstream: true,
+        preview_gen: 1,
+        ..PushDialog::default()
+    };
+    let (f_pub, _) = settle(&ctx, |c| dlg.show(c, &pal));
+    assert!(find_text(&f_pub, "→ origin/feat/new").is_some());
+    assert!(find_text(&f_pub, "Set upstream (-u)").is_some());
+    assert!(find_text(&f_pub, "Push tags").is_some());
+    assert!(find_text(&f_pub, "Force (--force-with-lease)").is_some());
+    assert!(find_text(&f_pub, "Remote:").is_none());
+    assert!(dlg.can_confirm());
+
+    // Unchecking `Set upstream (-u)` disables Push and shows the publish hint.
+    let u_pos = find_exact_text(&f_pub, "Set upstream (-u)").expect("Set upstream checkbox");
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(u_pos)), |c| {
+        let _ = dlg.show(c, &pal);
+    }));
+    assert!(!dlg.set_upstream);
+    assert!(!dlg.can_confirm());
+    let (f_disabled, _) = settle(&ctx, |c| dlg.show(c, &pal));
+    assert!(find_text(&f_disabled, "check 'Set upstream (-u)'").is_some());
+
+    // Re-check all three options and confirm Push -> returns all flags true and resets force_with_lease.
+    for lbl in [
+        "Set upstream (-u)",
+        "Push tags",
+        "Force (--force-with-lease)",
+    ] {
+        let (frame, _) = settle(&ctx, |c| dlg.show(c, &pal));
+        let pos = find_exact_text(&frame, lbl).expect(lbl);
+        let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(pos)), |c| {
+            let _ = dlg.show(c, &pal);
+        }));
+    }
+    assert!(dlg.set_upstream && dlg.push_tags && dlg.force_with_lease);
+    assert!(dlg.can_confirm());
+
+    let (f_ready, _) = settle(&ctx, |c| dlg.show(c, &pal));
+    let push_pos = find_exact_text(&f_ready, "Push").expect("Push button");
+    let mut confirmed = None;
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(push_pos)), |c| {
+        confirmed = dlg.show(c, &pal);
+    }));
+    assert_eq!(
+        confirmed,
+        Some(PushOptions {
+            set_upstream: true,
+            push_tags: true,
+            force_with_lease: true,
+        })
+    );
+    assert!(!dlg.open);
+    assert!(
+        !dlg.force_with_lease,
+        "Force (--force-with-lease) must reset after confirming Push"
+    );
+
+    // 2. Tracked branch leaves `set_upstream` unchecked; Cancel resets `force_with_lease`.
+    dlg.open = true;
+    dlg.destination = Some(pub_dest);
+    dlg.publish_destination = None;
+    dlg.has_upstream = true;
+    dlg.set_upstream = false;
+    dlg.force_with_lease = true;
+    let (f_cancel, _) = settle(&ctx, |c| dlg.show(c, &pal));
+    let cancel_pos = find_exact_text(&f_cancel, "Cancel").expect("Cancel button");
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(cancel_pos)), |c| {
+        confirmed = dlg.show(c, &pal);
+    }));
+    assert!(confirmed.is_none());
+    assert!(!dlg.open);
+    assert!(
+        !dlg.force_with_lease,
+        "Force (--force-with-lease) must reset on Cancel"
+    );
+
+    // 3. Escape resets `force_with_lease`.
+    dlg.open = true;
+    dlg.force_with_lease = true;
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(vec![key_ev(Key::Escape)]), |c| {
+            confirmed = dlg.show(c, &pal);
+        }));
+    assert!(confirmed.is_none());
+    assert!(!dlg.open);
+    assert!(
+        !dlg.force_with_lease,
+        "Force (--force-with-lease) must reset on Escape"
+    );
+
+    // 4. Programmatic close() resets `force_with_lease`.
+    dlg.open = true;
+    dlg.force_with_lease = true;
+    dlg.close();
+    assert!(!dlg.open);
+    assert!(!dlg.force_with_lease);
+}
+
+#[test]
+fn git_error_dialog_displays_multiline_output_copies_and_dismisses() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = test_pal();
+    let mut dlg = GitErrorDialog::default();
+    let raw_err = "To https://example.com/repo.git\r\n ! [rejected] main -> main (non-fast-forward)\r\nhint: Updates were rejected.\n\n";
+    let expected = "To https://example.com/repo.git\n ! [rejected] main -> main (non-fast-forward)\nhint: Updates were rejected.";
+    dlg.show_error("Push", raw_err);
+    assert!(dlg.open);
+    assert_eq!(dlg.details, expected);
+
+    let (f_err, _) = settle(&ctx, |c| dlg.show(c, &pal));
+    assert!(find_text(&f_err, "Git Error").is_some());
+    assert!(find_text(&f_err, "Git Push failed").is_some());
+    assert!(find_text(&f_err, "non-fast-forward").is_some());
+    assert!(find_text(&f_err, "Updates were rejected").is_some());
+
+    // Copy Error returns full multi-line text without closing the modal.
+    let copy_pos = find_exact_text(&f_err, "Copy Error").expect("Copy Error button");
+    let mut out = GitErrorOutcome::default();
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(copy_pos)), |c| {
+        out = dlg.show(c, &pal);
+    }));
+    assert_eq!(out.copy_text.as_deref(), Some(expected));
+    assert!(!out.dismissed);
+    assert!(dlg.open);
+
+    // Close button dismisses and clears stored text.
+    let close_pos = find_exact_text(&f_err, "Close").expect("Close button");
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(close_pos)), |c| {
+        out = dlg.show(c, &pal);
+    }));
+    assert!(out.dismissed);
+    assert!(!dlg.open);
+    assert!(dlg.operation.is_empty());
+    assert!(dlg.details.is_empty());
+
+    // Escape dismisses and clears.
+    dlg.show_error("Fetch", "fatal: could not read from remote");
+    let _ = settle(&ctx, |c| dlg.show(c, &pal));
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(vec![key_ev(Key::Escape)]), |c| {
+            out = dlg.show(c, &pal);
+        }));
+    assert!(out.dismissed);
+    assert!(!dlg.open);
+    assert!(dlg.details.is_empty());
+
+    // Header `×` button dismisses and clears.
+    dlg.show_error("Pull", "CONFLICT (content): Merge conflict in a.txt");
+    let _ = settle(&ctx, |c| dlg.show(c, &pal));
+    let win_rect = ctx
+        .memory(|m| m.area_rect(egui::Id::unique("git_error_dialog")))
+        .expect("git_error_dialog rect");
+    let btn_sz = (pal.m.header_h - 8.0).clamp(18.0, 26.0);
+    let close_x = Pos2::new(
+        win_rect.max.x - 10.0 - btn_sz * 0.5,
+        win_rect.min.y + pal.m.header_h * 0.5,
+    );
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(close_x)), |c| {
+        out = dlg.show(c, &pal);
+    }));
+    assert!(out.dismissed);
+    assert!(!dlg.open);
+    assert!(dlg.operation.is_empty());
+    assert!(dlg.details.is_empty());
 }

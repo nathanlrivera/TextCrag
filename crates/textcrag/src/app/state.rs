@@ -8,7 +8,9 @@ use super::workers::{CachedBufferLanguage, SyntaxInputKey};
 use crate::popups::code_popups::AboutDialog;
 use crate::popups::diff_and_merge::{DiffTabState, MergeTabState};
 use crate::popups::find_in_files_dialog::FindInFilesDialog;
-use crate::popups::git_dialogs::{BranchesPopup, PushDialog, StashDialog, UpdateProjectDialog};
+use crate::popups::git_dialogs::{
+    BranchesPopup, GitErrorDialog, PushDialog, StashDialog, UpdateProjectDialog,
+};
 use crate::popups::search_all::SearchAllState;
 use crate::popups::settings_dialog::SettingsDialog;
 use crate::tool_windows::commit_pane::CommitPaneState;
@@ -701,6 +703,7 @@ pub(crate) struct ModalState {
     pub(crate) pending_push_dialog_after_commit: bool,
     pub(crate) update_dialog: UpdateProjectDialog,
     pub(crate) stash_dialog: StashDialog,
+    pub(crate) git_error_dialog: GitErrorDialog,
     pub(crate) settings_dialog: SettingsDialog,
     pub(crate) about_dialog: AboutDialog,
     pub(crate) show_keymap_picker: bool,
@@ -720,6 +723,7 @@ impl ModalState {
             || self.push_dialog.open
             || self.update_dialog.open
             || self.stash_dialog.open
+            || self.git_error_dialog.open
             || self.settings_dialog.open
             || self.about_dialog.open
             || self.show_keymap_picker
@@ -745,9 +749,10 @@ impl ModalState {
         self.search_all.open = false;
         self.find_in_files.open = false;
         self.branches_popup.open = false;
-        self.push_dialog.open = false;
+        self.push_dialog.close();
         self.update_dialog.open = false;
         self.stash_dialog.open = false;
+        self.git_error_dialog.clear();
         self.settings_dialog.open = false;
         self.about_dialog.open = false;
         self.pending_external_url = None;
@@ -762,15 +767,7 @@ impl ModalState {
         self.branches_popup.creating_new = false;
         self.branches_popup.selected_idx = 0;
 
-        self.push_dialog.open = false;
-        self.push_dialog.branch.clear();
-        self.push_dialog.head_oid = None;
-        self.push_dialog.destination = None;
-        self.push_dialog.preview_gen = 0;
-        self.push_dialog.outgoing.clear();
-        self.push_dialog.loading = false;
-        self.push_dialog.preview_failed = false;
-        self.push_dialog.preview_error = None;
+        self.push_dialog.clear_for_project_close();
         self.pending_push_dialog_after_commit = false;
 
         self.update_dialog.open = false;
@@ -779,6 +776,7 @@ impl ModalState {
         self.stash_dialog.entries.clear();
         self.stash_dialog.selected = 0;
 
+        self.git_error_dialog.clear();
         self.pending_git_confirm = None;
     }
 }

@@ -5,6 +5,7 @@ mod branches_merge_ops;
 mod commit_and_partial;
 mod discovery_and_status;
 mod hunk_staging_and_revert;
+mod push_options_and_remote;
 
 use super::{GitWorkspace, PartialCommitFile};
 use crate::git_cli::{run_git_text, run_git_with_stdin};

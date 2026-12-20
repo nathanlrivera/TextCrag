@@ -424,6 +424,8 @@ fn git_sync_lifecycle_branch_poll_stale_preview_modal_deferral_and_worker_recove
             branch: "branch-a".into(),
             head_oid: "1111111".into(),
             destination: None,
+            publish_destination: None,
+            has_upstream: false,
             outgoing: vec![sample_commit_row("1111111", "stale commit")],
         }),
     });
@@ -469,9 +471,11 @@ fn git_sync_lifecycle_branch_poll_stale_preview_modal_deferral_and_worker_recove
         detached,
         valid_worktree: true,
     };
-    assert!(
-        load_consistent_push_preview_with(|| Err("boom".into()), || Ok((None, vec![]))).is_err()
-    );
+    assert!(load_consistent_push_preview_with(
+        || Err("boom".into()),
+        || Ok(crag_vcs::PushPreviewInfo::default())
+    )
+    .is_err());
     assert!(load_consistent_push_preview_with(
         || Ok(mk_st("main", Some("aaa"), false)),
         || Err("fail".into())
@@ -479,17 +483,17 @@ fn git_sync_lifecycle_branch_poll_stale_preview_modal_deferral_and_worker_recove
     .is_err());
     assert!(load_consistent_push_preview_with(
         || Ok(mk_st("main (unborn)", None, false)),
-        || Ok((None, vec![]))
+        || Ok(crag_vcs::PushPreviewInfo::default())
     )
     .is_err());
     assert!(load_consistent_push_preview_with(
         || Ok(mk_st("HEAD@1234567", Some("1234567"), true)),
-        || Ok((None, vec![]))
+        || Ok(crag_vcs::PushPreviewInfo::default())
     )
     .is_err());
     let head_at_branch = load_consistent_push_preview_with(
         || Ok(mk_st("HEAD@topic", Some("abcdef1"), false)),
-        || Ok((None, vec![])),
+        || Ok(crag_vcs::PushPreviewInfo::default()),
     )
     .expect("Valid local branch named HEAD@topic must not be rejected as detached");
     assert_eq!(head_at_branch.branch, "HEAD@topic");
@@ -499,10 +503,11 @@ fn git_sync_lifecycle_branch_poll_stale_preview_modal_deferral_and_worker_recove
         mk_st("main", Some("333"), false),
     ]
     .into_iter();
-    assert!(
-        load_consistent_push_preview_with(|| Ok(seq.next().unwrap()), || Ok((None, vec![])))
-            .is_err()
-    );
+    assert!(load_consistent_push_preview_with(
+        || Ok(seq.next().unwrap()),
+        || Ok(crag_vcs::PushPreviewInfo::default())
+    )
+    .is_err());
 
     // Commit & Push continuation defers while another modal is open instead of stacking dialogs.
     app.workers.set_sync_mode(true);
@@ -574,6 +579,10 @@ fn git_sync_lifecycle_branch_poll_stale_preview_modal_deferral_and_worker_recove
         result: Err("stale error from OriginRepo".into()),
     });
     assert_eq!(app.runtime.status_msg, "RepoB ready");
+    assert!(
+        !app.modals.git_error_dialog.open,
+        "Stale network error from previous repo must not open Git Error dialog"
+    );
     app.workers.set_git_network_in_flight_for_test(false);
 
     // Disconnected Git worker: auto-respawns when spawn succeeds, surfaces error & clears progress on failure.
