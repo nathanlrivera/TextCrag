@@ -41,7 +41,7 @@ textcrag    ──► egui/eframe desktop binary (UI, app state, workers, CLI, s
   - Virtualize any list that can exceed ~50 rows with `ScrollArea::show_rows` (`unified_ui`, `git_log_pane`, `find_results`, `find_in_files_dialog`, `keymap_tab`).
   - Pixel-bucket dense scrollbar/overview markers and use binary search (`partition_point`) on sorted gutter hunks.
 - **Explicit cache keys & construction invariants:** every cache needs a typed key struct containing every input affecting output (e.g., `custom_folds`, `project_root`, theme, highlight mode). Every binary-searched slice (`HighlightSpan`, filtered log rows) must enforce its sorted/disjoint invariant at construction (`normalize_line_spans`).
-- **`egui 0.31.1` interaction gotchas:** always check `if resp.double_clicked()` *before* `if resp.clicked()` (`double_clicked()` also sets `clicked() == true` on the second click). Inside composite clickable cards (`ui.interact(..., Sense::click())`), build inner labels/icons with `.selectable(false).sense(Sense::empty())` / `Sense::empty()` so child widgets never steal hover, tooltips, or clicks.
+- **`egui 0.38` interaction gotchas:** always check `if resp.double_clicked()` *before* `if resp.clicked()` (`double_clicked()` also sets `clicked() == true` on the second click). Inside composite clickable cards (`ui.interact(..., Sense::click())`), build inner labels/icons with `.selectable(false).sense(Sense::empty())` / `Sense::empty()` so child widgets never steal hover, tooltips, or clicks.
 
 ### Visibility, Lints & Single-Source-of-Truth Helpers
 - **`textcrag` (binary crate):** zero bare `pub` items or fields — use `pub(crate)`, `pub(super)`, or private.
@@ -68,7 +68,7 @@ textcrag    ──► egui/eframe desktop binary (UI, app state, workers, CLI, s
 - **Keyboard & shortcuts:**
   - Never hardcode platform shortcut strings in labels/menus; query `KeymapRegistry`.
   - Keep focused `TextEdit` chord exemptions working across Windows/Linux (`Ctrl`) and macOS (`Cmd`) for copy/paste/cut/select-all/undo/redo (`input::is_text_edit_exempt_chord`).
-  - `egui-winit 0.31.1` intercepts `command + C/V/X` without excluding `Shift`/`Alt` (emitting `Event::Copy`/`Cut`/`Paste` or dropping key-down when the clipboard is empty/non-text). Keep `input::normalize_winit_clipboard_chords` wired in `eframe::App::raw_input_hook` (all platforms) + `render_frame` fallback so shifted/alt clipboard chords dispatch as key chords without pasting.
+  - `egui-winit 0.38` fixed shifted/alt clipboard chords upstream via `command_only()`, though earlier versions (e.g., `0.31.1`) intercepted `command + C/V/X` without excluding `Shift`/`Alt` (emitting `Event::Copy`/`Cut`/`Paste` or dropping key-down when the clipboard is empty/non-text). Keep `input::normalize_winit_clipboard_chords` wired in `eframe::App::raw_input_hook` (all platforms) + `render_frame` fallback so shifted/alt clipboard chords always dispatch as key chords without pasting.
 - **Portability & Windows toolchain:**
   - Preserve Windows/Linux/macOS `#[cfg]` paths (`win_dwm`, non-following Unix dir watch) and Unix LF line endings.
   - Never place a `#[cfg(windows)]` block between `if cond { return true; }` and a trailing `false` (or vice versa): when `#[cfg(windows)]` compiles out on Linux/macOS, CI fails with `-D clippy::needless-bool`. Extract a `#[cfg(windows)]` / `#[cfg(not(windows))]` helper returning `bool` and compose with `||` / `&&`.

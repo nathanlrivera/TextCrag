@@ -591,14 +591,14 @@ impl MergeTabState {
                     let resp_al = ui
                         .interact(
                             b_acc_l,
-                            ui.id().with(("m3_al", group_id, tab_id, r.id)),
+                            ui.scope_id().with(("m3_al", group_id, tab_id, r.id)),
                             Sense::click(),
                         )
                         .on_hover_text("Accept Left (Yours)");
                     let resp_il = ui
                         .interact(
                             b_ign_l,
-                            ui.id().with(("m3_il", group_id, tab_id, r.id)),
+                            ui.scope_id().with(("m3_il", group_id, tab_id, r.id)),
                             Sense::click(),
                         )
                         .on_hover_text("Ignore");
@@ -677,14 +677,14 @@ impl MergeTabState {
                     let resp_ar = ui
                         .interact(
                             b_acc_r,
-                            ui.id().with(("m3_ar", group_id, tab_id, r.id)),
+                            ui.scope_id().with(("m3_ar", group_id, tab_id, r.id)),
                             Sense::click(),
                         )
                         .on_hover_text("Accept Right (Theirs)");
                     let resp_ab = ui
                         .interact(
                             b_both,
-                            ui.id().with(("m3_ab", group_id, tab_id, r.id)),
+                            ui.scope_id().with(("m3_ab", group_id, tab_id, r.id)),
                             Sense::click(),
                         )
                         .on_hover_text("Accept Both");

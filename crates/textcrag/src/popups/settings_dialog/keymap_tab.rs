@@ -204,7 +204,7 @@ impl SettingsDialog {
                                 *right_x = br.min.x - 4.0;
                                 let resp = ui.interact(
                                     br,
-                                    ui.id().with((id_tag, meta.id)),
+                                    ui.scope_id().with((id_tag, meta.id)),
                                     Sense::click(),
                                 );
                                 let fill = if highlight {

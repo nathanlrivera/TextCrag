@@ -102,12 +102,14 @@ fn diff_opens_as_document_tab_and_supports_switching_splitting_and_closing() {
     assert_eq!(app.diff_merge.diff_tabs.len(), 2);
 
     // Render both side-by-side and unified modes cleanly inside the tab strip
-    let out_sbs = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let out_sbs =
+        test_support::discard_textures(ctx.run_ui(raw_input.clone(), |ui| app.render_frame(ui)));
     assert!(out_sbs.shapes.len() > 50);
     if let Some(d) = app.diff_merge.diff_tabs.get_mut(&d2) {
         d.unified_mode = true;
     }
-    let out_uni = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let out_uni =
+        test_support::discard_textures(ctx.run_ui(raw_input.clone(), |ui| app.render_frame(ui)));
     assert!(out_uni.shapes.len() > 50);
 
     // Switching tabs (PrevTab -> d1) works seamlessly
@@ -370,11 +372,11 @@ fn diff_viewer_core_features_work_end_to_end() {
             g.active_index = idx;
         }
     }
-    let _ = ctx.run(raw_inp.clone(), |ctx| app.render_frame(ctx));
+    let _ = test_support::discard_textures(ctx.run_ui(raw_inp.clone(), |ui| app.render_frame(ui)));
     if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
         d.unified_mode = true;
     }
-    let _ = ctx.run(raw_inp, |ctx| app.render_frame(ctx));
+    let _ = test_support::discard_textures(ctx.run_ui(raw_inp, |ui| app.render_frame(ui)));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -425,7 +427,7 @@ fn menu_submenus_open_to_the_right_on_hover() {
         let mut inp = base_inp.clone();
         inp.time = Some(t);
         inp.events = evs;
-        let _ = ctx.run(inp, |ctx| app.render_frame(ctx));
+        let _ = test_support::discard_textures(ctx.run_ui(inp, |ui| app.render_frame(ui)));
     }
 
     // Collect all visible foreground menu popup rects (parent `File` menu + child `New` submenu)
@@ -469,7 +471,9 @@ fn project_tree_single_click_opens_file_in_main_pane_and_focuses_editor() {
     app.panels.open_left_tw = Some(widgets::stripe::ToolWindowId::Project);
     app.panels.focus = app::FocusTarget::ToolWindow(widgets::stripe::ToolWindowId::Project);
 
-    let out = ctx.run(test_support::raw_input(vec![]), |ctx| app.render_frame(ctx));
+    let out = test_support::discard_textures(
+        ctx.run_ui(test_support::raw_input(vec![]), |ui| app.render_frame(ui)),
+    );
     let alpha_pos = test_support::find_text_pos(&out, "alpha.rs").expect("alpha.rs row");
     let beta_pos = test_support::find_text_pos(&out, "beta.rs").expect("beta.rs row");
 
@@ -492,9 +496,12 @@ fn project_tree_single_click_opens_file_in_main_pane_and_focuses_editor() {
     };
 
     // Plain single-click opens alpha.rs in the main pane and focuses the editor immediately
-    let _ = ctx.run(click_at(alpha_pos, egui::Modifiers::NONE), |ctx| {
-        app.render_frame(ctx);
-    });
+    let _ = test_support::discard_textures(ctx.run_ui(
+        click_at(alpha_pos, egui::Modifiers::NONE),
+        |ui| {
+            app.render_frame(ui);
+        },
+    ));
     let active_path = app
         .active_buffer_id()
         .and_then(|bid| app.workspace.vfs.get(bid))
@@ -504,9 +511,12 @@ fn project_tree_single_click_opens_file_in_main_pane_and_focuses_editor() {
     assert_eq!(app.panels.focus, app::FocusTarget::Editor);
 
     // Modifier+click multi-selects beta.rs without switching the active editor tab
-    let _ = ctx.run(click_at(beta_pos, egui::Modifiers::CTRL), |ctx| {
-        app.render_frame(ctx);
-    });
+    let _ = test_support::discard_textures(ctx.run_ui(
+        click_at(beta_pos, egui::Modifiers::CTRL),
+        |ui| {
+            app.render_frame(ui);
+        },
+    ));
     let still_active = app
         .active_buffer_id()
         .and_then(|bid| app.workspace.vfs.get(bid))
@@ -516,9 +526,12 @@ fn project_tree_single_click_opens_file_in_main_pane_and_focuses_editor() {
     assert_eq!(app.panels.project_tree.selected.len(), 2);
 
     // Plain single-click on beta.rs opens beta.rs as a normal tab in the main pane
-    let _ = ctx.run(click_at(beta_pos, egui::Modifiers::NONE), |ctx| {
-        app.render_frame(ctx);
-    });
+    let _ = test_support::discard_textures(ctx.run_ui(
+        click_at(beta_pos, egui::Modifiers::NONE),
+        |ui| {
+            app.render_frame(ui);
+        },
+    ));
     let switched_path = app
         .active_buffer_id()
         .and_then(|bid| app.workspace.vfs.get(bid))
@@ -542,7 +555,9 @@ fn project_tree_click_a_modifier_click_b_then_compare_shortcut_opens_diff() {
     app.panels.open_left_tw = Some(widgets::stripe::ToolWindowId::Project);
     app.panels.focus = app::FocusTarget::ToolWindow(widgets::stripe::ToolWindowId::Project);
 
-    let out = ctx.run(test_support::raw_input(vec![]), |ctx| app.render_frame(ctx));
+    let out = test_support::discard_textures(
+        ctx.run_ui(test_support::raw_input(vec![]), |ui| app.render_frame(ui)),
+    );
     let alpha_pos = test_support::find_text_pos(&out, "alpha.rs").expect("alpha.rs row");
     let beta_pos = test_support::find_text_pos(&out, "beta.rs").expect("beta.rs row");
 
@@ -570,16 +585,19 @@ fn project_tree_click_a_modifier_click_b_then_compare_shortcut_opens_diff() {
     };
 
     // 1. Plain single-click A opens A and focuses Editor
-    let _ = ctx.run(click_at(alpha_pos, egui::Modifiers::NONE), |ctx| {
-        app.render_frame(ctx);
-    });
+    let _ = test_support::discard_textures(ctx.run_ui(
+        click_at(alpha_pos, egui::Modifiers::NONE),
+        |ui| {
+            app.render_frame(ui);
+        },
+    ));
     assert_eq!(app.panels.focus, app::FocusTarget::Editor);
     assert_eq!(app.panels.project_tree.selected.len(), 1);
 
     // 2. Cmd/Ctrl+Click B adds B to selection, keeps A open in editor, AND focuses Project tree
-    let _ = ctx.run(click_at(beta_pos, primary_mod), |ctx| {
-        app.render_frame(ctx);
-    });
+    let _ = test_support::discard_textures(ctx.run_ui(click_at(beta_pos, primary_mod), |ui| {
+        app.render_frame(ui);
+    }));
     assert_eq!(app.panels.project_tree.selected.len(), 2);
     assert_eq!(
         app.panels.focus,
@@ -589,15 +607,14 @@ fn project_tree_click_a_modifier_click_b_then_compare_shortcut_opens_diff() {
     assert!(app.active_diff_tab_id().is_none());
 
     // 3. Press Cmd/Ctrl+D (CompareFiles) -> opens 2-way Diff tab comparing alpha.rs and beta.rs!
-    let mut compare_raw = test_support::raw_input(vec![egui::Event::Key {
+    let compare_raw = test_support::raw_input(vec![egui::Event::Key {
         key: egui::Key::D,
         physical_key: None,
         pressed: true,
         repeat: false,
         modifiers: primary_mod,
     }]);
-    compare_raw.modifiers = primary_mod;
-    let _ = ctx.run(compare_raw, |ctx| app.render_frame(ctx));
+    let _ = test_support::discard_textures(ctx.run_ui(compare_raw, |ui| app.render_frame(ui)));
 
     let did = app
         .active_diff_tab_id()
@@ -628,7 +645,9 @@ fn project_tree_modifier_click_toggles_selection_without_opening_and_right_click
     app.panels.open_left_tw = Some(widgets::stripe::ToolWindowId::Project);
     app.panels.focus = app::FocusTarget::Editor;
 
-    let out = ctx.run(test_support::raw_input(vec![]), |ctx| app.render_frame(ctx));
+    let out = test_support::discard_textures(
+        ctx.run_ui(test_support::raw_input(vec![]), |ui| app.render_frame(ui)),
+    );
     let alpha_pos = test_support::find_text_pos(&out, "alpha.rs").expect("alpha.rs row");
     let beta_pos = test_support::find_text_pos(&out, "beta.rs").expect("beta.rs row");
     let sub_pos = test_support::find_text_pos(&out, "subdir").expect("subdir row");
@@ -657,22 +676,22 @@ fn project_tree_modifier_click_toggles_selection_without_opening_and_right_click
     };
 
     // Click A -> opens A, selected=[A]
-    let _ = ctx.run(
+    let _ = test_support::discard_textures(ctx.run_ui(
         click_btn(
             alpha_pos,
             egui::PointerButton::Primary,
             egui::Modifiers::NONE,
         ),
-        |ctx| app.render_frame(ctx),
-    );
+        |ui| app.render_frame(ui),
+    ));
     assert_eq!(app.panels.project_tree.selected.len(), 1);
     assert_eq!(app.panels.focus, app::FocusTarget::Editor);
 
     // Cmd/Ctrl+Click B -> selected=[A, B], focus=Project
-    let _ = ctx.run(
+    let _ = test_support::discard_textures(ctx.run_ui(
         click_btn(beta_pos, egui::PointerButton::Primary, primary_mod),
-        |ctx| app.render_frame(ctx),
-    );
+        |ui| app.render_frame(ui),
+    ));
     assert_eq!(app.panels.project_tree.selected.len(), 2);
     assert_eq!(
         app.panels.focus,
@@ -680,27 +699,27 @@ fn project_tree_modifier_click_toggles_selection_without_opening_and_right_click
     );
 
     // Cmd/Ctrl+Click B again -> toggles B OFF -> selected=[A]
-    let _ = ctx.run(
+    let _ = test_support::discard_textures(ctx.run_ui(
         click_btn(beta_pos, egui::PointerButton::Primary, primary_mod),
-        |ctx| app.render_frame(ctx),
-    );
+        |ui| app.render_frame(ui),
+    ));
     assert_eq!(
         app.panels.project_tree.selected,
         vec![crag_core::canonicalize_loose(&first)]
     );
 
     // Cmd/Ctrl+Click A -> toggles A OFF -> selected=[]
-    let _ = ctx.run(
+    let _ = test_support::discard_textures(ctx.run_ui(
         click_btn(alpha_pos, egui::PointerButton::Primary, primary_mod),
-        |ctx| app.render_frame(ctx),
-    );
+        |ui| app.render_frame(ui),
+    ));
     assert!(app.panels.project_tree.selected.is_empty());
 
     // Cmd/Ctrl+Click B -> selects B alone WITHOUT opening B (active tab remains alpha.rs)
-    let _ = ctx.run(
+    let _ = test_support::discard_textures(ctx.run_ui(
         click_btn(beta_pos, egui::PointerButton::Primary, primary_mod),
-        |ctx| app.render_frame(ctx),
-    );
+        |ui| app.render_frame(ui),
+    ));
     assert_eq!(
         app.panels.project_tree.selected,
         vec![crag_core::canonicalize_loose(&second)]
@@ -715,23 +734,23 @@ fn project_tree_modifier_click_toggles_selection_without_opening_and_right_click
     // Cmd/Ctrl+Click subdir -> adds subdir to selection WITHOUT expanding it
     let canon_sub = crag_core::canonicalize_loose(&sub);
     assert!(!app.panels.project_tree.expanded.contains(&canon_sub));
-    let _ = ctx.run(
+    let _ = test_support::discard_textures(ctx.run_ui(
         click_btn(sub_pos, egui::PointerButton::Primary, primary_mod),
-        |ctx| app.render_frame(ctx),
-    );
+        |ui| app.render_frame(ui),
+    ));
     assert!(!app.panels.project_tree.expanded.contains(&canon_sub));
     assert!(app.panels.project_tree.selected.contains(&canon_sub));
 
     // Right-click alpha.rs while focus is Editor -> selects alpha.rs and focuses Project tree
     app.panels.focus = app::FocusTarget::Editor;
-    let _ = ctx.run(
+    let _ = test_support::discard_textures(ctx.run_ui(
         click_btn(
             alpha_pos,
             egui::PointerButton::Secondary,
             egui::Modifiers::NONE,
         ),
-        |ctx| app.render_frame(ctx),
-    );
+        |ui| app.render_frame(ui),
+    ));
     assert_eq!(
         app.panels.project_tree.selected,
         vec![crag_core::canonicalize_loose(&first)]

@@ -24,21 +24,26 @@ fn test_pal(light: bool) -> ThemePalette {
     ThemePalette::for_theme(th, 15.0)
 }
 
-fn raw(events: Vec<Event>, time: f64) -> RawInput {
-    let modifiers = events
+fn raw(mut events: Vec<Event>, time: f64) -> RawInput {
+    let has_mods = events
         .iter()
-        .find_map(|ev| match ev {
-            Event::Key { modifiers, .. }
-            | Event::PointerButton { modifiers, .. }
-            | Event::MouseWheel { modifiers, .. } => Some(*modifiers),
-            _ => None,
-        })
-        .unwrap_or(Modifiers::NONE);
+        .any(|ev| matches!(ev, Event::ModifiersChanged(_)));
+    if !events.is_empty() && !has_mods {
+        let modifiers = events
+            .iter()
+            .find_map(|ev| match ev {
+                Event::Key { modifiers, .. }
+                | Event::PointerButton { modifiers, .. }
+                | Event::MouseWheel { modifiers, .. } => Some(*modifiers),
+                _ => None,
+            })
+            .unwrap_or(Modifiers::NONE);
+        events.insert(0, Event::ModifiersChanged(modifiers));
+    }
     RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0))),
         focused: true,
         time: Some(time),
-        modifiers,
         events,
         ..Default::default()
     }

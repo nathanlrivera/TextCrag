@@ -72,17 +72,17 @@ fn commit_pane_sync_toolbar_tooltips_dispatch_and_disabled_states() {
                events: Vec<Event>|
      -> (egui::FullOutput, CommitPaneOutcome) {
         let mut outcome = CommitPaneOutcome::default();
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 600.0))),
                 focused: true,
                 events,
                 ..Default::default()
             },
-            |c| {
+            |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(c, |ui| {
+                    .show(ui, |ui| {
                         outcome = st.show(
                             ui,
                             &CommitPaneContext {
@@ -97,7 +97,7 @@ fn commit_pane_sync_toolbar_tooltips_dispatch_and_disabled_states() {
                         );
                     });
             },
-        );
+        ));
         (out, outcome)
     };
 
@@ -148,7 +148,8 @@ fn commit_pane_sync_toolbar_tooltips_dispatch_and_disabled_states() {
                 for ev in [
                     vec![Event::PointerMoved(Pos2::new(1.0, 500.0))],
                     vec![Event::PointerMoved(pos)],
-                    vec![Event::PointerMoved(pos)],
+                    vec![],
+                    vec![],
                 ] {
                     time += 1.0;
                     let mut raw = RawInput {
@@ -159,24 +160,27 @@ fn commit_pane_sync_toolbar_tooltips_dispatch_and_disabled_states() {
                         ..Default::default()
                     };
                     raw.predicted_dt = 0.0;
-                    out_h = Some(ctx.run(raw, |c| {
-                        egui::CentralPanel::default()
-                            .frame(egui::Frame::NONE)
-                            .show(c, |ui| {
-                                let _ = st.show(
-                                    ui,
-                                    &CommitPaneContext {
-                                        focused: true,
-                                        modal_open: false,
-                                        git_active: true,
-                                        git_network_in_flight: false,
-                                        git_busy_note: None,
-                                        keymap: &km,
-                                        pal: &pal,
-                                    },
-                                );
-                            });
-                    }));
+                    out_h = Some(crate::test_support::discard_textures(ctx.run_ui(
+                        raw,
+                        |ui| {
+                            egui::CentralPanel::default()
+                                .frame(egui::Frame::NONE)
+                                .show(ui, |ui| {
+                                    let _ = st.show(
+                                        ui,
+                                        &CommitPaneContext {
+                                            focused: true,
+                                            modal_open: false,
+                                            git_active: true,
+                                            git_network_in_flight: false,
+                                            git_busy_note: None,
+                                            keymap: &km,
+                                            pal: &pal,
+                                        },
+                                    );
+                                });
+                        },
+                    )));
                 }
                 let out_h = out_h.unwrap();
                 assert!(
@@ -304,10 +308,10 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
             .entry(egui::ViewportId::ROOT)
             .or_default()
             .native_pixels_per_point = Some(ppp);
-        let out = ctx.run(raw, |c| {
+        let out = crate::test_support::discard_textures(ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
-                .show(c, |ui| {
+                .show(ui, |ui| {
                     let _ = st.show(
                         ui,
                         &CommitPaneContext {
@@ -321,7 +325,7 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
                         },
                     );
                 });
-        });
+        }));
         let mut max_hsep = 0.0_f32;
         fn scan_hsep(shape: &egui::Shape, col: Color32, max_y: f32, out_max: &mut f32) {
             match shape {
@@ -365,16 +369,16 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
         m.message = "ship".into();
     });
     let width = 460.0_f32;
-    let out0 = ctx.run(
+    let out0 = crate::test_support::discard_textures(ctx.run_ui(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 600.0))),
             focused: true,
             ..Default::default()
         },
-        |c| {
+        |ui| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
-                .show(c, |ui| {
+                .show(ui, |ui| {
                     let _ = st.show(
                         ui,
                         &CommitPaneContext {
@@ -389,18 +393,19 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
                     );
                 });
         },
-    );
+    ));
     let (fetch_pos, _, _) = sync_button_centers(&out0, pal.border_dark, 20.0);
     let mut out_busy = None;
     for (idx, ev) in [
         vec![Event::PointerMoved(Pos2::new(1.0, 500.0))],
         vec![Event::PointerMoved(fetch_pos)],
-        vec![Event::PointerMoved(fetch_pos)],
+        vec![],
+        vec![],
     ]
     .into_iter()
     .enumerate()
     {
-        out_busy = Some(ctx.run(
+        out_busy = Some(crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 600.0))),
                 focused: true,
@@ -408,10 +413,10 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
                 events: ev,
                 ..Default::default()
             },
-            |c| {
+            |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(c, |ui| {
+                    .show(ui, |ui| {
                         let _ = st.show(
                             ui,
                             &CommitPaneContext {
@@ -426,7 +431,7 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
                         );
                     });
             },
-        ));
+        )));
     }
     assert!(
         find_text_rect(
@@ -448,7 +453,7 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
     let mut t = 1.0_f64;
     for _ in 0..8 {
         t += 0.2;
-        let out_tab = ctx_kb.run(
+        let out_tab = crate::test_support::discard_textures(ctx_kb.run_ui(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(460.0, 600.0))),
                 focused: true,
@@ -462,10 +467,10 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
                 }],
                 ..Default::default()
             },
-            |c| {
+            |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(c, |ui| {
+                    .show(ui, |ui| {
                         let _ = st_kb.show(
                             ui,
                             &CommitPaneContext {
@@ -480,7 +485,7 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
                         );
                     });
             },
-        );
+        ));
         fn has_accent_ring(shape: &egui::Shape, accent: Color32) -> bool {
             match shape {
                 egui::Shape::Rect(rs) => {
@@ -498,7 +503,7 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
             saw_focus_ring = true;
             t += 0.2;
             let mut act = CommitPaneOutcome::default();
-            let _ = ctx_kb.run(
+            let _ = crate::test_support::discard_textures(ctx_kb.run_ui(
                 RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(460.0, 600.0))),
                     focused: true,
@@ -512,10 +517,10 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
                     }],
                     ..Default::default()
                 },
-                |c| {
+                |ui| {
                     egui::CentralPanel::default()
                         .frame(egui::Frame::NONE)
-                        .show(c, |ui| {
+                        .show(ui, |ui| {
                             act = st_kb.show(
                                 ui,
                                 &CommitPaneContext {
@@ -530,7 +535,7 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
                             );
                         });
                 },
-            );
+            ));
             if act.fetch_requested {
                 triggered_fetch = true;
                 break;
@@ -557,7 +562,7 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
         m.sync_files(sample_entries());
         m.selected_rel = Some("src/app.rs".into());
     });
-    let _ = ctx_r.run(
+    let _ = crate::test_support::discard_textures(ctx_r.run_ui(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 600.0))),
             focused: true,
@@ -570,10 +575,10 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
             }],
             ..Default::default()
         },
-        |c| {
+        |ui| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
-                .show(c, |ui| {
+                .show(ui, |ui| {
                     act_remap = st_r.show(
                         ui,
                         &CommitPaneContext {
@@ -588,7 +593,7 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
                     );
                 });
         },
-    );
+    ));
     assert!(
         act_remap.open_diff.is_none(),
         "Remapped Ctrl+D -> GitFetch must not also emit open_diff"
@@ -623,7 +628,7 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
         ),
     ] {
         let mut act_e = CommitPaneOutcome::default();
-        let _ = ctx_r.run(
+        let _ = crate::test_support::discard_textures(ctx_r.run_ui(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 600.0))),
                 focused: true,
@@ -636,10 +641,10 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
                 }],
                 ..Default::default()
             },
-            |c| {
+            |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(c, |ui| {
+                    .show(ui, |ui| {
                         act_e = st_e.show(
                             ui,
                             &CommitPaneContext {
@@ -654,7 +659,7 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
                         );
                     });
             },
-        );
+        ));
         assert!(
             act_e.open_diff.is_none(),
             "{label} must not emit open_diff when remapped"
@@ -671,17 +676,17 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
         m.sync_files(sample_entries());
         m.message = "Ready to commit".into();
     });
-    let out_cp0 = ctx_cp.run(
+    let out_cp0 = crate::test_support::discard_textures(ctx_cp.run_ui(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 600.0))),
             focused: true,
             time: Some(0.5),
             ..Default::default()
         },
-        |c| {
+        |ui| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
-                .show(c, |ui| {
+                .show(ui, |ui| {
                     let _ = st_cp.show(
                         ui,
                         &CommitPaneContext {
@@ -696,13 +701,13 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
                     );
                 });
         },
-    );
+    ));
     let cp_pos = find_text_rect(&out_cp0, "Commit & Push...")
         .expect("Commit & Push... button")
         .center();
     let mut cp_act = CommitPaneOutcome::default();
     let mut run_cp = |t: f64, evs: Vec<Event>| {
-        ctx_cp.run(
+        crate::test_support::discard_textures(ctx_cp.run_ui(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 600.0))),
                 focused: true,
@@ -710,10 +715,10 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
                 events: evs,
                 ..Default::default()
             },
-            |c| {
+            |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(c, |ui| {
+                    .show(ui, |ui| {
                         cp_act = st_cp.show(
                             ui,
                             &CommitPaneContext {
@@ -728,17 +733,18 @@ fn commit_toolbar_pure_density_full_width_separator_busy_tooltip_dpi_focus_and_r
                         );
                     });
             },
-        )
+        ))
     };
     let _ = run_cp(1.0, vec![Event::PointerMoved(Pos2::new(1.0, 1.0))]);
     let _ = run_cp(2.0, vec![Event::PointerMoved(cp_pos)]);
-    let out_cp_hover = run_cp(3.0, vec![Event::PointerMoved(cp_pos)]);
+    let _ = run_cp(3.0, vec![]);
+    let out_cp_hover = run_cp(4.0, vec![]);
     assert!(
         find_text_rect(&out_cp_hover, "Git network operation in progress (RepoA)").is_some(),
         "Hovering disabled Commit & Push... must display the cross-repo busy tooltip"
     );
     let _ = run_cp(
-        4.0,
+        5.0,
         vec![
             Event::PointerMoved(cp_pos),
             Event::PointerButton {

@@ -2,14 +2,14 @@ use super::*;
 use crag_core::KeymapPreset;
 use egui::{Pos2, RawInput, Rect, Vec2};
 
-fn run_frame(ctx: &egui::Context, modifiers: egui::Modifiers, events: Vec<Event>) {
+fn run_frame(ctx: &egui::Context, modifiers: egui::Modifiers, mut events: Vec<Event>) {
+    events.insert(0, Event::ModifiersChanged(modifiers));
     let raw = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
-        modifiers,
         events,
         ..Default::default()
     };
-    let _ = ctx.run(raw, |_| {});
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw, |_| {}));
 }
 
 fn key_event(key: Key, pressed: bool, modifiers: egui::Modifiers) -> Event {
@@ -478,12 +478,11 @@ fn normalize_winit_ctrl_shift_v_with_paste_rewrites_to_key_and_dispatches_previe
     };
     let mut raw = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
-        modifiers: ctrl_shift,
         events: vec![Event::Paste("hello".into())],
         ..Default::default()
     };
     let mut seen = false;
-    normalize_winit_clipboard_chords(&mut raw, &mut seen);
+    normalize_winit_clipboard_chords(&mut raw, ctrl_shift, &mut seen);
 
     assert!(seen, "rewritten Ctrl+Shift+V paste must record keydown");
     assert!(
@@ -508,17 +507,16 @@ fn normalize_winit_ctrl_shift_v_with_paste_rewrites_to_key_and_dispatches_previe
         false,
         &std::collections::HashMap::new(),
     );
-    let _ = ctx.run(raw, |_| {});
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw, |_| {}));
     let acts = collect_triggered_actions_in_context(&ctx, &keymap, KeyContext::Editor, false);
     assert_eq!(acts, vec![ActionId::ToggleMarkdownPreview]);
 
     // Subsequent Key::V release must NOT synthesize a duplicate key-down
     let mut release_raw = RawInput {
-        modifiers: ctrl_shift,
         events: vec![key_event(Key::V, false, ctrl_shift)],
         ..Default::default()
     };
-    normalize_winit_clipboard_chords(&mut release_raw, &mut seen);
+    normalize_winit_clipboard_chords(&mut release_raw, ctrl_shift, &mut seen);
     assert!(!seen, "release must clear shifted_v_keydown_seen");
     assert_eq!(
         release_raw.events,
@@ -538,22 +536,20 @@ fn normalize_winit_ctrl_shift_v_empty_clipboard_synthesizes_press_on_release_wit
 
     // Frame 1: egui-winit drops key-down completely when clipboard is empty/image
     let mut down_raw = RawInput {
-        modifiers: ctrl_shift,
         events: vec![],
         ..Default::default()
     };
-    normalize_winit_clipboard_chords(&mut down_raw, &mut seen);
+    normalize_winit_clipboard_chords(&mut down_raw, ctrl_shift, &mut seen);
     assert!(!seen);
     assert!(down_raw.events.is_empty());
 
     // Frame 2: only release arrives -> must inject pressed: true right before release
     let mut up_raw = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
-        modifiers: ctrl_shift,
         events: vec![key_event(Key::V, false, ctrl_shift)],
         ..Default::default()
     };
-    normalize_winit_clipboard_chords(&mut up_raw, &mut seen);
+    normalize_winit_clipboard_chords(&mut up_raw, ctrl_shift, &mut seen);
     assert!(!seen);
     assert_eq!(
         up_raw.events,
@@ -575,20 +571,19 @@ fn normalize_winit_ctrl_shift_v_empty_clipboard_synthesizes_press_on_release_wit
         false,
         &std::collections::HashMap::new(),
     );
-    let _ = ctx.run(up_raw, |_| {});
+    let _ = crate::test_support::discard_textures(ctx.run_pass(up_raw, |_| {}));
     let acts = collect_triggered_actions_in_context(&ctx, &keymap, KeyContext::Editor, false);
     assert_eq!(acts, vec![ActionId::ToggleMarkdownPreview]);
 
     // When a real Key::V pressed: true WAS delivered, release must NOT double-fire
     let mut native_down_up = RawInput {
-        modifiers: ctrl_shift,
         events: vec![
             key_event(Key::V, true, ctrl_shift),
             key_event(Key::V, false, ctrl_shift),
         ],
         ..Default::default()
     };
-    normalize_winit_clipboard_chords(&mut native_down_up, &mut seen);
+    normalize_winit_clipboard_chords(&mut native_down_up, ctrl_shift, &mut seen);
     assert!(!seen);
     assert_eq!(
         native_down_up
@@ -609,11 +604,10 @@ fn normalize_winit_ctrl_shift_v_empty_clipboard_synthesizes_press_on_release_wit
     // Stale flag resets if modifiers drop before release (e.g. focus loss / Shift released early)
     seen = true;
     let mut mod_drop_raw = RawInput {
-        modifiers: egui::Modifiers::NONE,
         events: vec![],
         ..Default::default()
     };
-    normalize_winit_clipboard_chords(&mut mod_drop_raw, &mut seen);
+    normalize_winit_clipboard_chords(&mut mod_drop_raw, egui::Modifiers::NONE, &mut seen);
     assert!(
         !seen,
         "stale shifted_v_keydown_seen must reset when modifiers drop"
@@ -633,11 +627,10 @@ fn normalize_winit_preserves_plain_and_non_command_clipboard_chords() {
     // Plain Ctrl+V / Ctrl+C / Ctrl+X remain untouched
     for ev in [Event::Paste("clip".into()), Event::Copy, Event::Cut] {
         let mut raw = RawInput {
-            modifiers: ctrl,
             events: vec![ev.clone()],
             ..Default::default()
         };
-        normalize_winit_clipboard_chords(&mut raw, &mut seen);
+        normalize_winit_clipboard_chords(&mut raw, ctrl, &mut seen);
         assert_eq!(raw.events, vec![ev]);
         assert!(!seen);
     }
@@ -645,22 +638,20 @@ fn normalize_winit_preserves_plain_and_non_command_clipboard_chords() {
     // Non-command Shift+Insert (Event::Paste) and Shift+Delete (Event::Cut) remain untouched
     for ev in [Event::Paste("shift-ins".into()), Event::Cut] {
         let mut raw = RawInput {
-            modifiers: shift,
             events: vec![ev.clone()],
             ..Default::default()
         };
-        normalize_winit_clipboard_chords(&mut raw, &mut seen);
+        normalize_winit_clipboard_chords(&mut raw, shift, &mut seen);
         assert_eq!(raw.events, vec![ev]);
         assert!(!seen);
     }
 
     // Programmatic/menu paste with Modifiers::NONE remains untouched
     let mut menu_raw = RawInput {
-        modifiers: egui::Modifiers::NONE,
         events: vec![Event::Paste("menu".into()), Event::Copy, Event::Cut],
         ..Default::default()
     };
-    normalize_winit_clipboard_chords(&mut menu_raw, &mut seen);
+    normalize_winit_clipboard_chords(&mut menu_raw, egui::Modifiers::NONE, &mut seen);
     assert_eq!(
         menu_raw.events,
         vec![Event::Paste("menu".into()), Event::Copy, Event::Cut]
@@ -686,13 +677,12 @@ fn normalize_winit_cmd_shift_v_and_shifted_copy_cut_chords() {
     let mut seen = false;
     let mut paste_raw = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
-        modifiers: cmd_shift,
         events: vec![Event::Paste("mac-clip".into())],
         ..Default::default()
     };
-    normalize_winit_clipboard_chords(&mut paste_raw, &mut seen);
+    normalize_winit_clipboard_chords(&mut paste_raw, cmd_shift, &mut seen);
     assert!(seen);
-    let _ = ctx.run(paste_raw, |_| {});
+    let _ = crate::test_support::discard_textures(ctx.run_pass(paste_raw, |_| {}));
     assert_eq!(
         collect_triggered_actions_in_context(&ctx, &mac_keymap, KeyContext::Editor, false),
         vec![ActionId::ToggleMarkdownPreview]
@@ -702,12 +692,11 @@ fn normalize_winit_cmd_shift_v_and_shifted_copy_cut_chords() {
     seen = false;
     let mut mac_empty = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
-        modifiers: cmd_shift,
         events: vec![key_event(Key::V, false, cmd_shift)],
         ..Default::default()
     };
-    normalize_winit_clipboard_chords(&mut mac_empty, &mut seen);
-    let _ = ctx.run(mac_empty, |_| {});
+    normalize_winit_clipboard_chords(&mut mac_empty, cmd_shift, &mut seen);
+    let _ = crate::test_support::discard_textures(ctx.run_pass(mac_empty, |_| {}));
     assert_eq!(
         collect_triggered_actions_in_context(&ctx, &mac_keymap, KeyContext::Editor, false),
         vec![ActionId::ToggleMarkdownPreview]
@@ -721,11 +710,10 @@ fn normalize_winit_cmd_shift_v_and_shifted_copy_cut_chords() {
         ..Default::default()
     };
     let mut copy_cut_raw = RawInput {
-        modifiers: ctrl_shift,
         events: vec![Event::Copy, Event::Cut],
         ..Default::default()
     };
-    normalize_winit_clipboard_chords(&mut copy_cut_raw, &mut seen);
+    normalize_winit_clipboard_chords(&mut copy_cut_raw, ctrl_shift, &mut seen);
     assert_eq!(
         copy_cut_raw.events,
         vec![
@@ -755,17 +743,16 @@ fn normalize_winit_cmd_shift_v_and_shifted_copy_cut_chords() {
     };
     let mut copy_ref_raw = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
-        modifiers: ctrl_alt_shift,
         events: vec![Event::Copy],
         ..Default::default()
     };
-    normalize_winit_clipboard_chords(&mut copy_ref_raw, &mut seen);
+    normalize_winit_clipboard_chords(&mut copy_ref_raw, ctrl_alt_shift, &mut seen);
     let win_keymap = KeymapRegistry::from_preset_for_platform(
         KeymapPreset::Standard,
         false,
         &std::collections::HashMap::new(),
     );
-    let _ = ctx.run(copy_ref_raw, |_| {});
+    let _ = crate::test_support::discard_textures(ctx.run_pass(copy_ref_raw, |_| {}));
     assert_eq!(
         collect_triggered_actions_in_context(&ctx, &win_keymap, KeyContext::Editor, false),
         vec![ActionId::CopyPathReference]
@@ -774,14 +761,13 @@ fn normalize_winit_cmd_shift_v_and_shifted_copy_cut_chords() {
     // Fast tap in a single frame where Shift was released before frame end
     seen = false;
     let mut fast_tap_raw = RawInput {
-        modifiers: egui::Modifiers::NONE,
         events: vec![
             Event::Paste("fast".into()),
             key_event(Key::V, false, ctrl_shift),
         ],
         ..Default::default()
     };
-    normalize_winit_clipboard_chords(&mut fast_tap_raw, &mut seen);
+    normalize_winit_clipboard_chords(&mut fast_tap_raw, egui::Modifiers::NONE, &mut seen);
     assert!(!seen);
     assert_eq!(
         fast_tap_raw.events,

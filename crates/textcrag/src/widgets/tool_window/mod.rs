@@ -313,7 +313,7 @@ pub(crate) fn paint_tool_window_header(
     let hide_resp = ui
         .interact(
             hide_r,
-            ui.id().with(("tw_hide", tw.title())),
+            ui.scope_id().with(("tw_hide", tw.title())),
             Sense::click(),
         )
         .on_hover_text("Hide Panel");
@@ -337,7 +337,7 @@ pub(crate) fn paint_tool_window_header(
         let new_dir_resp = ui
             .interact(
                 new_dir_r,
-                ui.id().with(("tw_new_dir", tw.title())),
+                ui.scope_id().with(("tw_new_dir", tw.title())),
                 Sense::click(),
             )
             .on_hover_text(new_dir_tip);
@@ -359,7 +359,7 @@ pub(crate) fn paint_tool_window_header(
         let new_file_resp = ui
             .interact(
                 new_file_r,
-                ui.id().with(("tw_new_file", tw.title())),
+                ui.scope_id().with(("tw_new_file", tw.title())),
                 Sense::click(),
             )
             .on_hover_text(new_file_tip);
@@ -382,7 +382,7 @@ pub(crate) fn paint_tool_window_header(
             let cmp_resp = ui
                 .interact(
                     compare_r,
-                    ui.id().with(("tw_compare", tw.title())),
+                    ui.scope_id().with(("tw_compare", tw.title())),
                     Sense::click(),
                 )
                 .on_hover_text(cmp_tip);
@@ -401,15 +401,15 @@ pub(crate) fn paint_tool_window_header(
             }
         }
 
-        let gear_popup_id = ui.id().with(("tw_gear_popup", tw.title()));
+        let gear_popup_id = ui.scope_id().with(("tw_gear_popup", tw.title()));
         let gear_resp = ui
             .interact(
                 gear_r,
-                ui.id().with(("tw_gear", tw.title())),
+                ui.scope_id().with(("tw_gear", tw.title())),
                 Sense::click(),
             )
             .on_hover_text("Project Panel Options");
-        if gear_resp.hovered() || ui.memory(|m| m.is_popup_open(gear_popup_id)) {
+        if gear_resp.hovered() || egui::Popup::is_id_open(ui.ctx(), gear_popup_id) {
             ui.painter().rect_filled(gear_r, btn_rad, hover_bg);
         }
         paint_icon(
@@ -420,17 +420,15 @@ pub(crate) fn paint_tool_window_header(
             pal.header_icon_fg(focused, gear_resp.hovered()),
         );
         let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
-        if gear_resp.clicked() && !modal_open {
-            ui.memory_mut(|m| m.toggle_popup(gear_popup_id));
-        }
-        egui::popup_below_widget(
-            ui,
-            gear_popup_id,
-            &gear_resp,
-            egui::PopupCloseBehavior::CloseOnClickOutside,
-            |ui| {
+        let gear_toggle_cmd = (gear_resp.clicked() && !modal_open)
+            .then(|| egui::SetOpenCommand::Bool(!egui::Popup::is_id_open(ui.ctx(), gear_popup_id)));
+        egui::Popup::from_response(&gear_resp)
+            .id(gear_popup_id)
+            .open_memory(gear_toggle_cmd)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
                 if modal_open {
-                    ui.memory_mut(egui::Memory::close_popup);
+                    egui::Popup::close_id(ui.ctx(), gear_popup_id);
                     return;
                 }
                 ui.set_min_width(180.0 * pal.m.scale);
@@ -443,7 +441,7 @@ pub(crate) fn paint_tool_window_header(
                     pal,
                 ) {
                     act.toggle_compact_folders = true;
-                    ui.memory_mut(egui::Memory::close_popup);
+                    egui::Popup::close_id(ui.ctx(), gear_popup_id);
                 }
                 if menu_row(
                     ui,
@@ -453,10 +451,9 @@ pub(crate) fn paint_tool_window_header(
                     pal,
                 ) {
                     act.toggle_always_select_open = true;
-                    ui.memory_mut(egui::Memory::close_popup);
+                    egui::Popup::close_id(ui.ctx(), gear_popup_id);
                 }
-            },
-        );
+            });
     }
 
     act

@@ -134,7 +134,7 @@ impl GitLogPaneState {
                             );
                             let close_resp = ui.interact(
                                 close_r,
-                                ui.id().with(("git_subtab_close", tab.id)),
+                                ui.scope_id().with(("git_subtab_close", tab.id)),
                                 Sense::click(),
                             );
 
@@ -267,7 +267,7 @@ impl GitLogPaneState {
         }
 
         if focused
-            && !ui.ctx().wants_keyboard_input()
+            && !ui.ctx().egui_wants_keyboard_input()
             && !modal_open
             && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
         {
@@ -425,7 +425,7 @@ fn render_history_toolbar(
                             ) {
                                 tab.branch_scope = HistoryBranchScope::Head;
                                 *reload_needed = true;
-                                ui.close_menu();
+                                ui.close();
                             }
                             if menu_row(
                                 ui,
@@ -436,7 +436,7 @@ fn render_history_toolbar(
                             ) {
                                 tab.branch_scope = HistoryBranchScope::All;
                                 *reload_needed = true;
-                                ui.close_menu();
+                                ui.close();
                             }
                             if !branch_list.is_empty() {
                                 menu_separator(ui, pal);
@@ -456,7 +456,7 @@ fn render_history_toolbar(
                                                 tab.branch_scope =
                                                     HistoryBranchScope::Branch(b.clone());
                                                 *reload_needed = true;
-                                                ui.close_menu();
+                                                ui.close();
                                             }
                                         }
                                     });
@@ -994,19 +994,19 @@ fn render_history_commit_list(
                             );
                             resp.context_menu(|ui| {
                                 if modal_open {
-                                    ui.close_menu();
+                                    ui.close();
                                     return;
                                 }
                                 if target_kind == HistoryTargetKind::File {
                                     if menu_row(ui, None, "Show Diff", "", pal) {
                                         act.open_history_file_diff =
                                             Some((tab_id, oid_clone.clone(), path_clone.clone()));
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                     if menu_row(ui, None, "Compare with Local", "", pal) {
                                         act.compare_history_with_local =
                                             Some((tab_id, oid_clone.clone(), path_clone.clone()));
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                     if let Some((o_oid, o_path, n_oid, n_path)) = menu_compare_pair
                                     {
@@ -1018,7 +1018,7 @@ fn render_history_commit_list(
                                                 n_oid.clone(),
                                                 n_path.clone(),
                                             ));
-                                            ui.close_menu();
+                                            ui.close();
                                         }
                                     }
                                     if file_status != Some(FileVcsStatus::Deleted)
@@ -1026,13 +1026,13 @@ fn render_history_commit_list(
                                     {
                                         act.open_history_revision =
                                             Some((tab_id, oid_clone.clone(), path_clone.clone()));
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                     menu_separator(ui, pal);
                                 }
                                 if menu_row(ui, None, "Copy Revision Hash", "", pal) {
                                     act.copy_revision_hash = Some(oid_clone.clone());
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                             });
                         }

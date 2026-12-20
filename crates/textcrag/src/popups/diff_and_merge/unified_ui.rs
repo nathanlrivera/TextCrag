@@ -180,7 +180,7 @@ fn paint_unified_visual_row(
             let b_resp = ui
                 .interact(
                     br,
-                    ui.id().with((
+                    ui.scope_id().with((
                         "uni_apply",
                         layout.group_id,
                         layout.tab_id,
@@ -243,11 +243,13 @@ fn paint_unified_visual_row(
                 let te_resp = child.add_sized(
                     edit_rect.size(),
                     egui::TextEdit::singleline(edit_buf)
-                        .id(ui
-                            .id()
-                            .with(("uni_edit", layout.group_id, layout.tab_id, *edit_r)))
+                        .id(ui.scope_id().with((
+                            "uni_edit",
+                            layout.group_id,
+                            layout.tab_id,
+                            *edit_r,
+                        )))
                         .font(layout.font_id.clone())
-                        .frame(true)
                         .desired_width(edit_rect.width()),
                 );
                 if !te_resp.has_focus() && !te_resp.lost_focus() {

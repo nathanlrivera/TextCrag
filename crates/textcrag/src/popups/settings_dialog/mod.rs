@@ -158,16 +158,14 @@ impl SettingsDialog {
                 changed = true;
                 keymap_changed = true;
             }
-        } else if !ctx.memory(egui::Memory::any_popup_open)
-            && ctx.input(|i| i.key_pressed(Key::Escape))
-        {
+        } else if !egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(Key::Escape)) {
             cancel = true;
             close = true;
         }
 
         paint_modal_scrim(ctx, "settings_dialog", pal);
         // Clamp strictly inside the active viewport so Settings ALWAYS fits on screen (including 4K @ 200-250% DPI).
-        let safe_screen = ctx.screen_rect().shrink(16.0);
+        let safe_screen = ctx.content_rect().shrink(16.0);
         let max_inner_w = (safe_screen.width() - 40.0).max(320.0);
         let max_inner_h = (safe_screen.height() - 104.0).max(220.0);
         let min_inner_w = 500.0_f32.min(max_inner_w);
@@ -180,11 +178,11 @@ impl SettingsDialog {
             .clamp(min_inner_h, max_inner_h);
 
         let dpi_epoch = ctx.data(|d| {
-            d.get_temp::<u32>(egui::Id::new("crag_dpi_epoch"))
+            d.get_temp::<u32>(egui::Id::unique("crag_dpi_epoch"))
                 .unwrap_or(0)
         });
         let mut win = egui::Window::new("Settings")
-            .id(egui::Id::new(("settings_modal_v2", dpi_epoch)))
+            .id(egui::Id::unique(("settings_modal_v2", dpi_epoch)))
             .order(egui::Order::Foreground)
             .frame(dialog_frame(ctx, pal))
             .fade_in(false)

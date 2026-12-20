@@ -13,7 +13,7 @@ pub(crate) fn clicked_outside_window(
     win_rect: Rect,
     just_opened: bool,
 ) -> bool {
-    if just_opened || ctx.memory(egui::Memory::any_popup_open) {
+    if just_opened || egui::Popup::is_any_open(ctx) {
         return false;
     }
     ctx.input(|i| i.pointer.any_pressed())
@@ -47,7 +47,7 @@ pub(crate) fn paint_popup_header(ui: &mut Ui, title: &str, hint: &str, pal: &The
     let close_resp = ui
         .interact(
             close_r,
-            ui.id().with(("popup_hdr_close", title)),
+            ui.scope_id().with(("popup_hdr_close", title)),
             Sense::click(),
         )
         .on_hover_text("Close (Esc)");
@@ -105,7 +105,7 @@ pub(crate) fn paint_popup_header(ui: &mut Ui, title: &str, hint: &str, pal: &The
 }
 
 pub(crate) fn popup_frame(ctx: &egui::Context, pal: &ThemePalette) -> egui::Frame {
-    egui::Frame::window(ctx.style().as_ref())
+    egui::Frame::window(ctx.global_style().as_ref())
         .fill(pal.popup_bg)
         .stroke(Stroke::new(1.0_f32, pal.border_control))
         .corner_radius(CornerRadius::same(pal.popup_radius))
@@ -114,7 +114,7 @@ pub(crate) fn popup_frame(ctx: &egui::Context, pal: &ThemePalette) -> egui::Fram
 }
 
 pub(crate) fn dialog_frame(ctx: &egui::Context, pal: &ThemePalette) -> egui::Frame {
-    egui::Frame::window(ctx.style().as_ref())
+    egui::Frame::window(ctx.global_style().as_ref())
         .fill(pal.popup_bg)
         .stroke(Stroke::new(1.0_f32, pal.border_control))
         .corner_radius(CornerRadius::same(pal.popup_radius))
@@ -141,9 +141,13 @@ pub(crate) struct ModalDialog<'a> {
 }
 
 impl<'a> ModalDialog<'a> {
-    pub(crate) fn new(id_salt: impl std::hash::Hash, title: &'a str, base_width: f32) -> Self {
+    pub(crate) fn new(
+        id_salt: impl std::hash::Hash + std::fmt::Debug,
+        title: &'a str,
+        base_width: f32,
+    ) -> Self {
         Self {
-            id: egui::Id::new(id_salt),
+            id: egui::Id::unique(id_salt),
             title,
             base_width,
         }
@@ -158,9 +162,9 @@ impl<'a> ModalDialog<'a> {
         content: impl FnOnce(&mut Ui) -> R,
     ) -> ModalOutcome<R> {
         paint_modal_scrim(ctx, self.title, pal);
-        let mut dismissed = !ctx.memory(egui::Memory::any_popup_open)
-            && ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        let safe_screen = ctx.screen_rect().shrink(12.0);
+        let mut dismissed =
+            !egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let safe_screen = ctx.content_rect().shrink(12.0);
         let max_w = (safe_screen.width() - 4.0).max(260.0);
         let target_w = (self.base_width * pal.m.scale).round().min(max_w);
         let mut inner = None;
@@ -223,7 +227,7 @@ pub(crate) fn popup_search_box(
     query: &mut String,
     hint: &str,
     request_focus: &mut bool,
-    id_salt: impl std::hash::Hash,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
     pal: &ThemePalette,
 ) -> egui::Response {
     let edit_id = ui.make_persistent_id(id_salt);
@@ -253,7 +257,7 @@ pub(crate) fn popup_search_box(
                 let resp = ui.add(
                     egui::TextEdit::singleline(query)
                         .id(edit_id)
-                        .frame(false)
+                        .frame(egui::Frame::NONE)
                         .font(FontId::proportional(pal.m.font_md))
                         .hint_text(hint)
                         .desired_width(f32::INFINITY),

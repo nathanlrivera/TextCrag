@@ -120,11 +120,11 @@ fn empty_state_and_stale_index_clamping() {
     st.excluded.insert(42);
 
     let mut act = FindResultsAction::default();
-    let out = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             act = st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
         });
-    });
+    }));
     assert!(find_text_pos(&out.shapes, "No pinned search results").is_some());
     assert!(st.excluded.is_empty());
     assert!(act.open_match.is_none());
@@ -133,11 +133,11 @@ fn empty_state_and_stale_index_clamping() {
     st.matches = sample_matches();
     st.selected_idx = 50;
     st.excluded.insert(10);
-    let _ = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, false, &mut vfs, &cfg, test_keymap(), &pal);
         });
-    });
+    }));
     assert_eq!(st.selected_idx, 2);
     assert!(st.excluded.is_empty());
 }
@@ -155,11 +155,11 @@ fn keyboard_navigation_exclude_restore_replace_and_mouse_interactions() {
     };
 
     // Initial render (focused): Replace bar is hidden by default until toggled
-    let out = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
         });
-    });
+    }));
     assert!(find_text_pos(&out.shapes, "src/main.rs").is_some());
     assert!(find_text_pos(&out.shapes, "src/util.py").is_some());
     assert!(find_text_pos(&out.shapes, "Replace All").is_none());
@@ -167,104 +167,113 @@ fn keyboard_navigation_exclude_restore_replace_and_mouse_interactions() {
     // Click Re-run button -> emits rerun_search
     let rerun_pos = find_text_pos(&out.shapes, "Re-run").expect("Re-run btn");
     let mut act = FindResultsAction::default();
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw_with(click_at(rerun_pos, egui::PointerButton::Primary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 act = st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
             });
         },
-    );
+    ));
     assert!(act.rerun_search);
 
     // Click Replace toggle -> reveals Replace All controls
     let toggle_rep_pos = find_text_pos(&out.shapes, "Replace").expect("Replace toggle btn");
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw_with(click_at(toggle_rep_pos, egui::PointerButton::Primary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
             });
         },
-    );
+    ));
     assert!(st.replace_mode);
 
     // ArrowDown -> index 1
-    let _ = ctx.run(raw_with(key_press(Key::ArrowDown)), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
-        });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw_with(key_press(Key::ArrowDown)),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
+            });
+        },
+    ));
     assert_eq!(st.selected_idx, 1);
 
     // Delete -> exclude index 1
-    let _ = ctx.run(raw_with(key_press(Key::Delete)), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
-        });
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_ui(raw_with(key_press(Key::Delete)), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
+            });
+        }));
     assert!(st.excluded.contains(&1));
 
     // Render with excluded row (strikethrough + "Restore Excluded" button visible)
-    let out_excl = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out_excl = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
         });
-    });
+    }));
     assert!(find_text_pos(&out_excl.shapes, "Restore Excluded").is_some());
     let replace_pos = find_text_pos(&out_excl.shapes, "Replace All").expect("Replace All btn");
 
     // Delete again -> toggles exclusion off
-    let _ = ctx.run(raw_with(key_press(Key::Delete)), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
-        });
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_ui(raw_with(key_press(Key::Delete)), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
+            });
+        }));
     assert!(!st.excluded.contains(&1));
 
     // Re-exclude, lay out so "Restore Excluded" button is mounted, then click it
     st.excluded.insert(1);
-    let out_restore = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out_restore = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
         });
-    });
+    }));
     let restore_pos =
         find_text_pos(&out_restore.shapes, "Restore Excluded").expect("Restore Excluded btn");
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw_with(click_at(restore_pos, egui::PointerButton::Primary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
             });
         },
-    );
+    ));
     assert!(st.excluded.is_empty());
 
     // Click Replace All button
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw_with(click_at(replace_pos, egui::PointerButton::Primary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 act = st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
             });
         },
-    );
+    ));
     assert!(act.replace_all_non_excluded);
 
     // ArrowUp -> index 0, Enter -> opens match & focuses editor
-    let _ = ctx.run(raw_with(key_press(Key::ArrowUp)), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
-        });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw_with(key_press(Key::ArrowUp)),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
+            });
+        },
+    ));
     assert_eq!(st.selected_idx, 0);
 
-    let _ = ctx.run(raw_with(key_press(Key::Enter)), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            act = st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
-        });
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_ui(raw_with(key_press(Key::Enter)), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                act = st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
+            });
+        }));
     assert_eq!(
         act.open_match,
         Some((PathBuf::from("/proj/src/main.rs"), 4, 2))
@@ -272,28 +281,32 @@ fn keyboard_navigation_exclude_restore_replace_and_mouse_interactions() {
     assert!(act.focus_editor);
 
     // Escape -> focuses editor
-    let _ = ctx.run(raw_with(key_press(Key::Escape)), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            act = st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
-        });
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_ui(raw_with(key_press(Key::Escape)), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                act = st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
+            });
+        }));
     assert!(act.focus_editor);
 
     // Hover and click row 2 ("alpha_three")
     let row2_pos = find_text_pos(&out_excl.shapes, "alpha_three").expect("row 2");
-    let _ = ctx.run(raw_with(vec![egui::Event::PointerMoved(row2_pos)]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
-        });
-    });
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw_with(vec![egui::Event::PointerMoved(row2_pos)]),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
+            });
+        },
+    ));
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw_with(click_at(row2_pos, egui::PointerButton::Primary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 act = st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
             });
         },
-    );
+    ));
     assert_eq!(st.selected_idx, 2);
     assert_eq!(
         act.open_match,
@@ -303,18 +316,18 @@ fn keyboard_navigation_exclude_restore_replace_and_mouse_interactions() {
     // Double click row 2 (two rapid clicks across consecutive frames)
     let mut d1 = raw_with(click_at(row2_pos, egui::PointerButton::Primary));
     d1.time = Some(1.0);
-    let _ = ctx.run(d1, |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(d1, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
         });
-    });
+    }));
     let mut d2 = raw_with(click_at(row2_pos, egui::PointerButton::Primary));
     d2.time = Some(1.1);
-    let _ = ctx.run(d2, |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(d2, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             act = st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
         });
-    });
+    }));
     assert!(act.focus_editor);
     assert_eq!(
         act.open_match,
@@ -322,54 +335,59 @@ fn keyboard_navigation_exclude_restore_replace_and_mouse_interactions() {
     );
 
     // Context menu: right-click row 2 -> Exclude Match -> right-click again -> Include Match
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw_with(click_at(row2_pos, egui::PointerButton::Secondary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
             });
         },
-    );
-    let out_ctx = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    ));
+    let out_ctx = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
         });
-    });
+    }));
     let excl_menu_pos =
         find_text_pos(&out_ctx.shapes, "Exclude Match").expect("Exclude Match menu item");
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw_with(click_at(excl_menu_pos, egui::PointerButton::Primary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
             });
         },
-    );
+    ));
     assert!(st.excluded.contains(&2));
-
-    let _ = ctx.run(
-        raw_with(click_at(row2_pos, egui::PointerButton::Secondary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
-            });
-        },
-    );
-    let out_ctx2 = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
         });
-    });
-    let incl_menu_pos =
-        find_text_pos(&out_ctx2.shapes, "Include Match").expect("Include Match menu item");
-    let _ = ctx.run(
-        raw_with(click_at(incl_menu_pos, egui::PointerButton::Primary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+    }));
+
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw_with(click_at(row2_pos, egui::PointerButton::Secondary)),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
             });
         },
-    );
+    ));
+    let out_ctx2 = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
+        });
+    }));
+    let incl_menu_pos =
+        find_text_pos(&out_ctx2.shapes, "Include Match").expect("Include Match menu item");
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw_with(click_at(incl_menu_pos, egui::PointerButton::Primary)),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
+            });
+        },
+    ));
     assert!(!st.excluded.contains(&2));
 }
 
@@ -439,11 +457,11 @@ fn find_results_virtualizes_large_match_list_to_viewport_window() {
         ..FindResultsState::default()
     };
 
-    let out = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, true, &mut vfs, &cfg, test_keymap(), &pal);
         });
-    });
+    }));
 
     assert!(
         find_text_pos(&out.shapes, "unique_match_token_0000").is_some(),
@@ -466,11 +484,11 @@ fn empty_state_renders_live_find_in_files_shortcut_and_handles_unbound() {
     let mut custom_ov = HashMap::new();
     custom_ov.insert("FindInFiles".into(), "Alt+Shift+F".into());
     let custom_km = KeymapRegistry::from_preset(KeymapPreset::Standard, &custom_ov);
-    let out_custom = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out_custom = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = st.show(ui, true, &mut vfs, &cfg, &custom_km, &pal);
         });
-    });
+    }));
     assert!(
         find_text_pos(&out_custom.shapes, "Alt+Shift+F").is_some(),
         "Find Results empty state must query live FindInFiles shortcut"
@@ -483,11 +501,11 @@ fn empty_state_renders_live_find_in_files_shortcut_and_handles_unbound() {
     let mut unbound_ov = HashMap::new();
     unbound_ov.insert("FindInFiles".into(), "none".into());
     let unbound_km = KeymapRegistry::from_preset(KeymapPreset::Standard, &unbound_ov);
-    let out_unbound = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out_unbound = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = st.show(ui, true, &mut vfs, &cfg, &unbound_km, &pal);
         });
-    });
+    }));
     assert!(
         find_text_pos(
             &out_unbound.shapes,

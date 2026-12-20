@@ -148,7 +148,7 @@ impl FindResultsState {
         if focused
             && !modal_open
             && !crate::theme::background_blocked_by_modal(ui)
-            && !ui.ctx().wants_keyboard_input()
+            && !ui.ctx().egui_wants_keyboard_input()
             && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
         {
             self.handle_keyboard(ui, &mut act);
@@ -318,7 +318,7 @@ impl FindResultsState {
                                 .size(pal.m.font_sm)
                                 .color(pal.text_muted),
                         );
-                        let rep_id = ui.id().with("find_results_replace_edit");
+                        let rep_id = ui.scope_id().with("find_results_replace_edit");
                         if modal_open {
                             ui.ctx().memory_mut(|m| {
                                 if m.has_focus(rep_id) {
@@ -504,7 +504,7 @@ impl FindResultsState {
                                 }
                                 resp.context_menu(|ui| {
                                     if modal_open {
-                                        ui.close_menu();
+                                        ui.close();
                                         return;
                                     }
                                     let lbl = if is_excl {
@@ -518,7 +518,7 @@ impl FindResultsState {
                                         } else {
                                             self.excluded.insert(match_idx);
                                         }
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                 });
                             }
@@ -618,7 +618,7 @@ impl FindResultsState {
                 ..TextFormat::default()
             },
         );
-        let galley = ui.fonts(|f| f.layout_job(job));
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
         ui.painter().with_clip_rect(clip_r).galley(
             Pos2::new(text_x, rect.center().y - galley.size().y * 0.5),
             galley,

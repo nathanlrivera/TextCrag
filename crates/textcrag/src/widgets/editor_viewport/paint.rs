@@ -346,7 +346,7 @@ pub(super) struct EditorRowsPaintCtx<'a> {
 /// and returns `(primary_line, primary_caret_screen_rect)`.
 pub(super) fn paint_editor_canvas(
     ui: &mut Ui,
-    id_salt: &impl std::hash::Hash,
+    id_salt: &(impl std::hash::Hash + std::fmt::Debug),
     buf: &TextBuffer,
     view: &mut EditorViewState,
     pctx: &EditorRowsPaintCtx<'_>,
@@ -793,7 +793,7 @@ pub(super) fn paint_editor_canvas(
                 let pill_resp = ui
                     .interact(
                         pill_rect,
-                        ui.id().with((id_salt, "fold_pill", line_idx)),
+                        ui.scope_id().with((id_salt, "fold_pill", line_idx)),
                         Sense::CLICK,
                     )
                     .on_hover_cursor(egui::CursorIcon::PointingHand)

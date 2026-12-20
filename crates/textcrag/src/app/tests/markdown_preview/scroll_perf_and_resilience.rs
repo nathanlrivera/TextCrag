@@ -361,6 +361,8 @@ fn m4_and_m5_initial_split_sync_preview_wheel_scroll_and_monotonicity_with_folds
     wheel_raw.events.push(Event::MouseWheel {
         unit: MouseWheelUnit::Point,
         delta: Vec2::new(0.0, -320.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
         modifiers: Modifiers::NONE,
     });
     let _ = run_frame(&ctx, &mut app, wheel_raw);

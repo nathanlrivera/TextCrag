@@ -26,8 +26,8 @@ fn editor_viewport_context_menu_and_inline_find_replace() {
         *t += 0.1;
         let snap = analyze_document(LanguageId::Rust, &buf.text(), buf.version);
         let mut out = EditorViewportOutcome::default();
-        let full = ctx.run(raw(events, *t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let full = crate::test_support::discard_textures(ctx.run_ui(raw(events, *t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -43,7 +43,7 @@ fn editor_viewport_context_menu_and_inline_find_replace() {
                 };
                 out = show_editor_viewport(ui, "ctx_vp", buf, view, &vp);
             });
-        });
+        }));
         (full, out)
     };
 
@@ -163,8 +163,8 @@ fn editor_viewport_floating_find_bar_does_not_shift_editor_lines() {
 
     let run_once = |buf: &mut TextBuffer, view: &mut EditorViewState, t: &mut f64| {
         *t += 0.1;
-        ctx.run(raw(vec![], *t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], *t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -180,7 +180,7 @@ fn editor_viewport_floating_find_bar_does_not_shift_editor_lines() {
                 };
                 let _ = show_editor_viewport(ui, "float_find_shift", buf, view, &vp);
             });
-        })
+        }))
     };
 
     // Measure Y of line 0 with find bar closed
@@ -229,8 +229,8 @@ fn find_bar_all_toggles_filter_popup_escape_and_empty_replace_paths() {
      -> (egui::FullOutput, EditorViewportOutcome) {
         t += 0.08;
         let mut out = EditorViewportOutcome::default();
-        let full = ctx.run(raw(events, t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let full = crate::test_support::discard_textures(ctx.run_ui(raw(events, t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -246,7 +246,7 @@ fn find_bar_all_toggles_filter_popup_escape_and_empty_replace_paths() {
                 };
                 out = show_editor_viewport(ui, "fb_cov_vp", buf, view, &vp);
             });
-        });
+        }));
         (full, out)
     };
 
@@ -496,8 +496,8 @@ fn lexical_replace_blocks_stale_snapshot_and_large_rust_except_comments() {
     assert!(big_view.find_bar.matches.is_empty());
 
     let mut t = 1.0_f64;
-    let out = ctx.run(raw(vec![], t), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], t), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let vp = EditorViewportContext {
                 cfg: &cfg,
                 keymap: test_keymap(),
@@ -513,7 +513,7 @@ fn lexical_replace_blocks_stale_snapshot_and_large_rust_except_comments() {
             };
             let _ = show_editor_viewport(ui, "large_lex_vp", &mut big_buf, &mut big_view, &vp);
         });
-    });
+    }));
 
     fn find_label_center(shapes: &[egui::epaint::ClippedShape], label: &str) -> Option<Pos2> {
         fn walk(shape: &egui::Shape, label: &str) -> Option<Pos2> {
@@ -531,7 +531,7 @@ fn lexical_replace_blocks_stale_snapshot_and_large_rust_except_comments() {
     // Clicking disabled Replace All must perform 0 replacements and keep buffer untouched
     if let Some(pos) = find_label_center(&out.shapes, "Replace All") {
         t += 0.1;
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             raw(
                 vec![
                     Event::PointerMoved(pos),
@@ -550,8 +550,8 @@ fn lexical_replace_blocks_stale_snapshot_and_large_rust_except_comments() {
                 ],
                 t,
             ),
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let vp = EditorViewportContext {
                         cfg: &cfg,
                         keymap: test_keymap(),
@@ -571,7 +571,7 @@ fn lexical_replace_blocks_stale_snapshot_and_large_rust_except_comments() {
                     assert!(!o.select_all_find_matches);
                 });
             },
-        );
+        ));
     }
     assert!(big_buf.text().starts_with(unit));
 }
@@ -614,8 +614,8 @@ fn repeated_single_replace_refreshes_matches_as_fresh_syntax_arrives() {
                   view: &mut EditorViewState,
                   snap: &SyntaxSnapshot| {
         *t += 0.08;
-        ctx.run(raw(events, *t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        crate::test_support::discard_textures(ctx.run_ui(raw(events, *t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -631,7 +631,7 @@ fn repeated_single_replace_refreshes_matches_as_fresh_syntax_arrives() {
                 };
                 let _ = show_editor_viewport(ui, "repeat_single_rep", buf, view, &vp);
             });
-        })
+        }))
     };
 
     // Frame 1: syntax for v0 arrives -> 2 non-comment matches; click Replace -> replaces first match
@@ -789,8 +789,8 @@ fn regression_jump_find_match_unfolds_enclosing_folds_and_maps_visible_row() {
     assert_eq!(view.find_bar.matches.len(), 2);
 
     // Sync snap folds via one viewport frame
-    let _ = ctx.run(raw(vec![], 1.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let vp = EditorViewportContext {
                 cfg: &cfg,
                 keymap: test_keymap(),
@@ -806,7 +806,7 @@ fn regression_jump_find_match_unfolds_enclosing_folds_and_maps_visible_row() {
             };
             let _ = show_editor_viewport(ui, "jump_fold_sync", &mut buf, &mut view, &vp);
         });
-    });
+    }));
 
     // Jump to match index 1 (on line 31, inside collapsed fold 21..=32)
     jump_find_match(&buf, &mut view, true, lh);

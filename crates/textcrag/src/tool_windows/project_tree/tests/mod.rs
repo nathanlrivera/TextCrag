@@ -99,9 +99,9 @@ pub(super) fn run_tree_frame(
     st: &mut ProjectTreeState,
     tree_ctx: &ProjectTreeContext<'_>,
 ) -> (egui::FullOutput, ProjectTreeOutcome) {
-    test_support::run_frame(egui_ctx, raw, |ctx| {
+    test_support::run_frame_ui(egui_ctx, raw, |ui| {
         let mut outcome = ProjectTreeOutcome::default();
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             outcome = st.show(ui, tree_ctx);
         });
         outcome

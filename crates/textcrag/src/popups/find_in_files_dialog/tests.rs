@@ -37,21 +37,23 @@ fn test_pal() -> ThemePalette {
     ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0)
 }
 
-fn raw(events: Vec<Event>, time: f64) -> RawInput {
-    let modifiers = events
-        .iter()
-        .find_map(|ev| match ev {
-            Event::Key { modifiers, .. } | Event::PointerButton { modifiers, .. } => {
-                Some(*modifiers)
-            }
-            _ => None,
-        })
-        .unwrap_or(Modifiers::NONE);
+fn raw(mut events: Vec<Event>, time: f64) -> RawInput {
+    if !events.is_empty() {
+        let modifiers = events
+            .iter()
+            .find_map(|ev| match ev {
+                Event::Key { modifiers, .. } | Event::PointerButton { modifiers, .. } => {
+                    Some(*modifiers)
+                }
+                _ => None,
+            })
+            .unwrap_or(Modifiers::NONE);
+        events.insert(0, Event::ModifiersChanged(modifiers));
+    }
     RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0))),
         focused: true,
         time: Some(time),
-        modifiers,
         events,
         ..Default::default()
     }
@@ -222,33 +224,36 @@ fn find_in_files_ui_controls_tabs_replace_keyboard_and_live_preview() {
     let mut t = 1.0;
 
     // Closed state
-    let _ = ctx.run(raw(vec![], t), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     assert!(!dlg.was_open);
 
     // Open with empty query -> renders "No matches" and empty preview message
     dlg.trigger(false, None, Some(root));
     t += 0.1;
-    let _ = ctx.run(raw(vec![], t), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     t += 0.1;
-    let f_empty = ctx.run(raw(vec![], t), |ctx| {
+    let f_empty = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     assert!(find_text(&f_empty, "No matches").is_some());
     assert!(find_text(&f_empty, "Type a search query above").is_some());
 
     // Type query into focused Find box -> triggers qr.changed() and recompute
     t += 0.1;
-    let _ = ctx.run(raw(vec![Event::Text("target".into())], t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![Event::Text("target".into())], t),
+        |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        },
+    ));
     t += 0.1;
-    let f_matches = ctx.run(raw(vec![], t), |ctx| {
+    let f_matches = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     assert_eq!(dlg.matches.len(), 3);
     assert!(dlg.last_window_rect.is_some());
 
@@ -256,9 +261,9 @@ fn find_in_files_ui_controls_tabs_replace_keyboard_and_live_preview() {
     for lbl in ["Cc", "W", ".*", "AB"] {
         let p = find_exact(&f_matches, lbl).expect(lbl);
         t += 0.1;
-        let _ = ctx.run(raw(click_evs(p), t), |ctx| {
+        let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(p), t), |ctx| {
             out = dlg.show(ctx, &mut vfs, &view);
-        });
+        }));
     }
     assert!(dlg.opts.case_sensitive);
     assert!(dlg.opts.whole_word);
@@ -269,58 +274,63 @@ fn find_in_files_ui_controls_tabs_replace_keyboard_and_live_preview() {
     for lbl in ["Cc", "W", ".*"] {
         let p = find_exact(&f_matches, lbl).expect(lbl);
         t += 0.1;
-        let _ = ctx.run(raw(click_evs(p), t), |ctx| {
+        let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(p), t), |ctx| {
             out = dlg.show(ctx, &mut vfs, &view);
-        });
+        }));
     }
 
     // Open Context Filter combo box and select "In Comments" then back to "Anywhere"
     t += 0.1;
-    let f_ctx = ctx.run(raw(vec![], t), |ctx| {
+    let f_ctx = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     let combo_pos = find_exact(&f_ctx, "Anywhere").expect("context combo");
     t += 0.1;
-    let f_combo = ctx.run(raw(click_evs(combo_pos), t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let f_combo =
+        crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(combo_pos), t), |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        }));
     t += 0.1;
-    let f_combo2 = ctx.run(raw(vec![], t), |ctx| {
+    let f_combo2 = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     let comments_pos = find_exact(&f_combo2, "In Comments")
         .or_else(|| find_exact(&f_combo, "In Comments"))
         .expect("In Comments item");
     t += 0.1;
-    let _ = ctx.run(raw(click_evs(comments_pos), t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(click_evs(comments_pos), t),
+        |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        },
+    ));
     assert_eq!(dlg.opts.context_filter, LexicalContextFilter::InComments);
     dlg.opts.context_filter = LexicalContextFilter::Anywhere;
     dlg.recompute(Some(root), &vfs, &vcs_changed);
 
     // Switch scope tabs: Directory (+ toggle Recursively), Open Files, VCS Changed, In Project
     t += 0.1;
-    let f_tabs = ctx.run(raw(vec![], t), |ctx| {
+    let f_tabs = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     let dir_tab = find_exact(&f_tabs, "Directory").expect("Directory tab");
     t += 0.1;
-    let f_dir = ctx.run(raw(click_evs(dir_tab), t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let f_dir =
+        crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(dir_tab), t), |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        }));
     assert_eq!(dlg.scope_tab, FindInFilesScopeTab::Directory);
     t += 0.1;
-    let f_dir2 = ctx.run(raw(vec![], t), |ctx| {
+    let f_dir2 = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     let rec_cb = find_exact(&f_dir2, "Recursively")
         .or_else(|| find_exact(&f_dir, "Recursively"))
         .expect("Recursively checkbox");
     t += 0.1;
-    let _ = ctx.run(raw(click_evs(rec_cb), t), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(rec_cb), t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     assert!(!dlg.recursive);
 
     assert!(
@@ -334,56 +344,63 @@ fn find_in_files_ui_controls_tabs_replace_keyboard_and_live_preview() {
     ] {
         let p = find_exact(&f_tabs, lbl).expect(lbl);
         t += 0.1;
-        let _ = ctx.run(raw(click_evs(p), t), |ctx| {
+        let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(p), t), |ctx| {
             out = dlg.show(ctx, &mut vfs, &view);
-        });
+        }));
         assert_eq!(dlg.scope_tab, expected);
     }
 
     // ArrowDown & ArrowUp navigation + hover/click/double-click on match row
     dlg.selected = 99; // test clamp
     t += 0.1;
-    let _ = ctx.run(raw(vec![], t), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     assert!(dlg.selected < dlg.matches.len());
 
     dlg.selected = 0;
     t += 0.1;
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
         raw(vec![key_ev(Key::ArrowDown, Modifiers::NONE)], t),
         |ctx| {
             out = dlg.show(ctx, &mut vfs, &view);
         },
-    );
+    ));
     assert_eq!(dlg.selected, 1);
     t += 0.1;
-    let _ = ctx.run(raw(vec![key_ev(Key::ArrowUp, Modifiers::NONE)], t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::ArrowUp, Modifiers::NONE)], t),
+        |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        },
+    ));
     assert_eq!(dlg.selected, 0);
 
     // Hover & click second match row
     t += 0.1;
-    let f_rows = ctx.run(raw(vec![], t), |ctx| {
+    let f_rows = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     let row2_pos = find_text(&f_rows, "target_two").expect("second match row");
     t += 0.1;
-    let _ = ctx.run(raw(vec![Event::PointerMoved(row2_pos)], t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![Event::PointerMoved(row2_pos)], t),
+        |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        },
+    ));
     t += 0.1;
-    let _ = ctx.run(raw(click_evs(row2_pos), t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(row2_pos), t), |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        }));
     assert_eq!(dlg.selected, 1);
 
     // Preview pane is strictly read-only: typing does not edit the preview buffer
     t += 0.1;
-    let _ = ctx.run(raw(vec![], t), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     ctx.memory_mut(|m| m.surrender_focus(egui::Id::NULL));
     let text_before = dlg
         .preview
@@ -391,9 +408,12 @@ fn find_in_files_ui_controls_tabs_replace_keyboard_and_live_preview() {
         .and_then(|id| vfs.get(id))
         .map(crag_core::TextBuffer::text);
     t += 0.1;
-    let _ = ctx.run(raw(vec![Event::Text("Z".into())], t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![Event::Text("Z".into())], t),
+        |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        },
+    ));
     let text_after = dlg
         .preview
         .buf_id
@@ -406,9 +426,12 @@ fn find_in_files_ui_controls_tabs_replace_keyboard_and_live_preview() {
 
     // Pressing plain Enter opens the selected match in the main editor
     t += 0.1;
-    let _ = ctx.run(raw(vec![key_ev(Key::Enter, Modifiers::NONE)], t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Enter, Modifiers::NONE)], t),
+        |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        },
+    ));
     assert!(out.open_in_editor.is_some());
     assert!(!dlg.open);
 
@@ -416,14 +439,15 @@ fn find_in_files_ui_controls_tabs_replace_keyboard_and_live_preview() {
     dlg.trigger(false, Some("target".into()), Some(root));
     dlg.recompute(Some(root), &vfs, &vcs_changed);
     t += 0.5;
-    let f_prev = ctx.run(raw(vec![], t), |ctx| {
+    let f_prev = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     let open_main = find_exact(&f_prev, "Open in Main Editor").expect("Open in Main Editor");
     t += 0.1;
-    let _ = ctx.run(raw(click_evs(open_main), t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(open_main), t), |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        }));
     assert!(out.open_in_editor.is_some());
     assert!(!dlg.open);
 
@@ -431,22 +455,22 @@ fn find_in_files_ui_controls_tabs_replace_keyboard_and_live_preview() {
     dlg.trigger(false, Some("target".into()), Some(root));
     dlg.recompute(Some(root), &vfs, &vcs_changed);
     t += 0.5;
-    let _ = ctx.run(raw(vec![], t), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     t += 0.1;
-    let f_dc = ctx.run(raw(vec![], t), |ctx| {
+    let f_dc = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     let row0 = find_text(&f_dc, "target_one").expect("row 0");
     t += 0.05;
-    let _ = ctx.run(raw(click_evs(row0), t), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(row0), t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     t += 0.05;
-    let _ = ctx.run(raw(click_evs(row0), t), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(row0), t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     assert!(out.open_in_editor.is_some());
     assert!(!dlg.open);
 
@@ -455,14 +479,15 @@ fn find_in_files_ui_controls_tabs_replace_keyboard_and_live_preview() {
     dlg.replacement = "renamed".into();
     dlg.recompute(Some(root), &vfs, &vcs_changed);
     t += 0.5;
-    let f_rep = ctx.run(raw(vec![], t), |ctx| {
+    let f_rep = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     let rep_all = find_exact(&f_rep, "Replace All").expect("Replace All");
     t += 0.1;
-    let _ = ctx.run(raw(click_evs(rep_all), t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(rep_all), t), |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        }));
     assert!(out.replace_all_requested);
     assert!(!dlg.open);
 
@@ -470,14 +495,15 @@ fn find_in_files_ui_controls_tabs_replace_keyboard_and_live_preview() {
     dlg.trigger(false, Some("target".into()), Some(root));
     dlg.recompute(Some(root), &vfs, &vcs_changed);
     t += 0.5;
-    let f_pin = ctx.run(raw(vec![], t), |ctx| {
+    let f_pin = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     let pin_btn = find_exact(&f_pin, "Open in Find Window").expect("Open in Find Window");
     t += 0.1;
-    let _ = ctx.run(raw(click_evs(pin_btn), t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(pin_btn), t), |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        }));
     assert!(out.pin_to_find_window);
     assert!(!dlg.open);
 
@@ -485,9 +511,12 @@ fn find_in_files_ui_controls_tabs_replace_keyboard_and_live_preview() {
     dlg.trigger(false, Some("target".into()), Some(root));
     dlg.recompute(Some(root), &vfs, &vcs_changed);
     t += 0.5;
-    let _ = ctx.run(raw(vec![key_ev(Key::Enter, Modifiers::CTRL)], t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Enter, Modifiers::CTRL)], t),
+        |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        },
+    ));
     assert!(out.pin_to_find_window);
     assert!(!dlg.open);
 
@@ -496,23 +525,27 @@ fn find_in_files_ui_controls_tabs_replace_keyboard_and_live_preview() {
     dlg.opts.use_regex = true;
     dlg.recompute(Some(root), &vfs, &vcs_changed);
     t += 0.5;
-    let f_err = ctx.run(raw(vec![], t), |ctx| {
+    let f_err = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         out = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     assert!(find_text(&f_err, "Regex error:").is_some());
     let close_btn = find_exact(&f_err, "Close").expect("Close");
     t += 0.1;
-    let _ = ctx.run(raw(click_evs(close_btn), t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(close_btn), t), |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        }));
     assert!(!dlg.open);
 
     // Escape
     dlg.trigger(false, None, Some(root));
     t += 0.5;
-    let _ = ctx.run(raw(vec![key_ev(Key::Escape, Modifiers::NONE)], t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Escape, Modifiers::NONE)], t),
+        |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        },
+    ));
     assert!(!dlg.open);
 }
 
@@ -541,15 +574,15 @@ fn find_in_files_preview_syntax_cache_reuses_and_invalidates() {
     dlg.trigger(false, Some("target_fn".into()), Some(root));
     dlg.recompute(Some(root), &vfs, &vcs_changed);
 
-    let _ = ctx.run(raw(vec![], 1.0), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], 1.0), |ctx| {
         let _ = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     let snap1 = Arc::clone(&dlg.preview.syntax_cache.as_ref().unwrap().3);
 
     // Second frame with unchanged preview buffer reuses exact same Arc
-    let _ = ctx.run(raw(vec![], 1.1), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], 1.1), |ctx| {
         let _ = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     assert!(Arc::ptr_eq(
         &snap1,
         &dlg.preview.syntax_cache.as_ref().unwrap().3
@@ -561,9 +594,9 @@ fn find_in_files_preview_syntax_cache_reuses_and_invalidates() {
     vfs.get_mut(bid)
         .unwrap()
         .replace_all_text("fn target_fn() { let y = 2; }\n", &mut carets);
-    let _ = ctx.run(raw(vec![], 1.2), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], 1.2), |ctx| {
         let _ = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     assert!(!Arc::ptr_eq(
         &snap1,
         &dlg.preview.syntax_cache.as_ref().unwrap().3
@@ -595,18 +628,18 @@ fn find_in_files_async_search_delivers_results_and_cancels_on_close() {
     dlg.trigger(false, Some("async_needle".into()), Some(root));
 
     let mut t = 1.0;
-    let _ = ctx.run(raw(vec![], t), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         let _ = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     for _ in 0..50 {
         if !dlg.is_searching && !dlg.matches.is_empty() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
         t += 0.05;
-        let _ = ctx.run(raw(vec![], t), |ctx| {
+        let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
             let _ = dlg.show(ctx, &mut vfs, &view);
-        });
+        }));
     }
     assert!(!dlg.is_searching);
     assert_eq!(dlg.matches.len(), 1);
@@ -615,9 +648,9 @@ fn find_in_files_async_search_delivers_results_and_cancels_on_close() {
     // Closing cancels any active worker state cleanly
     dlg.open = false;
     t += 0.05;
-    let _ = ctx.run(raw(vec![], t), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         let _ = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     assert!(!dlg.is_searching);
 }
 
@@ -691,12 +724,12 @@ fn find_in_files_model_and_virtualized_match_list_unit_tests() {
             .collect(),
         ..Default::default()
     };
-    let _ = ctx.run(raw(vec![], 1.0), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], 1.0), |ctx| {
         let _ = dlg.show(ctx, &mut vfs, &view);
-    });
-    let full = ctx.run(raw(vec![], 1.1), |ctx| {
+    }));
+    let full = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], 1.1), |ctx| {
         let _ = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     let mut painted = Vec::new();
     collect_texts(&full.shapes, &mut painted);
     let painted_rows = painted
@@ -739,12 +772,12 @@ fn find_in_files_dialog_surfaces_oversized_closed_file_omission_and_searches_whe
     assert!(dlg.matches.is_empty());
     assert_eq!(dlg.skipped_oversized_files, vec!["huge.txt".to_string()]);
 
-    let _ = ctx.run(raw(vec![], 1.0), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], 1.0), |ctx| {
         let _ = dlg.show(ctx, &mut vfs, &view);
-    });
-    let out = ctx.run(raw(vec![], 1.1), |ctx| {
+    }));
+    let out = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], 1.1), |ctx| {
         let _ = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     assert!(
         find_text(&out, "1 closed file > 4 MiB skipped").is_some(),
         "empty search result must clearly surface skipped >4 MiB file"
@@ -786,39 +819,40 @@ fn escape_and_navigation_keys_do_not_act_behind_open_context_filter_combobox() {
     assert_eq!(dlg.selected, 0);
 
     let mut t = 1.0;
-    let _ = ctx.run(raw(vec![], t), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         let _ = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     t += 0.2;
-    let f_open = ctx.run(raw(vec![], t), |ctx| {
+    let f_open = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         let _ = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
 
     // Click the fif_ctx ComboBox ("Anywhere") to open its popup
     let combo_pos =
         find_exact(&f_open, LexicalContextFilter::Anywhere.label()).expect("fif_ctx combo");
     t += 0.2;
-    let _ = ctx.run(raw(click_evs(combo_pos), t), |ctx| {
-        let _ = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(combo_pos), t), |ctx| {
+            let _ = dlg.show(ctx, &mut vfs, &view);
+        }));
     t += 0.2;
-    let _ = ctx.run(raw(vec![], t), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![], t), |ctx| {
         let _ = dlg.show(ctx, &mut vfs, &view);
-    });
+    }));
     assert!(
-        ctx.memory(egui::Memory::any_popup_open),
+        egui::Popup::is_any_open(&ctx),
         "fif_ctx ComboBox popup should be open"
     );
 
     // ArrowDown & Enter must NOT move selection or open match while ComboBox popup is open
     t += 0.2;
     let mut out = FindInFilesOutcome::default();
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
         raw(vec![key_ev(Key::ArrowDown, Modifiers::NONE)], t),
         |ctx| {
             out = dlg.show(ctx, &mut vfs, &view);
         },
-    );
+    ));
     assert_eq!(
         dlg.selected, 0,
         "ArrowDown must not move match selection behind open ComboBox"
@@ -826,9 +860,12 @@ fn escape_and_navigation_keys_do_not_act_behind_open_context_filter_combobox() {
     assert!(dlg.open);
 
     t += 0.2;
-    let _ = ctx.run(raw(vec![key_ev(Key::Enter, Modifiers::NONE)], t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Enter, Modifiers::NONE)], t),
+        |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        },
+    ));
     assert!(
         out.open_in_editor.is_none(),
         "Enter must not open match behind open ComboBox"
@@ -837,22 +874,28 @@ fn escape_and_navigation_keys_do_not_act_behind_open_context_filter_combobox() {
 
     // First Escape closes only the ComboBox, NOT FindInFilesDialog
     t += 0.2;
-    let _ = ctx.run(raw(vec![key_ev(Key::Escape, Modifiers::NONE)], t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Escape, Modifiers::NONE)], t),
+        |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        },
+    ));
     assert!(
         dlg.open,
         "Escape while fif_ctx ComboBox is open must not close FindInFilesDialog"
     );
     assert!(
-        !ctx.memory(egui::Memory::any_popup_open),
+        !egui::Popup::is_any_open(&ctx),
         "fif_ctx ComboBox popup should close on Escape"
     );
 
     // Second Escape closes FindInFilesDialog
     t += 0.2;
-    let _ = ctx.run(raw(vec![key_ev(Key::Escape, Modifiers::NONE)], t), |ctx| {
-        out = dlg.show(ctx, &mut vfs, &view);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Escape, Modifiers::NONE)], t),
+        |ctx| {
+            out = dlg.show(ctx, &mut vfs, &view);
+        },
+    ));
     assert!(!dlg.open, "Second Escape must close FindInFilesDialog");
 }

@@ -180,7 +180,7 @@ pub(crate) fn show_navigation_bar(
 
         // Left breadcrumbs (cached per `(project_root, active_file)` to avoid per-frame `is_dir` syscalls)
         if let Some(root) = project_root {
-            let cache_id = egui::Id::new("nav_bar_breadcrumbs_cache");
+            let cache_id = egui::Id::unique("nav_bar_breadcrumbs_cache");
             let cached: Arc<CachedBreadcrumbs> = ui
                 .ctx()
                 .data(|d| d.get_temp::<Arc<CachedBreadcrumbs>>(cache_id))
@@ -211,7 +211,7 @@ pub(crate) fn show_navigation_bar(
                 if seg.is_dir {
                     ui.push_id(idx, |ui| {
                         compact_pill_menu_button(ui, &seg.label, crumb_h, crumb_pad, pal, |ui| {
-                            let menu_cache_id = egui::Id::new(("nav_bar_dir_menu", &seg.path));
+                            let menu_cache_id = egui::Id::unique(("nav_bar_dir_menu", &seg.path));
                             let now = Instant::now();
                             let cached_entries = ui.ctx().data(|d| {
                                 d.get_temp::<(Instant, Arc<[(PathBuf, String, bool)]>)>(
@@ -275,7 +275,7 @@ pub(crate) fn show_navigation_bar(
                                     if !*is_d && p.is_file() {
                                         open_file_req = Some(p.clone());
                                     }
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                             }
                         });
@@ -598,11 +598,11 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
                     pal,
                 ) {
                     act.set_language = Some(None);
-                    ui.close_menu();
+                    ui.close();
                 }
                 menu_separator(ui, pal);
                 let lang_max_h = (320.0 * pal.m.scale).min(
-                    (ui.ctx().screen_rect().height() - pal.m.status_bar_h - pal.m.row_h - 44.0)
+                    (ui.ctx().content_rect().height() - pal.m.status_bar_h - pal.m.row_h - 44.0)
                         .max(120.0),
                 );
                 egui::ScrollArea::vertical()
@@ -616,7 +616,7 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
                                 .is_some_and(|ov| ov.eq_ignore_ascii_case(lang.display_name()));
                             if menu_row(ui, Some(is_cur), lang.display_name(), "", pal) {
                                 act.set_language = Some(Some(lang));
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                     });
@@ -632,22 +632,22 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
             compact_pill_menu_button(ui, &ind_lbl, pill_h, pill_pad, pal, |ui| {
                 if menu_row(ui, None, "2 spaces", "", pal) {
                     act.set_indent = Some(IndentStyle::Spaces(2));
-                    ui.close_menu();
+                    ui.close();
                 }
                 if menu_row(ui, None, "4 spaces", "", pal) {
                     act.set_indent = Some(IndentStyle::Spaces(4));
-                    ui.close_menu();
+                    ui.close();
                 }
                 if menu_row(ui, None, "Tab (4)", "", pal) {
                     act.set_indent = Some(IndentStyle::Tabs(4));
-                    ui.close_menu();
+                    ui.close();
                 }
             });
             paint_status_sep(ui, pal);
 
             // Encoding widget
             compact_pill_menu_button(ui, buf.encoding.label(), pill_h, pill_pad, pal, |ui| {
-                let sec_h = ((ui.ctx().screen_rect().height() - pal.m.status_bar_h - 100.0) * 0.5)
+                let sec_h = ((ui.ctx().content_rect().height() - pal.m.status_bar_h - 100.0) * 0.5)
                     .clamp(112.0, 260.0 * pal.m.scale);
                 menu_header(ui, "Convert Encoding", pal);
                 if buf.read_only || buf.is_binary {
@@ -666,7 +666,7 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
                                     pal,
                                 ) {
                                     act.convert_encoding = Some(*enc);
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                             }
                         });
@@ -680,7 +680,7 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
                         for enc in FileEncoding::all() {
                             if menu_row(ui, None, &format!("Reload as {}", enc.label()), "", pal) {
                                 act.reload_encoding = Some(*enc);
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                     });
@@ -695,7 +695,7 @@ pub(crate) fn show_status_bar(ui: &mut Ui, ctx: &StatusBarContext<'_>) -> Status
                     for le in [LineEnding::Lf, LineEnding::CrLf, LineEnding::Cr] {
                         if menu_row(ui, Some(buf.line_ending == le), le.label(), "", pal) {
                             act.set_line_ending = Some(le);
-                            ui.close_menu();
+                            ui.close();
                         }
                     }
                 }

@@ -68,47 +68,48 @@ fn diff_tab_state_side_by_side_toolbar_shortcuts_and_hunk_apply() {
 
     // Tiny rect early return
     let mut out = DiffTabOutput::default();
-    let _ = ctx.run(raw(vec![], 30.0, 30.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 30.0, 30.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
 
     // Wide render + F7, Shift+F7, F4, Alt+Shift+ArrowRight/Left
-    let f_wide = ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let f_wide =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
 
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(vec![key_ev(Key::F7, Modifiers::NONE)], 1280.0, 800.0),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert_eq!(st.current_diff_idx, 1);
 
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(vec![key_ev(Key::F7, Modifiers::SHIFT)], 1280.0, 800.0),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert_eq!(st.current_diff_idx, 0);
 
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(vec![key_ev(Key::F4, Modifiers::NONE)], 1280.0, 800.0),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(out.jump_to_source.is_some());
 
     let alt_shift = Modifiers {
@@ -116,92 +117,113 @@ fn diff_tab_state_side_by_side_toolbar_shortcuts_and_hunk_apply() {
         shift: true,
         ..Modifiers::NONE
     };
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(vec![key_ev(Key::ArrowRight, alt_shift)], 1280.0, 800.0),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert_eq!(out.step_series, Some(1));
 
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(vec![key_ev(Key::ArrowLeft, alt_shift)], 1280.0, 800.0),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert_eq!(out.step_series, Some(-1));
 
     // Click Prev & Next diff buttons + Apply Changes button
     for lbl in ["Next", "Prev", "Apply Changes"] {
         if let Some(p) = find_exact(&f_wide, lbl) {
-            let _ = ctx.run(raw(click_evs(p), 1280.0, 800.0), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-                });
-            });
+            let _ = crate::test_support::discard_textures(ctx.run_ui(
+                raw(click_evs(p), 1280.0, 800.0),
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        out =
+                            st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+                    });
+                },
+            ));
         }
     }
     assert!(!out.apply_changes.is_empty());
 
     // Open Ignore dropdown and select Ignore Whitespaces
     if let Some(ig_pos) = find_text(&f_wide, "Ignore:") {
-        let _ = ctx.run(raw(click_evs(ig_pos), 1280.0, 800.0), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-            });
-        });
-        let f_dd = ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-            });
-        });
-        if let Some(opt) = find_exact(&f_dd, DiffIgnoreMode::IgnoreWhitespaces.label()) {
-            let _ = ctx.run(raw(click_evs(opt), 1280.0, 800.0), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
+            raw(click_evs(ig_pos), 1280.0, 800.0),
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
                 });
-            });
+            },
+        ));
+        let f_dd =
+            crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+                });
+            }));
+        if let Some(opt) = find_exact(&f_dd, DiffIgnoreMode::IgnoreWhitespaces.label()) {
+            let _ = crate::test_support::discard_textures(ctx.run_ui(
+                raw(click_evs(opt), 1280.0, 800.0),
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        out =
+                            st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+                    });
+                },
+            ));
         }
     }
     assert_eq!(st.diff_opts.ignore, DiffIgnoreMode::IgnoreWhitespaces);
 
     // Open Highlight dropdown and select Do Not Highlight, then back to Highlight Words
-    let f_hl0 = ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let f_hl0 =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     if let Some(hl_pos) = find_text(&f_hl0, "Highlight:") {
-        let _ = ctx.run(raw(click_evs(hl_pos), 1280.0, 800.0), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-            });
-        });
-        let f_dd = ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-            });
-        });
-        if let Some(opt) = find_exact(&f_dd, DiffHighlightMode::DoNotHighlight.label()) {
-            let _ = ctx.run(raw(click_evs(opt), 1280.0, 800.0), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
+            raw(click_evs(hl_pos), 1280.0, 800.0),
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
                 });
-            });
+            },
+        ));
+        let f_dd =
+            crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+                });
+            }));
+        if let Some(opt) = find_exact(&f_dd, DiffHighlightMode::DoNotHighlight.label()) {
+            let _ = crate::test_support::discard_textures(ctx.run_ui(
+                raw(click_evs(opt), 1280.0, 800.0),
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        out =
+                            st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+                    });
+                },
+            ));
         }
     }
     assert_eq!(st.diff_opts.highlight, DiffHighlightMode::DoNotHighlight);
     // Render frame with show_highlights == false + compact toolbar (< 860px)
-    let _ = ctx.run(raw(vec![], 800.0, 600.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 800.0, 600.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
     st.diff_opts.highlight = DiffHighlightMode::HighlightWords;
     st.diff_opts.ignore = DiffIgnoreMode::DoNotIgnore;
     st.collapse_unchanged = true;
@@ -225,25 +247,31 @@ fn diff_tab_state_side_by_side_toolbar_shortcuts_and_hunk_apply() {
     // Click center channel Left->Right (>>) and Right->Left (<<) buttons
     st.collapse_unchanged = false;
     st.recompute_diff_and_folds();
-    let _ = ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
     // Channel is centered horizontally around x = 640, first hunk is near top of pane (~y = 65..85)
     let l2r_btn = Pos2::new(627.0, 74.0);
-    let _ = ctx.run(raw(click_evs(l2r_btn), 1280.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw(click_evs(l2r_btn), 1280.0, 800.0),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        },
+    ));
     // Ctrl+click Right->Left (<<) append on another hunk
     let r2l_btn = Pos2::new(652.0, 74.0);
-    let _ = ctx.run(raw(ctrl_click_evs(r2l_btn), 1280.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw(ctrl_click_evs(r2l_btn), 1280.0, 800.0),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        },
+    ));
 
     // Dirty check, mark_saved, refresh_from_spec
     let dirty_before = st.is_dirty();
@@ -286,16 +314,16 @@ fn diff_tab_state_side_by_side_toolbar_shortcuts_and_hunk_apply() {
     });
     assert_eq!(st.tab_title, "fresh");
     // Render "No differences" / "No diffs" with read-only panes
-    let _ = ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
-    let _ = ctx.run(raw(vec![], 800.0, 600.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    }));
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 800.0, 600.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
 }
 
 #[test]
@@ -335,84 +363,94 @@ fn diff_tab_state_unified_mode_collapse_expand_inline_edit_and_apply() {
     let mut out = DiffTabOutput::default();
 
     // Render unified mode with collapsed unchanged banner
-    let f1 = ctx.run(raw(vec![], 1200.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let f1 = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1200.0, 800.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             out = st.show_in_tab(ui, &render_ctx(2, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
 
     // F7 in unified mode sets unified_scroll_to_hunk and scrolls
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(vec![key_ev(Key::F7, Modifiers::NONE)], 1200.0, 800.0),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 out = st.show_in_tab(ui, &render_ctx(2, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
 
     // Hover & click collapsed banner to expand
     let banner_pos = find_text(&f1, "click to expand").expect("collapsed banner");
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(vec![Event::PointerMoved(banner_pos)], 1200.0, 800.0),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 out = st.show_in_tab(ui, &render_ctx(2, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
-    let _ = ctx.run(raw(click_evs(banner_pos), 1200.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            out = st.show_in_tab(ui, &render_ctx(2, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    ));
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw(click_evs(banner_pos), 1200.0, 800.0),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                out = st.show_in_tab(ui, &render_ctx(2, 1, true, &cfg, test_keymap(), &pal));
+            });
+        },
+    ));
     assert!(!st.expanded_unified_hunks.is_empty());
 
     // Inline edit a right-side line: click -> Escape cancels; click -> edit + Enter commits
-    let f_exp = ctx.run(raw(vec![], 1200.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            out = st.show_in_tab(ui, &render_ctx(2, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let f_exp =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1200.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                out = st.show_in_tab(ui, &render_ctx(2, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     let line_pos = find_text(&f_exp, "unchanged_01").expect("unchanged_01 line");
-    let _ = ctx.run(raw(click_evs(line_pos), 1200.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            out = st.show_in_tab(ui, &render_ctx(2, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
-    assert!(st.editing_unified_line.is_some());
-
-    // Render editing state then Escape cancels
-    let _ = ctx.run(
-        raw(vec![key_ev(Key::Escape, Modifiers::NONE)], 1200.0, 800.0),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw(click_evs(line_pos), 1200.0, 800.0),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 out = st.show_in_tab(ui, &render_ctx(2, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
+    assert!(st.editing_unified_line.is_some());
+
+    // Render editing state then Escape cancels
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw(vec![key_ev(Key::Escape, Modifiers::NONE)], 1200.0, 800.0),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                out = st.show_in_tab(ui, &render_ctx(2, 1, true, &cfg, test_keymap(), &pal));
+            });
+        },
+    ));
     assert!(st.editing_unified_line.is_none());
 
     // Start edit again, mutate text, press Enter to commit
     st.editing_unified_line = Some((0, "unchanged_01_edited".into()));
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(vec![key_ev(Key::Enter, Modifiers::NONE)], 1200.0, 800.0),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 out = st.show_in_tab(ui, &render_ctx(2, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(st.editing_unified_line.is_none());
     assert!(st.right_buf.text().contains("unchanged_01_edited"));
 
     // Click "Side-by-Side" pill to switch back
     let sbs_pos = find_exact(&f_exp, "Side-by-Side").expect("Side-by-Side pill");
-    let _ = ctx.run(raw(click_evs(sbs_pos), 1200.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            out = st.show_in_tab(ui, &render_ctx(2, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw(click_evs(sbs_pos), 1200.0, 800.0),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                out = st.show_in_tab(ui, &render_ctx(2, 1, true, &cfg, test_keymap(), &pal));
+            });
+        },
+    ));
     assert!(!st.unified_mode);
 
     // Also test read-only unified mode with show_line_numbers = false & show_highlights = false
@@ -420,11 +458,11 @@ fn diff_tab_state_unified_mode_collapse_expand_inline_edit_and_apply() {
     st.disable_editing = true;
     st.view_overrides.show_line_numbers = Some(false);
     st.diff_opts.highlight = DiffHighlightMode::DoNotHighlight;
-    let _ = ctx.run(raw(vec![], 1200.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1200.0, 800.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             out = st.show_in_tab(ui, &render_ctx(2, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
 }
 
 #[test]
@@ -462,16 +500,18 @@ fn diff_tab_settings_dropdown_swap_jump_scroll_sync_and_exact_channel_applies() 
     let cfg = AppConfig::default();
     let pal = test_pal();
 
-    let run_tab =
-        |events: Vec<Event>, st: &mut DiffTabState| -> (egui::FullOutput, DiffTabOutput) {
-            let mut o = DiffTabOutput::default();
-            let f = ctx.run(raw(events, 1280.0, 800.0), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+    let run_tab = |events: Vec<Event>,
+                   st: &mut DiffTabState|
+     -> (egui::FullOutput, DiffTabOutput) {
+        let mut o = DiffTabOutput::default();
+        let f =
+            crate::test_support::discard_textures(ctx.run_ui(raw(events, 1280.0, 800.0), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     o = st.show_in_tab(ui, &render_ctx(77, 1, true, &cfg, test_keymap(), &pal));
                 });
-            });
-            (f, o)
-        };
+            }));
+        (f, o)
+    };
 
     // 1. Settle and find the `Highlight:` dropdown to locate the icon buttons to its right
     let _ = run_tab(vec![], &mut st);
@@ -554,6 +594,8 @@ fn diff_tab_settings_dropdown_swap_jump_scroll_sync_and_exact_channel_applies() 
             Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 delta: Vec2::new(0.0, -80.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
                 modifiers: Modifiers::NONE,
             },
         ],
@@ -568,6 +610,8 @@ fn diff_tab_settings_dropdown_swap_jump_scroll_sync_and_exact_channel_applies() 
             Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 delta: Vec2::new(0.0, 40.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
                 modifiers: Modifiers::NONE,
             },
         ],
@@ -673,11 +717,12 @@ fn working_tree_diff_tab_emits_stage_unstage_and_rollback_hunk_actions() {
 
     let run = |events: Vec<Event>, t: &mut DiffTabState| -> (egui::FullOutput, DiffTabOutput) {
         let mut out = DiffTabOutput::default();
-        let full = ctx.run(raw(events, 1280.0, 800.0), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                out = t.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-            });
-        });
+        let full =
+            crate::test_support::discard_textures(ctx.run_ui(raw(events, 1280.0, 800.0), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    out = t.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+                });
+            }));
         (full, out)
     };
 
@@ -777,11 +822,12 @@ fn cargo_lock_pure_deletion_diff_auto_scrolls_paints_red_and_highlights_commit_t
         h.left_start
     };
 
-    let full = ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = tab.show_in_tab(ui, &render_ctx(99, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let full =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = tab.show_in_tab(ui, &render_ctx(99, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
 
     // Auto-scrolled straight to the first deletion hunk (~line 600+)
     assert!(
@@ -857,11 +903,12 @@ fn diff_tab_unified_soft_wrap_rendering_hover_apply_and_inline_edit() {
 
     let run = |events: Vec<Event>, s: &mut DiffTabState| -> (egui::FullOutput, DiffTabOutput) {
         let mut out = DiffTabOutput::default();
-        let full = ctx.run(raw(events, 720.0, 700.0), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                out = s.show_in_tab(ui, &render_ctx(301, 1, true, &cfg, test_keymap(), &pal));
-            });
-        });
+        let full =
+            crate::test_support::discard_textures(ctx.run_ui(raw(events, 720.0, 700.0), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    out = s.show_in_tab(ui, &render_ctx(301, 1, true, &cfg, test_keymap(), &pal));
+                });
+            }));
         (full, out)
     };
 

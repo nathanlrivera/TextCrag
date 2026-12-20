@@ -24,20 +24,20 @@ fn navigation_bar_breadcrumbs_dropdown_and_external_file() {
                    active: Option<&Path>|
      -> (Option<PathBuf>, egui::FullOutput) {
         let mut open_req = None;
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 events,
                 ..Default::default()
             },
-            |ctx| {
-                egui::TopBottomPanel::top("nav")
-                    .exact_height(pal.m.nav_bar_h)
-                    .show(ctx, |ui| {
+            |ui| {
+                egui::Panel::top("nav")
+                    .exact_size(pal.m.nav_bar_h)
+                    .show(ui, |ui| {
                         open_req = show_navigation_bar(ui, root, active, &pal);
                     });
             },
-        );
+        ));
         (open_req, out)
     };
 
@@ -72,6 +72,7 @@ fn navigation_bar_breadcrumbs_dropdown_and_external_file() {
         find_text_center(&drop_out.shapes, "lib.rs").expect("lib.rs in breadcrumb dropdown");
     let (opened, _) = run_nav(click_at(lib_pos), Some(&tmp), Some(&file_a));
     assert_eq!(opened, Some(file_b.clone()));
+    let _ = run_nav(vec![], Some(&tmp), Some(&file_a));
 
     // Open dropdown again and click nested directory (closes menu without returning file)
     let _ = run_nav(click_at(src_pos), Some(&tmp), Some(&file_a));
@@ -114,8 +115,8 @@ fn navigation_bar_caches_breadcrumb_is_dir_probes_across_frames() {
     reset_nav_bar_is_dir_probes();
     for _ in 0..5 {
         let _ =
-            crate::test_support::run_frame(&ctx, crate::test_support::raw_input(vec![]), |ctx| {
-                egui::TopBottomPanel::top("nav_cache_test").show(ctx, |ui| {
+            crate::test_support::run_frame_ui(&ctx, crate::test_support::raw_input(vec![]), |ui| {
+                egui::Panel::top("nav_cache_test").show(ui, |ui| {
                     let _ = show_navigation_bar(ui, Some(&tmp), Some(&f1), &pal);
                 });
             });
@@ -127,8 +128,8 @@ fn navigation_bar_caches_breadcrumb_is_dir_probes_across_frames() {
     );
 
     // Switching active_file invalidates cache and probes once for the new path
-    let _ = crate::test_support::run_frame(&ctx, crate::test_support::raw_input(vec![]), |ctx| {
-        egui::TopBottomPanel::top("nav_cache_test").show(ctx, |ui| {
+    let _ = crate::test_support::run_frame_ui(&ctx, crate::test_support::raw_input(vec![]), |ui| {
+        egui::Panel::top("nav_cache_test").show(ui, |ui| {
             let _ = show_navigation_bar(ui, Some(&tmp), Some(&f2), &pal);
         });
     });

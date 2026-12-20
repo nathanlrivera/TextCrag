@@ -11,6 +11,11 @@ updates:
       semver-minor-days: 7
       semver-patch-days: 7
     groups:
+      egui:
+        patterns:
+          - "egui"
+          - "egui-*"
+          - "eframe"
       tree-sitter:
         patterns:
           - "tree-sitter"

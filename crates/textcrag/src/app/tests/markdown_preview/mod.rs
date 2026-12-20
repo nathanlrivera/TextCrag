@@ -21,14 +21,16 @@ pub(super) fn send_key_1400(
     modifiers: Modifiers,
 ) -> egui::FullOutput {
     let mut r = make_raw(1400.0, 900.0);
-    r.modifiers = modifiers;
-    r.events.push(egui::Event::Key {
-        key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers,
-    });
+    r.events = vec![
+        egui::Event::ModifiersChanged(modifiers),
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        },
+    ];
     run_frame(ctx, app, r)
 }
 
@@ -110,10 +112,10 @@ pub(super) fn find_glyph_pos(
                             .get(col + 1)
                             .map_or_else(|| glyph.max_x(), |next| next.pos.x.max(x0));
                         let x = ts.pos.x + x0 + (x1 - x0) * frac_x.clamp(0.05, 0.95);
-                        let y = ts.pos.y + row.rect.center().y;
+                        let y = ts.pos.y + row.rect().center().y;
                         return Some(Pos2::new(x, y));
                     }
-                    offset += row.char_count_including_newline();
+                    offset += row.char_count_including_newline().0;
                 }
                 None
             }
@@ -312,8 +314,8 @@ pub fn render_markdown(doc: &MarkdownDocument) -> usize {\n\
     for step in 0..4 {
         let mut raw = make_raw(1400.0, 900.0);
         raw.time = Some(1.0 + f64::from(step) * 0.1);
-        let out = run_frame(&ctx, &mut app, raw);
-        crate::tests::update_test_textures(&mut textures, &out.textures_delta);
+        let mut out = ctx.run_ui(raw, |ui| app.render_frame(ui));
+        crate::tests::update_test_textures(&mut textures, &mut out.textures_delta);
         last_out = Some(out);
     }
     let out = last_out.expect("rendered frame");

@@ -1311,14 +1311,16 @@ fn blocking_confirm_modal_blocks_search_all_shortcuts_and_preserves_find_in_file
         other => panic!("unexpected GotoFile key {other:?}"),
     };
     let mut raw = make_raw(1280.0, 800.0);
-    raw.modifiers = goto_mods;
-    raw.events.push(egui::Event::Key {
-        key: goto_key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: goto_mods,
-    });
+    raw.events = vec![
+        egui::Event::ModifiersChanged(goto_mods),
+        egui::Event::Key {
+            key: goto_key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: goto_mods,
+        },
+    ];
     let _ = run_frame(&ctx, &mut app, raw.clone());
     assert_eq!(
         app.modals.search_all.tab,

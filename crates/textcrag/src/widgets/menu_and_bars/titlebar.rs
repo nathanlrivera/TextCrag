@@ -84,7 +84,7 @@ pub(crate) fn show_macos_titlebar(ui: &mut Ui, ctx: &MacTitlebarContext<'_>) -> 
         );
         let drag_resp = ui.interact(
             drag_rect,
-            ui.id().with("macos_titlebar_drag"),
+            ui.scope_id().with("macos_titlebar_drag"),
             Sense::click_and_drag(),
         );
         // Track per-press drag initiation so a stationary long-press (where egui fires
@@ -151,7 +151,7 @@ pub(crate) fn show_macos_titlebar(ui: &mut Ui, ctx: &MacTitlebarContext<'_>) -> 
     if let Some(rect) = chip_rect {
         let resp = ui.interact(
             rect,
-            ui.id().with("macos_titlebar_search_all"),
+            ui.scope_id().with("macos_titlebar_search_all"),
             Sense::click(),
         );
         if paint_search_all_chip(ui, rect, resp, chip, pal) {
@@ -165,7 +165,7 @@ pub(crate) fn show_macos_titlebar(ui: &mut Ui, ctx: &MacTitlebarContext<'_>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{click_at, find_text_pos, make_ctx, raw_input_sized, run_frame};
+    use crate::test_support::{click_at, find_text_pos, make_ctx, raw_input_sized, run_frame_ui};
     use crag_core::{KeymapPreset, ThemeKind};
     use std::collections::HashMap;
 
@@ -177,12 +177,12 @@ mod tests {
         is_fullscreen: bool,
         pal: &ThemePalette,
     ) -> (egui::FullOutput, MacTitlebarOutput) {
-        run_frame(ctx, input, |ctx| {
+        run_frame_ui(ctx, input, |ui| {
             let mut res = MacTitlebarOutput::default();
-            egui::TopBottomPanel::top("macos_titlebar")
-                .exact_height(macos_titlebar_height(pal))
+            egui::Panel::top("macos_titlebar")
+                .exact_size(macos_titlebar_height(pal))
                 .frame(egui::Frame::NONE.fill(pal.chrome_bg))
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     res = show_macos_titlebar(
                         ui,
                         &MacTitlebarContext {

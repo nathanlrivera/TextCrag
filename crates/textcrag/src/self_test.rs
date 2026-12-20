@@ -122,6 +122,11 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
         ..egui::RawInput::default()
     };
 
+    let run_app_ui = |raw: egui::RawInput, app: &mut TextCragApp| -> egui::FullOutput {
+        let mut out = ctx.run_ui(raw, |ui| app.render_frame(ui));
+        out.textures_delta.clear();
+        out
+    };
     fn shapes_contain_text(shapes: &[egui::epaint::ClippedShape], needle: &str) -> bool {
         fn visit(shape: &egui::Shape, needle: &str) -> bool {
             match shape {
@@ -136,7 +141,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
     // Frame 1: Normal Dark UI with 36px Left Icon Rail (Commit badge), Project + Git Log + Splits
     app.panels.open_left_tw = Some(ToolWindowId::Project);
     app.panels.open_bottom_tw = Some(ToolWindowId::GitLog);
-    let out1 = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let out1 = run_app_ui(raw_input.clone(), &mut app);
     ensure!(
         out1.shapes.len() > 50,
         "Expected rich TextCrag UI painted shapes"
@@ -146,8 +151,8 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
     app.panels.open_left_tw = Some(ToolWindowId::Commit);
     app.modals.search_all.open_with(SearchAllTab::All);
     app.modals.search_all.query = ">Theme".into();
-    let _ = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
-    let out2 = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let _ = run_app_ui(raw_input.clone(), &mut app);
+    let out2 = run_app_ui(raw_input.clone(), &mut app);
     ensure!(out2.shapes.len() > 50, "Expected painted shapes in frame 2");
     ensure!(
         shapes_contain_text(&out2.shapes, "Theme:"),
@@ -161,7 +166,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
         repeat: false,
         modifiers: egui::Modifiers::NONE,
     });
-    let _ = ctx.run(esc_inp, |ctx| app.render_frame(ctx));
+    let _ = run_app_ui(esc_inp, &mut app);
     ensure!(
         !app.modals.search_all.open,
         "Escape should dismiss Command Palette"
@@ -174,7 +179,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
     app.modals
         .find_in_files
         .recompute(Some(&root), &app.workspace.vfs, &HashSet::new());
-    let out3 = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let out3 = run_app_ui(raw_input.clone(), &mut app);
     ensure!(out3.shapes.len() > 50, "Expected painted shapes in frame 3");
     app.modals.find_in_files.open = false;
 
@@ -200,7 +205,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
         Some(diff_id),
         "Expected newly opened diff tab to be active"
     );
-    let out4 = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let out4 = run_app_ui(raw_input.clone(), &mut app);
     ensure!(out4.shapes.len() > 50, "Expected painted shapes in frame 4");
     app.execute_action(&ctx, crag_core::ActionId::CloseTab);
     ensure_eq!(app.active_diff_tab_id(), None, "Expected diff tab to close");
@@ -218,7 +223,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
         Some(merge_id),
         "Expected newly opened merge tab to be active"
     );
-    let out5 = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let out5 = run_app_ui(raw_input.clone(), &mut app);
     ensure!(out5.shapes.len() > 50, "Expected painted shapes in frame 5");
     app.execute_action(&ctx, crag_core::ActionId::CloseTab);
     ensure_eq!(
@@ -257,7 +262,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
         "MinifyJson mismatch"
     );
     app.execute_action(&ctx, crag_core::ActionId::FormatJson);
-    let out6 = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let out6 = run_app_ui(raw_input.clone(), &mut app);
     ensure!(out6.shapes.len() > 50, "Expected painted shapes in frame 6");
 
     // Frame 7: Rainbow CSV + PlainLog Syntax Rendering
@@ -266,7 +271,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
         .vfs
         .new_untitled("data.csv", "id,name,role\n1,Alice,Admin\n2,Bob,Dev\n");
     app.open_buffer_in_active_group(csv_bid);
-    let out7a = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let out7a = run_app_ui(raw_input.clone(), &mut app);
     ensure!(
         out7a.shapes.len() > 50,
         "Expected painted shapes in frame 7a"
@@ -277,7 +282,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
         "2026-04-01 10:00:00 INFO Server started\n2026-04-01 10:00:01 WARN Slow query\n2026-04-01 10:00:02 ERROR Connection reset\n",
     );
     app.open_buffer_in_active_group(log_bid);
-    let out7b = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let out7b = run_app_ui(raw_input.clone(), &mut app);
     ensure!(
         out7b.shapes.len() > 50,
         "Expected painted shapes in frame 7b"
@@ -297,7 +302,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
     {
         tab.view.log_filter.opts.query = "ERROR".into();
     }
-    let out7b_filt = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let out7b_filt = run_app_ui(raw_input.clone(), &mut app);
     let expected_badge = format!("1 / {log_total_lines} lines");
     ensure!(
         shapes_contain_text(&out7b_filt.shapes, &expected_badge),
@@ -316,7 +321,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
         );
         tab.view.log_filter.opts.invert = true;
     }
-    let _ = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let _ = run_app_ui(raw_input.clone(), &mut app);
     if let Some(tab) = app
         .workspace
         .splits
@@ -376,7 +381,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
     }
     app.cfg.soft_wrap = true;
     app.open_buffer_in_active_group(wrap_bid);
-    let out7c = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let out7c = run_app_ui(raw_input.clone(), &mut app);
     ensure!(
         out7c.shapes.len() > 50,
         "Expected painted shapes in frame 7c"
@@ -397,8 +402,8 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
             tab.view.find_bar.recompute(b, None);
         }
     }
-    let _ = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
-    let out_find = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let _ = run_app_ui(raw_input.clone(), &mut app);
+    let out_find = run_app_ui(raw_input.clone(), &mut app);
     ensure!(
         out_find.shapes.len() > 50,
         "Expected painted shapes for Find overlay"
@@ -431,7 +436,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
         repeat: false,
         modifiers: egui::Modifiers::NONE,
     });
-    let out8 = ctx.run(jump_inp, |ctx| app.render_frame(ctx));
+    let out8 = run_app_ui(jump_inp, &mut app);
     ensure!(out8.shapes.len() > 50, "Expected painted shapes in frame 8");
     ensure!(
         !app.modals.search_all.open,
@@ -472,7 +477,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
             260.0 + (step as f32) * 37.0,
             180.0 + (step as f32) * 23.0,
         )));
-        let _ = ctx.run(inp, |ctx| app.render_frame(ctx));
+        let _ = run_app_ui(inp, &mut app);
         let Some(r) = app.modals.settings_dialog.last_window_rect else {
             return Err("Settings window rect should be recorded".into());
         };
@@ -495,7 +500,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
 
     // Frame 10: Help -> About dialog and embedded symbol/emoji glyph rendering verification.
     app.modals.about_dialog.open = true;
-    let out_about = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let out_about = run_app_ui(raw_input.clone(), &mut app);
     ensure!(
         out_about.shapes.len() > 20,
         "Expected painted shapes for Help -> About"
@@ -515,7 +520,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
         Some("server.log"),
     );
     app.runtime.native_menu_bar_active = true;
-    let out_titlebar = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let out_titlebar = run_app_ui(raw_input.clone(), &mut app);
     app.runtime.native_menu_bar_active = false;
     ensure!(
         out_titlebar.shapes.len() > 50,
@@ -538,7 +543,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
     let ico_bid = app
         .active_buffer_id()
         .ok_or_else(|| "Expected active buffer for self-test ICO".to_string())?;
-    let _ = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let _ = run_app_ui(raw_input.clone(), &mut app);
     ensure!(
         matches!(
             app.workspace.image_cache.entries.get(&ico_bid).map(|e| &e.state),
@@ -557,7 +562,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
     let svg_bid = app
         .active_buffer_id()
         .ok_or_else(|| "Expected active buffer for self-test SVG".to_string())?;
-    let _ = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let _ = run_app_ui(raw_input.clone(), &mut app);
     ensure!(
         matches!(
             app.workspace.image_cache.entries.get(&svg_bid).map(|e| &e.state),
@@ -575,7 +580,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
     .map_err(|e| format!("Failed to write self-test Markdown: {e}"))?;
     app.open_file_at(&md_path, Some(0), Some(0));
     app.execute_action(&ctx, crag_core::ActionId::ToggleMarkdownPreview);
-    let out_md_split = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let out_md_split = run_app_ui(raw_input.clone(), &mut app);
     ensure!(
         shapes_contain_text(&out_md_split.shapes, "Sync Scroll")
             && shapes_contain_text(&out_md_split.shapes, "Outline"),
@@ -593,7 +598,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
             .markdown_view
             .set_mode(crate::widgets::markdown_preview::MarkdownViewMode::Preview);
     }
-    let out_md_preview = ctx.run(raw_input.clone(), |ctx| app.render_frame(ctx));
+    let out_md_preview = run_app_ui(raw_input.clone(), &mut app);
     ensure!(
         shapes_contain_text(&out_md_preview.shapes, "Self Test Markdown")
             && shapes_contain_text(&out_md_preview.shapes, "GFM alert note.")
@@ -612,8 +617,8 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
     let prop_font = egui::FontId::proportional(crag_core::AppConfig::default().ui_font_size);
     let mono_font = egui::FontId::monospace(14.0);
     let mut missing_glyph: Option<String> = None;
-    let _ = ctx.run(raw_input, |ctx| {
-        ctx.fonts(|f| {
+    let mut probe_out = ctx.run_pass(raw_input, |ctx| {
+        ctx.fonts_mut(|f| {
             for ch in ['✓', '⚠', '▾', '▶', '◀', '→', '🚀', '❤', '❄', '☆', '©']
             {
                 if !f.has_glyph(&prop_font, ch) {
@@ -633,6 +638,7 @@ pub(crate) fn run_headless_self_test() -> Result<String, String> {
             }
         });
     });
+    probe_out.textures_delta.clear();
     if let Some(err) = missing_glyph {
         return Err(err);
     }

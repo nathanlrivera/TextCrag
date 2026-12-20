@@ -258,18 +258,21 @@ pub(super) fn top_menu_bar_button(
     .frame(false);
     let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
     let mut menu_open = false;
-    let inner_resp = egui::menu::menu_custom_button(ui, btn, |ui| {
-        if modal_open {
-            ui.close_menu();
-            return;
-        }
-        menu_open = true;
-        ui.spacing_mut().item_spacing.y = 0.0;
-        add_contents(ui);
-    });
-    crate::theme::track_dropdown_menu_bar(ui);
-    let resp = inner_resp.response;
-    let is_open = !modal_open && (menu_open || inner_resp.inner.is_some());
+    let (resp, inner) = egui::containers::menu::MenuButton::from_button(btn)
+        .config(
+            egui::containers::menu::MenuConfig::new()
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+        )
+        .ui(ui, |ui| {
+            if modal_open {
+                ui.close();
+                return;
+            }
+            menu_open = true;
+            ui.spacing_mut().item_spacing.y = 0.0;
+            add_contents(ui);
+        });
+    let is_open = !modal_open && (menu_open || inner.is_some());
 
     let text_col = if is_open {
         ui.painter().rect_filled(
@@ -340,7 +343,7 @@ fn act_item(
     let sc = ctx.keymap.shortcut_label(act);
     if menu_row(ui, None, label, &sc, ctx.pal) {
         out.dispatched.push(act);
-        ui.close_menu();
+        ui.close();
     }
 }
 
@@ -355,7 +358,7 @@ fn toggle_item(
     let sc = ctx.keymap.shortcut_label(act);
     if menu_row(ui, Some(checked), label, &sc, ctx.pal) {
         out.dispatched.push(act);
-        ui.close_menu();
+        ui.close();
     }
 }
 
@@ -388,13 +391,13 @@ fn show_file_menu(ui: &mut Ui, ctx: &MenuBarContext<'_>, alt_held: bool, out: &m
                     let hint = p.display().to_string();
                     if menu_row(ui, None, &name, &hint, pal) {
                         out.open_recent_project = Some(p.clone());
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
                 menu_separator(ui, pal);
                 if menu_row(ui, None, "Clear List", "", pal) {
                     out.clear_recent_projects = true;
-                    ui.close_menu();
+                    ui.close();
                 }
             }
         });
@@ -409,7 +412,7 @@ fn show_file_menu(ui: &mut Ui, ctx: &MenuBarContext<'_>, alt_held: bool, out: &m
                 for &enc in FileEncoding::all() {
                     if menu_row(ui, Some(cur_enc == Some(enc)), enc.label(), "", pal) {
                         out.set_encoding = Some(enc);
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
             });
@@ -417,7 +420,7 @@ fn show_file_menu(ui: &mut Ui, ctx: &MenuBarContext<'_>, alt_held: bool, out: &m
                 for le in [LineEnding::Lf, LineEnding::CrLf, LineEnding::Cr] {
                     if menu_row(ui, Some(cur_le == Some(le)), le.label(), "", pal) {
                         out.set_line_ending = Some(le);
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
             });
@@ -626,28 +629,33 @@ pub(crate) fn show_menu_bar(ui: &mut Ui, ctx: &MenuBarContext<'_>) -> MenuBarOut
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     let ui = &mut bar_ui;
-    egui::menu::bar(ui, |ui| {
-        ui.spacing_mut().item_spacing.x = (6.0 * pal.m.scale).round();
-        show_file_menu(ui, ctx, alt_held, &mut out);
-        show_edit_menu(ui, ctx, alt_held, &mut out);
-        show_view_menu(ui, ctx, alt_held, &mut out);
-        show_navigate_menu(ui, ctx, alt_held, &mut out);
-        show_git_menu(ui, ctx, alt_held, &mut out);
-        show_window_menu(ui, ctx, alt_held, &mut out);
-        show_help_menu(ui, ctx, alt_held, &mut out);
+    egui::MenuBar::new()
+        .config(
+            egui::containers::menu::MenuConfig::new()
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+        )
+        .ui(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = (6.0 * pal.m.scale).round();
+            show_file_menu(ui, ctx, alt_held, &mut out);
+            show_edit_menu(ui, ctx, alt_held, &mut out);
+            show_view_menu(ui, ctx, alt_held, &mut out);
+            show_navigate_menu(ui, ctx, alt_held, &mut out);
+            show_git_menu(ui, ctx, alt_held, &mut out);
+            show_window_menu(ui, ctx, alt_held, &mut out);
+            show_help_menu(ui, ctx, alt_held, &mut out);
 
-        // Right-aligned Search All quick-trigger chip (when room permits)
-        let chip = measure_search_all_chip(ui, ctx.keymap, inner_rect.height(), pal);
-        if ui.available_width() >= chip.width + 8.0 {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (rect, resp) =
-                    ui.allocate_exact_size(Vec2::new(chip.width, chip.height), Sense::click());
-                if paint_search_all_chip(ui, rect, resp, chip, pal) {
-                    out.dispatched.push(ActionId::SearchAll);
-                }
-            });
-        }
-    });
+            // Right-aligned Search All quick-trigger chip (when room permits)
+            let chip = measure_search_all_chip(ui, ctx.keymap, inner_rect.height(), pal);
+            if ui.available_width() >= chip.width + 8.0 {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (rect, resp) =
+                        ui.allocate_exact_size(Vec2::new(chip.width, chip.height), Sense::click());
+                    if paint_search_all_chip(ui, rect, resp, chip, pal) {
+                        out.dispatched.push(ActionId::SearchAll);
+                    }
+                });
+            }
+        });
 
     out
 }

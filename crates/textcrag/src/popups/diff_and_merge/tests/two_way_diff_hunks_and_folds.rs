@@ -161,7 +161,7 @@ fn diff_tab_save_collectors_folds_refresh_and_shortcut_edge_cases() {
         ..Modifiers::NONE
     };
     let mut out = DiffTabOutput::default();
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             vec![
                 key_ev(Key::F4, Modifiers::NONE),
@@ -170,21 +170,24 @@ fn diff_tab_save_collectors_folds_refresh_and_shortcut_edge_cases() {
             1200.0,
             700.0,
         ),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 out = st.show_in_tab(ui, &render_ctx(302, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(out.jump_to_source.is_none());
     assert!(out.step_series.is_none());
 
     // Alt+Shift+A exercises non-arrow key branch inside Alt+Shift modifier block
-    let _ = ctx.run(raw(vec![key_ev(Key::A, alt_shift)], 1200.0, 700.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            out = st.show_in_tab(ui, &render_ctx(302, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw(vec![key_ev(Key::A, alt_shift)], 1200.0, 700.0),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                out = st.show_in_tab(ui, &render_ctx(302, 1, true, &cfg, test_keymap(), &pal));
+            });
+        },
+    ));
     assert!(out.step_series.is_none());
 }
 
@@ -232,11 +235,11 @@ fn diff_tab_toolbar_hover_series_settings_soft_wrap_and_channel_stage() {
                s: &mut DiffTabState|
      -> (egui::FullOutput, DiffTabOutput) {
         let mut out = DiffTabOutput::default();
-        let full = ctx.run(raw(events, w, h), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let full = crate::test_support::discard_textures(ctx.run_ui(raw(events, w, h), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 out = s.show_in_tab(ui, &render_ctx(303, 1, true, &cfg, test_keymap(), &pal));
             });
-        });
+        }));
         (full, out)
     };
 
@@ -305,6 +308,7 @@ fn diff_tab_toolbar_hover_series_settings_soft_wrap_and_channel_stage() {
         let dis_pos = find_exact(&fm, "Disable Editing").expect("Disable Editing menu row");
         let _ = run(click_evs(dis_pos), 1280.0, 700.0, &mut st);
         assert_eq!(st.disable_editing, expected);
+        let _ = run(vec![], 1280.0, 700.0, &mut st);
     }
 
     // Side-by-side with soft_wrap == true (normal buffers -> display_line_indices Some,
@@ -456,11 +460,12 @@ fn swap_sides_clears_working_tree_git_diff_and_restores_cleanly_on_swap_back() {
     let ctx = make_ctx();
     let cfg = AppConfig::default();
     let pal = test_pal();
-    let f_swapped = ctx.run(raw(vec![], 1280.0, 700.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = tab.show_in_tab(ui, &render_ctx(501, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let f_swapped =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 700.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = tab.show_in_tab(ui, &render_ctx(501, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     assert!(find_exact(&f_swapped, "Stage Hunk").is_none());
     assert!(find_exact(&f_swapped, "Unstage Hunk").is_none());
     assert!(find_exact(&f_swapped, "Revert Hunk").is_none());
@@ -470,11 +475,12 @@ fn swap_sides_clears_working_tree_git_diff_and_restores_cleanly_on_swap_back() {
     assert!(tab.is_working_tree_git_diff);
     assert!(tab.staged_hunk_ids.contains(&hunk_id));
     assert_eq!(tab.target_right_path.as_ref(), Some(&target));
-    let f_restored = ctx.run(raw(vec![], 1280.0, 700.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = tab.show_in_tab(ui, &render_ctx(501, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let f_restored =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 700.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = tab.show_in_tab(ui, &render_ctx(501, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     assert!(find_exact(&f_restored, "Unstage Hunk").is_some());
 
     // 3. Swapping, editing the working buffer (now on the left), and swapping back
@@ -539,32 +545,39 @@ fn toolbar_highlight_and_ignore_change_updates_overlays_same_frame() {
     });
 
     // Initial render paints modification background
-    let f0 = ctx.run(raw(vec![], 1280.0, 700.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let f0 = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 700.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = st.show_in_tab(ui, &render_ctx(601, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
     assert!(has_rect_fill(&f0.shapes, pal.diff_mod_bg));
 
     // Open Ignore dropdown and select "Ignore whitespaces" -> same frame clears diff_mod_bg!
     let ig_pos = find_text(&f0, "Ignore:").expect("Ignore dropdown");
-    let _ = ctx.run(raw(click_evs(ig_pos), 1280.0, 700.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = st.show_in_tab(ui, &render_ctx(601, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
-    let f_dd = ctx.run(raw(vec![], 1280.0, 700.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = st.show_in_tab(ui, &render_ctx(601, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw(click_evs(ig_pos), 1280.0, 700.0),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st.show_in_tab(ui, &render_ctx(601, 1, true, &cfg, test_keymap(), &pal));
+            });
+        },
+    ));
+    let f_dd =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 700.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st.show_in_tab(ui, &render_ctx(601, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     let opt = find_exact(&f_dd, DiffIgnoreMode::IgnoreWhitespaces.label())
         .expect("Ignore whitespaces option");
-    let f_after = ctx.run(raw(click_evs(opt), 1280.0, 700.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = st.show_in_tab(ui, &render_ctx(601, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let f_after = crate::test_support::discard_textures(ctx.run_ui(
+        raw(click_evs(opt), 1280.0, 700.0),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st.show_in_tab(ui, &render_ctx(601, 1, true, &cfg, test_keymap(), &pal));
+            });
+        },
+    ));
     assert_eq!(st.diff_opts.ignore, DiffIgnoreMode::IgnoreWhitespaces);
     assert!(
         !has_rect_fill(&f_after.shapes, pal.diff_mod_bg),
@@ -608,16 +621,16 @@ fn unified_mode_virtualizes_large_diff_and_scrolls_to_deep_hunk() {
     let pal = test_pal();
 
     // Auto-scrolls directly to deep hunk at line 650 and only paints visible rows (virtualized!)
-    let _ = ctx.run(raw(vec![], 1200.0, 500.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1200.0, 500.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = st.show_in_tab(ui, &render_ctx(701, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
-    let f2 = ctx.run(raw(vec![], 1200.0, 500.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    }));
+    let f2 = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1200.0, 500.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = st.show_in_tab(ui, &render_ctx(701, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
 
     assert!(
         find_text(&f2, "CHANGED_DEEP_HUNK").is_some(),

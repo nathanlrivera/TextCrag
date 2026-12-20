@@ -229,7 +229,7 @@ impl LiveLogFilterState {
 
 pub(super) fn render_large_or_log_banner(
     ui: &mut Ui,
-    id_salt: &impl std::hash::Hash,
+    id_salt: &(impl std::hash::Hash + std::fmt::Debug),
     buf: &TextBuffer,
     view: &mut EditorViewState,
     allow_input: bool,
@@ -301,7 +301,7 @@ pub(super) fn render_large_or_log_banner(
                     .corner_radius(egui::CornerRadius::same(pal.control_radius))
                     .inner_margin(egui::Margin::symmetric(10, 5))
                     .show(ui, |ui| {
-                        let filter_id = ui.id().with((id_salt, "live_log_filter_query"));
+                        let filter_id = ui.scope_id().with((id_salt, "live_log_filter_query"));
                         if !allow_input {
                             ui.ctx().memory_mut(|m| {
                                 if m.has_focus(filter_id) {
@@ -314,7 +314,7 @@ pub(super) fn render_large_or_log_banner(
                                 .id(filter_id)
                                 .interactive(allow_input)
                                 .hint_text("Filter lines")
-                                .frame(false)
+                                .frame(egui::Frame::NONE)
                                 .desired_width((150.0 * pal.m.scale).round()),
                         );
                         if allow_input && (resp.clicked() || resp.gained_focus() || resp.changed())

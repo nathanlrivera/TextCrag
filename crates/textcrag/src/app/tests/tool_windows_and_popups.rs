@@ -737,14 +737,16 @@ fn single_modal_live_switching_keymap_picker_and_utf16_crlf_multi_replace() {
         crag_core::Modifiers::CTRL
     };
     let mut raw_act = make_raw(1280.0, 800.0);
-    raw_act.modifiers = primary_egui_mod | egui::Modifiers::SHIFT;
-    raw_act.events.push(egui::Event::Key {
-        key: Key::P,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: primary_egui_mod | egui::Modifiers::SHIFT,
-    });
+    raw_act.events = vec![
+        egui::Event::ModifiersChanged(primary_egui_mod | egui::Modifiers::SHIFT),
+        egui::Event::Key {
+            key: Key::P,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: primary_egui_mod | egui::Modifiers::SHIFT,
+        },
+    ];
     let _ = run_frame(&ctx, &mut app, raw_act);
     assert!(app.modals.search_all.open);
     assert_eq!(app.modals.search_all.tab, SearchAllTab::Actions);

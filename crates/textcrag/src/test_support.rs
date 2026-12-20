@@ -28,21 +28,26 @@ pub(crate) fn raw_input(events: Vec<Event>) -> RawInput {
 }
 
 /// Builds a focused [`RawInput`] with custom viewport dimensions (`width × height`) and `events`.
-pub(crate) fn raw_input_sized(width: f32, height: f32, events: Vec<Event>) -> RawInput {
-    let modifiers = events
+pub(crate) fn raw_input_sized(width: f32, height: f32, mut events: Vec<Event>) -> RawInput {
+    let has_mods_event = events
         .iter()
-        .find_map(|ev| match ev {
-            Event::Key { modifiers, .. } | Event::PointerButton { modifiers, .. } => {
-                Some(*modifiers)
-            }
-            _ => None,
-        })
-        .unwrap_or(Modifiers::NONE);
+        .any(|ev| matches!(ev, Event::ModifiersChanged(_)));
+    if !events.is_empty() && !has_mods_event {
+        let modifiers = events
+            .iter()
+            .find_map(|ev| match ev {
+                Event::Key { modifiers, .. } | Event::PointerButton { modifiers, .. } => {
+                    Some(*modifiers)
+                }
+                _ => None,
+            })
+            .unwrap_or(Modifiers::NONE);
+        events.insert(0, Event::ModifiersChanged(modifiers));
+    }
     RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height))),
         focused: true,
         time: Some(next_test_time(0.02)),
-        modifiers,
         events,
         ..RawInput::default()
     }
@@ -84,19 +89,6 @@ pub(crate) fn right_click_at(pos: Pos2) -> Vec<Event> {
             modifiers: Modifiers::NONE,
         },
     ]
-}
-
-/// Executes two rapid primary clicks across consecutive frames at `pos` so `egui`
-/// recognizes a double-click, returning the second frame's `(FullOutput, R)`.
-pub(crate) fn double_click_at<R>(
-    ctx: &egui::Context,
-    pos: Pos2,
-    mut f: impl FnMut(&egui::Context) -> R,
-) -> (FullOutput, R) {
-    // Advance well past any previous click window so the first click begins click #1 cleanly.
-    let _ = next_test_time(1.0);
-    let _ = run_frame(ctx, raw_input(click_at(pos)), &mut f);
-    run_frame(ctx, raw_input(click_at(pos)), f)
 }
 
 /// Returns a pressed [`Event::Key`] event with the given `modifiers`.
@@ -174,17 +166,77 @@ pub(crate) fn find_text_pos(full: &FullOutput, needle: &str) -> Option<Pos2> {
         .map(|(_, rect)| rect.center())
 }
 
-/// Executes one headless `egui` frame with `raw` input and returns `(FullOutput, R)`.
+fn sync_frame_modifiers(ctx: &egui::Context, raw: &mut RawInput) {
+    if raw
+        .events
+        .iter()
+        .any(|ev| matches!(ev, Event::ModifiersChanged(_)))
+    {
+        return;
+    }
+    let desired = raw
+        .events
+        .iter()
+        .find_map(|ev| match ev {
+            Event::Key { modifiers, .. }
+            | Event::PointerButton { modifiers, .. }
+            | Event::MouseWheel { modifiers, .. } => Some(*modifiers),
+            _ => None,
+        })
+        .unwrap_or(Modifiers::NONE);
+    if ctx.input(|i| i.modifiers) != desired {
+        raw.events.insert(0, Event::ModifiersChanged(desired));
+    }
+}
+
+/// Executes one headless `egui` pass with `raw` input and returns `(FullOutput, R)`.
 pub(crate) fn run_frame<R>(
     ctx: &egui::Context,
-    raw: RawInput,
+    mut raw: RawInput,
     mut f: impl FnMut(&egui::Context) -> R,
 ) -> (FullOutput, R) {
+    sync_frame_modifiers(ctx, &mut raw);
     let mut res = None;
-    let full = ctx.run(raw, |c| {
+    let mut full = ctx.run_pass(raw, |c| {
         res = Some(f(c));
     });
+    full.textures_delta.clear();
     (full, res.expect("egui frame closure always runs"))
+}
+
+/// Executes one headless `egui` UI frame with `raw` input and returns `(FullOutput, R)`.
+pub(crate) fn run_frame_ui<R>(
+    ctx: &egui::Context,
+    mut raw: RawInput,
+    mut f: impl FnMut(&mut egui::Ui) -> R,
+) -> (FullOutput, R) {
+    sync_frame_modifiers(ctx, &mut raw);
+    let mut res = None;
+    let mut full = ctx.run_ui(raw, |ui| {
+        res = Some(f(ui));
+    });
+    full.textures_delta.clear();
+    (full, res.expect("egui frame closure always runs"))
+}
+
+/// Discards unapplied `TexturesDelta` entries on headless `egui 0.38` outputs so `Drop` does not
+/// trip `epaint`'s `debug_assert!`.
+pub(crate) fn discard_textures(mut out: FullOutput) -> FullOutput {
+    out.textures_delta.clear();
+    out
+}
+
+/// Executes two rapid primary clicks across consecutive UI frames at `pos` so `egui`
+/// recognizes a double-click, returning the second frame's `(FullOutput, R)`.
+#[cfg(test)]
+pub(crate) fn double_click_at_ui<R>(
+    ctx: &egui::Context,
+    pos: Pos2,
+    mut f: impl FnMut(&mut egui::Ui) -> R,
+) -> (FullOutput, R) {
+    let _ = next_test_time(1.0);
+    let _ = run_frame_ui(ctx, raw_input(click_at(pos)), &mut f);
+    run_frame_ui(ctx, raw_input(click_at(pos)), f)
 }
 
 /// Applies `CREATE_NO_WINDOW` on Windows so spawned test subprocesses never flash a console
@@ -220,8 +272,8 @@ mod tests {
         let mut buf = String::new();
         let mut esc_seen = false;
 
-        let (out, ()) = run_frame(&ctx, raw_input(vec![]), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let (out, ()) = run_frame_ui(&ctx, raw_input(vec![]), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let r = ui.button("Action Target");
                 if r.clicked() {
                     clicks += 1;
@@ -242,11 +294,11 @@ mod tests {
         assert_eq!(rect.center(), exact_pos);
         assert_eq!(exact_pos, sub_pos);
 
-        let _ = run_frame(
+        let _ = run_frame_ui(
             &ctx,
             raw_input_sized(800.0, 600.0, click_at(exact_pos)),
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     if ui.button("Action Target").clicked() {
                         clicks += 1;
                     }
@@ -255,8 +307,8 @@ mod tests {
         );
         assert_eq!(clicks, 1);
 
-        let _ = run_frame(&ctx, raw_input(right_click_at(exact_pos)), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = run_frame_ui(&ctx, raw_input(right_click_at(exact_pos)), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 if ui.button("Action Target").secondary_clicked() {
                     right_clicks += 1;
                 }
@@ -264,8 +316,8 @@ mod tests {
         });
         assert_eq!(right_clicks, 1);
 
-        let _ = double_click_at(&ctx, exact_pos, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = double_click_at_ui(&ctx, exact_pos, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 if ui.button("Action Target").double_clicked() {
                     double_clicks += 1;
                 }
@@ -273,13 +325,13 @@ mod tests {
         });
         assert_eq!(double_clicks, 1);
 
-        let _ = run_frame(&ctx, raw_input(vec![]), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = run_frame_ui(&ctx, raw_input(vec![]), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 ui.text_edit_singleline(&mut buf).request_focus();
             });
         });
-        let _ = run_frame(&ctx, raw_input(vec![text_ev("hi")]), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = run_frame_ui(&ctx, raw_input(vec![text_ev("hi")]), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 ui.text_edit_singleline(&mut buf);
             });
         });

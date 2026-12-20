@@ -282,7 +282,7 @@ fn render_horizontal_branch(
     );
     let resp = ui.interact(
         hit,
-        ui.id().with(("split_h", sctx.branch_path.as_slice())),
+        ui.scope_id().with(("split_h", sctx.branch_path.as_slice())),
         egui::Sense::click_and_drag(),
     );
     let hot = !deps.any_modal_open && (resp.hovered() || resp.dragged());
@@ -361,7 +361,7 @@ fn render_vertical_branch(
     );
     let resp = ui.interact(
         hit,
-        ui.id().with(("split_v", sctx.branch_path.as_slice())),
+        ui.scope_id().with(("split_v", sctx.branch_path.as_slice())),
         egui::Sense::click_and_drag(),
     );
     let hot = !deps.any_modal_open && (resp.hovered() || resp.dragged());
@@ -440,7 +440,7 @@ fn render_leaf_group(
     };
 
     if let Some(tr) = tab_rect_opt {
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(tr), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(tr), |ui| {
             let ta = show_tab_bar(
                 ui,
                 &TabBarContext {
@@ -466,7 +466,7 @@ fn render_leaf_group(
         });
     }
 
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(editor_rect), |ui| {
+    ui.scope_builder(egui::UiBuilder::new().max_rect(editor_rect), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         // Active Tab: Diff Document Tab, 3-Way Merge Tab, or Buffer EditorViewport
         if let Some(tab) = group.active_tab_mut() {
@@ -608,7 +608,7 @@ fn render_buffer_tab(
                 &mut view.image_textures,
                 &mut view.image_view,
                 &ImageViewerCtx {
-                    id_salt: ui.id().with(("img_vp", gid, bid.0)),
+                    id_salt: ui.scope_id().with(("img_vp", gid, bid.0)),
                     format_hint: fmt,
                     is_svg: false,
                     fallback_button_label,
@@ -646,7 +646,7 @@ fn render_buffer_tab(
                         &mut view.image_textures,
                         &mut view.image_view,
                         &ImageViewerCtx {
-                            id_salt: ui.id().with(("svg_vp", gid, bid.0)),
+                            id_salt: ui.scope_id().with(("svg_vp", gid, bid.0)),
                             format_hint: fmt,
                             is_svg: true,
                             fallback_button_label: None,
@@ -711,7 +711,7 @@ fn render_buffer_tab(
                     );
                     let sep_resp = ui.interact(
                         hit,
-                        ui.id().with(("svg_split_div", gid, bid.0)),
+                        ui.scope_id().with(("svg_split_div", gid, bid.0)),
                         egui::Sense::click_and_drag(),
                     );
                     let hot = !deps.any_modal_open && (sep_resp.hovered() || sep_resp.dragged());
@@ -763,7 +763,7 @@ fn render_buffer_tab(
                         &mut view.image_textures,
                         &mut view.image_view,
                         &ImageViewerCtx {
-                            id_salt: ui.id().with(("svg_vp", gid, bid.0)),
+                            id_salt: ui.scope_id().with(("svg_vp", gid, bid.0)),
                             format_hint: fmt,
                             is_svg: true,
                             fallback_button_label: None,
@@ -808,7 +808,7 @@ fn render_buffer_tab(
             cached_doc.as_deref(),
             deps.keymap,
             !deps.any_modal_open,
-            ui.id().with(("md_tab", gid, bid.0)),
+            ui.scope_id().with(("md_tab", gid, bid.0)),
             pal,
         );
         if !deps.any_modal_open {
@@ -891,7 +891,7 @@ fn render_buffer_tab(
                     doc_ref,
                     &mut view.markdown_view,
                     &MarkdownPreviewCtx {
-                        id_salt: ui.id().with(("md_vp", gid, bid.0)),
+                        id_salt: ui.scope_id().with(("md_vp", gid, bid.0)),
                         doc_version: cached_doc_version,
                         theme: deps.cfg.theme,
                         editor_font_size: deps.cfg.font_size,
@@ -1001,7 +1001,7 @@ fn render_buffer_tab(
                 );
                 let sep_resp = ui.interact(
                     hit,
-                    ui.id().with(("md_split_div", gid, bid.0)),
+                    ui.scope_id().with(("md_split_div", gid, bid.0)),
                     egui::Sense::click_and_drag(),
                 );
                 let hot = !deps.any_modal_open && (sep_resp.hovered() || sep_resp.dragged());
@@ -1049,7 +1049,7 @@ fn render_buffer_tab(
                     doc_ref,
                     &mut view.markdown_view,
                     &MarkdownPreviewCtx {
-                        id_salt: ui.id().with(("md_vp", gid, bid.0)),
+                        id_salt: ui.scope_id().with(("md_vp", gid, bid.0)),
                         doc_version: cached_doc_version,
                         theme: deps.cfg.theme,
                         editor_font_size: deps.cfg.font_size,
@@ -1323,7 +1323,7 @@ fn render_empty_editor_watermark(
     let empty_r = ui.available_rect_before_wrap();
     let bg_resp = ui.interact(
         empty_r,
-        ui.id().with(("empty_ed", gid)),
+        ui.scope_id().with(("empty_ed", gid)),
         egui::Sense::click(),
     );
     if allow_input && bg_resp.clicked() {
@@ -1413,7 +1413,7 @@ fn render_empty_editor_watermark(
         let r_resp = ui
             .interact(
                 row_rect,
-                ui.id().with(("empty_wm", gid, idx)),
+                ui.scope_id().with(("empty_wm", gid, idx)),
                 egui::Sense::click(),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);

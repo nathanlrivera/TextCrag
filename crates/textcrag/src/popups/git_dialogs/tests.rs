@@ -7,33 +7,35 @@ fn test_pal() -> ThemePalette {
     ThemePalette::for_theme(ThemeKind::BasaltMonolith, 15.0)
 }
 
-fn raw(events: Vec<Event>) -> RawInput {
-    let modifiers = events
-        .iter()
-        .find_map(|ev| match ev {
-            Event::Key { modifiers, .. } | Event::PointerButton { modifiers, .. } => {
-                Some(*modifiers)
-            }
-            _ => None,
-        })
-        .unwrap_or(Modifiers::NONE);
+fn raw(mut events: Vec<Event>) -> RawInput {
+    if !events.is_empty() {
+        let modifiers = events
+            .iter()
+            .find_map(|ev| match ev {
+                Event::Key { modifiers, .. } | Event::PointerButton { modifiers, .. } => {
+                    Some(*modifiers)
+                }
+                _ => None,
+            })
+            .unwrap_or(Modifiers::NONE);
+        events.insert(0, Event::ModifiersChanged(modifiers));
+    }
     RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0))),
         focused: true,
-        modifiers,
         events,
         ..Default::default()
     }
 }
 
 fn settle<R>(ctx: &egui::Context, mut f: impl FnMut(&egui::Context) -> R) -> (egui::FullOutput, R) {
-    let _ = ctx.run(raw(vec![]), |c| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![]), |c| {
         let _ = f(c);
-    });
+    }));
     let mut res = None;
-    let full = ctx.run(raw(vec![]), |c| {
+    let full = crate::test_support::discard_textures(ctx.run_pass(raw(vec![]), |c| {
         res = Some(f(c));
-    });
+    }));
     (full, res.unwrap())
 }
 
@@ -137,7 +139,9 @@ fn branches_popup_filter_create_submenu_and_remote_checkout() {
     let mut popup = BranchesPopup::default();
     let mut out = BranchesOutcome::default();
     // Closed resets flags
-    let _ = ctx.run(raw(vec![]), |ctx| out = popup.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(vec![]), |ctx| out = popup.show(ctx, &pal)),
+    );
     assert!(popup.focus_input);
 
     popup.open = true;
@@ -146,38 +150,50 @@ fn branches_popup_filter_create_submenu_and_remote_checkout() {
 
     // Hover HEAD branch and non-HEAD branch
     let main_pos = find_text(&full, "main").expect("main branch");
-    let _ = ctx.run(raw(vec![Event::PointerMoved(main_pos)]), |ctx| {
-        out = popup.show(ctx, &pal);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![Event::PointerMoved(main_pos)]),
+        |ctx| {
+            out = popup.show(ctx, &pal);
+        },
+    ));
 
     // Click "+ New Branch...", then Cancel cancels creating_new without closing popup
     let new_btn = find_text(&full, "+ New Branch...").expect("new branch btn");
-    let _ = ctx.run(raw(click_evs(new_btn)), |ctx| out = popup.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(click_evs(new_btn)), |ctx| out = popup.show(ctx, &pal)),
+    );
     assert!(popup.creating_new);
     assert!(popup.open);
 
-    let full_new = ctx.run(raw(vec![]), |ctx| out = popup.show(ctx, &pal));
+    let full_new = crate::test_support::discard_textures(
+        ctx.run_pass(raw(vec![]), |ctx| out = popup.show(ctx, &pal)),
+    );
     let cancel_btn = find_exact_text(&full_new, "Cancel").expect("Cancel btn");
-    let _ = ctx.run(raw(click_evs(cancel_btn)), |ctx| {
-        out = popup.show(ctx, &pal);
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(cancel_btn)), |ctx| {
+            out = popup.show(ctx, &pal);
+        }));
     assert!(!popup.creating_new);
     assert!(popup.open);
 
     // Escape while creating_new returns to search without closing
     popup.creating_new = true;
-    let _ = ctx.run(raw(vec![key_ev(Key::Escape)]), |ctx| {
-        out = popup.show(ctx, &pal);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Escape)]),
+        |ctx| {
+            out = popup.show(ctx, &pal);
+        },
+    ));
     assert!(!popup.creating_new);
     assert!(popup.open);
 
     // Create new branch via Enter key
     popup.creating_new = true;
     popup.new_branch_name = "  feat/new-branch  ".into();
-    let _ = ctx.run(raw(vec![key_ev(Key::Enter)]), |ctx| {
-        out = popup.show(ctx, &pal);
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(vec![key_ev(Key::Enter)]), |ctx| {
+            out = popup.show(ctx, &pal);
+        }));
     assert_eq!(out.create_and_checkout.as_deref(), Some("feat/new-branch"));
     assert!(!popup.open);
 
@@ -185,16 +201,23 @@ fn branches_popup_filter_create_submenu_and_remote_checkout() {
     for (action_lbl, expected_kind) in [("Checkout", 0), ("Merge into Current", 1), ("Delete", 2)] {
         popup.open = true;
         popup.creating_new = false;
-        let f1 = ctx.run(raw(vec![]), |ctx| out = popup.show(ctx, &pal));
+        let f1 = crate::test_support::discard_textures(
+            ctx.run_pass(raw(vec![]), |ctx| out = popup.show(ctx, &pal)),
+        );
         let feat_pos = find_text(&f1, "feature/ui").expect("feature/ui row");
-        let f2 = ctx.run(raw(click_evs(feat_pos)), |ctx| {
-            out = popup.show(ctx, &pal);
-        });
-        let f3 = ctx.run(raw(vec![]), |ctx| out = popup.show(ctx, &pal));
+        let f2 =
+            crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(feat_pos)), |ctx| {
+                out = popup.show(ctx, &pal);
+            }));
+        let f3 = crate::test_support::discard_textures(
+            ctx.run_pass(raw(vec![]), |ctx| out = popup.show(ctx, &pal)),
+        );
         let act_pos = find_exact_text(&f3, action_lbl)
             .or_else(|| find_exact_text(&f2, action_lbl))
             .expect(action_lbl);
-        let _ = ctx.run(raw(click_evs(act_pos)), |ctx| out = popup.show(ctx, &pal));
+        let _ = crate::test_support::discard_textures(
+            ctx.run_pass(raw(click_evs(act_pos)), |ctx| out = popup.show(ctx, &pal)),
+        );
         match expected_kind {
             0 => {
                 assert_eq!(out.checkout.as_deref(), Some("feature/ui"));
@@ -212,20 +235,30 @@ fn branches_popup_filter_create_submenu_and_remote_checkout() {
 
     // Hover and click remote branch
     popup.open = true;
-    let fr = ctx.run(raw(vec![]), |ctx| out = popup.show(ctx, &pal));
+    let fr = crate::test_support::discard_textures(
+        ctx.run_pass(raw(vec![]), |ctx| out = popup.show(ctx, &pal)),
+    );
     let rem_pos = find_text(&fr, "origin/develop").expect("remote branch");
-    let _ = ctx.run(raw(vec![Event::PointerMoved(rem_pos)]), |ctx| {
-        out = popup.show(ctx, &pal);
-    });
-    let _ = ctx.run(raw(click_evs(rem_pos)), |ctx| out = popup.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![Event::PointerMoved(rem_pos)]),
+        |ctx| {
+            out = popup.show(ctx, &pal);
+        },
+    ));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(click_evs(rem_pos)), |ctx| out = popup.show(ctx, &pal)),
+    );
     assert_eq!(out.checkout.as_deref(), Some("origin/develop"));
     assert!(!popup.open);
 
     // Escape closes popup
     popup.open = true;
-    let _ = ctx.run(raw(vec![key_ev(Key::Escape)]), |ctx| {
-        out = popup.show(ctx, &pal);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Escape)]),
+        |ctx| {
+            out = popup.show(ctx, &pal);
+        },
+    ));
     assert!(!popup.open);
 }
 
@@ -237,7 +270,9 @@ fn push_dialog_empty_nonempty_push_cancel_and_escape() {
 
     // Closed returns false
     let mut pushed = false;
-    let _ = ctx.run(raw(vec![]), |ctx| pushed = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(vec![]), |ctx| pushed = dlg.show(ctx, &pal)),
+    );
     assert!(!pushed);
 
     // Empty outgoing commits + Cancel
@@ -246,9 +281,10 @@ fn push_dialog_empty_nonempty_push_cancel_and_escape() {
     let (f_empty, _) = settle(&ctx, |ctx| dlg.show(ctx, &pal));
     assert!(find_text(&f_empty, "No outgoing commits").is_some());
     let cancel_pos = find_exact_text(&f_empty, "Cancel").expect("Cancel button");
-    let _ = ctx.run(raw(click_evs(cancel_pos)), |ctx| {
-        pushed = dlg.show(ctx, &pal);
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(cancel_pos)), |ctx| {
+            pushed = dlg.show(ctx, &pal);
+        }));
     assert!(!pushed);
     assert!(!dlg.open);
 
@@ -271,19 +307,27 @@ fn push_dialog_empty_nonempty_push_cancel_and_escape() {
     }];
     let (f_list, _) = settle(&ctx, |ctx| dlg.show(ctx, &pal));
     let row_pos = find_text(&f_list, "Add feature").expect("commit row");
-    let _ = ctx.run(raw(vec![Event::PointerMoved(row_pos)]), |ctx| {
-        pushed = dlg.show(ctx, &pal);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![Event::PointerMoved(row_pos)]),
+        |ctx| {
+            pushed = dlg.show(ctx, &pal);
+        },
+    ));
     let push_pos = find_exact_text(&f_list, "Push").expect("Push button");
-    let _ = ctx.run(raw(click_evs(push_pos)), |ctx| pushed = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(click_evs(push_pos)), |ctx| pushed = dlg.show(ctx, &pal)),
+    );
     assert!(pushed);
     assert!(!dlg.open);
 
     // Escape closes
     dlg.open = true;
-    let _ = ctx.run(raw(vec![key_ev(Key::Escape)]), |ctx| {
-        pushed = dlg.show(ctx, &pal);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Escape)]),
+        |ctx| {
+            pushed = dlg.show(ctx, &pal);
+        },
+    ));
     assert!(!pushed);
     assert!(!dlg.open);
 }
@@ -296,7 +340,9 @@ fn update_project_dialog_merge_rebase_ok_cancel_and_escape() {
 
     // Closed
     let mut res = None;
-    let _ = ctx.run(raw(vec![]), |ctx| res = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(vec![]), |ctx| res = dlg.show(ctx, &pal)),
+    );
     assert!(res.is_none());
 
     // Open, switch radio to Rebase, click OK
@@ -304,11 +350,15 @@ fn update_project_dialog_merge_rebase_ok_cancel_and_escape() {
     dlg.rebase = false;
     let (f1, _) = settle(&ctx, |ctx| dlg.show(ctx, &pal));
     let rebase_pos = find_text(&f1, "Rebase current branch").expect("Rebase radio");
-    let _ = ctx.run(raw(click_evs(rebase_pos)), |ctx| res = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(click_evs(rebase_pos)), |ctx| res = dlg.show(ctx, &pal)),
+    );
     assert!(dlg.rebase);
 
     let ok_pos = find_exact_text(&f1, "OK").expect("OK button");
-    let _ = ctx.run(raw(click_evs(ok_pos)), |ctx| res = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(click_evs(ok_pos)), |ctx| res = dlg.show(ctx, &pal)),
+    );
     assert_eq!(res, Some(true));
     assert!(!dlg.open);
 
@@ -316,19 +366,26 @@ fn update_project_dialog_merge_rebase_ok_cancel_and_escape() {
     dlg.open = true;
     let (f2, _) = settle(&ctx, |ctx| dlg.show(ctx, &pal));
     let merge_pos = find_text(&f2, "Merge incoming changes").expect("Merge radio");
-    let _ = ctx.run(raw(click_evs(merge_pos)), |ctx| res = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(click_evs(merge_pos)), |ctx| res = dlg.show(ctx, &pal)),
+    );
     assert!(!dlg.rebase);
 
     let cancel_pos = find_exact_text(&f2, "Cancel").expect("Cancel button");
-    let _ = ctx.run(raw(click_evs(cancel_pos)), |ctx| res = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(click_evs(cancel_pos)), |ctx| res = dlg.show(ctx, &pal)),
+    );
     assert!(res.is_none());
     assert!(!dlg.open);
 
     // Escape closes
     dlg.open = true;
-    let _ = ctx.run(raw(vec![key_ev(Key::Escape)]), |ctx| {
-        res = dlg.show(ctx, &pal);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Escape)]),
+        |ctx| {
+            res = dlg.show(ctx, &pal);
+        },
+    ));
     assert!(res.is_none());
     assert!(!dlg.open);
 }
@@ -341,7 +398,9 @@ fn stash_dialog_create_and_unstash_modes() {
     let mut out = StashOutcome::default();
 
     // Closed
-    let _ = ctx.run(raw(vec![]), |ctx| out = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(vec![]), |ctx| out = dlg.show(ctx, &pal)),
+    );
     assert!(out.save_stash.is_none());
 
     // Create mode with empty message -> defaults to "TextCrag WIP"
@@ -350,16 +409,19 @@ fn stash_dialog_create_and_unstash_modes() {
     dlg.message = "   ".into();
     let (f_create, _) = settle(&ctx, |ctx| dlg.show(ctx, &pal));
     let create_btn = find_exact_text(&f_create, "Create Stash").expect("Create Stash");
-    let _ = ctx.run(raw(click_evs(create_btn)), |ctx| out = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(click_evs(create_btn)), |ctx| out = dlg.show(ctx, &pal)),
+    );
     assert_eq!(out.save_stash.as_deref(), Some("TextCrag WIP"));
     assert!(!dlg.open);
 
     // Create mode with custom message + Enter
     dlg.open = true;
     dlg.message = "my wip stash".into();
-    let _ = ctx.run(raw(vec![key_ev(Key::Enter)]), |ctx| {
-        out = dlg.show(ctx, &pal);
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(vec![key_ev(Key::Enter)]), |ctx| {
+            out = dlg.show(ctx, &pal);
+        }));
     assert_eq!(out.save_stash.as_deref(), Some("my wip stash"));
     assert!(!dlg.open);
 
@@ -367,7 +429,9 @@ fn stash_dialog_create_and_unstash_modes() {
     dlg.open = true;
     let (f_c2, _) = settle(&ctx, |ctx| dlg.show(ctx, &pal));
     let cancel_btn = find_exact_text(&f_c2, "Cancel").expect("Cancel");
-    let _ = ctx.run(raw(click_evs(cancel_btn)), |ctx| out = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(click_evs(cancel_btn)), |ctx| out = dlg.show(ctx, &pal)),
+    );
     assert!(out.save_stash.is_none());
     assert!(!dlg.open);
 
@@ -378,7 +442,9 @@ fn stash_dialog_create_and_unstash_modes() {
     let (f_empty, _) = settle(&ctx, |ctx| dlg.show(ctx, &pal));
     assert!(find_text(&f_empty, "No stashes found.").is_some());
     let close_btn = find_exact_text(&f_empty, "Close").expect("Close");
-    let _ = ctx.run(raw(click_evs(close_btn)), |ctx| out = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(click_evs(close_btn)), |ctx| out = dlg.show(ctx, &pal)),
+    );
     assert!(!dlg.open);
 
     // Unstash mode with entries: clamp selected, hover & click row, Drop, Pop Stash, Escape
@@ -401,27 +467,39 @@ fn stash_dialog_create_and_unstash_modes() {
     assert_eq!(dlg.selected, 1);
 
     let first_pos = find_text(&f_u, "WIP first").expect("first stash");
-    let _ = ctx.run(raw(vec![Event::PointerMoved(first_pos)]), |ctx| {
-        out = dlg.show(ctx, &pal);
-    });
-    let _ = ctx.run(raw(click_evs(first_pos)), |ctx| out = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![Event::PointerMoved(first_pos)]),
+        |ctx| {
+            out = dlg.show(ctx, &pal);
+        },
+    ));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(click_evs(first_pos)), |ctx| out = dlg.show(ctx, &pal)),
+    );
     assert_eq!(dlg.selected, 0);
 
     let drop_btn = find_exact_text(&f_u, "Drop").expect("Drop");
-    let _ = ctx.run(raw(click_evs(drop_btn)), |ctx| out = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(click_evs(drop_btn)), |ctx| out = dlg.show(ctx, &pal)),
+    );
     assert_eq!(out.drop_stash, Some(0));
     assert!(dlg.open);
 
     let pop_btn = find_exact_text(&f_u, "Pop Stash").expect("Pop Stash");
-    let _ = ctx.run(raw(click_evs(pop_btn)), |ctx| out = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(click_evs(pop_btn)), |ctx| out = dlg.show(ctx, &pal)),
+    );
     assert_eq!(out.pop_stash, Some(0));
     assert!(!dlg.open);
 
     // Escape closes
     dlg.open = true;
-    let _ = ctx.run(raw(vec![key_ev(Key::Escape)]), |ctx| {
-        out = dlg.show(ctx, &pal);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Escape)]),
+        |ctx| {
+            out = dlg.show(ctx, &pal);
+        },
+    ));
     assert!(!dlg.open);
 }
 
@@ -463,15 +541,19 @@ fn branches_popup_keyboard_navigation_and_enter_checkout() {
 
     // ArrowDown moves to "feature/keyboard", Enter emits checkout and closes
     let mut out = BranchesOutcome::default();
-    let _ = ctx.run(raw(vec![key_ev(Key::ArrowDown)]), |ctx| {
-        out = bp.show(ctx, &pal);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::ArrowDown)]),
+        |ctx| {
+            out = bp.show(ctx, &pal);
+        },
+    ));
     assert_eq!(bp.selected_idx, 1);
     assert!(out.checkout.is_none());
 
-    let _ = ctx.run(raw(vec![key_ev(Key::Enter)]), |ctx| {
-        out = bp.show(ctx, &pal);
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(vec![key_ev(Key::Enter)]), |ctx| {
+            out = bp.show(ctx, &pal);
+        }));
     assert_eq!(out.checkout.as_deref(), Some("feature/keyboard"));
     assert!(!bp.open);
 }
@@ -748,55 +830,66 @@ fn branches_popup_open_submenu_guards_escape_arrows_enter_and_uses_contrast_fg()
     );
 
     // Click feature/one row to open its branch action submenu
-    let _ = ctx.run(raw(click_evs(feat_pos)), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(feat_pos)), |ctx| {
         let _ = popup.show(ctx, &light_pal);
-    });
-    let f_sub = ctx.run(raw(vec![]), |ctx| {
+    }));
+    let f_sub = crate::test_support::discard_textures(ctx.run_pass(raw(vec![]), |ctx| {
         let _ = popup.show(ctx, &light_pal);
-    });
+    }));
     assert!(
         find_exact_text(&f_sub, "Checkout").is_some(),
         "Branch submenu should be open"
     );
 
-    // ArrowDown and Enter while submenu is open must NOT move selection or checkout behind it
+    // Enter (before ArrowDown focuses a submenu entry) and ArrowDown while submenu is open must
+    // NOT move selection or check out a branch behind it.
     let mut out = BranchesOutcome::default();
-    let _ = ctx.run(raw(vec![key_ev(Key::ArrowDown)]), |ctx| {
-        out = popup.show(ctx, &light_pal);
-    });
-    assert_eq!(
-        popup.selected_idx, 1,
-        "ArrowDown must not move selection while branch submenu is open"
-    );
-    let _ = ctx.run(raw(vec![key_ev(Key::Enter)]), |ctx| {
-        out = popup.show(ctx, &light_pal);
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(vec![key_ev(Key::Enter)]), |ctx| {
+            out = popup.show(ctx, &light_pal);
+        }));
     assert!(
         out.checkout.is_none(),
         "Enter must not check out a branch behind an open submenu"
     );
     assert!(popup.open);
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::ArrowDown)]),
+        |ctx| {
+            out = popup.show(ctx, &light_pal);
+        },
+    ));
+    assert_eq!(
+        popup.selected_idx, 1,
+        "ArrowDown must not move selection while branch submenu is open"
+    );
 
     // First Escape closes only the submenu, NOT BranchesPopup
-    let _ = ctx.run(raw(vec![key_ev(Key::Escape)]), |ctx| {
-        out = popup.show(ctx, &light_pal);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Escape)]),
+        |ctx| {
+            out = popup.show(ctx, &light_pal);
+        },
+    ));
     assert!(
         popup.open,
         "Escape while branch submenu is open must close only the submenu"
     );
-    let f_after_esc = ctx.run(raw(vec![]), |ctx| {
+    let f_after_esc = crate::test_support::discard_textures(ctx.run_pass(raw(vec![]), |ctx| {
         let _ = popup.show(ctx, &light_pal);
-    });
+    }));
     assert!(
         find_exact_text(&f_after_esc, "Checkout").is_none(),
         "Submenu should be closed after first Escape"
     );
 
     // Second Escape now closes BranchesPopup
-    let _ = ctx.run(raw(vec![key_ev(Key::Escape)]), |ctx| {
-        out = popup.show(ctx, &light_pal);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Escape)]),
+        |ctx| {
+            out = popup.show(ctx, &light_pal);
+        },
+    ));
     assert!(!popup.open, "Second Escape must close BranchesPopup");
 }
 
@@ -829,12 +922,12 @@ fn branches_popup_outside_click_closes_only_open_submenu_first() {
     let feat_pos = find_text(&f_open, "feature/submenu-dismiss").expect("feature row");
 
     // Open branch row submenu
-    let _ = ctx.run(raw(click_evs(feat_pos)), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(feat_pos)), |ctx| {
         let _ = popup.show(ctx, &pal);
-    });
-    let f_sub = ctx.run(raw(vec![]), |ctx| {
+    }));
+    let f_sub = crate::test_support::discard_textures(ctx.run_pass(raw(vec![]), |ctx| {
         let _ = popup.show(ctx, &pal);
-    });
+    }));
     assert!(
         find_exact_text(&f_sub, "Checkout").is_some(),
         "Branch submenu should be visible before outside click"
@@ -844,7 +937,7 @@ fn branches_popup_outside_click_closes_only_open_submenu_first() {
     // `i.pointer.any_pressed() && i.pointer.primary_down()` is true on mouse-down) closes ONLY
     // the branch submenu while keeping BranchesPopup open.
     let outside = Pos2::new(12.0, 12.0);
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
         raw(vec![
             Event::PointerMoved(outside),
             Event::PointerButton {
@@ -857,12 +950,12 @@ fn branches_popup_outside_click_closes_only_open_submenu_first() {
         |ctx| {
             let _ = popup.show(ctx, &pal);
         },
-    );
+    ));
     assert!(
         popup.open,
         "First outside press with an open branch submenu must keep BranchesPopup open"
     );
-    let f_after_first = ctx.run(
+    let f_after_first = crate::test_support::discard_textures(ctx.run_pass(
         raw(vec![
             Event::PointerMoved(outside),
             Event::PointerButton {
@@ -875,18 +968,26 @@ fn branches_popup_outside_click_closes_only_open_submenu_first() {
         |ctx| {
             let _ = popup.show(ctx, &pal);
         },
-    );
+    ));
     assert!(
         popup.open,
         "Completing the first outside click must still keep BranchesPopup open"
     );
     assert!(
-        find_exact_text(&f_after_first, "Checkout").is_none(),
+        !egui::Popup::is_any_open(&ctx),
+        "Submenu popup state must be closed after first outside click"
+    );
+    let f_after_settle = crate::test_support::discard_textures(ctx.run_pass(raw(vec![]), |ctx| {
+        let _ = popup.show(ctx, &pal);
+    }));
+    assert!(
+        find_exact_text(&f_after_settle, "Checkout").is_none(),
         "Submenu must be closed after first outside click"
     );
+    let _ = f_after_first;
 
     // Click 2 outside now dismisses BranchesPopup
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
         raw(vec![
             Event::PointerMoved(outside),
             Event::PointerButton {
@@ -899,7 +1000,7 @@ fn branches_popup_outside_click_closes_only_open_submenu_first() {
         |ctx| {
             let _ = popup.show(ctx, &pal);
         },
-    );
+    ));
     assert!(
         !popup.open,
         "Second outside click (with no submenu open) must dismiss BranchesPopup"

@@ -10,20 +10,22 @@ fn light_pal() -> ThemePalette {
     ThemePalette::for_theme(ThemeKind::LimestoneLight, 15.0)
 }
 
-fn raw(events: Vec<Event>) -> RawInput {
-    let modifiers = events
-        .iter()
-        .find_map(|ev| match ev {
-            Event::Key { modifiers, .. } | Event::PointerButton { modifiers, .. } => {
-                Some(*modifiers)
-            }
-            _ => None,
-        })
-        .unwrap_or(Modifiers::NONE);
+fn raw(mut events: Vec<Event>) -> RawInput {
+    if !events.is_empty() {
+        let modifiers = events
+            .iter()
+            .find_map(|ev| match ev {
+                Event::Key { modifiers, .. } | Event::PointerButton { modifiers, .. } => {
+                    Some(*modifiers)
+                }
+                _ => None,
+            })
+            .unwrap_or(Modifiers::NONE);
+        events.insert(0, Event::ModifiersChanged(modifiers));
+    }
     RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0))),
         focused: true,
-        modifiers,
         events,
         ..Default::default()
     }
@@ -31,14 +33,14 @@ fn raw(events: Vec<Event>) -> RawInput {
 
 fn settle<R>(ctx: &egui::Context, mut f: impl FnMut(&egui::Context) -> R) -> (egui::FullOutput, R) {
     for _ in 0..3 {
-        let _ = ctx.run(raw(vec![]), |c| {
+        let _ = crate::test_support::discard_textures(ctx.run_pass(raw(vec![]), |c| {
             let _ = f(c);
-        });
+        }));
     }
     let mut res = None;
-    let full = ctx.run(raw(vec![]), |c| {
+    let full = crate::test_support::discard_textures(ctx.run_pass(raw(vec![]), |c| {
         res = Some(f(c));
-    });
+    }));
     (full, res.unwrap())
 }
 
@@ -108,20 +110,20 @@ fn helpers_header_and_search_box_cover_all_variants() {
     let mut query = String::new();
     let mut req_focus = true;
 
-    let _ = ctx.run(raw(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             paint_popup_header(ui, "Light Header", "Ctrl+L", &lpal);
             paint_popup_header(ui, "Dark Header", "", &dpal);
             let _ = popup_search_box(ui, &mut query, "Search...", &mut req_focus, "s1", &dpal);
         });
-    });
+    }));
     assert!(!req_focus);
     // Second frame with focus on search box exercises `focused == true` border color
-    let _ = ctx.run(raw(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = popup_search_box(ui, &mut query, "Search...", &mut req_focus, "s1", &dpal);
         });
-    });
+    }));
 }
 
 #[test]
@@ -132,7 +134,9 @@ fn about_dialog_copy_close_and_escape() {
     let mut copied = None;
 
     // Closed dialog returns None
-    let _ = ctx.run(raw(vec![]), |ctx| copied = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(vec![]), |ctx| copied = dlg.show(ctx, &pal)),
+    );
     assert!(copied.is_none());
 
     // Open main view -> click Copy
@@ -140,22 +144,29 @@ fn about_dialog_copy_close_and_escape() {
     let (f_main, _) = settle(&ctx, |ctx| dlg.show(ctx, &pal));
     assert!(dlg.last_window_rect.is_some());
     let copy_pos = find_exact(&f_main, "Copy").expect("Copy button");
-    let _ = ctx.run(raw(click_evs(copy_pos)), |ctx| copied = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(click_evs(copy_pos)), |ctx| copied = dlg.show(ctx, &pal)),
+    );
     assert!(copied.as_deref().is_some_and(|s| s.contains("TextCrag")
         && s.contains("MIT")
         && s.contains("https://github.com/nathanlrivera/TextCrag")));
 
     // Escape closes dialog
-    let _ = ctx.run(raw(vec![key_ev(Key::Escape)]), |ctx| {
-        copied = dlg.show(ctx, &pal);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Escape)]),
+        |ctx| {
+            copied = dlg.show(ctx, &pal);
+        },
+    ));
     assert!(!dlg.open);
 
     // Close button closes dialog
     dlg.open = true;
     let (f_m2, _) = settle(&ctx, |ctx| dlg.show(ctx, &pal));
     let close_m = find_exact(&f_m2, "Close").expect("Main Close button");
-    let _ = ctx.run(raw(click_evs(close_m)), |ctx| copied = dlg.show(ctx, &pal));
+    let _ = crate::test_support::discard_textures(
+        ctx.run_pass(raw(click_evs(close_m)), |ctx| copied = dlg.show(ctx, &pal)),
+    );
     assert!(!dlg.open);
 }
 
@@ -180,9 +191,9 @@ fn about_dialog_header_close_button_closes_dialog() {
     let win_rect = dlg.last_window_rect.expect("AboutDialog window rect");
     let close_x = header_close_button_center(win_rect, &pal);
 
-    let _ = ctx.run(raw(click_evs(close_x)), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(close_x)), |ctx| {
         let _ = dlg.show(ctx, &pal);
-    });
+    }));
     assert!(
         !dlg.open,
         "Clicking the header '×' button on AboutDialog must close the dialog"
@@ -226,9 +237,10 @@ fn modal_dialog_chrome_handles_escape_header_close_and_footer_buttons() {
     // Clicking Confirm footer button returns its choice
     let confirm_pos = find_exact(&full, "Confirm").expect("Confirm button");
     let mut confirm_outcome = None;
-    let _ = ctx.run(raw(click_evs(confirm_pos)), |ctx| {
-        confirm_outcome = Some(render_modal(ctx));
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(confirm_pos)), |ctx| {
+            confirm_outcome = Some(render_modal(ctx));
+        }));
     let confirm_outcome = confirm_outcome.unwrap();
     assert!(!confirm_outcome.dismissed);
     assert_eq!(confirm_outcome.inner, Some(Some("confirm")));
@@ -236,16 +248,19 @@ fn modal_dialog_chrome_handles_escape_header_close_and_footer_buttons() {
     // Clicking header '×' close button marks outcome.dismissed
     let close_x = header_close_button_center(win_rect, &pal);
     let mut close_x_outcome = None;
-    let _ = ctx.run(raw(click_evs(close_x)), |ctx| {
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw(click_evs(close_x)), |ctx| {
         close_x_outcome = Some(render_modal(ctx));
-    });
+    }));
     assert!(close_x_outcome.unwrap().dismissed);
 
     // Pressing Escape marks outcome.dismissed
     let mut esc_outcome = None;
-    let _ = ctx.run(raw(vec![key_ev(Key::Escape)]), |ctx| {
-        esc_outcome = Some(render_modal(ctx));
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Escape)]),
+        |ctx| {
+            esc_outcome = Some(render_modal(ctx));
+        },
+    ));
     assert!(esc_outcome.unwrap().dismissed);
 }
 
@@ -253,11 +268,11 @@ fn modal_dialog_chrome_handles_escape_header_close_and_footer_buttons() {
 fn paint_popup_header_uses_aaa_row_muted_fg_for_hint_in_high_contrast() {
     let ctx = crate::theme::test_egui_ctx();
     let hc_pal = ThemePalette::for_theme(ThemeKind::HighContrast, 14.0);
-    let out = ctx.run(raw(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out = crate::test_support::discard_textures(ctx.run_ui(raw(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = paint_popup_header(ui, "Test Popup", "Esc", &hc_pal);
         });
-    });
+    }));
     let esc_color = out.shapes.iter().find_map(|cs| {
         fn walk(s: &egui::Shape, needle: &str) -> Option<Color32> {
             match s {

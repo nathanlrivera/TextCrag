@@ -96,13 +96,13 @@ fn brand_emblem_and_watermark_emit_shapes_in_all_themes() {
 
     for &theme in ThemeKind::all() {
         let pal = ThemePalette::for_theme(theme, 15.0);
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0))),
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     paint_brand_emblem(
                         ui.painter(),
                         Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::splat(64.0)),
@@ -118,7 +118,7 @@ fn brand_emblem_and_watermark_emit_shapes_in_all_themes() {
                     assert!(wm_rect.width() > 40.0 && wm_rect.height() > 14.0);
                 });
             },
-        );
+        ));
         assert!(
             out.shapes.len() >= 6,
             "Expected rich brand shapes for {theme:?}"

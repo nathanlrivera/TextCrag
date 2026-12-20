@@ -52,16 +52,14 @@ pub(crate) fn editor_line_height(cfg: &AppConfig) -> f32 {
 /// advance in `painter.text(...)`, preventing drift between syntax runs, carets,
 /// selections, and diff highlights at any font size or DPI scale.
 pub(crate) fn editor_char_width(ui: &Ui, font_id: &FontId) -> f32 {
-    let ppp = ui.ctx().pixels_per_point().max(1.0);
-    let raw = ui.fonts(|f| f.glyph_width(font_id, 'M'));
-    ((raw * ppp).round() / ppp).max(6.0)
+    ui.fonts_mut(|f| f.glyph_width(font_id, 'M')).max(6.0)
 }
 
 /// Vertical offset from row top `y` to `Align2::LEFT_TOP` text origin so glyphs are
 /// vertically centered inside `[y .. y + line_height]` using the font's actual `row_height`
 /// (matching `Align2::RIGHT_CENTER` gutter line numbers).
 pub(crate) fn editor_text_y_offset(ui: &Ui, font_id: &FontId, line_height: f32) -> f32 {
-    let font_row_h = ui.fonts(|f| f.row_height(font_id));
+    let font_row_h = ui.fonts_mut(|f| f.row_height(font_id));
     let ppp = ui.ctx().pixels_per_point().max(1.0);
     (((line_height - font_row_h) * 0.5) * ppp).round() / ppp
 }
@@ -584,7 +582,7 @@ fn sync_wrap_layout(
 
 pub(crate) fn show_editor_viewport(
     ui: &mut Ui,
-    id_salt: impl std::hash::Hash,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
     buf: &mut TextBuffer,
     view: &mut EditorViewState,
     ctx_data: &EditorViewportContext<'_>,
@@ -740,7 +738,7 @@ pub(crate) fn show_editor_viewport(
         && !overlay_open
         && ctx_data.is_focused
         && ctx_data.allow_input
-        && !ui.ctx().wants_keyboard_input()
+        && !ui.ctx().egui_wants_keyboard_input()
     {
         editor_consumed_tab = ui.ctx().input(|i| i.key_pressed(Key::Tab));
         handle_editor_keyboard(
@@ -964,7 +962,7 @@ pub(crate) fn show_editor_viewport(
         && ctx_data.is_focused
         && ctx_data.allow_input
         && !buf.read_only
-        && !ui.ctx().wants_keyboard_input()
+        && !ui.ctx().egui_wants_keyboard_input()
     {
         let cursor_rect = primary_caret_screen_rect.unwrap_or_else(|| {
             Rect::from_min_size(
@@ -974,8 +972,10 @@ pub(crate) fn show_editor_viewport(
         });
         ui.ctx().output_mut(|o| {
             o.ime = Some(egui::output::IMEOutput {
+                purpose: egui::IMEPurpose::Normal,
                 rect: text_rect,
                 cursor_rect,
+                should_interrupt_composition: false,
             });
         });
     }

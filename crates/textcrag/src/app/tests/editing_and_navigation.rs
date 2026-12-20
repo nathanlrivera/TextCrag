@@ -271,15 +271,17 @@ fn alt1_alt2_do_not_insert_digits_into_focused_editor() {
     app.panels.focus = FocusTarget::Editor;
 
     let mut raw_alt1 = make_raw(1280.0, 800.0);
-    raw_alt1.modifiers = egui::Modifiers::ALT;
-    raw_alt1.events.push(egui::Event::Key {
-        key: Key::Num1,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::ALT,
-    });
-    raw_alt1.events.push(egui::Event::Text("1".into()));
+    raw_alt1.events = vec![
+        egui::Event::ModifiersChanged(egui::Modifiers::ALT),
+        egui::Event::Key {
+            key: Key::Num1,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::ALT,
+        },
+        egui::Event::Text("1".into()),
+    ];
     let _ = run_frame(&ctx, &mut app, raw_alt1);
     assert_eq!(app.panels.open_left_tw, Some(ToolWindowId::Project));
     assert_eq!(app.workspace.vfs.get(bid).unwrap().text(), "hello");
@@ -288,15 +290,17 @@ fn alt1_alt2_do_not_insert_digits_into_focused_editor() {
     // Refocus editor and press Alt+2
     app.panels.focus = FocusTarget::Editor;
     let mut raw_alt2 = make_raw(1280.0, 800.0);
-    raw_alt2.modifiers = egui::Modifiers::ALT;
-    raw_alt2.events.push(egui::Event::Key {
-        key: Key::Num2,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::ALT,
-    });
-    raw_alt2.events.push(egui::Event::Text("2".into()));
+    raw_alt2.events = vec![
+        egui::Event::ModifiersChanged(egui::Modifiers::ALT),
+        egui::Event::Key {
+            key: Key::Num2,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::ALT,
+        },
+        egui::Event::Text("2".into()),
+    ];
     let _ = run_frame(&ctx, &mut app, raw_alt2);
     assert_eq!(app.panels.open_left_tw, Some(ToolWindowId::Commit));
     assert_eq!(app.workspace.vfs.get(bid).unwrap().text(), "hello");

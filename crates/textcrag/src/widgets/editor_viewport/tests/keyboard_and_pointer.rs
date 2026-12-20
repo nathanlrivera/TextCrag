@@ -24,8 +24,8 @@ fn editor_viewport_keyboard_editing_navigation_escape_and_readonly() {
         *t += 0.1;
         let snap = analyze_document(LanguageId::Rust, &buf.text(), buf.version);
         let mut out = EditorViewportOutcome::default();
-        let _ = ctx.run(raw(events, *t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = crate::test_support::discard_textures(ctx.run_ui(raw(events, *t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -41,7 +41,7 @@ fn editor_viewport_keyboard_editing_navigation_escape_and_readonly() {
                 };
                 out = show_editor_viewport(ui, "kbd_vp", buf, view, &vp);
             });
-        });
+        }));
         out
     };
 
@@ -78,7 +78,7 @@ fn editor_viewport_keyboard_editing_navigation_escape_and_readonly() {
     );
     assert!(o.edited);
     let focused_after_tab = ctx.memory(egui::Memory::focused);
-    let wants_kb_after_tab = ctx.wants_keyboard_input();
+    let wants_kb_after_tab = ctx.egui_wants_keyboard_input();
     let o = run_evs(
         vec![key_ev(Key::Tab, Modifiers::SHIFT)],
         &mut buf,
@@ -204,8 +204,8 @@ fn editor_viewport_pointer_clicks_drags_rect_select_and_scroll() {
      -> (egui::FullOutput, EditorViewportOutcome) {
         *t += 0.05;
         let mut out = EditorViewportOutcome::default();
-        let full = ctx.run(raw(events, *t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let full = crate::test_support::discard_textures(ctx.run_ui(raw(events, *t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -221,7 +221,7 @@ fn editor_viewport_pointer_clicks_drags_rect_select_and_scroll() {
                 };
                 out = show_editor_viewport(ui, "mouse_vp", buf, view, &vp);
             });
-        });
+        }));
         (full, out)
     };
 
@@ -363,6 +363,8 @@ fn editor_viewport_pointer_clicks_drags_rect_select_and_scroll() {
             Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 delta: Vec2::new(-15.0, -40.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
                 modifiers: Modifiers::NONE,
             },
         ],
@@ -376,6 +378,8 @@ fn editor_viewport_pointer_clicks_drags_rect_select_and_scroll() {
             Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 delta: Vec2::new(0.0, -25.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
                 modifiers: Modifiers::SHIFT,
             },
         ],
@@ -405,9 +409,11 @@ fn editor_viewport_blocks_alt_and_ctrl_stray_text_but_preserves_altgr_and_plain_
         let snap = analyze_document(LanguageId::PlainLog, &buf.text(), buf.version);
         let mut out = EditorViewportOutcome::default();
         let mut r = raw(events, *t);
-        r.modifiers = mods;
-        let _ = ctx.run(r, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        r.events
+            .retain(|ev| !matches!(ev, Event::ModifiersChanged(_)));
+        r.events.insert(0, Event::ModifiersChanged(mods));
+        let _ = crate::test_support::discard_textures(ctx.run_ui(r, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -423,7 +429,7 @@ fn editor_viewport_blocks_alt_and_ctrl_stray_text_but_preserves_altgr_and_plain_
                 };
                 out = show_editor_viewport(ui, "alt_guard_vp", buf, view, &vp);
             });
-        });
+        }));
         out
     };
 
@@ -500,8 +506,8 @@ fn regression_context_menu_uses_active_keymap_registry_shortcuts() {
     let mut view = EditorViewState::default();
 
     let run_vp = |events: Vec<Event>, t: f64, buf: &mut TextBuffer, view: &mut EditorViewState| {
-        ctx.run(raw(events, t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        crate::test_support::discard_textures(ctx.run_ui(raw(events, t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: &keymap,
@@ -517,7 +523,7 @@ fn regression_context_menu_uses_active_keymap_registry_shortcuts() {
                 };
                 let _ = show_editor_viewport(ui, "ctx_keymap_labels", buf, view, &vp);
             });
-        })
+        }))
     };
 
     let _ = run_vp(vec![], 1.0, &mut buf, &mut view);
@@ -551,8 +557,8 @@ fn regression_mouse_wheel_scroll_clamp_matches_frame_clamp_0_4() {
     let mut view = EditorViewState::default();
 
     let run_vp = |events: Vec<Event>, t: f64, buf: &mut TextBuffer, view: &mut EditorViewState| {
-        let _ = ctx.run(raw(events, t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = crate::test_support::discard_textures(ctx.run_ui(raw(events, t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -568,7 +574,7 @@ fn regression_mouse_wheel_scroll_clamp_matches_frame_clamp_0_4() {
                 };
                 let _ = show_editor_viewport(ui, "wheel_clamp", buf, view, &vp);
             });
-        });
+        }));
     };
 
     run_vp(vec![], 1.0, &mut buf, &mut view);
@@ -579,6 +585,8 @@ fn regression_mouse_wheel_scroll_clamp_matches_frame_clamp_0_4() {
             Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 delta: Vec2::new(0.0, -50_000.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
                 modifiers: Modifiers::NONE,
             },
         ],
@@ -651,9 +659,9 @@ fn macos_editor_navigation_and_deletion_shortcuts() {
                 skip_escape: false,
             };
             let mut outcome = EditorViewportOutcome::default();
-            let _ = ctx.run(raw(events, *t), |ctx| {
+            let _ = crate::test_support::discard_textures(ctx.run_pass(raw(events, *t), |ctx| {
                 handle_editor_keyboard_for_platform(ctx, &kctx, buf, view, &mut outcome, true);
-            });
+            }));
             outcome
         };
 
@@ -792,16 +800,19 @@ fn macos_editor_navigation_and_deletion_shortcuts() {
         skip_escape: false,
     };
     let mut o4 = EditorViewportOutcome::default();
-    let _ = ctx.run(raw(vec![key_ev(Key::Backspace, cmd)], t), |ctx| {
-        handle_editor_keyboard_for_platform(
-            ctx,
-            &kctx,
-            &mut classic_buf,
-            &mut classic_view,
-            &mut o4,
-            true,
-        );
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Backspace, cmd)], t),
+        |ctx| {
+            handle_editor_keyboard_for_platform(
+                ctx,
+                &kctx,
+                &mut classic_buf,
+                &mut classic_view,
+                &mut o4,
+                true,
+            );
+        },
+    ));
     assert!(!o4.edited);
     assert_eq!(classic_buf.text(), "first line\nsecond");
 
@@ -837,16 +848,19 @@ fn macos_editor_navigation_and_deletion_shortcuts() {
         skip_escape: false,
     };
     let mut o5 = EditorViewportOutcome::default();
-    let _ = ctx.run(raw(vec![key_ev(Key::Backspace, cmd)], t), |ctx| {
-        handle_editor_keyboard_for_platform(
-            ctx,
-            &custom_kctx,
-            &mut custom_buf,
-            &mut custom_view,
-            &mut o5,
-            true,
-        );
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_pass(
+        raw(vec![key_ev(Key::Backspace, cmd)], t),
+        |ctx| {
+            handle_editor_keyboard_for_platform(
+                ctx,
+                &custom_kctx,
+                &mut custom_buf,
+                &mut custom_view,
+                &mut o5,
+                true,
+            );
+        },
+    ));
     assert!(!o5.edited);
     assert_eq!(custom_buf.text(), "first line\nsecond");
 }
@@ -864,8 +878,8 @@ fn regression_right_gutter_scrollbar_matches_max_scroll_y_without_snap_back() {
                   view: &mut EditorViewState|
      -> EditorViewportOutcome {
         let mut out = EditorViewportOutcome::default();
-        let _ = ctx.run(raw(events, t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = crate::test_support::discard_textures(ctx.run_ui(raw(events, t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -881,7 +895,7 @@ fn regression_right_gutter_scrollbar_matches_max_scroll_y_without_snap_back() {
                 };
                 out = show_editor_viewport(ui, "sb_parity", buf, view, &vp);
             });
-        });
+        }));
         out
     };
 
@@ -974,8 +988,8 @@ fn context_menu_git_submenu_shows_history_only_when_allowed() {
                   buf: &mut TextBuffer,
                   view: &mut EditorViewState| {
         let mut outcome = EditorViewportOutcome::default();
-        let out = ctx.run(raw(events, t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let out = crate::test_support::discard_textures(ctx.run_ui(raw(events, t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap,
@@ -991,7 +1005,7 @@ fn context_menu_git_submenu_shows_history_only_when_allowed() {
                 };
                 outcome = show_editor_viewport(ui, "ctx_git_history", buf, view, &vp);
             });
-        });
+        }));
         (out, outcome)
     };
 

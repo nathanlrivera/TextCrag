@@ -842,7 +842,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
 
             let scroll_salt = ("htabs", group.id);
             let scroll_area_id = ui.make_persistent_id(scroll_salt);
-            let last_active_id = egui::Id::new(("htabs_last_active", group.id));
+            let last_active_id = egui::Id::unique(("htabs_last_active", group.id));
             let prev_active: Option<(usize, TabKind, u64)> = ui
                 .ctx()
                 .data(|d| d.get_temp::<Option<(usize, TabKind, u64)>>(last_active_id))
@@ -852,7 +852,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                 if let Some((act_min, act_max)) = active_x_range {
                     let viewport_w = ui.available_width();
                     let cur_offset = egui::scroll_area::State::load(ui.ctx(), scroll_area_id)
-                        .map_or(0.0, |s| s.offset.x);
+                        .map_or(0.0, |s| s.clamped_offset().x);
                     override_scroll_x = Some(compute_tab_strip_scroll_offset(
                         act_min, act_max, total_w, viewport_w, cur_offset,
                     ));
@@ -868,7 +868,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                 scroll_area = scroll_area.horizontal_scroll_offset(ox);
             }
             scroll_area.show(ui, |ui| {
-                let drag_key = egui::Id::new(("tab_drag", group.id));
+                let drag_key = egui::Id::unique(("tab_drag", group.id));
                 let mut dragging_idx: Option<usize> = ui.ctx().data(|d| d.get_temp(drag_key));
                 let mut tab_rects: Vec<(usize, Rect)> = Vec::with_capacity(prepared.len());
 
@@ -898,7 +898,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                         );
                         let close_resp = ui.interact(
                             close_rect,
-                            ui.id().with(("tab_x", group.id, idx)),
+                            ui.scope_id().with(("tab_x", group.id, idx)),
                             Sense::click(),
                         );
                         let tab_hovered = resp.hovered() || close_resp.hovered();
@@ -1069,13 +1069,13 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                         let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
                         resp.context_menu(|ui| {
                             if modal_open {
-                                ui.close_menu();
+                                ui.close();
                                 return;
                             }
                             let close_sc = close_tab_shortcut_label(ctx.keymap);
                             if menu_row(ui, None, "Close", &close_sc, pal) {
                                 act.close_tab = Some(idx);
-                                ui.close_menu();
+                                ui.close();
                             }
                             if menu_row(
                                 ui,
@@ -1085,38 +1085,38 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                                 pal,
                             ) {
                                 act.close_others = Some(idx);
-                                ui.close_menu();
+                                ui.close();
                             }
                             if menu_row(ui, None, "Close All Tabs", "", pal) {
                                 act.close_all = true;
-                                ui.close_menu();
+                                ui.close();
                             }
                             if menu_row(ui, None, "Close Saved Tabs", "", pal) {
                                 act.close_unmodified = true;
-                                ui.close_menu();
+                                ui.close();
                             }
                             menu_separator(ui, pal);
                             if menu_row(ui, None, "Split Right", "", pal) {
                                 act.activate_tab = Some(idx);
                                 act.split_right = true;
-                                ui.close_menu();
+                                ui.close();
                             }
                             if menu_row(ui, None, "Split Down", "", pal) {
                                 act.activate_tab = Some(idx);
                                 act.split_down = true;
-                                ui.close_menu();
+                                ui.close();
                             }
                             if !is_diff_tab {
                                 menu_separator(ui, pal);
                                 if menu_row(ui, None, "Compare File with Editor...", "", pal) {
                                     act.activate_tab = Some(idx);
                                     act.compare_file_with_editor = true;
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                                 if menu_row(ui, None, "Compare with Clipboard", "", pal) {
                                     act.activate_tab = Some(idx);
                                     act.compare_with_clipboard = true;
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                                 if can_show_git_history {
                                     let history_sc = ctx.keymap.map_or_default(|km| {
@@ -1125,7 +1125,7 @@ pub(crate) fn show_tab_bar(ui: &mut Ui, ctx: &TabBarContext<'_>) -> TabBarAction
                                     menu_separator(ui, pal);
                                     if menu_row(ui, None, "Show Git History", &history_sc, pal) {
                                         act.show_git_history = Some(idx);
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                 }
                             }

@@ -134,7 +134,7 @@ pub(super) struct BranchComboSpec<'a> {
 /// branch names cannot push sibling controls off the toolbar, showing the full name on hover.
 pub(super) fn render_bounded_branch_combo(
     ui: &mut Ui,
-    id_salt: impl std::hash::Hash,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
     spec: &BranchComboSpec<'_>,
     pal: &ThemePalette,
     add_menu: impl FnOnce(&mut Ui),
@@ -154,7 +154,7 @@ pub(super) fn render_bounded_branch_combo(
                 .truncate()
                 .show_ui(ui, |ui| {
                     if spec.modal_open {
-                        ui.memory_mut(egui::Memory::close_popup);
+                        egui::Popup::close_all(ui.ctx());
                         return;
                     }
                     add_menu(ui);
@@ -165,7 +165,7 @@ pub(super) fn render_bounded_branch_combo(
                 combo_resp.response
             };
             if spec.modal_open && resp.clicked() {
-                ui.memory_mut(egui::Memory::close_popup);
+                egui::Popup::close_all(ui.ctx());
             }
         },
     );
@@ -409,7 +409,7 @@ impl GitLogPaneState {
 
         clamp_selected_idx(self.rows.len(), &mut self.selected_idx);
         if focused
-            && !ui.ctx().wants_keyboard_input()
+            && !ui.ctx().egui_wants_keyboard_input()
             && !modal_open
             && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
         {
@@ -511,9 +511,9 @@ impl GitLogPaneState {
                 let layout =
                     compute_filter_toolbar_layout(total_inner_w, labels_w, btn_w, 16.0, scale);
 
-                let text_id = ui.id().with("git_log_filter_text");
-                let author_id = ui.id().with("git_log_filter_author");
-                let path_id = ui.id().with("git_log_filter_path");
+                let text_id = ui.scope_id().with("git_log_filter_text");
+                let author_id = ui.scope_id().with("git_log_filter_author");
+                let path_id = ui.scope_id().with("git_log_filter_path");
                 if modal_open {
                     ui.ctx().memory_mut(|m| {
                         for id in [text_id, author_id, path_id] {
@@ -572,7 +572,7 @@ impl GitLogPaneState {
                             if menu_row(ui, Some(cur_br == "All"), "All", "", pal) {
                                 *filter_branch = None;
                                 *changed = true;
-                                ui.close_menu();
+                                ui.close();
                             }
                             if !branch_list.is_empty() {
                                 let menu_h = pal.m.row_h.round();
@@ -586,7 +586,7 @@ impl GitLogPaneState {
                                             if menu_row(ui, Some(&cur_br == b), b, "", pal) {
                                                 *filter_branch = Some(b.clone());
                                                 *changed = true;
-                                                ui.close_menu();
+                                                ui.close();
                                             }
                                         }
                                     });
@@ -957,31 +957,31 @@ impl GitLogPaneState {
                                 );
                                 resp.context_menu(|ui| {
                                     if modal_open {
-                                        ui.close_menu();
+                                        ui.close();
                                         return;
                                     }
                                     if menu_row(ui, None, "Checkout Revision", "", pal) {
                                         act.checkout_revision = Some(oid_clone.clone());
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                     if menu_row(ui, None, "New Branch from Commit...", "", pal) {
                                         self.modal_new_branch_oid = Some(oid_clone.clone());
                                         self.modal_input.clear();
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                     if menu_row(ui, None, "New Tag...", "", pal) {
                                         self.modal_new_tag_oid = Some(oid_clone.clone());
                                         self.modal_input.clear();
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                     menu_separator(ui, pal);
                                     if menu_row(ui, None, "Cherry-Pick", "", pal) {
                                         act.cherry_pick = Some(oid_clone.clone());
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                     if menu_row(ui, None, "Revert Commit", "", pal) {
                                         act.revert_commit = Some(oid_clone.clone());
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                     menu_submenu(
                                         ui,
@@ -997,7 +997,7 @@ impl GitLogPaneState {
                                             ) {
                                                 act.reset_to =
                                                     Some((oid_clone.clone(), GitResetMode::Soft));
-                                                ui.close_menu();
+                                                ui.close();
                                             }
                                             if menu_row(
                                                 ui,
@@ -1008,7 +1008,7 @@ impl GitLogPaneState {
                                             ) {
                                                 act.reset_to =
                                                     Some((oid_clone.clone(), GitResetMode::Mixed));
-                                                ui.close_menu();
+                                                ui.close();
                                             }
                                             if menu_row(
                                                 ui,
@@ -1019,14 +1019,14 @@ impl GitLogPaneState {
                                             ) {
                                                 act.reset_to =
                                                     Some((oid_clone.clone(), GitResetMode::Hard));
-                                                ui.close_menu();
+                                                ui.close();
                                             }
                                         },
                                     );
                                     menu_separator(ui, pal);
                                     if menu_row(ui, None, "Copy Revision Hash", "", pal) {
                                         act.copy_revision_hash = Some(oid_clone.clone());
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                 });
                             }

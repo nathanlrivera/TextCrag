@@ -214,7 +214,7 @@ impl ProjectTreeState {
         if !ctx.focused
             || self.file_op_modal.is_some()
             || crate::theme::background_blocked_by_modal(ui)
-            || ui.ctx().wants_keyboard_input()
+            || ui.ctx().egui_wants_keyboard_input()
             || crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
         {
             return;
@@ -507,7 +507,7 @@ impl ProjectTreeState {
         }
         resp.context_menu(|ui| {
             if modal_open {
-                ui.close_menu();
+                ui.close();
                 return;
             }
             let new_file_sc = ctx.keymap.shortcut_label(ActionId::NewFile);
@@ -517,14 +517,14 @@ impl ProjectTreeState {
                     parent_dir: row.path.clone(),
                     name: String::new(),
                 });
-                ui.close_menu();
+                ui.close();
             }
             if menu_row(ui, None, "New Directory...", &new_dir_sc, pal) {
                 action = RowAction::OpenModal(FileOpModal::NewDir {
                     parent_dir: row.path.clone(),
                     name: String::new(),
                 });
-                ui.close_menu();
+                ui.close();
             }
             if row.depth > 0 {
                 menu_separator(ui, pal);
@@ -534,13 +534,13 @@ impl ProjectTreeState {
                         target: row.path.clone(),
                         new_name: n,
                     });
-                    ui.close_menu();
+                    ui.close();
                 }
                 if menu_row(ui, None, "Delete...", "Delete", pal) {
                     action = RowAction::OpenModal(FileOpModal::ConfirmDelete {
                         target: row.path.clone(),
                     });
-                    ui.close_menu();
+                    ui.close();
                 }
             }
             if ctx
@@ -552,7 +552,7 @@ impl ProjectTreeState {
                 menu_submenu(ui, "Git", pal, |ui| {
                     if menu_row(ui, None, "Show History", &hist_sc, pal) {
                         outcome.show_git_history = Some((row.path.clone(), true));
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             }
@@ -651,29 +651,29 @@ impl ProjectTreeState {
 
         resp.context_menu(|ui| {
             if modal_open {
-                ui.close_menu();
+                ui.close();
                 return;
             }
             let compare_sc = ctx.keymap.shortcut_label(ActionId::CompareFiles);
             let compare_ed_sc = ctx.keymap.shortcut_label(ActionId::CompareFileWithEditor);
             if menu_row(ui, None, "Open", "", pal) {
                 outcome.open_file = Some(row.path.clone());
-                ui.close_menu();
+                ui.close();
             }
             if menu_selected.len() == 2
                 && menu_row(ui, None, "Compare Selected Files", &compare_sc, pal)
             {
                 outcome.compare_files = Some((menu_selected[0].clone(), menu_selected[1].clone()));
-                ui.close_menu();
+                ui.close();
             }
             if menu_selected.len() <= 1 && row.path.is_file() {
                 if menu_row(ui, None, "Compare File with Editor", &compare_ed_sc, pal) {
                     outcome.compare_with_editor = Some(row.path.clone());
-                    ui.close_menu();
+                    ui.close();
                 }
                 if menu_row(ui, None, "Compare With...", "", pal) {
                     outcome.compare_with_picker = Some(row.path.clone());
-                    ui.close_menu();
+                    ui.close();
                 }
             }
             menu_separator(ui, pal);
@@ -683,7 +683,7 @@ impl ProjectTreeState {
                     target: row.path.clone(),
                     new_name: n,
                 });
-                ui.close_menu();
+                ui.close();
             }
             if menu_row(ui, None, "Copy...", "F5", pal) {
                 let n = file_name_lossy(&row.path);
@@ -691,7 +691,7 @@ impl ProjectTreeState {
                     target: row.path.clone(),
                     dest_name: format!("copy_{n}"),
                 });
-                ui.close_menu();
+                ui.close();
             }
             if menu_row(ui, None, "Move...", "F6", pal) {
                 let dest_path = row.path.to_string_lossy().into_owned();
@@ -699,14 +699,14 @@ impl ProjectTreeState {
                     target: row.path.clone(),
                     dest_path,
                 });
-                ui.close_menu();
+                ui.close();
             }
             menu_separator(ui, pal);
             if menu_row(ui, None, "Delete...", "Delete", pal) {
                 action = RowAction::OpenModal(FileOpModal::ConfirmDelete {
                     target: row.path.clone(),
                 });
-                ui.close_menu();
+                ui.close();
             }
             if menu_selected.len() <= 1
                 && ctx
@@ -718,7 +718,7 @@ impl ProjectTreeState {
                 menu_submenu(ui, "Git", pal, |ui| {
                     if menu_row(ui, None, "Show History", &hist_sc, pal) {
                         outcome.show_git_history = Some((row.path.clone(), false));
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             }

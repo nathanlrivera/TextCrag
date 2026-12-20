@@ -47,13 +47,13 @@ fn tool_window_header_focus_hide_and_project_options_popup() {
         let pal = ThemePalette::for_theme(theme, 15.0);
         for focused in [true, false] {
             for subtitle in [None, Some(""), Some("workspace")] {
-                let out = ctx.run(
+                let out = crate::test_support::discard_textures(ctx.run_ui(
                     RawInput {
                         screen_rect: Some(screen),
                         ..Default::default()
                     },
-                    |ctx| {
-                        egui::CentralPanel::default().show(ctx, |ui| {
+                    |ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
                             let _ = paint_tool_window_header(
                                 ui,
                                 ToolWindowId::Project,
@@ -64,7 +64,7 @@ fn tool_window_header_focus_hide_and_project_options_popup() {
                             );
                         });
                     },
-                );
+                ));
                 assert!(out.shapes.len() > 5);
             }
         }
@@ -75,14 +75,14 @@ fn tool_window_header_focus_hide_and_project_options_popup() {
     let run_header = |events: Vec<Event>| -> (ToolHeaderAction, Rect, egui::FullOutput) {
         let mut act = ToolHeaderAction::default();
         let mut header_rect = Rect::NOTHING;
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 events,
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let start = ui.cursor().min;
                     let avail_w = ui.available_width().max(80.0);
                     header_rect = Rect::from_min_size(start, Vec2::new(avail_w, pal.m.header_h));
@@ -96,7 +96,7 @@ fn tool_window_header_focus_hide_and_project_options_popup() {
                     );
                 });
             },
-        );
+        ));
         (act, header_rect, out)
     };
 
@@ -142,16 +142,16 @@ fn project_header_buttons_click_live_tooltips_and_narrow_160px_layout_safety() {
     let run_header = |w: f32, subtitle: Option<&str>, events: Vec<Event>| {
         let mut act = ToolHeaderAction::default();
         let mut header_rect = Rect::NOTHING;
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 200.0))),
                 events,
                 ..Default::default()
             },
-            |ctx| {
+            |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(ctx, |ui| {
+                    .show(ui, |ui| {
                         let start = ui.cursor().min;
                         header_rect = Rect::from_min_size(start, Vec2::new(w, pal.m.header_h));
                         act = paint_tool_window_header(
@@ -164,7 +164,7 @@ fn project_header_buttons_click_live_tooltips_and_narrow_160px_layout_safety() {
                         );
                     });
             },
-        );
+        ));
         (act, header_rect, out)
     };
 

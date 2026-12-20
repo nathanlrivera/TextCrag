@@ -31,12 +31,22 @@ use crag_syntax::LanguageId;
 use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use std::sync::Arc;
 
+/// Uses `min_w` during an `Area`/`Popup` sizing pass so menus measure tightly around their
+/// intrinsic row widths instead of expanding to `default_area_size.x` (`600px` in `egui 0.38`).
+fn menu_available_width(ui: &Ui, min_w: f32) -> f32 {
+    if ui.is_sizing_pass() {
+        min_w
+    } else {
+        ui.available_width().max(min_w)
+    }
+}
+
 /// Renders a crisp horizontal menu group divider with generous vertical air (`4px` above & below)
 /// and horizontal inset so divider lines never graze adjacent menu item text.
 pub(crate) fn menu_separator(ui: &mut Ui, pal: &ThemePalette) {
     ui.spacing_mut().item_spacing.y = 0.0;
     let min_w = (276.0 * pal.m.scale).max(256.0);
-    let row_w = ui.available_width().max(min_w);
+    let row_w = menu_available_width(ui, min_w);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(row_w, 11.0), Sense::hover());
     let y = rect.center().y.round() + 0.5;
     ui.painter().line_segment(
@@ -73,10 +83,8 @@ pub(crate) fn menu_row(
             .layout_no_wrap(shortcut.to_string(), sc_font, Color32::PLACEHOLDER)
     });
     let sc_w = sc_g.as_ref().map_or(0.0, |g| g.size().x + 28.0);
-    let row_w = ui
-        .available_width()
-        .max(min_w)
-        .max(gutter_w + lbl_g.size().x + sc_w + right_pad + 10.0);
+    let row_w =
+        menu_available_width(ui, min_w).max(gutter_w + lbl_g.size().x + sc_w + right_pad + 10.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(row_w, h), Sense::click());
 
     let hovered = resp.hovered();
@@ -132,7 +140,7 @@ pub(crate) fn menu_header(ui: &mut Ui, title: &str, pal: &ThemePalette) {
     let min_w = (276.0 * pal.m.scale).max(256.0);
     let h = (pal.m.row_h - 2.0).max(24.0);
     let gutter_w = (30.0 * pal.m.scale).round();
-    let row_w = ui.available_width().max(min_w);
+    let row_w = menu_available_width(ui, min_w);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(row_w, h), Sense::hover());
     ui.painter().text(
         Pos2::new(rect.min.x + gutter_w, rect.center().y),
@@ -168,10 +176,8 @@ pub(crate) fn menu_icon_row(
             .layout_no_wrap(shortcut.to_string(), sc_font, Color32::PLACEHOLDER)
     });
     let sc_w = sc_g.as_ref().map_or(0.0, |g| g.size().x + 28.0);
-    let row_w = ui
-        .available_width()
-        .max(min_w)
-        .max(gutter_w + lbl_g.size().x + sc_w + right_pad + 10.0);
+    let row_w =
+        menu_available_width(ui, min_w).max(gutter_w + lbl_g.size().x + sc_w + right_pad + 10.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(row_w, h), Sense::click());
 
     let hovered = resp.hovered();
@@ -250,10 +256,7 @@ pub(crate) fn menu_submenu(
     let lbl_g =
         ui.painter()
             .layout_no_wrap(title.to_string(), lbl_font.clone(), Color32::PLACEHOLDER);
-    let row_w = ui
-        .available_width()
-        .max(min_w)
-        .max(gutter_w + lbl_g.size().x + right_pad + 28.0);
+    let row_w = menu_available_width(ui, min_w).max(gutter_w + lbl_g.size().x + right_pad + 28.0);
 
     ui.set_min_width(row_w);
     let prev_style = (**ui.style()).clone();
@@ -345,18 +348,21 @@ pub(crate) fn compact_pill_menu_button(
     .frame(false);
     let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
     let mut menu_open = false;
-    let inner_resp = egui::menu::menu_custom_button(ui, btn, |ui| {
-        if modal_open {
-            ui.close_menu();
-            return;
-        }
-        menu_open = true;
-        ui.spacing_mut().item_spacing.y = 0.0;
-        add_contents(ui);
-    });
-    crate::theme::track_dropdown_menu_bar(ui);
-    let resp = inner_resp.response;
-    let is_open = !modal_open && (menu_open || inner_resp.inner.is_some());
+    let (resp, inner) = egui::containers::menu::MenuButton::from_button(btn)
+        .config(
+            egui::containers::menu::MenuConfig::new()
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+        )
+        .ui(ui, |ui| {
+            if modal_open {
+                ui.close();
+                return;
+            }
+            menu_open = true;
+            ui.spacing_mut().item_spacing.y = 0.0;
+            add_contents(ui);
+        });
+    let is_open = !modal_open && (menu_open || inner.is_some());
 
     let text_col = if is_open {
         ui.painter().rect_filled(

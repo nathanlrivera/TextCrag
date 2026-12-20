@@ -272,12 +272,12 @@ fn decodes_all_eight_supported_formats_and_animated_gif() {
     .expect("decode svg");
     assert_eq!(svg.format, ImageFormatKind::Svg);
     assert_eq!((svg.natural_width, svg.natural_height), (120, 60));
-    assert_eq!(svg.frames[0].image.size, [256, 128]);
+    assert_eq!(svg.frames[0].image.resolution(), [256, 128]);
     assert_ne!(png.asset_id, svg.asset_id);
     assert!(
         svg.frames[0]
             .image
-            .pixels
+            .pixels()
             .iter()
             .any(|p| p.a() > 0 && (p.r() > 0 || p.g() > 0 || p.b() > 0)),
         "rendered SVG should contain visible non-transparent pixels"
@@ -415,7 +415,7 @@ fn svg_security_blocks_traversal_and_auto_bucket_avoids_oversized_initial_raster
     </svg>"##;
     let decoded = decode_svg_bytes(traversal_svg, Some(&sub), 0, 1.0, false).expect("decode svg");
     assert!(
-        decoded.frames[0].image.pixels.iter().all(|p| p.a() == 0),
+        decoded.frames[0].image.pixels().iter().all(|p| p.a() == 0),
         "blocked ../secret.png href must not paint any pixels from outside resources_dir"
     );
     // Auto-bucket (raster_max_side = 0) picks 64 for 32x32 at 1x instead of 1024

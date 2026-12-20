@@ -953,8 +953,7 @@ impl TextCragApp {
     }
 
     pub(super) fn copy_color_image_to_clipboard(&mut self, img: &egui::ColorImage) {
-        let width = img.size[0];
-        let height = img.size[1];
+        let [width, height] = img.resolution();
         if let Some(ref mut cb) = self.runtime.system_clipboard {
             let rgba = crate::widgets::image_viewer::color_image_to_unmultiplied_rgba(img);
             let data = arboard::ImageData {
@@ -3520,9 +3519,15 @@ impl TextCragApp {
 
     /// Normalizes raw `egui-winit` events before `egui` consumes them (used by
     /// `eframe::App::raw_input_hook` on all platforms and callable directly by headless tests).
-    pub(crate) fn preprocess_raw_input(&mut self, raw_input: &mut egui::RawInput) {
+    pub(crate) fn preprocess_raw_input(
+        &mut self,
+        ctx: &egui::Context,
+        raw_input: &mut egui::RawInput,
+    ) {
+        let frame_mods = ctx.input(|i| i.modifiers);
         crate::input::normalize_winit_clipboard_chords(
             raw_input,
+            frame_mods,
             &mut self.runtime.shifted_v_keydown_seen,
         );
         self.runtime.raw_input_normalized_this_frame = true;
@@ -3535,18 +3540,16 @@ impl TextCragApp {
 
 impl eframe::App for TextCragApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        self.preprocess_raw_input(raw_input);
+        self.preprocess_raw_input(ctx, raw_input);
         #[cfg(target_os = "macos")]
         if self.runtime.pending_macos_drag_release {
             let primary_down = crate::macos_native::is_primary_mouse_button_down();
             self.reconcile_pending_macos_drag_release(ctx, raw_input, primary_down);
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = ctx;
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.render_frame(ctx);
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.render_frame(ui);
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -3580,5 +3583,8 @@ impl eframe::App for TextCragApp {
 
 /// Initializes bundled and system fonts on the provided `egui::Context`.
 pub(crate) fn init_app_context(ctx: &egui::Context) {
+    ctx.options_mut(|o| {
+        o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Presses;
+    });
     install_app_fonts(ctx);
 }

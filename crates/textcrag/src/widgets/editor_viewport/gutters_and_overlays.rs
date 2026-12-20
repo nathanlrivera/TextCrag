@@ -118,7 +118,7 @@ pub(super) fn format_bookmark_tooltip(is_bookmarked: bool, keymap: &KeymapRegist
 
 pub(super) fn paint_left_gutter_row(
     ui: &mut Ui,
-    id_salt: &impl std::hash::Hash,
+    id_salt: &(impl std::hash::Hash + std::fmt::Debug),
     pos: LeftGutterRowPos,
     row_ctx: &LeftGutterRowCtx<'_>,
     view: &mut LeftGutterMut<'_>,
@@ -152,7 +152,7 @@ pub(super) fn paint_left_gutter_row(
             let is_committed = !bl.oid.is_empty();
             let mut b_resp = ui.interact(
                 blame_rect,
-                ui.id().with((id_salt, "blame", line_idx)),
+                ui.scope_id().with((id_salt, "blame", line_idx)),
                 if is_committed {
                     Sense::CLICK
                 } else {
@@ -226,7 +226,7 @@ pub(super) fn paint_left_gutter_row(
         let bm_resp = ui
             .interact(
                 bm_rect,
-                ui.id().with((id_salt, "bookmark", line_idx)),
+                ui.scope_id().with((id_salt, "bookmark", line_idx)),
                 Sense::CLICK,
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -317,7 +317,7 @@ pub(super) fn paint_left_gutter_row(
         let f_resp = ui
             .interact(
                 f_rect,
-                ui.id().with((id_salt, "fold", line_idx)),
+                ui.scope_id().with((id_salt, "fold", line_idx)),
                 Sense::CLICK,
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -369,7 +369,7 @@ pub(super) fn paint_left_gutter_row(
             let v_resp = ui
                 .interact(
                     hit_rect,
-                    ui.id()
+                    ui.scope_id()
                         .with((id_salt, "vcs", hunk.id, line_idx, pos.seg_index)),
                     Sense::CLICK,
                 )
@@ -422,7 +422,7 @@ pub(super) struct RightGutterCtx<'a> {
 
 pub(super) fn paint_right_gutter(
     ui: &mut Ui,
-    id_salt: &impl std::hash::Hash,
+    id_salt: &(impl std::hash::Hash + std::fmt::Debug),
     rctx: &RightGutterCtx<'_>,
     view: &mut EditorViewState,
 ) {
@@ -535,7 +535,7 @@ pub(super) fn paint_right_gutter(
 
     let sb_resp = ui.interact(
         track_rect,
-        ui.id().with((id_salt, "scrollbar")),
+        ui.scope_id().with((id_salt, "scrollbar")),
         Sense::CLICK | Sense::DRAG,
     );
     let thumb_alpha = if sb_resp.hovered() || sb_resp.dragged() {
@@ -570,7 +570,7 @@ pub(super) struct OverlayPopupCtx<'a> {
 
 pub(super) fn paint_vcs_popup(
     ui: &mut Ui,
-    id_salt: &impl std::hash::Hash,
+    id_salt: &(impl std::hash::Hash + std::fmt::Debug),
     pctx: &OverlayPopupCtx<'_>,
     view: &mut EditorViewState,
     outcome: &mut EditorViewportOutcome,
@@ -592,7 +592,7 @@ pub(super) fn paint_vcs_popup(
                 (text_rect.max.y - 120.0).max(text_rect.min.y + 4.0),
             ),
         );
-        egui::Area::new(ui.id().with((id_salt, "vcs_popup")))
+        egui::Area::new(ui.scope_id().with((id_salt, "vcs_popup")))
             .order(egui::Order::Middle)
             .fade_in(false)
             .fixed_pos(popup_pos)

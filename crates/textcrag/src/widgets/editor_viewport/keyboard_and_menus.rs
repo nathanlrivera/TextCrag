@@ -298,11 +298,12 @@ pub(super) fn handle_editor_keyboard_for_platform(
         for ev in &input.events {
             match ev {
                 Event::Ime(ime) => match ime {
-                    ImeEvent::Enabled => {
-                        view.ime_preedit = Some(String::new());
-                    }
-                    ImeEvent::Preedit(s) => {
-                        view.ime_preedit = if s.is_empty() { None } else { Some(s.clone()) };
+                    ImeEvent::Preedit { text, .. } => {
+                        view.ime_preedit = if text.is_empty() {
+                            None
+                        } else {
+                            Some(text.clone())
+                        };
                     }
                     ImeEvent::Commit(s) => {
                         view.ime_preedit = None;
@@ -311,9 +312,7 @@ pub(super) fn handle_editor_keyboard_for_platform(
                             outcome.caret_moved = true;
                         }
                     }
-                    ImeEvent::Disabled => {
-                        view.ime_preedit = None;
-                    }
+                    _ => {}
                 },
                 Event::Text(txt) => {
                     let blocked = frame_blocks_text || skip_next_text;
@@ -637,7 +636,7 @@ pub(super) fn show_editor_context_menu(
 
     resp.context_menu(|ui| {
         if modal_open {
-            ui.close_menu();
+            ui.close();
             return;
         }
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -647,7 +646,7 @@ pub(super) fn show_editor_context_menu(
                 let sc = keymap.shortcut_label(act);
                 if menu_row(ui, chk, lbl, &sc, pal) {
                     out.push(act);
-                    ui.close_menu();
+                    ui.close();
                 }
             };
         let out = &mut outcome.dispatched_actions;

@@ -2634,31 +2634,31 @@ mod stacked_modal_tests {
         ];
 
         // Settle BranchesPopup, open row submenu, and click Delete
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| {
                 app.render_frame(c);
             },
         );
-        let (f_open, ()) = test_support::run_frame(
+        let (f_open, ()) = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
         );
         let feat_rect = test_support::find_text_rect(&f_open, "feat/cleanup").expect("branch row");
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, click_events(feat_rect.center())),
             |c| app.render_frame(c),
         );
-        let (f_sub, ()) = test_support::run_frame(
+        let (f_sub, ()) = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
         );
         let del_rect = test_support::find_text_rect(&f_sub, "Delete").expect("Delete menu row");
-        let (f_click_del, ()) = test_support::run_frame(
+        let (f_click_del, ()) = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, click_events(del_rect.center())),
             |c| app.render_frame(c),
@@ -2677,12 +2677,12 @@ mod stacked_modal_tests {
         );
 
         // Next frame(s): ONLY Confirm Delete Branch renders (1 scrim, 1 foreground modal, parent suspended)
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
         );
-        let (f_confirm, ()) = test_support::run_frame(
+        let (f_confirm, ()) = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
@@ -2711,7 +2711,7 @@ mod stacked_modal_tests {
             repeat: false,
             modifiers: Modifiers::NONE,
         };
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![esc.clone()]),
             |c| app.render_frame(c),
@@ -2721,12 +2721,12 @@ mod stacked_modal_tests {
             app.modals.branches_popup.open,
             "Escape on DeleteBranch confirm must leave parent BranchesPopup open"
         );
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
         );
-        let (f_resumed, ()) = test_support::run_frame(
+        let (f_resumed, ()) = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
@@ -2737,25 +2737,25 @@ mod stacked_modal_tests {
         app.modals.pending_git_confirm = Some(PendingGitConfirm::DeleteBranch {
             name: "feat/cleanup".into(),
         });
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
         );
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
         );
         let confirm_rect = ctx
-            .memory(|m| m.area_rect(egui::Id::new("git_destructive_confirm_modal")))
+            .memory(|m| m.area_rect(egui::Id::unique("git_destructive_confirm_modal")))
             .expect("confirm modal rect");
         let btn_sz = (pal.m.header_h - 8.0).clamp(18.0, 26.0);
         let close_x = Pos2::new(
             confirm_rect.max.x - 10.0 - btn_sz * 0.5,
             confirm_rect.min.y + pal.m.header_h * 0.5,
         );
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, click_events(close_x)),
             |c| app.render_frame(c),
@@ -2765,12 +2765,12 @@ mod stacked_modal_tests {
             app.modals.branches_popup.open,
             "Clicking confirm modal header '×' must not close suspended BranchesPopup"
         );
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
         );
-        let (f_after_x, ()) = test_support::run_frame(
+        let (f_after_x, ()) = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
@@ -2794,18 +2794,18 @@ mod stacked_modal_tests {
             message: "WIP refactor".into(),
             oid: "abc123".into(),
         }];
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
         );
-        let (f_stash, ()) = test_support::run_frame(
+        let (f_stash, ()) = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
         );
         let drop_rect = test_support::find_text_rect(&f_stash, "Drop").expect("Drop button");
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, click_events(drop_rect.center())),
             |c| app.render_frame(c),
@@ -2814,12 +2814,12 @@ mod stacked_modal_tests {
             app.modals.pending_git_confirm,
             Some(PendingGitConfirm::DropStash { .. })
         ));
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
         );
-        let (f_confirm, ()) = test_support::run_frame(
+        let (f_confirm, ()) = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
@@ -2836,7 +2836,7 @@ mod stacked_modal_tests {
             repeat: false,
             modifiers: Modifiers::NONE,
         };
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![esc.clone()]),
             |c| app.render_frame(c),
@@ -2848,7 +2848,7 @@ mod stacked_modal_tests {
         // 2. SettingsDialog open with unapplied edits + pending_close -> backup_cfg preserved!
         let orig_soft_wrap = app.cfg.soft_wrap;
         app.modals.settings_dialog.open = true;
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
@@ -2859,12 +2859,12 @@ mod stacked_modal_tests {
         app.modals.pending_close = Some(PendingCloseAction::ExitApp {
             dirty_buffers: Vec::new(),
         });
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
         );
-        let (f_exit, ()) = test_support::run_frame(
+        let (f_exit, ()) = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![]),
             |c| app.render_frame(c),
@@ -2886,14 +2886,14 @@ mod stacked_modal_tests {
         );
 
         // Cancel pending_close via Escape, then Escape Settings -> must restore original backup_cfg!
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![esc.clone()]),
             |c| app.render_frame(c),
         );
         assert!(app.modals.pending_close.is_none());
         assert!(app.modals.settings_dialog.open);
-        let _ = test_support::run_frame(
+        let _ = test_support::run_frame_ui(
             &ctx,
             test_support::raw_input_sized(1280.0, 800.0, vec![esc]),
             |c| app.render_frame(c),

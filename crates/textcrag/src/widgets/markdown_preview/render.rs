@@ -189,19 +189,23 @@ pub(crate) fn show_markdown_header(
             if let Some(d) = doc.filter(|d| !d.headings.is_empty()) {
                 let outline_popup_id = id_salt.with("md_outline_popup");
                 let outline_btn = paint_outline_button(&mut right_ui, btn_h, pal);
-                if allow_input && outline_btn.clicked() {
-                    right_ui.memory_mut(|m| m.toggle_popup(outline_popup_id));
+                let outline_toggle_cmd = if allow_input && outline_btn.clicked() {
                     out.clicked_focus = true;
-                }
+                    Some(egui::SetOpenCommand::Bool(!egui::Popup::is_id_open(
+                        right_ui.ctx(),
+                        outline_popup_id,
+                    )))
+                } else {
+                    None
+                };
                 let modal_open = crate::theme::app_modal_open_this_pass(right_ui.ctx());
-                egui::popup_below_widget(
-                    &right_ui,
-                    outline_popup_id,
-                    &outline_btn,
-                    egui::PopupCloseBehavior::CloseOnClickOutside,
-                    |pui| {
+                egui::Popup::from_response(&outline_btn)
+                    .id(outline_popup_id)
+                    .open_memory(outline_toggle_cmd)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|pui| {
                         if modal_open {
-                            pui.memory_mut(egui::Memory::close_popup);
+                            egui::Popup::close_id(pui.ctx(), outline_popup_id);
                             return;
                         }
                         pui.set_min_width((240.0 * pal.m.scale).max(210.0));
@@ -221,13 +225,12 @@ pub(crate) fn show_markdown_header(
                                         let line_hint = format!("L{}", h.line + 1);
                                         if menu_row(sui, None, &title_line, &line_hint, pal) {
                                             out.jump_to_heading = Some((h.slug.clone(), h.line));
-                                            sui.memory_mut(egui::Memory::close_popup);
+                                            egui::Popup::close_id(sui.ctx(), outline_popup_id);
                                         }
                                     }
                                 }
                             });
-                    },
-                );
+                    });
             }
         }
 
@@ -582,7 +585,7 @@ pub(crate) fn show_markdown_preview(
         sui.add_space(pad_y * 2.0);
     });
 
-    view.preview_scroll_y = scroll_out.state.offset.y.max(0.0);
+    view.preview_scroll_y = scroll_out.state.clamped_offset().y.max(0.0);
     view.preview_content_height = scroll_out.content_size.y.max(0.0);
     view.preview_viewport_height = scroll_out.inner_rect.height().max(0.0);
 
@@ -1391,7 +1394,7 @@ fn render_code_block(
                                     &code_font,
                                     0..total_lines,
                                 );
-                                let galley = sui.fonts(|f| f.layout_job(job));
+                                let galley = sui.fonts_mut(|f| f.layout_job(job));
                                 let (r, resp) =
                                     sui.allocate_exact_size(galley.size(), Sense::click());
                                 sui.painter().galley(r.min, galley, pal.text_primary);
@@ -1402,7 +1405,7 @@ fn render_code_block(
                                 }
                             } else {
                                 sui.spacing_mut().item_spacing.y = 0.0;
-                                let line_h = sui.fonts(|f| f.row_height(&code_font)).max(1.0);
+                                let line_h = sui.fonts_mut(|f| f.row_height(&code_font)).max(1.0);
                                 let block_top_y = sui.cursor().min.y;
                                 let vis_start = (((rctx.vis_screen_min_y - block_top_y) / line_h)
                                     .floor()
@@ -1426,7 +1429,7 @@ fn render_code_block(
                                         &code_font,
                                         vis_start..vis_end,
                                     );
-                                    let galley = sui.fonts(|f| f.layout_job(job));
+                                    let galley = sui.fonts_mut(|f| f.layout_job(job));
                                     let (r, resp) =
                                         sui.allocate_exact_size(galley.size(), Sense::click());
                                     sui.painter().galley(r.min, galley, pal.text_primary);
@@ -1818,16 +1821,17 @@ fn hit_char_index_in_galley(galley: &egui::Galley, rel: Vec2) -> Option<usize> {
     let mut row_char_start = 0usize;
     for (row_idx, row) in galley.rows.iter().enumerate() {
         let is_last_row = row_idx + 1 == row_count;
-        let in_row_y = rel.y >= row.rect.top()
-            && (rel.y < row.rect.bottom() || (is_last_row && rel.y <= row.rect.bottom()));
+        let in_row_y = rel.y >= row.rect().top()
+            && (rel.y < row.rect().bottom() || (is_last_row && rel.y <= row.rect().bottom()));
         if in_row_y {
             let glyph_count = row.glyphs.len();
             for (col, glyph) in row.glyphs.iter().enumerate() {
-                let x0 = glyph.pos.x;
-                let x1 = row
-                    .glyphs
-                    .get(col + 1)
-                    .map_or_else(|| glyph.max_x(), |next| next.pos.x.max(x0));
+                let x0 = row.pos.x + glyph.pos.x;
+                let x1 = row.pos.x
+                    + row
+                        .glyphs
+                        .get(col + 1)
+                        .map_or_else(|| glyph.max_x(), |next| next.pos.x.max(glyph.pos.x));
                 if x1 <= x0 {
                     continue;
                 }
@@ -1842,7 +1846,7 @@ fn hit_char_index_in_galley(galley: &egui::Galley, rel: Vec2) -> Option<usize> {
             }
             return None;
         }
-        row_char_start += row.char_count_including_newline();
+        row_char_start += row.char_count_including_newline().0;
     }
     None
 }
@@ -1963,7 +1967,7 @@ fn render_text_galley(
         return;
     }
 
-    let galley = ui.fonts(|f| f.layout_job(job));
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
     let (rect, resp) = ui.allocate_exact_size(galley.size(), Sense::click());
     ui.painter()
         .galley(rect.min, Arc::clone(&galley), style.text_color);
@@ -2022,7 +2026,7 @@ fn render_text_galley(
     let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
     resp.context_menu(|mui| {
         if modal_open || !rctx.allow_input {
-            mui.close_menu();
+            mui.close();
             return;
         }
         let saved_link = mui.data(|d| d.get_temp::<String>(ctx_link_key));
@@ -2031,17 +2035,17 @@ fn render_text_galley(
                 rctx.out
                     .actions
                     .push(MarkdownPreviewAction::ActivateLink(dest.clone()));
-                mui.close_menu();
+                mui.close();
             }
             if menu_row(mui, None, "Copy Link", "", pal) {
                 rctx.out.actions.push(MarkdownPreviewAction::CopyRaw(dest));
-                mui.close_menu();
+                mui.close();
             }
         } else if menu_row(mui, None, "Jump to Source Line", "", pal) {
             rctx.out
                 .actions
                 .push(MarkdownPreviewAction::JumpToSourceLine(style.source_line));
-            mui.close_menu();
+            mui.close();
         }
     });
 }
@@ -2114,7 +2118,7 @@ fn handle_image_interaction(
     let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
     resp.context_menu(|mui| {
         if modal_open || !rctx.allow_input {
-            mui.close_menu();
+            mui.close();
             return;
         }
         if let Some(dest) = spec.link_dest {
@@ -2122,19 +2126,19 @@ fn handle_image_interaction(
                 rctx.out
                     .actions
                     .push(MarkdownPreviewAction::ActivateLink(dest.to_owned()));
-                mui.close_menu();
+                mui.close();
             }
             if menu_row(mui, None, "Copy Link", "", pal) {
                 rctx.out
                     .actions
                     .push(MarkdownPreviewAction::CopyRaw(dest.to_owned()));
-                mui.close_menu();
+                mui.close();
             }
         } else if menu_row(mui, None, "Jump to Source Line", "", pal) {
             rctx.out
                 .actions
                 .push(MarkdownPreviewAction::JumpToSourceLine(spec.source_line));
-            mui.close_menu();
+            mui.close();
         }
     });
 }

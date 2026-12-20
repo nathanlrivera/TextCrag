@@ -50,8 +50,8 @@ fn pump_frames(
         *t += 0.1;
         let mut frame_inp = inp.clone();
         frame_inp.time = Some(*t);
-        let out = ctx.run(frame_inp, |c| app.render_frame(c));
-        update_test_textures(textures, &out.textures_delta);
+        let mut out = ctx.run_ui(frame_inp, |ui| app.render_frame(ui));
+        update_test_textures(textures, &mut out.textures_delta);
         last = Some(out);
     }
     last
