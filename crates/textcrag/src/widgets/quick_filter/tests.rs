@@ -2,14 +2,16 @@ use super::*;
 use crag_core::ThemeKind;
 use egui::{Modifiers, Pos2, RawInput, Vec2};
 
-fn run_input(ctx: &egui::Context, events: Vec<Event>, modifiers: Modifiers) {
+fn run_input(ctx: &egui::Context, mut events: Vec<Event>, modifiers: Modifiers) {
+    if modifiers != Modifiers::NONE || !events.is_empty() {
+        events.insert(0, Event::ModifiersChanged(modifiers));
+    }
     let raw = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 200.0))),
-        modifiers,
         events,
         ..Default::default()
     };
-    let _ = ctx.run(raw, |_| {});
+    let _ = crate::test_support::discard_textures(ctx.run_pass(raw, |_| {}));
 }
 
 fn key_press(key: Key, modifiers: Modifiers) -> Event {
@@ -97,17 +99,17 @@ fn quick_filter_paint_chip_empty_matching_and_no_matches() {
 
         // Empty query paints nothing inside the panel
         let empty_qf = QuickFilterState::default();
-        let out_empty = ctx.run(
+        let out_empty = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(rect),
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     empty_qf.paint_chip(ui, rect, true, &pal);
                 });
             },
-        );
+        ));
         let baseline_shapes = out_empty.shapes.len();
 
         // Active query with matches & without matches paints chip shapes
@@ -116,17 +118,17 @@ fn quick_filter_paint_chip_empty_matching_and_no_matches() {
             match_cursor: 0,
         };
         for has_matches in [true, false] {
-            let out = ctx.run(
+            let out = crate::test_support::discard_textures(ctx.run_ui(
                 RawInput {
                     screen_rect: Some(rect),
                     ..Default::default()
                 },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
                         active_qf.paint_chip(ui, rect, has_matches, &pal);
                     });
                 },
-            );
+            ));
             assert!(
                 out.shapes.len() > baseline_shapes,
                 "Expected chip shapes for has_matches={has_matches} in {theme:?}"

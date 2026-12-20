@@ -1,6 +1,6 @@
 use super::super::model::{format_macos_window_title, macos_window_title_matches, MacMenuCommand};
 use crate::app::{init_app_context, TextCragApp};
-use crate::test_support::{click_at, find_text_pos, make_ctx, raw_input_sized, run_frame};
+use crate::test_support::{click_at, find_text_pos, make_ctx, raw_input_sized, run_frame_ui};
 use crag_core::{ActionId, AppConfig};
 use std::path::Path;
 
@@ -25,8 +25,8 @@ fn macos_native_chrome_syncs_menu_title_and_dirty_on_same_frame_as_popups_and_ac
 
     // Warm up two steady frames so initial menu/title/dirty sync settles.
     for _ in 0..2 {
-        let _ = run_frame(&ctx, raw_input_sized(1280.0, 820.0, vec![]), |ctx| {
-            app.render_frame(ctx);
+        let _ = run_frame_ui(&ctx, raw_input_sized(1280.0, 820.0, vec![]), |ui| {
+            app.render_frame(ui);
         });
     }
     assert_eq!(app.runtime.last_macos_title.as_deref(), Some("initial.rs"));
@@ -37,20 +37,20 @@ fn macos_native_chrome_syncs_menu_title_and_dirty_on_same_frame_as_popups_and_ac
     //    must rebuild `macos_menu` on the SAME frame (zero 1-frame staleness).
     app.modals.settings_dialog.open = true;
     app.modals.settings_dialog.section = crate::popups::settings_dialog::SettingsSection::Keymap;
-    let _ = run_frame(&ctx, raw_input_sized(1400.0, 900.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let _ = run_frame_ui(&ctx, raw_input_sized(1400.0, 900.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
-    let (out_settings, ()) = run_frame(&ctx, raw_input_sized(1400.0, 900.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let (out_settings, ()) = run_frame_ui(&ctx, raw_input_sized(1400.0, 900.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
     let syncs_before_reset = app.runtime.macos_menu.sync_apply_count();
     let reset_pos =
         find_text_pos(&out_settings, "Reset Custom").expect("Reset Custom button in Keymap tab");
-    let _ = run_frame(
+    let _ = run_frame_ui(
         &ctx,
         raw_input_sized(1400.0, 900.0, click_at(reset_pos)),
-        |ctx| {
-            app.render_frame(ctx);
+        |ui| {
+            app.render_frame(ui);
         },
     );
     assert!(app.cfg.custom_shortcuts.is_empty());
@@ -60,8 +60,8 @@ fn macos_native_chrome_syncs_menu_title_and_dirty_on_same_frame_as_popups_and_ac
         "Settings -> Keymap Reset Custom must sync macOS menu on the exact same frame"
     );
     app.modals.settings_dialog.open = false;
-    let _ = run_frame(&ctx, raw_input_sized(1280.0, 820.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let _ = run_frame_ui(&ctx, raw_input_sized(1280.0, 820.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
 
     // 2. Dispatching a menu-checked toggle via `execute_action` syncs `macos_menu` on the SAME frame.
@@ -70,8 +70,8 @@ fn macos_native_chrome_syncs_menu_title_and_dirty_on_same_frame_as_popups_and_ac
     app.runtime
         .macos_menu
         .push_test_command(MacMenuCommand::Action(ActionId::ToggleSoftWrap));
-    let _ = run_frame(&ctx, raw_input_sized(1280.0, 820.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let _ = run_frame_ui(&ctx, raw_input_sized(1280.0, 820.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
     assert_ne!(app.cfg.soft_wrap, wrap_before);
     assert_eq!(
@@ -86,8 +86,8 @@ fn macos_native_chrome_syncs_menu_title_and_dirty_on_same_frame_as_popups_and_ac
     app.runtime
         .macos_menu
         .push_test_command(MacMenuCommand::Action(ActionId::NewFile));
-    let (out_new, ()) = run_frame(&ctx, raw_input_sized(1280.0, 820.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let (out_new, ()) = run_frame_ui(&ctx, raw_input_sized(1280.0, 820.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
     assert_ne!(
         app.runtime.last_macos_title.as_deref(),
@@ -109,8 +109,8 @@ fn macos_native_chrome_syncs_menu_title_and_dirty_on_same_frame_as_popups_and_ac
     app.runtime
         .macos_menu
         .push_test_command(MacMenuCommand::Action(ActionId::DuplicateLineOrSelection));
-    let (out_dirty, ()) = run_frame(&ctx, raw_input_sized(1280.0, 820.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let (out_dirty, ()) = run_frame_ui(&ctx, raw_input_sized(1280.0, 820.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
     assert_eq!(
         app.runtime.last_macos_document_edited,
@@ -161,8 +161,8 @@ fn macos_titlebar_drag_recovers_after_omitted_mouseup_for_hover_and_second_drag(
                          hw_primary_down: bool|
      -> egui::FullOutput {
         app.reconcile_pending_macos_drag_release(&ctx, &mut raw, hw_primary_down);
-        let (out, ()) = run_frame(&ctx, raw, |ctx| {
-            app.render_frame(ctx);
+        let (out, ()) = run_frame_ui(&ctx, raw, |ui| {
+            app.render_frame(ui);
         });
         out
     };

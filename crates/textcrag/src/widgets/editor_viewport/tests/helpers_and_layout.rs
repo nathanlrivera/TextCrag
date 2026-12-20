@@ -80,8 +80,8 @@ fn helpers_visible_lines_scroll_find_state_and_empty_word_guard() {
     let ctx = crate::theme::test_egui_ctx();
     let pal = test_pal(false);
     let snap = analyze_document(LanguageId::Rust, &buf.text(), buf.version);
-    let _ = ctx.run(raw(vec![], 1.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let vp = EditorViewportContext {
                 cfg: &cfg,
                 keymap: test_keymap(),
@@ -97,7 +97,7 @@ fn helpers_visible_lines_scroll_find_state_and_empty_word_guard() {
             };
             let _ = show_editor_viewport(ui, "empty_pin", &mut buf, &mut view, &vp);
         });
-    });
+    }));
 }
 
 #[test]
@@ -174,8 +174,8 @@ fn visible_lines_compact_fold_lookup_unicode_paint_and_caches() {
 
     let render_once =
         |cfg: &AppConfig, buf: &mut TextBuffer, view: &mut EditorViewState, t: f64| {
-            ctx.run(raw(vec![], t), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            crate::test_support::discard_textures(ctx.run_ui(raw(vec![], t), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let vp = EditorViewportContext {
                         cfg,
                         keymap: test_keymap(),
@@ -191,7 +191,7 @@ fn visible_lines_compact_fold_lookup_unicode_paint_and_caches() {
                     };
                     let _ = show_editor_viewport(ui, "cache_vp", buf, view, &vp);
                 });
-            })
+            }))
         };
 
     let out1 = render_once(&cfg, &mut buf, &mut view, 1.0);
@@ -231,8 +231,8 @@ fn editor_viewport_visual_cols_soft_wrap_ime_and_binary_banner() {
         let mut raw_inp = raw(events, t);
         // Narrow viewport so long_line definitely wraps onto multiple rows
         raw_inp.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(320.0, 300.0)));
-        let full = ctx.run(raw_inp, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let full = crate::test_support::discard_textures(ctx.run_ui(raw_inp, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg,
                     keymap: test_keymap(),
@@ -248,7 +248,7 @@ fn editor_viewport_visual_cols_soft_wrap_ime_and_binary_banner() {
                 };
                 out = show_editor_viewport(ui, "p2_vp", buf, view, &vp);
             });
-        });
+        }));
         (out, full)
     };
 
@@ -302,10 +302,10 @@ fn editor_viewport_visual_cols_soft_wrap_ime_and_binary_banner() {
         &cfg,
         &mut buf,
         &mut view,
-        vec![
-            Event::Ime(egui::ImeEvent::Enabled),
-            Event::Ime(egui::ImeEvent::Preedit("nihon".into())),
-        ],
+        vec![Event::Ime(egui::ImeEvent::Preedit {
+            text: "nihon".into(),
+            active_range_chars: None,
+        })],
         1.2,
     );
     assert_eq!(view.ime_preedit.as_deref(), Some("nihon"));
@@ -315,10 +315,7 @@ fn editor_viewport_visual_cols_soft_wrap_ime_and_binary_banner() {
         &cfg,
         &mut buf,
         &mut view,
-        vec![
-            Event::Ime(egui::ImeEvent::Commit("日本".into())),
-            Event::Ime(egui::ImeEvent::Disabled),
-        ],
+        vec![Event::Ime(egui::ImeEvent::Commit("日本".into()))],
         1.3,
     );
     assert!(commit_out.edited);
@@ -403,8 +400,8 @@ fn editor_viewport_soft_wrap_syntax_segments_boundary_lines_and_navigation() {
         t += 0.08;
         let mut raw_inp = raw(events, t);
         raw_inp.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(300.0, 260.0)));
-        ctx.run(raw_inp, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        crate::test_support::discard_textures(ctx.run_ui(raw_inp, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -420,7 +417,7 @@ fn editor_viewport_soft_wrap_syntax_segments_boundary_lines_and_navigation() {
                 };
                 let _ = show_editor_viewport(ui, "wrap_syn_vp", buf, view, &vp);
             });
-        })
+        }))
     };
 
     let f1 = render(vec![], &mut buf, &mut view);
@@ -474,8 +471,8 @@ fn editor_viewport_soft_wrap_syntax_segments_boundary_lines_and_navigation() {
         ..Default::default()
     };
     t += 0.1;
-    let f_off = ctx.run(raw(vec![], t), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let f_off = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], t), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let vp = EditorViewportContext {
                 cfg: &cfg,
                 keymap: test_keymap(),
@@ -492,7 +489,7 @@ fn editor_viewport_soft_wrap_syntax_segments_boundary_lines_and_navigation() {
             let _ =
                 show_editor_viewport(ui, "offscreen_ime_vp", &mut tall_buf, &mut tall_view, &vp);
         });
-    });
+    }));
     assert!(f_off.platform_output.ime.is_some());
 }
 
@@ -689,8 +686,8 @@ fn regression_paint_highlighted_line_guards_malformed_syntax_spans() {
         },
     ];
 
-    let _ = ctx.run(raw(vec![], 1.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let painter = ui.painter();
             paint_highlighted_line(painter, "let x = 42;", &bad_spans, Pos2::ZERO, &style);
             paint_highlighted_line(
@@ -709,7 +706,7 @@ fn regression_paint_highlighted_line_guards_malformed_syntax_spans() {
                 &style,
             );
         });
-    });
+    }));
 }
 
 #[test]
@@ -730,8 +727,8 @@ fn regression_soft_wrap_cache_invalidates_when_custom_folds_change() {
     view.collapsed_folds.insert(1);
 
     let run_vp = |buf: &mut TextBuffer, view: &mut EditorViewState, t: f64| {
-        let _ = ctx.run(raw(vec![], t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -747,7 +744,7 @@ fn regression_soft_wrap_cache_invalidates_when_custom_folds_change() {
                 };
                 let _ = show_editor_viewport(ui, "wrap_custom_fold_cache", buf, view, &vp);
             });
-        });
+        }));
     };
 
     // Frame 1: collapsed_folds = {1}, custom_folds = [] -> all 7 lines visible
@@ -804,11 +801,11 @@ fn paint_line_run_places_non_ascii_width_1_glyphs_on_exact_grid() {
         pal: &pal,
     };
 
-    let out = ctx.run(raw(vec![], 1.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             paint_highlighted_line(ui.painter(), "abécdΩef", &[], Pos2::ZERO, &style);
         });
-    });
+    }));
 
     let mut texts = Vec::new();
     collect_texts(&out.shapes, &mut texts);

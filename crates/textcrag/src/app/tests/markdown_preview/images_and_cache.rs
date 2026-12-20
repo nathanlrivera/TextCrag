@@ -331,12 +331,25 @@ fn h3_lru_eviction_preserves_loading_slots_retires_worker_gens_and_handles_two_a
     async_app.open_file_at(&path_b, Some(0), Some(0));
     set_active_md_mode(&mut async_app, MarkdownViewMode::Preview);
 
-    let _ = run_frame(&ctx, &mut async_app, make_raw(1400.0, 900.0));
+    // On macOS, FSEvents can flush delayed creation events for the just-written PNGs while
+    // the first async decode pass runs, causing frame #2 to clear `markdown_images` and
+    // re-enqueue the 80 decodes once. Pump bounded frame+idle cycles until the worker settles.
+    let mut settled_after_frames = false;
+    for _ in 0..4 {
+        let _ = run_frame(&ctx, &mut async_app, make_raw(1400.0, 900.0));
+        if !async_app.workers.is_busy() {
+            settled_after_frames = true;
+            break;
+        }
+        assert!(
+            async_app.workers.wait_until_idle(Duration::from_secs(20)),
+            "async image worker must finish all 80 images"
+        );
+    }
     assert!(
-        async_app.workers.wait_until_idle(Duration::from_secs(20)),
-        "async image worker must finish all 80 images"
+        settled_after_frames,
+        "two simultaneous 40-image previews must settle without eviction thrash"
     );
-    let _ = run_frame(&ctx, &mut async_app, make_raw(1400.0, 900.0));
     let ready_count = async_app
         .workspace
         .image_cache

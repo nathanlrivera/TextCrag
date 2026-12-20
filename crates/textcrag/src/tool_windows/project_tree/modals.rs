@@ -325,7 +325,8 @@ impl ProjectTreeState {
                             let delete_clicked = dialog_button(ui, "Delete", true, pal).clicked();
                             if cancel_clicked {
                                 Some(ModalDecision::Cancel)
-                            } else if delete_clicked || (enter && !ui.ctx().wants_keyboard_input())
+                            } else if delete_clicked
+                                || (enter && !ui.ctx().egui_wants_keyboard_input())
                             {
                                 Some(ModalDecision::Confirm)
                             } else {

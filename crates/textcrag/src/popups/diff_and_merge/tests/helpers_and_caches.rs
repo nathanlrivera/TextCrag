@@ -114,20 +114,20 @@ fn syntax_and_diff_caches_reuse_and_invalidate_properly() {
     assert!(st.left_syntax_cache.is_none());
     assert!(st.right_syntax_cache.is_none());
 
-    let _ = ctx.run(raw(vec![], 1200.0, 700.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1200.0, 700.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = st.show_in_tab(ui, &render_ctx(10, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
     let l_arc1 = Arc::clone(&st.left_syntax_cache.as_ref().unwrap().2);
     let r_arc1 = Arc::clone(&st.right_syntax_cache.as_ref().unwrap().2);
 
     // Second frame with unchanged buffers reuses exact same Arc allocations
-    let _ = ctx.run(raw(vec![], 1200.0, 700.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1200.0, 700.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = st.show_in_tab(ui, &render_ctx(10, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
     assert!(Arc::ptr_eq(
         &l_arc1,
         &st.left_syntax_cache.as_ref().unwrap().2
@@ -153,11 +153,11 @@ fn syntax_and_diff_caches_reuse_and_invalidate_properly() {
     let prev_right_arc = Arc::clone(&st.right_syntax_cache.as_ref().unwrap().2);
     st.right_buf
         .replace_all_text("fn updated() -> i32 { 3 }\n", &mut st.right_view.carets);
-    let _ = ctx.run(raw(vec![], 1200.0, 700.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1200.0, 700.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = st.show_in_tab(ui, &render_ctx(10, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
     assert!(Arc::ptr_eq(
         &prev_left_arc,
         &st.left_syntax_cache.as_ref().unwrap().2
@@ -192,19 +192,19 @@ fn syntax_and_diff_caches_reuse_and_invalidate_properly() {
     let doc = ThreeWayDocument::from_three_blobs("fn a() {}\n", "fn b() {}\n", "fn c() {}\n");
     let mut m3 = MergeTabState::new("src/lib.rs".into(), doc, None);
     assert!(m3.left_syntax_cache.is_none());
-    let _ = ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = m3.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
     let m3_l = Arc::clone(&m3.left_syntax_cache.as_ref().unwrap().2);
     let m3_c = Arc::clone(&m3.center_syntax_cache.as_ref().unwrap().2);
     let m3_r = Arc::clone(&m3.right_syntax_cache.as_ref().unwrap().2);
-    let _ = ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = m3.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
     assert!(Arc::ptr_eq(
         &m3_l,
         &m3.left_syntax_cache.as_ref().unwrap().2
@@ -588,7 +588,7 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
     let cfg = AppConfig::default();
     let pal = test_pal();
     let mut out = crate::popups::diff_and_merge::two_way_model::DiffTabOutput::default();
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             vec![super::key_ev(
                 Key::F4,
@@ -600,18 +600,18 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
             1280.0,
             800.0,
         ),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(
         out.jump_to_source.is_none(),
         "Cmd+F4 (mac_cmd) must not trigger plain F4 jump_to_source"
     );
 
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             vec![super::key_ev(
                 Key::ArrowRight,
@@ -625,19 +625,19 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
             1280.0,
             800.0,
         ),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(
         out.step_series.is_none(),
         "Cmd+Option+Shift+Right (mac_cmd) must not step diff file series"
     );
 
     // Shift+F4 must not trigger plain F4 jump_to_source
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             vec![super::key_ev(
                 Key::F4,
@@ -649,12 +649,12 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
             1280.0,
             800.0,
         ),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 out = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(
         out.jump_to_source.is_none(),
         "Shift+F4 must not trigger plain F4 jump_to_source"
@@ -693,15 +693,15 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
             ..Modifiers::NONE
         },
     ] {
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             raw(vec![super::key_ev(Key::F7, mods)], 1280.0, 800.0),
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let _ = multi_st
                         .show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
                 });
             },
-        );
+        ));
         assert_eq!(
             multi_st.current_diff_idx, 0,
             "modified F7 ({mods:?}) must not step diff hunks"
@@ -737,12 +737,13 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
         super::key_ev(Key::F7, Modifiers::NONE),
     ] {
         let mut inline_out = crate::popups::diff_and_merge::two_way_model::DiffTabOutput::default();
-        let _ = ctx.run(raw(vec![ev], 1280.0, 800.0), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                inline_out =
-                    multi_st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-            });
-        });
+        let _ =
+            crate::test_support::discard_textures(ctx.run_ui(raw(vec![ev], 1280.0, 800.0), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    inline_out = multi_st
+                        .show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+                });
+            }));
         assert!(
             inline_out.step_series.is_none(),
             "Alt/Option+Shift+Arrow must not step diff file while inline Unified TextEdit is open"
@@ -771,21 +772,22 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
 
     // When unfocused (e.g. a foreground modal is open), Unified inline edit must NOT steal focus
     // and pressing Escape to dismiss the modal must NOT cancel/destroy the live draft.
-    let modal_id = egui::Id::new("foreground_modal_input");
-    let _ = ctx.run(
+    let modal_id = egui::Id::unique("foreground_modal_input");
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             vec![super::key_ev(Key::Escape, Modifiers::NONE)],
             1280.0,
             800.0,
         ),
-        |ctx| {
+        |ui| {
+            let ctx = ui.ctx();
             ctx.memory_mut(|m| m.request_focus(modal_id));
-            egui::CentralPanel::default().show(ctx, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ =
                     multi_st.show_in_tab(ui, &render_ctx(1, 1, false, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert_eq!(
         multi_st.editing_unified_line,
         Some((0, "A edited inline".to_string())),
@@ -874,27 +876,31 @@ fn diff_toolbar_tooltips_and_mac_cmd_shortcut_guards() {
     click_st.unified_mode = true;
     click_st.editing_unified_line = Some((0, "line_zero_draft".into()));
     let click_ctx = make_ctx();
-    let _ = click_ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = click_st.show_in_tab(ui, &render_ctx(1, 1, false, &cfg, test_keymap(), &pal));
-        });
-    });
-    let first_out = click_ctx.run(raw(vec![], 1280.0, 800.0), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            let _ = click_st.show_in_tab(ui, &render_ctx(1, 1, false, &cfg, test_keymap(), &pal));
-        });
-    });
+    let _ =
+        crate::test_support::discard_textures(click_ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ =
+                    click_st.show_in_tab(ui, &render_ctx(1, 1, false, &cfg, test_keymap(), &pal));
+            });
+        }));
+    let first_out =
+        crate::test_support::discard_textures(click_ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ =
+                    click_st.show_in_tab(ui, &render_ctx(1, 1, false, &cfg, test_keymap(), &pal));
+            });
+        }));
     let line_one_pos =
         crate::test_support::find_text_pos(&first_out, "line_one").expect("line_one row");
-    let _ = click_ctx.run(
+    let _ = crate::test_support::discard_textures(click_ctx.run_ui(
         raw(crate::test_support::click_at(line_one_pos), 1280.0, 800.0),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ =
                     click_st.show_in_tab(ui, &render_ctx(1, 1, false, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(
         click_st.right_buf.text().starts_with("line_zero_draft\n"),
         "clicking line_one while unfocused must commit line_zero_draft first, got {:?}",
@@ -1021,11 +1027,11 @@ fn pane_visible_lines_cache_invalidates_on_equal_length_mutated_folds_and_scroll
     };
     let pal = test_pal();
     let ctx = make_ctx();
-    let _ = ctx.run(raw(vec![], 1200.0, 600.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1200.0, 600.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = tab.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
     assert!(
         !tab.left_view.snap_folds_arc().is_empty(),
         "precondition: Rust diff pane must populate syntax snap_folds"

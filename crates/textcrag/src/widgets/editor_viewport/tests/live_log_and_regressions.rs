@@ -37,8 +37,8 @@ fn editor_viewport_live_log_filter_toggles_context_invalid_empty_and_sparse_larg
                   t: &mut f64|
      -> egui::FullOutput {
         *t += 0.1;
-        ctx.run(raw(events, *t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        crate::test_support::discard_textures(ctx.run_ui(raw(events, *t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -54,7 +54,7 @@ fn editor_viewport_live_log_filter_toggles_context_invalid_empty_and_sparse_larg
                 };
                 let _ = show_editor_viewport(ui, "log_filter_vp", buf, view, &vp);
             });
-        })
+        }))
     };
 
     // 1. Literal case-insensitive filter matches both lines 5 and 990 -> sparse large slice only parses 2 rows!
@@ -173,8 +173,8 @@ fn async_live_log_filter_runs_in_background_cancels_and_exports_to_new_tab() {
      -> (egui::FullOutput, EditorViewportOutcome) {
         t += 0.1;
         let mut out = EditorViewportOutcome::default();
-        let full = ctx.run(raw(events, t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let full = crate::test_support::discard_textures(ctx.run_ui(raw(events, t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -190,7 +190,7 @@ fn async_live_log_filter_runs_in_background_cancels_and_exports_to_new_tab() {
                 };
                 out = show_editor_viewport(ui, "async_log_vp", buf, view, &vp);
             });
-        });
+        }));
         (full, out)
     };
 
@@ -293,8 +293,8 @@ fn editor_viewport_live_log_filter_banner_controls_and_async_error_paths() {
                       view: &mut EditorViewState|
      -> egui::FullOutput {
         t += 0.08;
-        ctx.run(raw(events, t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        crate::test_support::discard_textures(ctx.run_ui(raw(events, t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -310,7 +310,7 @@ fn editor_viewport_live_log_filter_banner_controls_and_async_error_paths() {
                 };
                 let _ = show_editor_viewport(ui, "log_ctrl_vp", buf, view, &vp);
             });
-        })
+        }))
     };
 
     // Click Filter TextEdit and type "ERROR" -> triggers resp.changed()
@@ -379,8 +379,8 @@ fn editor_viewport_live_log_filter_banner_controls_and_async_error_paths() {
 
     // Spawning inside show_editor_viewport renders `"Filtering..."` before the background thread returns
     t += 0.1;
-    let f_filt = ctx.run(raw(vec![], t), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let f_filt = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], t), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let vp = EditorViewportContext {
                 cfg: &cfg,
                 keymap: test_keymap(),
@@ -396,7 +396,7 @@ fn editor_viewport_live_log_filter_banner_controls_and_async_error_paths() {
             };
             let _ = show_editor_viewport(ui, "big_async_vp", &mut big_buf, &mut big_view, &vp);
         });
-    });
+    }));
     assert!(find_text(&f_filt, "Filtering...").is_some());
 
     // Duplicate sync while job is still pending hits pending-dedup early return
@@ -447,8 +447,8 @@ fn typing_over_multiline_selection_recomputes_layout_without_panic() {
             ..Default::default()
         };
         let mut out = EditorViewportOutcome::default();
-        let _ = ctx.run(raw_x, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = crate::test_support::discard_textures(ctx.run_ui(raw_x, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp_ctx = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -464,7 +464,7 @@ fn typing_over_multiline_selection_recomputes_layout_without_panic() {
                 };
                 out = show_editor_viewport(ui, "bug1_all", &mut buf, &mut view, &vp_ctx);
             });
-        });
+        }));
         assert!(out.edited);
         assert_eq!(buf.text(), "x");
         assert!(buf.is_dirty());
@@ -488,8 +488,8 @@ fn typing_over_multiline_selection_recomputes_layout_without_panic() {
             ..Default::default()
         };
         let mut pout = EditorViewportOutcome::default();
-        let _ = ctx.run(raw_p, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let _ = crate::test_support::discard_textures(ctx.run_ui(raw_p, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp_ctx = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -505,7 +505,7 @@ fn typing_over_multiline_selection_recomputes_layout_without_panic() {
                 };
                 pout = show_editor_viewport(ui, "bug1_part", &mut partial, &mut pview, &vp_ctx);
             });
-        });
+        }));
         assert!(pout.edited);
         assert_eq!(partial.text(), "xKEEP\nTAIL\n");
         assert!(partial.undo(&mut pview.carets));
@@ -534,8 +534,8 @@ fn replace_in_selection_multiline_highlight_and_column_mode() {
             ..Default::default()
         };
         let mut out = EditorViewportOutcome::default();
-        let full = ctx.run(raw, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let full = crate::test_support::discard_textures(ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp_ctx = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -551,7 +551,7 @@ fn replace_in_selection_multiline_highlight_and_column_mode() {
                 };
                 out = show_editor_viewport(ui, "h4_vp", buf, view, &vp_ctx);
             });
-        });
+        }));
         (full, out)
     };
 
@@ -685,7 +685,7 @@ fn filtered_log_navigation_and_soft_wrap_vertical_movement() {
     let mut run_log = |events: Vec<Event>, b: &mut TextBuffer, v: &mut EditorViewState| {
         t += 0.05;
         let mut out = EditorViewportOutcome::default();
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 320.0))),
                 focused: true,
@@ -693,8 +693,8 @@ fn filtered_log_navigation_and_soft_wrap_vertical_movement() {
                 events,
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     out = show_editor_viewport(
                         ui,
                         "bug12_log",
@@ -716,7 +716,7 @@ fn filtered_log_navigation_and_soft_wrap_vertical_movement() {
                     );
                 });
             },
-        );
+        ));
         out
     };
 
@@ -759,7 +759,7 @@ fn filtered_log_navigation_and_soft_wrap_vertical_movement() {
 
     let mut run_wrap = |events: Vec<Event>, b: &mut TextBuffer, v: &mut EditorViewState| {
         t += 0.05;
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(260.0, 320.0))),
                 focused: true,
@@ -767,8 +767,8 @@ fn filtered_log_navigation_and_soft_wrap_vertical_movement() {
                 events,
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let _ = show_editor_viewport(
                         ui,
                         "bug36_wrap",
@@ -790,7 +790,7 @@ fn filtered_log_navigation_and_soft_wrap_vertical_movement() {
                     );
                 });
             },
-        );
+        ));
     };
 
     run_wrap(vec![], &mut wrap_buf, &mut wrap_view);

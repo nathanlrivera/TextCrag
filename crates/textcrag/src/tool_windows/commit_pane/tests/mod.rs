@@ -143,8 +143,8 @@ fn run_commit_frame(
     pal: &ThemePalette,
 ) -> (egui::FullOutput, CommitPaneOutcome) {
     let mut outcome = CommitPaneOutcome::default();
-    let out = egui_ctx.run(raw, |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out = crate::test_support::discard_textures(egui_ctx.run_ui(raw, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             outcome = st.show(
                 ui,
                 &CommitPaneContext {
@@ -158,7 +158,7 @@ fn run_commit_frame(
                 },
             );
         });
-    });
+    }));
     (out, outcome)
 }
 
@@ -444,6 +444,7 @@ fn commit_pane_ui_interactions_groups_context_menus_history_and_commit() {
         &pal,
     );
     assert_eq!(st.message, "Prev commit\nbody");
+    let _ = run_commit_frame(&ctx, raw_with(vec![]), &mut st, true, &pal);
 
     let _ = run_commit_frame(
         &ctx,
@@ -588,14 +589,16 @@ fn commit_pane_pre_staged_index_sync_partial_badges_and_ctrl_enter_commit() {
         "Partially staged file should render Partial badge"
     );
 
-    let mut ctrl_enter_raw = raw_with(vec![egui::Event::Key {
-        key: Key::Enter,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::COMMAND,
-    }]);
-    ctrl_enter_raw.modifiers = egui::Modifiers::COMMAND;
+    let ctrl_enter_raw = raw_with(vec![
+        egui::Event::ModifiersChanged(egui::Modifiers::COMMAND),
+        egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        },
+    ]);
     let (_, act) = run_commit_frame(&ctx, ctrl_enter_raw, &mut st, true, &pal);
     let (sels, msg, amend, also_push) = act.commit.expect("Ctrl+Enter should trigger commit");
     assert_eq!(msg, "Commit via Ctrl+Enter");
@@ -651,7 +654,8 @@ fn merge_empty_diff_commit_and_ctrl_enter_in_message_box() {
             ..egui::Modifiers::NONE
         }
     };
-    let mut batch = raw_with(vec![
+    let batch = raw_with(vec![
+        egui::Event::ModifiersChanged(primary_only),
         egui::Event::Key {
             key: Key::Enter,
             physical_key: Some(Key::Enter),
@@ -659,6 +663,7 @@ fn merge_empty_diff_commit_and_ctrl_enter_in_message_box() {
             repeat: false,
             modifiers: primary_only,
         },
+        egui::Event::ModifiersChanged(egui::Modifiers::NONE),
         egui::Event::Key {
             key: Key::Enter,
             physical_key: Some(Key::Enter),
@@ -667,7 +672,6 @@ fn merge_empty_diff_commit_and_ctrl_enter_in_message_box() {
             modifiers: egui::Modifiers::NONE,
         },
     ]);
-    batch.modifiers = egui::Modifiers::NONE;
     let (_, act) = run_commit_frame(&ctx, batch, &mut st, false, &pal);
     let (sels, msg, amend, also_push) = act.commit.expect(
         "Ctrl+Enter inside commit message field must commit even with frame-end NONE modifiers",
@@ -939,16 +943,16 @@ fn commit_pane_toolbar_fits_select_all_refresh_and_diff_within_280px() {
     });
 
     let panel_w = 280.0_f32;
-    let out = ctx.run(
+    let out = crate::test_support::discard_textures(ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(panel_w, 600.0))),
             focused: true,
             ..Default::default()
         },
-        |ctx| {
+        |ui| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     let _ = st.show(
                         ui,
                         &CommitPaneContext {
@@ -963,7 +967,7 @@ fn commit_pane_toolbar_fits_select_all_refresh_and_diff_within_280px() {
                     );
                 });
         },
-    );
+    ));
 
     fn find_text_rect_exact(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Rect> {
         fn walk(shape: &egui::Shape, needle: &str) -> Option<Rect> {
@@ -1018,17 +1022,17 @@ fn commit_pane_narrow_160px_toolbar_uses_compact_icons_without_clipping_and_live
                       st: &mut CommitPaneState|
      -> (egui::FullOutput, CommitPaneOutcome) {
         let mut outcome = CommitPaneOutcome::default();
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(panel_w, 600.0))),
                 focused: true,
                 events,
                 ..Default::default()
             },
-            |ctx| {
+            |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(ctx, |ui| {
+                    .show(ui, |ui| {
                         outcome = st.show(
                             ui,
                             &CommitPaneContext {
@@ -1043,7 +1047,7 @@ fn commit_pane_narrow_160px_toolbar_uses_compact_icons_without_clipping_and_live
                         );
                     });
             },
-        );
+        ));
         (out, outcome)
     };
 
@@ -1153,21 +1157,26 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
         m.is_cherry_picking = true;
     });
 
+    let sim_time = std::cell::Cell::new(1.0_f64);
     let run = |events: Vec<egui::Event>,
-               s: &mut CommitPaneState|
+               s: &mut CommitPaneState,
+               dt: f64|
      -> (egui::FullOutput, CommitPaneOutcome) {
+        let now = sim_time.get() + dt;
+        sim_time.set(now);
         let mut outcome = CommitPaneOutcome::default();
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 600.0))),
                 focused: true,
+                time: Some(now),
                 events,
                 ..Default::default()
             },
-            |c| {
+            |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(c, |ui| {
+                    .show(ui, |ui| {
                         outcome = s.show(
                             ui,
                             &CommitPaneContext {
@@ -1182,15 +1191,19 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
                         );
                     });
             },
-        );
+        ));
         (out, outcome)
     };
 
     // 1. Clicking disabled checkbox hitbox during cherry-pick / revert must fall through to Select.
-    let (out0, _) = run(vec![], &mut st);
+    let (out0, _) = run(vec![], &mut st, 0.02);
     let app_pos = find_text_pos(&out0.shapes, "app.rs").expect("app.rs row");
     let cb_pos = Pos2::new(22.0, app_pos.y);
-    let _ = run(click_at(cb_pos, egui::PointerButton::Primary), &mut st);
+    let _ = run(
+        click_at(cb_pos, egui::PointerButton::Primary),
+        &mut st,
+        0.02,
+    );
     assert_eq!(
         st.model.selected_rel.as_deref(),
         Some("src/app.rs"),
@@ -1200,7 +1213,11 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
     st.model.selected_rel = None;
     st.model.is_cherry_picking = false;
     st.model.is_reverting = true;
-    let _ = run(click_at(cb_pos, egui::PointerButton::Primary), &mut st);
+    let _ = run(
+        click_at(cb_pos, egui::PointerButton::Primary),
+        &mut st,
+        0.02,
+    );
     assert_eq!(
         st.model.selected_rel.as_deref(),
         Some("src/app.rs"),
@@ -1210,7 +1227,7 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
     // 2. Cmd/Ctrl+Enter drains Event::Key from i.events and MUST still request an immediate repaint.
     st.model.is_reverting = false;
     st.model.message = "ship commit".into();
-    let _ = run(vec![], &mut st);
+    let _ = run(vec![], &mut st, 0.02);
     let (out_commit, commit_act) = run(
         vec![egui::Event::Key {
             key: Key::Enter,
@@ -1220,6 +1237,7 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
             modifiers: egui::Modifiers::COMMAND,
         }],
         &mut st,
+        0.02,
     );
     assert!(commit_act.commit.is_some());
     assert_eq!(
@@ -1228,14 +1246,18 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
         "Cmd/Ctrl+Enter draining Event::Key must still schedule an immediate repaint"
     );
     let mut causes = Vec::new();
-    let _ = ctx.run(
+    let follow_time = sim_time.get() + 0.02;
+    sim_time.set(follow_time);
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 600.0))),
             focused: true,
+            time: Some(follow_time),
             events: vec![],
             ..Default::default()
         },
-        |c| {
+        |ui| {
+            let c = ui.ctx();
             causes = c
                 .repaint_causes()
                 .into_iter()
@@ -1243,7 +1265,7 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
                 .collect();
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
-                .show(c, |ui| {
+                .show(ui, |ui| {
                     let _ = st.show(
                         ui,
                         &CommitPaneContext {
@@ -1258,16 +1280,22 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
                     );
                 });
         },
-    );
+    ));
     assert!(
         causes.iter().any(|c| c.contains("commit_pane/mod.rs")),
         "follow-up empty-event frame must cite commit_pane/mod.rs in repaint_causes, got {causes:?}"
     );
-    let (out_idle, _) = run(vec![], &mut st);
-    assert!(
-        out_idle.viewport_output[&egui::ViewportId::ROOT].repaint_delay > std::time::Duration::ZERO,
-        "CommitPane must settle cleanly on idle frames"
-    );
+    let mut settled = false;
+    for _ in 0..25 {
+        let (out_idle, _) = run(vec![], &mut st, 0.05);
+        if out_idle.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+            > std::time::Duration::ZERO
+        {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled, "CommitPane must settle cleanly on idle frames");
 }
 
 #[test]
@@ -1292,16 +1320,16 @@ fn commit_pane_virtualizes_large_file_list_via_show_rows() {
         m.sync_files(entries);
     });
 
-    let out = ctx.run(
+    let out = crate::test_support::discard_textures(ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 400.0))),
             focused: true,
             ..Default::default()
         },
-        |c| {
+        |ui| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
-                .show(c, |ui| {
+                .show(ui, |ui| {
                     let _ = st.show(
                         ui,
                         &CommitPaneContext {
@@ -1316,7 +1344,7 @@ fn commit_pane_virtualizes_large_file_list_via_show_rows() {
                     );
                 });
         },
-    );
+    ));
 
     let mut painted_files = 0usize;
     fn count_file_labels(shape: &egui::Shape, out_count: &mut usize) {

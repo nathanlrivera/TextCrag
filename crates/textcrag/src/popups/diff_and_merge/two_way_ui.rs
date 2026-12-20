@@ -42,18 +42,22 @@ fn diff_toolbar_dropdown(
     .frame(false);
     let modal_open = crate::theme::background_blocked_by_modal(ui);
     let mut menu_open = false;
-    let inner_resp = egui::menu::menu_custom_button(ui, btn, |ui| {
-        if modal_open {
-            ui.close_menu();
-            return;
-        }
-        menu_open = true;
-        ui.spacing_mut().item_spacing.y = 0.0;
-        add_contents(ui);
-    });
-    crate::theme::track_dropdown_menu_bar(ui);
-    let resp = inner_resp.response.on_hover_text(tooltip);
-    let is_open = !modal_open && (menu_open || inner_resp.inner.is_some());
+    let (raw_resp, inner) = egui::containers::menu::MenuButton::from_button(btn)
+        .config(
+            egui::containers::menu::MenuConfig::new()
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+        )
+        .ui(ui, |ui| {
+            if modal_open {
+                ui.close();
+                return;
+            }
+            menu_open = true;
+            ui.spacing_mut().item_spacing.y = 0.0;
+            add_contents(ui);
+        });
+    let resp = raw_resp.on_hover_text(tooltip);
+    let is_open = !modal_open && (menu_open || inner.is_some());
 
     let (bg, border, text_col) = if is_open {
         (pal.header_focused, pal.tab_underline, pal.header_fg(true))
@@ -105,18 +109,22 @@ fn diff_toolbar_icon_dropdown(
         .frame(false);
     let modal_open = crate::theme::background_blocked_by_modal(ui);
     let mut menu_open = false;
-    let inner_resp = egui::menu::menu_custom_button(ui, btn, |ui| {
-        if modal_open {
-            ui.close_menu();
-            return;
-        }
-        menu_open = true;
-        ui.spacing_mut().item_spacing.y = 0.0;
-        add_contents(ui);
-    });
-    crate::theme::track_dropdown_menu_bar(ui);
-    let resp = inner_resp.response.on_hover_text(tooltip);
-    let is_open = !modal_open && (menu_open || inner_resp.inner.is_some());
+    let (raw_resp, inner) = egui::containers::menu::MenuButton::from_button(btn)
+        .config(
+            egui::containers::menu::MenuConfig::new()
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+        )
+        .ui(ui, |ui| {
+            if modal_open {
+                ui.close();
+                return;
+            }
+            menu_open = true;
+            ui.spacing_mut().item_spacing.y = 0.0;
+            add_contents(ui);
+        });
+    let resp = raw_resp.on_hover_text(tooltip);
+    let is_open = !modal_open && (menu_open || inner.is_some());
     let rad = CornerRadius::same(pal.control_radius);
     if is_open {
         ui.painter().rect_filled(resp.rect, rad, pal.header_focused);
@@ -573,7 +581,7 @@ impl DiffTabState {
                         self.diff_opts.ignore = mode;
                         ui.ctx().request_repaint();
                         out.clicked_focus = true;
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
             },
@@ -601,7 +609,7 @@ impl DiffTabState {
                         self.diff_opts.highlight = mode;
                         ui.ctx().request_repaint();
                         out.clicked_focus = true;
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
             },
@@ -672,7 +680,7 @@ impl DiffTabState {
                     self.sync_scroll = !self.sync_scroll;
                     ui.ctx().request_repaint();
                     out.clicked_focus = true;
-                    ui.close_menu();
+                    ui.close();
                 }
                 if menu_row(
                     ui,
@@ -686,7 +694,7 @@ impl DiffTabState {
                     self.collapse_unchanged = !self.collapse_unchanged;
                     ui.ctx().request_repaint();
                     out.clicked_focus = true;
-                    ui.close_menu();
+                    ui.close();
                 }
                 if menu_row(ui, Some(self.disable_editing), "Disable Editing", "", pal) {
                     let _ = self.clear_same_frame_inline_commit();
@@ -696,7 +704,7 @@ impl DiffTabState {
                     self.disable_editing = !self.disable_editing;
                     ui.ctx().request_repaint();
                     out.clicked_focus = true;
-                    ui.close_menu();
+                    ui.close();
                 }
                 menu_separator(ui, pal);
                 let ws = self.view_overrides.effective_show_whitespaces(cfg);
@@ -706,7 +714,7 @@ impl DiffTabState {
                     self.view_overrides.show_whitespaces = Some(!ws);
                     ui.ctx().request_repaint();
                     out.clicked_focus = true;
-                    ui.close_menu();
+                    ui.close();
                 }
                 let ln = self.view_overrides.effective_show_line_numbers(cfg);
                 if menu_row(ui, Some(ln), "Show Line Numbers", "", pal) {
@@ -715,7 +723,7 @@ impl DiffTabState {
                     self.view_overrides.show_line_numbers = Some(!ln);
                     ui.ctx().request_repaint();
                     out.clicked_focus = true;
-                    ui.close_menu();
+                    ui.close();
                 }
                 let ig = self.view_overrides.effective_show_indent_guides(cfg);
                 if menu_row(ui, Some(ig), "Show Indent Guides", "", pal) {
@@ -724,7 +732,7 @@ impl DiffTabState {
                     self.view_overrides.show_indent_guides = Some(!ig);
                     ui.ctx().request_repaint();
                     out.clicked_focus = true;
-                    ui.close_menu();
+                    ui.close();
                 }
                 let sw = self.view_overrides.effective_soft_wrap(cfg);
                 if menu_row(ui, Some(sw), "Soft Wrap", "", pal) {
@@ -733,7 +741,7 @@ impl DiffTabState {
                     self.view_overrides.soft_wrap = Some(!sw);
                     ui.ctx().request_repaint();
                     out.clicked_focus = true;
-                    ui.close_menu();
+                    ui.close();
                 }
             },
         );
@@ -935,7 +943,7 @@ impl DiffTabState {
             && !modal_open
             && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
             && self.editing_unified_line.is_none()
-            && !ui.ctx().wants_keyboard_input()
+            && !ui.ctx().egui_wants_keyboard_input()
         {
             self.handle_keyboard_shortcuts(ui, line_height, &mut out);
         }
@@ -1320,7 +1328,7 @@ impl DiffTabState {
                         let resp = ui
                             .interact(
                                 br,
-                                ui.id().with(("diff_l2r", group_id, tab_id, h.id)),
+                                ui.scope_id().with(("diff_l2r", group_id, tab_id, h.id)),
                                 Sense::click(),
                             )
                             .on_hover_text(tip);
@@ -1350,7 +1358,7 @@ impl DiffTabState {
                             let resp = ui
                                 .interact(
                                     br,
-                                    ui.id().with(("diff_stage", group_id, tab_id, h.id)),
+                                    ui.scope_id().with(("diff_stage", group_id, tab_id, h.id)),
                                     Sense::click(),
                                 )
                                 .on_hover_text(if is_staged {
@@ -1402,7 +1410,7 @@ impl DiffTabState {
                         let resp = ui
                             .interact(
                                 br,
-                                ui.id().with(("diff_r2l", group_id, tab_id, h.id)),
+                                ui.scope_id().with(("diff_r2l", group_id, tab_id, h.id)),
                                 Sense::click(),
                             )
                             .on_hover_text(format!(

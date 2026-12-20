@@ -16,16 +16,16 @@ fn menu_helpers_render_hover_and_click() {
         let mut r1 = false;
         let mut r2 = false;
         let mut r3 = false;
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 events,
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     // Also test top_menu_bar_button with non-zero mnemonic index
-                    egui::menu::bar(ui, |ui| {
+                    egui::MenuBar::new().ui(ui, |ui| {
                         top_menu_bar_button(ui, "Custom", 2, true, &pal, |ui| {
                             menu_header(ui, "Section", &pal);
                         });
@@ -53,7 +53,7 @@ fn menu_helpers_render_hover_and_click() {
                     let _ = status_bar_pill_button(ui, "NoTip", "", &pal);
                 });
             },
-        );
+        ));
         (r1, r2, r3, out)
     };
 
@@ -95,19 +95,21 @@ fn menu_bar_opens_all_7_menus_submenus_and_dispatches_actions() {
         |path: &[&str], cfg: &AppConfig, git_active: bool, alt_held: bool| -> MenuBarOutput {
             let ctx = crate::theme::test_egui_ctx();
             let run_once =
-                |events: Vec<Event>, mods: Modifiers| -> (MenuBarOutput, egui::FullOutput) {
+                |mut events: Vec<Event>, mods: Modifiers| -> (MenuBarOutput, egui::FullOutput) {
                     let mut out_bar = MenuBarOutput::default();
-                    let out = ctx.run(
+                    if mods != Modifiers::NONE || !events.is_empty() {
+                        events.insert(0, Event::ModifiersChanged(mods));
+                    }
+                    let out = crate::test_support::discard_textures(ctx.run_ui(
                         RawInput {
                             screen_rect: Some(screen),
-                            modifiers: mods,
                             events,
                             ..Default::default()
                         },
-                        |ctx| {
-                            egui::TopBottomPanel::top("menu_bar")
-                                .exact_height(pal.m.menu_bar_h)
-                                .show(ctx, |ui| {
+                        |ui| {
+                            egui::Panel::top("menu_bar")
+                                .exact_size(pal.m.menu_bar_h)
+                                .show(ui, |ui| {
                                     out_bar = show_menu_bar(
                                         ui,
                                         &MenuBarContext {
@@ -122,7 +124,7 @@ fn menu_bar_opens_all_7_menus_submenus_and_dispatches_actions() {
                                     );
                                 });
                         },
-                    );
+                    ));
                     (out_bar, out)
                 };
 
@@ -349,15 +351,15 @@ fn menu_bar_opens_all_7_menus_submenus_and_dispatches_actions() {
     // 8. Narrow menu bar hides Search All chip cleanly based on measured chip width
     let narrow_ctx = crate::theme::test_egui_ctx();
     let narrow_screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 500.0));
-    let narrow_out = narrow_ctx.run(
+    let narrow_out = crate::test_support::discard_textures(narrow_ctx.run_ui(
         RawInput {
             screen_rect: Some(narrow_screen),
             ..Default::default()
         },
-        |ctx| {
-            egui::TopBottomPanel::top("menu_bar")
-                .exact_height(pal.m.menu_bar_h)
-                .show(ctx, |ui| {
+        |ui| {
+            egui::Panel::top("menu_bar")
+                .exact_size(pal.m.menu_bar_h)
+                .show(ui, |ui| {
                     let _ = show_menu_bar(
                         ui,
                         &MenuBarContext {
@@ -372,7 +374,7 @@ fn menu_bar_opens_all_7_menus_submenus_and_dispatches_actions() {
                     );
                 });
         },
-    );
+    ));
     assert!(
         find_text_center(&narrow_out.shapes, "Search All...").is_none(),
         "Search All chip must hide cleanly when available width is smaller than measured chip width"
@@ -385,34 +387,34 @@ fn menu_row_hover_uses_full_bleed_sharp_rect_in_high_contrast() {
     let hc_pal = ThemePalette::for_theme(ThemeKind::HighContrast, 14.0);
     let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 200.0));
 
-    let f0 = ctx.run(
+    let f0 = crate::test_support::discard_textures(ctx.run_ui(
         RawInput {
             screen_rect: Some(screen),
             ..Default::default()
         },
-        |ctx| {
+        |ui| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     let _ = menu_row(ui, None, "High Contrast Item", "", &hc_pal);
                 });
         },
-    );
+    ));
     let pos = find_text_center(&f0.shapes, "High Contrast Item").expect("menu row text");
-    let f_hover = ctx.run(
+    let f_hover = crate::test_support::discard_textures(ctx.run_ui(
         RawInput {
             screen_rect: Some(screen),
             events: vec![Event::PointerMoved(pos)],
             ..Default::default()
         },
-        |ctx| {
+        |ui| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     let _ = menu_row(ui, None, "High Contrast Item", "", &hc_pal);
                 });
         },
-    );
+    ));
 
     let hover_rect = f_hover.shapes.iter().find_map(|cs| {
         fn walk(shape: &egui::Shape, fill: Color32) -> Option<(Rect, CornerRadius)> {

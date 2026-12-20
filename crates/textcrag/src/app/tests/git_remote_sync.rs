@@ -709,14 +709,16 @@ fn git_sync_lifecycle_branch_poll_stale_preview_modal_deferral_and_worker_recove
     app.runtime.status_msg.clear();
     app.workers.set_sync_mode(false);
     let mut r_ce = make_raw(1200.0, 800.0);
-    r_ce.modifiers = commit_enter_mods;
-    r_ce.events.push(Event::Key {
-        key: Key::Enter,
-        physical_key: Some(Key::Enter),
-        pressed: true,
-        repeat: false,
-        modifiers: commit_enter_mods,
-    });
+    r_ce.events = vec![
+        Event::ModifiersChanged(commit_enter_mods),
+        Event::Key {
+            key: Key::Enter,
+            physical_key: Some(Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: commit_enter_mods,
+        },
+    ];
     let _ = run_frame(&ctx, &mut app, r_ce);
     for _ in 0..4 {
         assert!(app.workers.wait_until_idle(Duration::from_secs(20)));
@@ -742,14 +744,16 @@ fn git_sync_lifecycle_branch_poll_stale_preview_modal_deferral_and_worker_recove
     app.keymap = KeymapRegistry::from_preset(KeymapPreset::Standard, &se_overrides);
     app.runtime.status_msg.clear();
     let mut r_se = make_raw(1200.0, 800.0);
-    r_se.modifiers = Modifiers::SHIFT;
-    r_se.events.push(Event::Key {
-        key: Key::Enter,
-        physical_key: Some(Key::Enter),
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::SHIFT,
-    });
+    r_se.events = vec![
+        Event::ModifiersChanged(Modifiers::SHIFT),
+        Event::Key {
+            key: Key::Enter,
+            physical_key: Some(Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::SHIFT,
+        },
+    ];
     let _ = run_frame(&ctx, &mut app, r_se);
     for _ in 0..4 {
         assert!(app.workers.wait_until_idle(Duration::from_secs(20)));
@@ -778,15 +782,17 @@ fn git_sync_lifecycle_branch_poll_stale_preview_modal_deferral_and_worker_recove
     app.keymap = KeymapRegistry::from_preset(KeymapPreset::Standard, &ss_overrides);
     app.runtime.status_msg.clear();
     let mut r_ss = make_raw(1200.0, 800.0);
-    r_ss.modifiers = Modifiers::SHIFT;
-    r_ss.events.push(Event::Key {
-        key: Key::Space,
-        physical_key: Some(Key::Space),
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::SHIFT,
-    });
-    r_ss.events.push(Event::Text(" ".into()));
+    r_ss.events = vec![
+        Event::ModifiersChanged(Modifiers::SHIFT),
+        Event::Key {
+            key: Key::Space,
+            physical_key: Some(Key::Space),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::SHIFT,
+        },
+        Event::Text(" ".into()),
+    ];
     let _ = run_frame(&ctx, &mut app, r_ss);
     for _ in 0..4 {
         assert!(app.workers.wait_until_idle(Duration::from_secs(20)));
@@ -863,15 +869,17 @@ fn git_sync_lifecycle_branch_poll_stale_preview_modal_deferral_and_worker_recove
         .expect("Tab must focus Commit button");
     assert!(egui::text_edit::TextEditState::load(&ctx, def_btn_id).is_none());
     let mut r_def_se = make_raw(1200.0, 800.0);
-    r_def_se.modifiers = Modifiers::SHIFT;
-    r_def_se.events.push(Event::Key {
-        key: Key::Enter,
-        physical_key: Some(Key::Enter),
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::SHIFT,
-    });
-    r_def_se.events.push(Event::Text("\n".into()));
+    r_def_se.events = vec![
+        Event::ModifiersChanged(Modifiers::SHIFT),
+        Event::Key {
+            key: Key::Enter,
+            physical_key: Some(Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::SHIFT,
+        },
+        Event::Text("\n".into()),
+    ];
     let _ = run_frame(&ctx, &mut app, r_def_se);
     for _ in 0..4 {
         assert!(app.workers.wait_until_idle(Duration::from_secs(20)));

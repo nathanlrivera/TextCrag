@@ -677,9 +677,10 @@ fn reopen_dirty_diff_state_refresh_races_close_project_cache_and_save_repaint() 
     if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
         d.editing_unified_line = Some((0, "a".into())); // no-op draft
     }
-    let save_out = ctx.run(make_raw(1280.0, 800.0), |c| {
-        app.execute_action(c, ActionId::Save);
-    });
+    let save_out =
+        crate::test_support::discard_textures(ctx.run_pass(make_raw(1280.0, 800.0), |c| {
+            app.execute_action(c, ActionId::Save);
+        }));
     assert!(app.diff_merge.diff_tabs[&did]
         .editing_unified_line
         .is_none());
@@ -692,9 +693,10 @@ fn reopen_dirty_diff_state_refresh_races_close_project_cache_and_save_repaint() 
     if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
         d.editing_unified_line = Some((0, "a".into()));
     }
-    let save_all_out = ctx.run(make_raw(1280.0, 800.0), |c| {
-        app.execute_action(c, ActionId::SaveAll);
-    });
+    let save_all_out =
+        crate::test_support::discard_textures(ctx.run_pass(make_raw(1280.0, 800.0), |c| {
+            app.execute_action(c, ActionId::SaveAll);
+        }));
     assert!(app.diff_merge.diff_tabs[&did]
         .editing_unified_line
         .is_none());

@@ -101,8 +101,8 @@ fn editor_viewport_gutters_folds_vcs_blame_and_log() {
     let mut out = EditorViewportOutcome::default();
 
     // Render with all overlays, blame, large file banner, and VCS popup
-    let f1 = ctx.run(raw(vec![], t), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let f1 = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], t), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let vp = EditorViewportContext {
                 cfg: &cfg,
                 keymap: test_keymap(),
@@ -118,18 +118,18 @@ fn editor_viewport_gutters_folds_vcs_blame_and_log() {
             };
             out = show_editor_viewport(ui, "full_vp", &mut buf, &mut view, &vp);
         });
-    });
+    }));
 
     // Click "Follow Tail: ON" banner button
     let tail_btn = find_exact(&f1, "Follow Tail: ON").expect("Follow Tail btn");
     t += 0.1;
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             click_evs(tail_btn, PointerButton::Primary, Modifiers::NONE),
             t,
         ),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -146,19 +146,19 @@ fn editor_viewport_gutters_folds_vcs_blame_and_log() {
                 out = show_editor_viewport(ui, "full_vp", &mut buf, &mut view, &vp);
             });
         },
-    );
+    ));
     assert!(out.toggle_follow_tail);
 
     // Click VCS popup buttons: Copy Old, Stage File, Rollback
     if let Some(copy_old) = find_exact(&f1, "Copy Old") {
         t += 0.1;
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             raw(
                 click_evs(copy_old, PointerButton::Primary, Modifiers::NONE),
                 t,
             ),
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let vp = EditorViewportContext {
                         cfg: &cfg,
                         keymap: test_keymap(),
@@ -175,15 +175,15 @@ fn editor_viewport_gutters_folds_vcs_blame_and_log() {
                     out = show_editor_viewport(ui, "full_vp", &mut buf, &mut view, &vp);
                 });
             },
-        );
+        ));
         assert_eq!(out.copy_old_text.as_deref(), Some("let old = 0;"));
     }
     if let Some(rb) = find_exact(&f1, "Revert") {
         t += 0.1;
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             raw(click_evs(rb, PointerButton::Primary, Modifiers::NONE), t),
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let vp = EditorViewportContext {
                         cfg: &cfg,
                         keymap: test_keymap(),
@@ -200,20 +200,20 @@ fn editor_viewport_gutters_folds_vcs_blame_and_log() {
                     out = show_editor_viewport(ui, "full_vp", &mut buf, &mut view, &vp);
                 });
             },
-        );
+        ));
         assert_eq!(out.rollback_hunk.as_ref().map(|s| s.left_start), Some(2));
     }
 
     // Click a blame gutter row -> jump_to_commit_oid
     if let Some(blame_pos) = find_text(&f1, "2026-01-01  Dev") {
         t += 0.1;
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             raw(
                 click_evs(blame_pos, PointerButton::Primary, Modifiers::NONE),
                 t,
             ),
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let vp = EditorViewportContext {
                         cfg: &cfg,
                         keymap: test_keymap(),
@@ -230,7 +230,7 @@ fn editor_viewport_gutters_folds_vcs_blame_and_log() {
                     out = show_editor_viewport(ui, "full_vp", &mut buf, &mut view, &vp);
                 });
             },
-        );
+        ));
         assert_eq!(out.jump_to_commit_oid.as_deref(), Some("abc1234567890"));
     }
 
@@ -241,8 +241,8 @@ fn editor_viewport_gutters_folds_vcs_blame_and_log() {
     view.active_vcs_popup_hunk = None;
     view.collapsed_folds.insert(0);
     t += 0.1;
-    let f_fold = ctx.run(raw(vec![], t), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let f_fold = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], t), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let vp = EditorViewportContext {
                 cfg: &cfg,
                 keymap: test_keymap(),
@@ -258,16 +258,16 @@ fn editor_viewport_gutters_folds_vcs_blame_and_log() {
             };
             out = show_editor_viewport(ui, "full_vp", &mut buf, &mut view, &vp);
         });
-    });
+    }));
     if let Some(pill_pos) = find_text(&f_fold, "...") {
         t += 0.1;
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             raw(
                 click_evs(pill_pos, PointerButton::Primary, Modifiers::NONE),
                 t,
             ),
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let vp = EditorViewportContext {
                         cfg: &cfg,
                         keymap: test_keymap(),
@@ -284,13 +284,13 @@ fn editor_viewport_gutters_folds_vcs_blame_and_log() {
                     out = show_editor_viewport(ui, "full_vp", &mut buf, &mut view, &vp);
                 });
             },
-        );
+        ));
         assert!(!view.collapsed_folds.contains(&0));
     }
 
     // Click right-gutter scrollbar track
     t += 0.1;
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             click_evs(
                 Pos2::new(1264.0, 400.0),
@@ -299,8 +299,8 @@ fn editor_viewport_gutters_folds_vcs_blame_and_log() {
             ),
             t,
         ),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -317,7 +317,7 @@ fn editor_viewport_gutters_folds_vcs_blame_and_log() {
                 out = show_editor_viewport(ui, "full_vp", &mut buf, &mut view, &vp);
             });
         },
-    );
+    ));
 }
 
 fn collect_small_rects(
@@ -390,8 +390,8 @@ fn editor_viewport_gutter_clicks_fold_vcs_and_find_bar_icons() {
      -> (egui::FullOutput, EditorViewportOutcome) {
         *t += 0.1;
         let mut out = EditorViewportOutcome::default();
-        let full = ctx.run(raw(events, *t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let full = crate::test_support::discard_textures(ctx.run_ui(raw(events, *t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg,
                     keymap: test_keymap(),
@@ -407,7 +407,7 @@ fn editor_viewport_gutter_clicks_fold_vcs_and_find_bar_icons() {
                 };
                 out = show_editor_viewport(ui, "gut_clicks", buf, view, &vp);
             });
-        });
+        }));
         (full, out)
     };
 
@@ -631,8 +631,8 @@ fn editor_viewport_submenus_spelling_fix_color_edit_vcs_rect_drag_and_find_icons
      -> (egui::FullOutput, EditorViewportOutcome) {
         *t += 0.08;
         let mut out = EditorViewportOutcome::default();
-        let full = ctx.run(raw(events, *t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let full = crate::test_support::discard_textures(ctx.run_ui(raw(events, *t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg,
                     keymap: test_keymap(),
@@ -648,7 +648,7 @@ fn editor_viewport_submenus_spelling_fix_color_edit_vcs_rect_drag_and_find_icons
                 };
                 out = show_editor_viewport(ui, "wave2_vp", buf, view, &vp);
             });
-        });
+        }));
         (full, out)
     };
 
@@ -694,15 +694,8 @@ fn editor_viewport_submenus_spelling_fix_color_edit_vcs_rect_drag_and_find_icons
             &mut view,
             &mut t,
         );
-        let (f_sub, _) = run_vp(
-            vec![Event::PointerMoved(p)],
-            &cfg,
-            &snap1,
-            &[],
-            &mut buf,
-            &mut view,
-            &mut t,
-        );
+        let _ = run_vp(vec![], &cfg, &snap1, &[], &mut buf, &mut view, &mut t);
+        let (f_sub, _) = run_vp(vec![], &cfg, &snap1, &[], &mut buf, &mut view, &mut t);
         assert!(
             find_exact(&f_sub, expected_child).is_some(),
             "expected '{expected_child}' inside '{sub_lbl}' submenu"
@@ -751,9 +744,11 @@ fn editor_viewport_submenus_spelling_fix_color_edit_vcs_rect_drag_and_find_icons
                       t: &mut f64| {
         *t += 0.08;
         let mut r = raw(events, *t);
-        r.modifiers = modifiers;
-        let _ = ctx.run(r, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        r.events
+            .retain(|ev| !matches!(ev, Event::ModifiersChanged(_)));
+        r.events.insert(0, Event::ModifiersChanged(modifiers));
+        let _ = crate::test_support::discard_textures(ctx.run_ui(r, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -769,7 +764,7 @@ fn editor_viewport_submenus_spelling_fix_color_edit_vcs_rect_drag_and_find_icons
                 };
                 let _ = show_editor_viewport(ui, "wave2_vp", buf, view, &vp);
             });
-        });
+        }));
     };
     run_vp_mod(
         vec![Event::PointerButton {
@@ -1132,8 +1127,8 @@ fn bookmark_left_gutter_paints_and_toggles_on_click() {
         t += 0.1;
         let mut out = EditorViewportOutcome::default();
         let mut vp_min_x = 0.0_f32;
-        let full = ctx.run(raw(events, t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let full = crate::test_support::discard_textures(ctx.run_ui(raw(events, t), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 vp_min_x = ui.available_rect_before_wrap().min.x;
                 let vp = EditorViewportContext {
                     cfg: &cfg,
@@ -1150,7 +1145,7 @@ fn bookmark_left_gutter_paints_and_toggles_on_click() {
                 };
                 out = show_editor_viewport(ui, "bm_vp", buf, view, &vp);
             });
-        });
+        }));
         (full, out, vp_min_x)
     };
 
@@ -1184,8 +1179,9 @@ fn vcs_popup_uses_middle_order_and_sits_below_modal_scrim() {
     };
 
     let mut run_with_scrim = |t: f64| -> egui::FullOutput {
-        ctx.run(raw(vec![], t), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], t), |ui| {
+            let ctx = ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
                 let vp = EditorViewportContext {
                     cfg: &cfg,
                     keymap: test_keymap(),
@@ -1201,8 +1197,8 @@ fn vcs_popup_uses_middle_order_and_sits_below_modal_scrim() {
                 };
                 let _ = show_editor_viewport(ui, "vcs_z_vp", &mut buf, &mut view, &vp);
             });
-            crate::theme::paint_modal_scrim(ctx, "vcs_z_test_scrim", &pal);
-        })
+            crate::theme::paint_modal_scrim(&ctx, "vcs_z_test_scrim", &pal);
+        }))
     };
 
     let _ = run_with_scrim(1.0);
@@ -1262,7 +1258,7 @@ fn vcs_popup_uses_middle_order_and_sits_below_modal_scrim() {
         top_layer,
         egui::LayerId::new(
             egui::Order::Middle,
-            egui::Id::new(("textcrag_scrim", "vcs_z_test_scrim"))
+            egui::Id::unique(("textcrag_scrim", "vcs_z_test_scrim"))
         ),
         "modal scrim must sit on top of vcs_popup for hit-testing"
     );

@@ -84,7 +84,7 @@ impl BranchesPopup {
         }
         let just_opened = !self.was_open;
         self.was_open = true;
-        let popup_open = self.submenu_open || ctx.memory(egui::Memory::any_popup_open);
+        let popup_open = self.submenu_open || egui::Popup::is_any_open(ctx);
         let esc_pressed = ctx.input(|i| i.key_pressed(Key::Escape));
         let mut close = false;
         if !popup_open && esc_pressed {
@@ -131,7 +131,7 @@ impl BranchesPopup {
         }
 
         paint_modal_scrim(ctx, "git_branches", pal);
-        let safe_screen = ctx.screen_rect().shrink(12.0);
+        let safe_screen = ctx.content_rect().shrink(12.0);
         let max_w = (safe_screen.width() - 20.0).max(260.0);
         let mut open_submenu_layer: Option<egui::LayerId> = None;
         let mut submenu_closed_this_frame = false;
@@ -180,8 +180,11 @@ impl BranchesPopup {
                             let focus_new_branch = !self.creating_new_was_open;
                             self.creating_new_was_open = true;
                             ui.horizontal(|ui| {
+                                let te_id = ui.scope_id().with("branches_new_branch_name");
+                                let te_focused_before = ui.ctx().memory(|m| m.has_focus(te_id));
                                 let te = ui.add(
                                     egui::TextEdit::singleline(&mut self.new_branch_name)
+                                        .id(te_id)
                                         .desired_width(
                                             (ui.available_width() - 140.0 * pal.m.scale).max(120.0),
                                         )
@@ -198,7 +201,9 @@ impl BranchesPopup {
                                 let cancel_clicked =
                                     compact_button(ui, "Cancel", false, pal).clicked();
                                 let submit_via_enter = enter
-                                    && (focus_new_branch || te.has_focus() || te.lost_focus());
+                                    && (focus_new_branch
+                                        || te.has_focus()
+                                        || (te_focused_before && te.lost_focus()));
                                 if cancel_clicked {
                                     self.creating_new = false;
                                     self.creating_new_was_open = false;
@@ -349,7 +354,7 @@ impl BranchesPopup {
                                                                             out.checkout =
                                                                                 Some(b.name.clone());
                                                                             close = true;
-                                                                            ui.close_menu();
+                                                                            ui.close();
                                                                         }
                                                                         if menu_row(
                                                                             ui,
@@ -361,7 +366,7 @@ impl BranchesPopup {
                                                                             out.merge_into_current =
                                                                                 Some(b.name.clone());
                                                                             close = true;
-                                                                            ui.close_menu();
+                                                                            ui.close();
                                                                         }
                                                                         ui.separator();
                                                                         if menu_row(
@@ -372,7 +377,7 @@ impl BranchesPopup {
                                                                                 Some(b.name.clone());
                                                                             submenu_closed_this_frame =
                                                                                 true;
-                                                                            ui.close_menu();
+                                                                            ui.close();
                                                                         }
                                                                     });
                                                                 (
@@ -471,7 +476,7 @@ impl BranchesPopup {
             && plain_enter_pressed
             && (focused_search_this_frame
                 || search_had_or_lost_focus
-                || !ctx.wants_keyboard_input())
+                || !ctx.egui_wants_keyboard_input())
         {
             if let Some(target) = model.resolve_enter_checkout(&self.branches, self.selected_idx) {
                 out.checkout = Some(target);
@@ -488,7 +493,10 @@ impl BranchesPopup {
                 close = true;
             }
         }
-        self.submenu_open = any_submenu_open && !esc_pressed && !submenu_closed_this_frame;
+        self.submenu_open = any_submenu_open
+            && !esc_pressed
+            && !submenu_closed_this_frame
+            && egui::Popup::is_any_open(ctx);
 
         if close {
             self.open = false;

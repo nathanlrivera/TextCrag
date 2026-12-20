@@ -1,8 +1,8 @@
 use super::model::HISTORY_PAGE_SIZE;
 use super::*;
 use crate::test_support::{
-    click_at, collect_text_rects, double_click_at, find_exact_pos, find_text_pos, find_text_rect,
-    key_ev, make_ctx, raw_input_sized, right_click_at, run_frame,
+    click_at, collect_text_rects, double_click_at_ui, find_exact_pos, find_text_pos,
+    find_text_rect, key_ev, make_ctx, raw_input_sized, right_click_at, run_frame_ui,
 };
 use crate::theme::ThemePalette;
 use crag_core::ThemeKind;
@@ -61,9 +61,9 @@ fn render_pane(
     events: Vec<Event>,
 ) -> (FullOutput, GitLogAction) {
     let pal = ThemePalette::for_theme(ThemeKind::GraphiteSlate, 15.0);
-    run_frame(ctx, raw_input_sized(1100.0, 620.0, events), |c| {
+    run_frame_ui(ctx, raw_input_sized(1100.0, 620.0, events), |ui| {
         let mut act = GitLogAction::default();
-        egui::CentralPanel::default().show(c, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             act = state.show(ui, focused, &pal);
         });
         act
@@ -550,9 +550,9 @@ fn directory_history_menu_details_target_toggle_pagination_and_keyboard() {
     let (out_dbl_prep, _) = render_pane(&ctx, &mut state, true, vec![]);
     let row0_pos2 = find_commit_row_pos(&out_dbl_prep, "touch sub and readme").unwrap();
     let pal = ThemePalette::for_theme(ThemeKind::GraphiteSlate, 15.0);
-    let (_, act_dbl) = double_click_at(&ctx, row0_pos2, |c| {
+    let (_, act_dbl) = double_click_at_ui(&ctx, row0_pos2, |ui| {
         let mut act = GitLogAction::default();
-        egui::CentralPanel::default().show(c, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             act = state.show(ui, true, &pal);
         });
         act
@@ -633,7 +633,7 @@ fn file_history_keyboard_ctrl_d_compares_selected_pair_or_opens_diff() {
 #[test]
 fn history_tabs_render_aligned_hash_column_and_hover_tooltip() {
     let ctx = make_ctx();
-    ctx.style_mut(|s| s.interaction.tooltip_delay = 0.0);
+    ctx.global_style_mut(|s| s.interaction.tooltip_delay = 0.0);
     let mut state = GitLogPaneState::default();
 
     let oid_new = "aaaa111111111111111111111111111111111111";
@@ -759,7 +759,7 @@ fn history_tabs_render_aligned_hash_column_and_hover_tooltip() {
         );
 
     let dir_ctx = make_ctx();
-    dir_ctx.style_mut(|s| s.interaction.tooltip_delay = 0.0);
+    dir_ctx.global_style_mut(|s| s.interaction.tooltip_delay = 0.0);
     let (out_dir, _) = render_pane(&dir_ctx, &mut state, true, vec![]);
     let mut d_texts = Vec::new();
     collect_text_rects(&out_dir.shapes, &mut d_texts);

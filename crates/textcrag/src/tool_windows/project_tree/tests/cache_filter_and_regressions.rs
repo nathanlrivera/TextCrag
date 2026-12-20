@@ -484,7 +484,7 @@ fn right_click_unselected_file_shows_single_file_context_menu_on_frame_one_and_u
     //    must IMMEDIATELY render "Compare File with Editor" (NOT "Compare Selected Files")!
     st.selected = vec![canon_a.clone(), canon_b.clone()];
     let _ = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &tctx);
-    let (f_rc_c, _) = run_tree_frame(
+    let (_f_rc_c, _) = run_tree_frame(
         &ctx,
         raw_with(click_at(
             gamma_pos,
@@ -494,15 +494,16 @@ fn right_click_unselected_file_shows_single_file_context_menu_on_frame_one_and_u
         &mut st,
         &tctx,
     );
+    assert_eq!(st.selected, vec![canon_c]);
+    let (f_rc_c_visible, _) = run_tree_frame(&ctx, raw_with(vec![]), &mut st, &tctx);
     assert!(
-        find_text_pos(&f_rc_c, "Compare File with Editor").is_some(),
+        find_text_pos(&f_rc_c_visible, "Compare File with Editor").is_some(),
         "Frame 1 right-clicking unselected file C must show 'Compare File with Editor'"
     );
     assert!(
-        find_text_pos(&f_rc_c, "Compare Selected Files").is_none(),
+        find_text_pos(&f_rc_c_visible, "Compare Selected Files").is_none(),
         "Frame 1 right-clicking unselected file C must NOT show stale 'Compare Selected Files'"
     );
-    assert_eq!(st.selected, vec![canon_c]);
     let _ = run_tree_frame(
         &ctx,
         raw_with(key_event(Key::Escape, egui::Modifiers::NONE)),

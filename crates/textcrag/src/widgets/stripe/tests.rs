@@ -86,13 +86,13 @@ fn vertical_stripe_buttons_render_hover_and_click() {
         let pal = ThemePalette::for_theme(theme, 15.0);
         for active in [false, true] {
             for left_side in [true, false] {
-                let out = ctx.run(
+                let out = crate::test_support::discard_textures(ctx.run_ui(
                     RawInput {
                         screen_rect: Some(screen),
                         ..Default::default()
                     },
-                    |ctx| {
-                        egui::CentralPanel::default().show(ctx, |ui| {
+                    |ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 for tw in all_tool_windows() {
                                     let badge = (tw == ToolWindowId::Find).then_some("12");
@@ -103,7 +103,7 @@ fn vertical_stripe_buttons_render_hover_and_click() {
                             });
                         });
                     },
-                );
+                ));
                 assert!(out.shapes.len() > 10);
             }
         }
@@ -114,14 +114,14 @@ fn vertical_stripe_buttons_render_hover_and_click() {
     let render_btn = |events: Vec<Event>| -> (bool, Pos2) {
         let mut v_clicked = false;
         let mut v_center = Pos2::ZERO;
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 events,
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let v_before = ui.cursor().min;
                     v_clicked = vertical_stripe_button(
                         ui,
@@ -135,7 +135,7 @@ fn vertical_stripe_buttons_render_hover_and_click() {
                     v_center = Pos2::new(v_before.x + 18.0, v_before.y + 18.0);
                 });
             },
-        );
+        ));
         (v_clicked, v_center)
     };
 

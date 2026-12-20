@@ -459,7 +459,7 @@ impl DiffTabState {
         );
 
         // Keyboard shortcuts for series navigation, Jump to Source, zoom, and animation play/pause.
-        if is_focused && allow_input && !ui.ctx().wants_keyboard_input() {
+        if is_focused && allow_input && !ui.ctx().egui_wants_keyboard_input() {
             let mut step_file: Option<isize> = None;
             let mut jump_src = false;
             let mut key_zoom: Option<f32> = None;
@@ -773,7 +773,7 @@ impl DiffTabState {
             ui,
             &DiffSidePaneCtx {
                 pane_rect: left_r,
-                id: Id::new(("img_diff_l", group_id, tab_id)),
+                id: Id::unique(("img_diff_l", group_id, tab_id)),
                 label: left_label,
                 empty_caption: "Not present (Added)",
                 allow_input,
@@ -795,7 +795,7 @@ impl DiffTabState {
             ui,
             &DiffSidePaneCtx {
                 pane_rect: right_r,
-                id: Id::new(("img_diff_r", group_id, tab_id)),
+                id: Id::unique(("img_diff_r", group_id, tab_id)),
                 label: right_label,
                 empty_caption: "Deleted",
                 allow_input,

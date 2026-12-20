@@ -31,24 +31,27 @@ fn git_log_and_history_toolbars_sync_buttons_tooltips_dispatch_and_disable() {
                   events: Vec<egui::Event>|
      -> (egui::FullOutput, GitLogAction) {
         let mut act = GitLogAction::default();
-        let out = ctx.run(raw_input_sized(width, 480.0, events), |c| {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE)
-                .show(c, |ui| {
-                    act = st.show_with_ctx(
-                        ui,
-                        &GitLogPaneContext {
-                            focused: true,
-                            modal_open,
-                            git_active,
-                            git_network_in_flight: in_flight,
-                            git_busy_note: None,
-                            keymap: &km,
-                            pal: &pal,
-                        },
-                    );
-                });
-        });
+        let out = crate::test_support::discard_textures(ctx.run_ui(
+            raw_input_sized(width, 480.0, events),
+            |ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        act = st.show_with_ctx(
+                            ui,
+                            &GitLogPaneContext {
+                                focused: true,
+                                modal_open,
+                                git_active,
+                                git_network_in_flight: in_flight,
+                                git_busy_note: None,
+                                keymap: &km,
+                                pal: &pal,
+                            },
+                        );
+                    });
+            },
+        ));
         (out, act)
     };
 
@@ -78,7 +81,29 @@ fn git_log_and_history_toolbars_sync_buttons_tooltips_dispatch_and_disable() {
         let pull_pos = Pos2::new(pull_cx, toolbar_y);
         let push_pos = Pos2::new(push_cx, toolbar_y);
 
-        // Verify shortcut-aware tooltips on hover (advancing time so egui tooltip delay fires).
+        // Verify shortcut-aware tooltips on hover using a dedicated context so local monotonic
+        // tooltip timestamps never jump ahead of `raw_input_sized`'s clock on `ctx`.
+        let ctx_tip = crate::theme::test_egui_ctx();
+        let mut warm = raw_input_sized(panel_w, 480.0, vec![]);
+        warm.time = Some(0.5);
+        let _ = crate::test_support::discard_textures(ctx_tip.run_ui(warm, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    let _ = st.show_with_ctx(
+                        ui,
+                        &GitLogPaneContext {
+                            focused: true,
+                            modal_open: false,
+                            git_active: true,
+                            git_network_in_flight: false,
+                            git_busy_note: None,
+                            keymap: &km,
+                            pal: &pal,
+                        },
+                    );
+                });
+        }));
         let mut time = 1.0_f64;
         for (pos, expected) in [
             (fetch_pos, format!("Fetch ({fetch_sc})")),
@@ -89,29 +114,33 @@ fn git_log_and_history_toolbars_sync_buttons_tooltips_dispatch_and_disable() {
             for ev in [
                 vec![egui::Event::PointerMoved(Pos2::new(1.0, 460.0))],
                 vec![egui::Event::PointerMoved(pos)],
-                vec![egui::Event::PointerMoved(pos)],
+                vec![],
+                vec![],
             ] {
                 time += 1.0;
                 let mut raw = raw_input_sized(panel_w, 480.0, ev);
                 raw.time = Some(time);
-                out_h = Some(ctx.run(raw, |c| {
-                    egui::CentralPanel::default()
-                        .frame(egui::Frame::NONE)
-                        .show(c, |ui| {
-                            let _ = st.show_with_ctx(
-                                ui,
-                                &GitLogPaneContext {
-                                    focused: true,
-                                    modal_open: false,
-                                    git_active: true,
-                                    git_network_in_flight: false,
-                                    git_busy_note: None,
-                                    keymap: &km,
-                                    pal: &pal,
-                                },
-                            );
-                        });
-                }));
+                out_h = Some(crate::test_support::discard_textures(ctx_tip.run_ui(
+                    raw,
+                    |ui| {
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE)
+                            .show(ui, |ui| {
+                                let _ = st.show_with_ctx(
+                                    ui,
+                                    &GitLogPaneContext {
+                                        focused: true,
+                                        modal_open: false,
+                                        git_active: true,
+                                        git_network_in_flight: false,
+                                        git_busy_note: None,
+                                        keymap: &km,
+                                        pal: &pal,
+                                    },
+                                );
+                            });
+                    },
+                )));
             }
             let out_h = out_h.unwrap();
             assert!(
@@ -259,24 +288,27 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
             let mut combo_rect = Rect::NOTHING;
             let mut combo_text = String::new();
             let mut row1_texts: Vec<String> = Vec::new();
-            let out = ctx.run(raw_input_sized(width, 480.0, vec![]), |c| {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show(c, |ui| {
-                        let _ = st.show_with_ctx(
-                            ui,
-                            &GitLogPaneContext {
-                                focused: true,
-                                modal_open: false,
-                                git_active: true,
-                                git_network_in_flight: false,
-                                git_busy_note: None,
-                                keymap: &km,
-                                pal: &pal,
-                            },
-                        );
-                    });
-            });
+            let out = crate::test_support::discard_textures(ctx.run_ui(
+                raw_input_sized(width, 480.0, vec![]),
+                |ui| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            let _ = st.show_with_ctx(
+                                ui,
+                                &GitLogPaneContext {
+                                    focused: true,
+                                    modal_open: false,
+                                    git_active: true,
+                                    git_network_in_flight: false,
+                                    git_busy_note: None,
+                                    keymap: &km,
+                                    pal: &pal,
+                                },
+                            );
+                        });
+                },
+            ));
             let fetch_left = width - 12.0 - action_w;
             let row1_bottom = 8.0 + btn_w + 1.0;
             fn walk_rects(
@@ -388,24 +420,27 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
         repeat: false,
         modifiers: egui::Modifiers::CTRL,
     }];
-    let _ = ctx.run(raw_input_sized(1000.0, 480.0, ctrl_d), |c| {
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
-            .show(c, |ui| {
-                act = st.show_with_ctx(
-                    ui,
-                    &GitLogPaneContext {
-                        focused: true,
-                        modal_open: false,
-                        git_active: true,
-                        git_network_in_flight: false,
-                        git_busy_note: None,
-                        keymap: &custom_km,
-                        pal: &pal,
-                    },
-                );
-            });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw_input_sized(1000.0, 480.0, ctrl_d),
+        |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    act = st.show_with_ctx(
+                        ui,
+                        &GitLogPaneContext {
+                            focused: true,
+                            modal_open: false,
+                            git_active: true,
+                            git_network_in_flight: false,
+                            git_busy_note: None,
+                            keymap: &custom_km,
+                            pal: &pal,
+                        },
+                    );
+                });
+        },
+    ));
     assert!(
         act.open_commit_file_diff.is_none(),
         "Remapped Ctrl+D -> GitFetch must not also emit open_commit_file_diff"
@@ -444,7 +479,7 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
         (egui::Key::Enter, egui::Modifiers::SHIFT),
     ] {
         let mut h_act = GitLogAction::default();
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             raw_input_sized(
                 1000.0,
                 480.0,
@@ -456,10 +491,10 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
                     modifiers,
                 }],
             ),
-            |c| {
+            |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(c, |ui| {
+                    .show(ui, |ui| {
                         h_act = st.show_with_ctx(
                             ui,
                             &GitLogPaneContext {
@@ -474,7 +509,7 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
                         );
                     });
             },
-        );
+        ));
         assert!(h_act.open_history_file_diff.is_none());
         assert!(h_act.open_history_commit_file_diff.is_none());
         assert!(h_act.open_commit_file_diff.is_none());
@@ -482,24 +517,27 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
 
     let btn_w = pal.m.row_h.max((pal.m.icon_sz + 12.0).round());
     let fetch_left_dir = 720.0 - 12.0 - action_toolbar_width(btn_w, 4.0);
-    let out_dir = ctx.run(raw_input_sized(720.0, 480.0, vec![]), |c| {
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
-            .show(c, |ui| {
-                let _ = st.show_with_ctx(
-                    ui,
-                    &GitLogPaneContext {
-                        focused: true,
-                        modal_open: false,
-                        git_active: true,
-                        git_network_in_flight: false,
-                        git_busy_note: None,
-                        keymap: &km,
-                        pal: &pal,
-                    },
-                );
-            });
-    });
+    let out_dir = crate::test_support::discard_textures(ctx.run_ui(
+        raw_input_sized(720.0, 480.0, vec![]),
+        |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    let _ = st.show_with_ctx(
+                        ui,
+                        &GitLogPaneContext {
+                            focused: true,
+                            modal_open: false,
+                            git_active: true,
+                            git_network_in_flight: false,
+                            git_busy_note: None,
+                            keymap: &km,
+                            pal: &pal,
+                        },
+                    );
+                });
+        },
+    ));
     let tb_top = (pal.m.tab_h - 2.0).clamp(24.0, 28.0) + 7.0;
     for cs in &out_dir.shapes {
         if let egui::Shape::Text(ts) = &cs.shape {
@@ -526,47 +564,12 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
             ..GitLogPaneState::default()
         };
         let mut act_24 = GitLogAction::default();
-        let out_log_24 = ctx_24.run(raw_input_sized(narrow_w, 600.0, vec![]), |c| {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE)
-                .show(c, |ui| {
-                    act_24 = st_24.show_with_ctx(
-                        ui,
-                        &GitLogPaneContext {
-                            focused: true,
-                            modal_open: false,
-                            git_active: true,
-                            git_network_in_flight: false,
-                            git_busy_note: None,
-                            keymap: &km,
-                            pal: &pal_24,
-                        },
-                    );
-                });
-        });
-        let act_btn_24 = model::fit_action_btn_w((narrow_w - 24.0).max(96.0), btn_24, 4.0);
-        for lbl in ["Search:", "Branch:", "User:", "Path:"] {
-            let r = crate::test_support::find_text_rect(&out_log_24, lbl)
-                .unwrap_or_else(|| panic!("w={narrow_w} 24pt: missing {lbl}"));
-            assert!(
-                r.min.y >= 8.0 + act_btn_24 && r.max.x <= narrow_w - 10.0,
-                "w={narrow_w} 24pt: {lbl} ({r:?}) clipped or overlapped stacked action row (h={act_btn_24})"
-            );
-        }
-        let right_24 = narrow_w - 12.0;
-        let fetch_cx_24 = right_24 - act_btn_24 - 4.0 - 1.0 - 4.0 - act_btn_24 * 2.5 - 8.0;
-        let fetch_cy_24 = 8.0 + act_btn_24 * 0.5;
-        assert!(fetch_cx_24 >= 12.0);
-        let _ = ctx_24.run(
-            raw_input_sized(
-                narrow_w,
-                600.0,
-                crate::test_support::click_at(Pos2::new(fetch_cx_24, fetch_cy_24)),
-            ),
-            |c| {
+        let out_log_24 = crate::test_support::discard_textures(ctx_24.run_ui(
+            raw_input_sized(narrow_w, 600.0, vec![]),
+            |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(c, |ui| {
+                    .show(ui, |ui| {
                         act_24 = st_24.show_with_ctx(
                             ui,
                             &GitLogPaneContext {
@@ -581,7 +584,45 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
                         );
                     });
             },
-        );
+        ));
+        let act_btn_24 = model::fit_action_btn_w((narrow_w - 24.0).max(96.0), btn_24, 4.0);
+        for lbl in ["Search:", "Branch:", "User:", "Path:"] {
+            let r = crate::test_support::find_text_rect(&out_log_24, lbl)
+                .unwrap_or_else(|| panic!("w={narrow_w} 24pt: missing {lbl}"));
+            assert!(
+                r.min.y >= 8.0 + act_btn_24 && r.max.x <= narrow_w - 10.0,
+                "w={narrow_w} 24pt: {lbl} ({r:?}) clipped or overlapped stacked action row (h={act_btn_24})"
+            );
+        }
+        let right_24 = narrow_w - 12.0;
+        let fetch_cx_24 = right_24 - act_btn_24 - 4.0 - 1.0 - 4.0 - act_btn_24 * 2.5 - 8.0;
+        let fetch_cy_24 = 8.0 + act_btn_24 * 0.5;
+        assert!(fetch_cx_24 >= 12.0);
+        let _ = crate::test_support::discard_textures(ctx_24.run_ui(
+            raw_input_sized(
+                narrow_w,
+                600.0,
+                crate::test_support::click_at(Pos2::new(fetch_cx_24, fetch_cy_24)),
+            ),
+            |ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        act_24 = st_24.show_with_ctx(
+                            ui,
+                            &GitLogPaneContext {
+                                focused: true,
+                                modal_open: false,
+                                git_active: true,
+                                git_network_in_flight: false,
+                                git_busy_note: None,
+                                keymap: &km,
+                                pal: &pal_24,
+                            },
+                        );
+                    });
+            },
+        ));
         assert!(
             act_24.fetch_requested,
             "w={narrow_w} 24pt: clicking Fetch in stacked action row must trigger fetch_requested"
@@ -592,24 +633,27 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
             "src".into(),
             HistoryTargetKind::Directory,
         );
-        let out_hist_24 = ctx_24.run(raw_input_sized(narrow_w, 600.0, vec![]), |c| {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE)
-                .show(c, |ui| {
-                    let _ = st_24.show_with_ctx(
-                        ui,
-                        &GitLogPaneContext {
-                            focused: true,
-                            modal_open: false,
-                            git_active: true,
-                            git_network_in_flight: false,
-                            git_busy_note: None,
-                            keymap: &km,
-                            pal: &pal_24,
-                        },
-                    );
-                });
-        });
+        let out_hist_24 = crate::test_support::discard_textures(ctx_24.run_ui(
+            raw_input_sized(narrow_w, 600.0, vec![]),
+            |ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        let _ = st_24.show_with_ctx(
+                            ui,
+                            &GitLogPaneContext {
+                                focused: true,
+                                modal_open: false,
+                                git_active: true,
+                                git_network_in_flight: false,
+                                git_busy_note: None,
+                                keymap: &km,
+                                pal: &pal_24,
+                            },
+                        );
+                    });
+            },
+        ));
         for lbl in ["src", "Branch:"] {
             let r = crate::test_support::find_text_rect(&out_hist_24, lbl)
                 .unwrap_or_else(|| panic!("History w={narrow_w} 24pt: missing {lbl}"));
@@ -659,24 +703,27 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
     };
     let run_dock = |c: &egui::Context, st: &mut GitLogPaneState, evs: Vec<egui::Event>| {
         let mut act = GitLogAction::default();
-        let out = c.run(raw_input_sized(220.0, 195.0, evs), |c| {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE)
-                .show(c, |ui| {
-                    act = st.show_with_ctx(
-                        ui,
-                        &GitLogPaneContext {
-                            focused: true,
-                            modal_open: false,
-                            git_active: true,
-                            git_network_in_flight: false,
-                            git_busy_note: None,
-                            keymap: &km,
-                            pal: &pal_24,
-                        },
-                    );
-                });
-        });
+        let out = crate::test_support::discard_textures(c.run_ui(
+            raw_input_sized(220.0, 195.0, evs),
+            |ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        act = st.show_with_ctx(
+                            ui,
+                            &GitLogPaneContext {
+                                focused: true,
+                                modal_open: false,
+                                git_active: true,
+                                git_network_in_flight: false,
+                                git_busy_note: None,
+                                keymap: &km,
+                                pal: &pal_24,
+                            },
+                        );
+                    });
+            },
+        ));
         (out, act)
     };
     let (out_d0, _) = run_dock(&ctx_dock, &mut st_dock, vec![]);
@@ -714,6 +761,8 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
                 egui::Event::MouseWheel {
                     unit: egui::MouseWheelUnit::Point,
                     delta: egui::vec2(0.0, -40.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
                     modifiers: egui::Modifiers::NONE,
                 },
             ],
@@ -772,7 +821,7 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
     let mut focused_fetch = false;
     let mut activated_fetch = false;
     for _ in 0..16 {
-        let out_tab = ctx_kb.run(
+        let out_tab = crate::test_support::discard_textures(ctx_kb.run_ui(
             raw_input_sized(
                 1000.0,
                 480.0,
@@ -784,10 +833,10 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
                     modifiers: egui::Modifiers::NONE,
                 }],
             ),
-            |c| {
+            |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
-                    .show(c, |ui| {
+                    .show(ui, |ui| {
                         let _ = st_kb.show_with_ctx(
                             ui,
                             &GitLogPaneContext {
@@ -802,7 +851,7 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
                         );
                     });
             },
-        );
+        ));
         if out_tab
             .shapes
             .iter()
@@ -810,7 +859,7 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
         {
             focused_fetch = true;
             let mut sp_act = GitLogAction::default();
-            let _ = ctx_kb.run(
+            let _ = crate::test_support::discard_textures(ctx_kb.run_ui(
                 raw_input_sized(
                     1000.0,
                     480.0,
@@ -822,10 +871,10 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
                         modifiers: egui::Modifiers::NONE,
                     }],
                 ),
-                |c| {
+                |ui| {
                     egui::CentralPanel::default()
                         .frame(egui::Frame::NONE)
-                        .show(c, |ui| {
+                        .show(ui, |ui| {
                             sp_act = st_kb.show_with_ctx(
                                 ui,
                                 &GitLogPaneContext {
@@ -840,7 +889,7 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
                             );
                         });
                 },
-            );
+            ));
             activated_fetch = sp_act.fetch_requested;
             break;
         }

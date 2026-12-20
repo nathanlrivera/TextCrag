@@ -39,13 +39,13 @@ fn paint_every_ui_icon_and_every_language_file_icon() {
 
     for theme in [ThemeKind::GraphiteSlate, ThemeKind::LimestoneLight] {
         let pal = ThemePalette::for_theme(theme, 15.0);
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let painter = ui.painter();
                     for (idx, &icon) in all_ui_icons().iter().enumerate() {
                         let x = 24.0 + (idx % 10) as f32 * 32.0;
@@ -59,7 +59,7 @@ fn paint_every_ui_icon_and_every_language_file_icon() {
                     }
                 });
             },
-        );
+        ));
         assert!(
             out.shapes.len() > 80,
             "Expected rich shapes painting all icons & file badges"
@@ -78,14 +78,14 @@ fn icon_button_with_and_without_label_hovers_and_clicks() {
         let mut b2 = false;
         let mut c1 = Pos2::ZERO;
         let mut c2 = Pos2::ZERO;
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 events,
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let p1 = ui.cursor().min;
                         b1 = icon_button(ui, UiIcon::Refresh, pal.text_primary, None, "", &pal);
@@ -104,7 +104,7 @@ fn icon_button_with_and_without_label_hovers_and_clicks() {
                     });
                 });
             },
-        );
+        ));
         (b1, b2, c1, c2)
     };
 
@@ -157,14 +157,14 @@ fn icon_button_enabled_suppresses_clicks_when_disabled_and_formats_git_sync_tool
     let render = |enabled: bool, events: Vec<Event>| -> (bool, Pos2) {
         let mut clicked = false;
         let mut center = Pos2::ZERO;
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 events,
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let origin = ui.cursor().min;
                     clicked = icon_button_enabled(
                         ui,
@@ -178,7 +178,7 @@ fn icon_button_enabled_suppresses_clicks_when_disabled_and_formats_git_sync_tool
                     center = origin + Vec2::new(12.0, 12.0);
                 });
             },
-        );
+        ));
         (clicked, center)
     };
 

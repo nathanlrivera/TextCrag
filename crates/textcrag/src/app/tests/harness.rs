@@ -31,7 +31,7 @@ pub(super) fn run_frame(
     app: &mut TextCragApp,
     raw: egui::RawInput,
 ) -> egui::FullOutput {
-    let (out, ()) = test_support::run_frame(ctx, raw, |c| app.render_frame(c));
+    let (out, ()) = test_support::run_frame_ui(ctx, raw, |ui| app.render_frame(ui));
     out
 }
 
@@ -39,6 +39,7 @@ pub(super) fn collect_text_rects(shape: &egui::Shape, out: &mut Vec<(String, Rec
     let clipped = egui::epaint::ClippedShape {
         clip_rect: Rect::EVERYTHING,
         shape: shape.clone(),
+        transform_after_tessellation: egui::emath::TSTransform::IDENTITY,
     };
     test_support::collect_text_rects(&[clipped], out);
 }
@@ -239,8 +240,10 @@ pub(super) fn send_key(
     h: f32,
 ) -> egui::FullOutput {
     let mut r = make_raw(w, h);
-    r.modifiers = modifiers;
-    r.events.push(test_support::key_ev(key, modifiers));
+    r.events = vec![
+        egui::Event::ModifiersChanged(modifiers),
+        test_support::key_ev(key, modifiers),
+    ];
     run_frame(ctx, app, r)
 }
 

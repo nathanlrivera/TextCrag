@@ -56,13 +56,13 @@ fn show_tab_bar_interactions_and_context_menu() {
     // Empty group returns early; active/inactive group states render cleanly
     let empty_group = TabGroup::new(99);
     for is_active_group in [true, false] {
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let _ = show_tab_bar(
                         ui,
                         &TabBarContext {
@@ -103,45 +103,49 @@ fn show_tab_bar_interactions_and_context_menu() {
                     );
                 });
             },
-        );
+        ));
     }
 
-    let run_bar =
-        |events: Vec<Event>, mods: Modifiers, g: &TabGroup| -> (TabBarAction, egui::FullOutput) {
-            let mut act = TabBarAction::default();
-            let out = ctx.run(
-                RawInput {
-                    screen_rect: Some(screen),
-                    modifiers: mods,
-                    events,
-                    ..Default::default()
-                },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        act = show_tab_bar(
-                            ui,
-                            &TabBarContext {
-                                group: g,
-                                is_active_group: true,
-                                is_top_left: true,
-                                is_top_right: true,
-                                show_dirty_asterisk: true,
-                                vfs: &vfs,
-                                image_cache: None,
-                                cached_languages: &HashMap::new(),
-                                diff_tabs: &diffs,
-                                merge_tabs: &merges,
-                                vcs_statuses: &vcs,
-                                git_workdir: None,
-                                keymap: None,
-                                pal: &pal,
-                            },
-                        );
-                    });
-                },
-            );
-            (act, out)
-        };
+    let run_bar = |mut events: Vec<Event>,
+                   mods: Modifiers,
+                   g: &TabGroup|
+     -> (TabBarAction, egui::FullOutput) {
+        let mut act = TabBarAction::default();
+        if mods != Modifiers::NONE || !events.is_empty() {
+            events.insert(0, Event::ModifiersChanged(mods));
+        }
+        let out = crate::test_support::discard_textures(ctx.run_ui(
+            RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    act = show_tab_bar(
+                        ui,
+                        &TabBarContext {
+                            group: g,
+                            is_active_group: true,
+                            is_top_left: true,
+                            is_top_right: true,
+                            show_dirty_asterisk: true,
+                            vfs: &vfs,
+                            image_cache: None,
+                            cached_languages: &HashMap::new(),
+                            diff_tabs: &diffs,
+                            merge_tabs: &merges,
+                            vcs_statuses: &vcs,
+                            git_workdir: None,
+                            keymap: None,
+                            pal: &pal,
+                        },
+                    );
+                });
+            },
+        ));
+        (act, out)
+    };
 
     // Prime layout and find tab positions
     let (_, out0) = run_bar(vec![], Modifiers::NONE, &group);
@@ -252,6 +256,7 @@ fn show_tab_bar_interactions_and_context_menu() {
             check(&act),
             "Clicking '{label}' did not set expected TabBarAction"
         );
+        let _ = run_bar(vec![], Modifiers::NONE, &group);
     }
 
     // Right-click Diff tab -> hides buffer-only Compare rows
@@ -303,13 +308,13 @@ fn show_tab_bar_clean_merge_stale_merge_and_drag_reorder_lifecycle() {
 
     for (active_idx, is_active_group) in [(0, true), (1, true), (1, false)] {
         mg_group.active_index = active_idx;
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let _ = show_tab_bar(
                         ui,
                         &TabBarContext {
@@ -331,7 +336,7 @@ fn show_tab_bar_clean_merge_stale_merge_and_drag_reorder_lifecycle() {
                     );
                 });
             },
-        );
+        ));
         assert!(
             find_text_rect(&out.shapes, "Merge: clean_merge.rs").is_some(),
             "resolved clean merge tab should render without asterisk"
@@ -349,15 +354,15 @@ fn show_tab_bar_clean_merge_stale_merge_and_drag_reorder_lifecycle() {
     let mut run_bar = |events: Vec<Event>, g: &TabGroup| -> (TabBarAction, egui::FullOutput) {
         t += 0.05;
         let mut act = TabBarAction::default();
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 time: Some(t),
                 events,
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     act = show_tab_bar(
                         ui,
                         &TabBarContext {
@@ -379,7 +384,7 @@ fn show_tab_bar_clean_merge_stale_merge_and_drag_reorder_lifecycle() {
                     );
                 });
             },
-        );
+        ));
         (act, out)
     };
 
@@ -487,7 +492,7 @@ fn show_tab_bar_clean_merge_stale_merge_and_drag_reorder_lifecycle() {
     let (act_shrunk, _) = run_bar(vec![Event::PointerMoved(r_alpha.center())], &shrunk);
     assert_eq!(act_shrunk.reorder_tab, None);
     assert_eq!(
-        ctx.data(|d| d.get_temp::<usize>(egui::Id::new(("tab_drag", 51_u64)))),
+        ctx.data(|d| d.get_temp::<usize>(egui::Id::unique(("tab_drag", 51_u64)))),
         None
     );
     let _ = run_bar(
@@ -519,13 +524,13 @@ fn tab_strip_scrolls_newly_activated_tab_into_view() {
     group.active_index = 0;
 
     let run_strip = |g: &TabGroup| -> egui::FullOutput {
-        ctx.run(
+        crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(narrow),
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let _ = show_tab_bar(
                         ui,
                         &TabBarContext {
@@ -547,7 +552,7 @@ fn tab_strip_scrolls_newly_activated_tab_into_view() {
                     );
                 });
             },
-        )
+        ))
     };
 
     // Frame 1: tab 0 active -> tab 0 is visible on screen
@@ -589,8 +594,8 @@ fn tab_context_menu_omits_hardcoded_ctrl_f4() {
     group.open_or_focus(b1, 1, 10, &vfs, &diffs, &merges);
 
     let run = |events: Vec<Event>| {
-        crate::test_support::run_frame(&ctx, crate::test_support::raw_input(events), |ctx| {
-            egui::TopBottomPanel::top("tab_ctx_no_hardcoded_sc").show(ctx, |ui| {
+        crate::test_support::run_frame_ui(&ctx, crate::test_support::raw_input(events), |ui| {
+            egui::Panel::top("tab_ctx_no_hardcoded_sc").show(ui, |ui| {
                 let _ = show_tab_bar(
                     ui,
                     &TabBarContext {
@@ -648,13 +653,13 @@ fn tab_bar_high_contrast_keeps_close_visible_hover_no_flicker_and_non_top_left_c
 
     // 1. High Contrast keeps BOTH dirty dot and close `×` strokes visible on dirty tabs
     let hc_pal = ThemePalette::for_theme(ThemeKind::HighContrast, 14.0);
-    let hc_out = ctx.run(
+    let hc_out = crate::test_support::discard_textures(ctx.run_ui(
         RawInput {
             screen_rect: Some(screen),
             ..Default::default()
         },
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = show_tab_bar(
                     ui,
                     &TabBarContext {
@@ -676,7 +681,7 @@ fn tab_bar_high_contrast_keeps_close_visible_hover_no_flicker_and_non_top_left_c
                 );
             });
         },
-    );
+    ));
     let dirty_rect = find_text_rect(&hc_out.shapes, "dirty.rs").expect("dirty.rs tab");
     let mut found_dot = false;
     let mut close_diagonals = 0usize;
@@ -733,13 +738,13 @@ fn tab_bar_high_contrast_keeps_close_visible_hover_no_flicker_and_non_top_left_c
     // 2. Hovering close `×` on an inactive tab preserves tab_hover background (no flicker)
     //    AND `is_top_left: false` omits nw corner radius on tab 0.
     let dark_pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 14.0);
-    let prime_out = ctx.run(
+    let prime_out = crate::test_support::discard_textures(ctx.run_ui(
         RawInput {
             screen_rect: Some(screen),
             ..Default::default()
         },
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = show_tab_bar(
                     ui,
                     &TabBarContext {
@@ -761,7 +766,7 @@ fn tab_bar_high_contrast_keeps_close_visible_hover_no_flicker_and_non_top_left_c
                 );
             });
         },
-    );
+    ));
     let other_rect = find_text_rect(&prime_out.shapes, "other.rs").expect("other.rs tab");
     let icon_sz = dark_pal.m.icon_sz;
     let close_sz = (icon_sz + 2.0).round();
@@ -772,14 +777,14 @@ fn tab_bar_high_contrast_keeps_close_visible_hover_no_flicker_and_non_top_left_c
         other_rect.center().y,
     );
 
-    let hover_out = ctx.run(
+    let hover_out = crate::test_support::discard_textures(ctx.run_ui(
         RawInput {
             screen_rect: Some(screen),
             events: vec![Event::PointerMoved(close_pos)],
             ..Default::default()
         },
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = show_tab_bar(
                     ui,
                     &TabBarContext {
@@ -801,7 +806,7 @@ fn tab_bar_high_contrast_keeps_close_visible_hover_no_flicker_and_non_top_left_c
                 );
             });
         },
-    );
+    ));
 
     let mut saw_tab_hover = false;
     let mut tab0_has_nw_radius = false;
@@ -920,8 +925,8 @@ fn tab_context_menu_displays_live_keymap_shortcut_platform_close_others_and_corn
     group.open_or_focus(b1, 1, 10, &vfs, &diffs, &merges);
 
     let run = |events: Vec<Event>| {
-        crate::test_support::run_frame(&ctx, crate::test_support::raw_input(events), |ctx| {
-            egui::TopBottomPanel::top("tab_ctx_live_sc").show(ctx, |ui| {
+        crate::test_support::run_frame_ui(&ctx, crate::test_support::raw_input(events), |ui| {
+            egui::Panel::top("tab_ctx_live_sc").show(ui, |ui| {
                 let _ = show_tab_bar(
                     ui,
                     &TabBarContext {
@@ -1001,14 +1006,14 @@ fn tab_context_menu_shows_git_history_only_for_in_repo_file_tabs() {
 
     let run = |events: Vec<Event>| -> (TabBarAction, egui::FullOutput) {
         let mut act = TabBarAction::default();
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 events,
                 ..Default::default()
             },
-            |c| {
-                egui::CentralPanel::default().show(c, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     act = show_tab_bar(
                         ui,
                         &TabBarContext {
@@ -1030,7 +1035,7 @@ fn tab_context_menu_shows_git_history_only_for_in_repo_file_tabs() {
                     );
                 });
             },
-        );
+        ));
         (act, out)
     };
 

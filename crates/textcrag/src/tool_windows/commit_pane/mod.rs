@@ -134,7 +134,7 @@ impl CommitPaneState {
         if ctx.focused
             && !ctx.modal_open
             && !crate::theme::background_blocked_by_modal(ui)
-            && !ui.ctx().wants_keyboard_input()
+            && !ui.ctx().egui_wants_keyboard_input()
             && !crate::theme::any_overlay_menu_or_popup_open(ui.ctx())
             && !self.model.files.is_empty()
         {
@@ -610,7 +610,7 @@ impl CommitPaneState {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.menu_button("History", |ui| {
                                 if modal_open {
-                                    ui.close_menu();
+                                    ui.close();
                                     return;
                                 }
                                 if let Some((oid, head_msg)) = &self.model.head_commit {
@@ -618,7 +618,7 @@ impl CommitPaneState {
                                     let lbl = format!("HEAD ({oid}): {first}");
                                     if menu_row(ui, None, &lbl, "", pal) {
                                         self.model.message = head_msg.clone();
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                     if !self.model.message_history.is_empty() {
                                         menu_separator(ui, pal);
@@ -628,11 +628,10 @@ impl CommitPaneState {
                                     let first = msg.lines().next().unwrap_or(msg);
                                     if menu_row(ui, None, first, "", pal) {
                                         self.model.message = msg.clone();
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                 }
                             });
-                            crate::theme::track_dropdown_menu_bar(ui);
                         });
                     }
                 });
@@ -644,7 +643,7 @@ impl CommitPaneState {
                     (false, Some(sc)) => format!("Commit Message... ({sc} to commit)"),
                     (false, None) => "Commit Message...".to_string(),
                 };
-                let msg_id = ui.id().with("commit_msg_edit");
+                let msg_id = ui.scope_id().with("commit_msg_edit");
                 if modal_open {
                     ui.ctx().memory_mut(|m| {
                         if m.has_focus(msg_id) {
@@ -660,7 +659,7 @@ impl CommitPaneState {
                 if !modal_open
                     && !overlay_open
                     && self.model.can_commit()
-                    && (msg_has_focus || (focused && !ui.ctx().wants_keyboard_input()))
+                    && (msg_has_focus || (focused && !ui.ctx().egui_wants_keyboard_input()))
                 {
                     ctrl_enter_commit = ui.ctx().input_mut(|i| {
                         let mut found = false;
@@ -691,7 +690,7 @@ impl CommitPaneState {
                     && self.model.can_commit()
                     && (msg_has_focus
                         || te_resp.has_focus()
-                        || (focused && !ui.ctx().wants_keyboard_input()))
+                        || (focused && !ui.ctx().egui_wants_keyboard_input()))
                 {
                     let post_hit = ui.ctx().input_mut(|i| {
                         let mut found = false;
@@ -1014,7 +1013,7 @@ impl CommitPaneState {
             );
             let row_resp = ui.interact(
                 main_r,
-                ui.id().with(("commit_file_row", &f.rel_path)),
+                ui.scope_id().with(("commit_file_row", &f.rel_path)),
                 Sense::click(),
             );
 
@@ -1192,29 +1191,29 @@ impl CommitPaneState {
 
             row_resp.context_menu(|ui| {
                 if ctx.modal_open {
-                    ui.close_menu();
+                    ui.close();
                     return;
                 }
                 let diff_sc = ctx.keymap.shortcut_label(ActionId::CompareFiles);
                 if menu_row(ui, None, "Show Diff", &diff_sc, pal) {
                     outcome.open_diff = Some(f.clone());
-                    ui.close_menu();
+                    ui.close();
                 }
                 if f.status == FileVcsStatus::Conflicted
                     && menu_row(ui, None, "Resolve Conflicts (3-Way Merge)...", "", pal)
                 {
                     outcome.resolve_conflict = Some(f.rel_path.clone());
-                    ui.close_menu();
+                    ui.close();
                 }
                 if menu_row(ui, None, "Open in Editor", "", pal) {
                     outcome.open_file = Some(f.abs_path.clone());
-                    ui.close_menu();
+                    ui.close();
                 }
                 if f.status != FileVcsStatus::Untracked {
                     menu_separator(ui, pal);
                     if menu_row(ui, None, "Revert File", "", pal) {
                         outcome.rollback_file = Some(f.clone());
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
             });

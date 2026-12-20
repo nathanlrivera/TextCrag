@@ -98,7 +98,7 @@ impl ImageTextureCache {
             return Some(handle.clone());
         }
         let color_img = asset.frame_image(idx)?;
-        let frame_bytes = color_img.pixels.len().saturating_mul(4);
+        let frame_bytes = color_img.pixels().len().saturating_mul(4);
         if self.frames.len() >= MAX_GPU_ANIM_CACHE_FRAMES
             || (!self.frames.is_empty()
                 && self.total_bytes.saturating_add(frame_bytes) > MAX_GPU_ANIM_CACHE_BYTES)
@@ -142,16 +142,13 @@ fn ensure_checkerboard_texture(ctx: &egui::Context, pal: &ThemePalette) -> Textu
             Color32::from_rgb(0x25, 0x28, 0x2D),
         )
     };
-    let cache_id = Id::new("textcrag_img_checker_tex");
+    let cache_id = Id::unique("textcrag_img_checker_tex");
     if let Some(cached) = ctx.data(|d| d.get_temp::<CachedCheckerTexture>(cache_id)) {
         if cached.light == light && cached.dark == dark {
             return cached.handle;
         }
     }
-    let img = ColorImage {
-        size: [2, 2],
-        pixels: vec![light, dark, dark, light],
-    };
+    let img = ColorImage::new([2, 2], vec![light, dark, dark, light]);
     let handle = ctx.load_texture("textcrag_checkerboard", img, TextureOptions::NEAREST_REPEAT);
     ctx.data_mut(|d| {
         d.insert_temp(
@@ -431,8 +428,19 @@ pub(crate) fn paint_image_canvas_pane(
         // Mouse-wheel / trackpad zoom & pan when hovering canvas.
         if resp.hovered() {
             let (raw_scroll, zoom_delta, modifiers, hover_pos) = ui.ctx().input(|i| {
+                let raw_wheel = i.events.iter().fold(Vec2::ZERO, |acc, ev| match ev {
+                    egui::Event::MouseWheel { unit, delta, .. } => {
+                        let scale = match unit {
+                            egui::MouseWheelUnit::Point => 1.0,
+                            egui::MouseWheelUnit::Line => 40.0,
+                            egui::MouseWheelUnit::Page => canvas_rect.height().max(1.0),
+                        };
+                        acc + *delta * scale
+                    }
+                    _ => acc,
+                });
                 (
-                    i.raw_scroll_delta,
+                    raw_wheel,
                     i.zoom_delta(),
                     i.modifiers,
                     i.pointer.hover_pos(),
@@ -553,7 +561,7 @@ pub(crate) fn show_image_viewer(
     }
 
     // Keyboard zoom/reset shortcuts when this image viewer has focus and no text input is active.
-    if ctx_data.is_focused && ctx_data.allow_input && !ui.ctx().wants_keyboard_input() {
+    if ctx_data.is_focused && ctx_data.allow_input && !ui.ctx().egui_wants_keyboard_input() {
         if let Some(asset) = ready_asset {
             let nat_w = asset.natural_width.max(1) as f32;
             let nat_h = asset.natural_height.max(1) as f32;

@@ -49,12 +49,12 @@ fn startup_reopens_last_project_and_restores_maximized_window_state() {
         ));
         inp
     };
-    let out_frame1 = ctx.run(
+    let out_frame1 = test_support::discard_textures(ctx.run_ui(
         make_vp_input(1440.0, 860.0, Some(false), Some(false)),
-        |ctx| {
-            app.render_frame(ctx);
+        |ui| {
+            app.render_frame(ui);
         },
-    );
+    ));
     let cmds = &out_frame1
         .viewport_output
         .get(&egui::ViewportId::ROOT)
@@ -71,19 +71,22 @@ fn startup_reopens_last_project_and_restores_maximized_window_state() {
 
     // Finish settle frames, then settle as maximized
     for _ in 0..6 {
-        let _ = ctx.run(
+        let _ = test_support::discard_textures(ctx.run_ui(
             make_vp_input(1920.0, 1040.0, Some(true), Some(false)),
-            |ctx| {
-                app.render_frame(ctx);
+            |ui| {
+                app.render_frame(ui);
             },
-        );
+        ));
     }
     assert!(app.cfg.window_maximized);
 
     // 3. Minimizing a maximized window (e.g. taskbar close) must preserve window_maximized = true
-    let _ = ctx.run(make_vp_input(160.0, 28.0, Some(false), Some(true)), |ctx| {
-        app.render_frame(ctx);
-    });
+    let _ = test_support::discard_textures(ctx.run_ui(
+        make_vp_input(160.0, 28.0, Some(false), Some(true)),
+        |ui| {
+            app.render_frame(ui);
+        },
+    ));
     assert!(
         app.cfg.window_maximized,
         "Minimized frame must not overwrite window_maximized"
@@ -92,12 +95,12 @@ fn startup_reopens_last_project_and_restores_maximized_window_state() {
     assert_eq!(app.cfg.window_height, 860.0);
 
     // 4. Restoring (unmaximizing) updates window_maximized = false and records normal window size
-    let _ = ctx.run(
+    let _ = test_support::discard_textures(ctx.run_ui(
         make_vp_input(1520.0, 880.0, Some(false), Some(false)),
-        |ctx| {
-            app.render_frame(ctx);
+        |ui| {
+            app.render_frame(ui);
         },
-    );
+    ));
     assert!(!app.cfg.window_maximized);
     assert_eq!(app.cfg.window_width, 1520.0);
     assert_eq!(app.cfg.window_height, 880.0);
@@ -689,7 +692,7 @@ fn cli_diff_and_merge_ephemeral_mode_preserves_disk_config_and_session() {
     diff_app.runtime.test_persistence_dir = Some(persist_dir.clone());
     diff_app.runtime.last_session_save =
         std::time::Instant::now() - std::time::Duration::from_secs(30);
-    let _ = ctx.run(
+    let _ = test_support::discard_textures(ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -697,8 +700,8 @@ fn cli_diff_and_merge_ephemeral_mode_preserves_disk_config_and_session() {
             )),
             ..Default::default()
         },
-        |ctx| diff_app.render_frame(ctx),
-    );
+        |ui| diff_app.render_frame(ui),
+    ));
     diff_app.on_exit(None);
     assert_eq!(std::fs::read(&cfg_path).unwrap(), orig_cfg_bytes);
     assert_eq!(std::fs::read(&session_path).unwrap(), orig_session_bytes);
@@ -719,7 +722,7 @@ fn cli_diff_and_merge_ephemeral_mode_preserves_disk_config_and_session() {
     merge_app.runtime.test_persistence_dir = Some(persist_dir.clone());
     merge_app.runtime.last_session_save =
         std::time::Instant::now() - std::time::Duration::from_secs(30);
-    let _ = ctx.run(
+    let _ = test_support::discard_textures(ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -727,8 +730,8 @@ fn cli_diff_and_merge_ephemeral_mode_preserves_disk_config_and_session() {
             )),
             ..Default::default()
         },
-        |ctx| merge_app.render_frame(ctx),
-    );
+        |ui| merge_app.render_frame(ui),
+    ));
     merge_app.on_exit(None);
     assert_eq!(std::fs::read(&cfg_path).unwrap(), orig_cfg_bytes);
     assert_eq!(std::fs::read(&session_path).unwrap(), orig_session_bytes);

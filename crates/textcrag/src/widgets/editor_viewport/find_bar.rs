@@ -203,7 +203,7 @@ fn tooltip_with_shortcut(base: &str, keymap: &KeymapRegistry, action: ActionId) 
 
 pub(super) fn render_find_replace_overlay(
     ui: &mut Ui,
-    id_salt: &impl std::hash::Hash,
+    id_salt: &(impl std::hash::Hash + std::fmt::Debug),
     text_rect: Rect,
     buf: &mut TextBuffer,
     view: &mut EditorViewState,
@@ -227,7 +227,7 @@ pub(super) fn render_find_replace_overlay(
         text_rect.min.y + 10.0,
     );
 
-    let area_id = ui.id().with((id_salt, "find_overlay_card"));
+    let area_id = ui.scope_id().with((id_salt, "find_overlay_card"));
     let card_radius = (pal.control_radius + 2).min(pal.popup_radius);
     let area_resp = egui::Area::new(area_id)
         .order(egui::Order::Middle)
@@ -265,7 +265,7 @@ pub(super) fn render_find_replace_overlay(
                         {
                             view.find_bar.replace_mode = !view.find_bar.replace_mode;
                         }
-                        let q_id = ui.id().with((id_salt, "find_bar_query"));
+                        let q_id = ui.scope_id().with((id_salt, "find_bar_query"));
                         if !allow_controls {
                             ui.ctx().memory_mut(|m| {
                                 if m.has_focus(q_id) {
@@ -358,7 +358,7 @@ pub(super) fn render_find_replace_overlay(
                         // Compact LexicalContextFilter popup button
                         let filter_active =
                             view.find_bar.opts.context_filter != LexicalContextFilter::Anywhere;
-                        let filter_popup_id = ui.id().with("find_ctx_filter_popup");
+                        let filter_popup_id = ui.scope_id().with("find_ctx_filter_popup");
                         let filter_btn = compact_button(
                             ui,
                             short_filter_label(view.find_bar.opts.context_filter),
@@ -369,17 +369,20 @@ pub(super) fn render_find_replace_overlay(
                             "Lexical Context: {}",
                             view.find_bar.opts.context_filter.label()
                         ));
-                        if filter_btn.clicked() && allow_controls {
-                            ui.memory_mut(|m| m.toggle_popup(filter_popup_id));
-                        }
-                        egui::popup_below_widget(
-                            ui,
-                            filter_popup_id,
-                            &filter_btn,
-                            egui::PopupCloseBehavior::CloseOnClickOutside,
-                            |ui| {
+                        let filter_toggle_cmd =
+                            (filter_btn.clicked() && allow_controls).then(|| {
+                                egui::SetOpenCommand::Bool(!egui::Popup::is_id_open(
+                                    ui.ctx(),
+                                    filter_popup_id,
+                                ))
+                            });
+                        egui::Popup::from_response(&filter_btn)
+                            .id(filter_popup_id)
+                            .open_memory(filter_toggle_cmd)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show(|ui| {
                                 if !allow_controls {
-                                    ui.memory_mut(egui::Memory::close_popup);
+                                    egui::Popup::close_id(ui.ctx(), filter_popup_id);
                                     return;
                                 }
                                 ui.set_min_width(160.0 * pal.m.scale);
@@ -394,11 +397,10 @@ pub(super) fn render_find_replace_overlay(
                                     {
                                         view.find_bar.opts.context_filter = *cf;
                                         changed = true;
-                                        ui.memory_mut(egui::Memory::close_popup);
+                                        egui::Popup::close_id(ui.ctx(), filter_popup_id);
                                     }
                                 }
-                            },
-                        );
+                            });
 
                         if changed {
                             view.find_bar.recompute(buf, Some(ctx_data.snap));
@@ -501,7 +503,7 @@ pub(super) fn render_find_replace_overlay(
                                 egui::vec2(toggle_slot_w, pal.m.row_h),
                                 Sense::hover(),
                             );
-                            let r_id = ui.id().with((id_salt, "find_bar_replace"));
+                            let r_id = ui.scope_id().with((id_salt, "find_bar_replace"));
                             if !allow_controls {
                                 ui.ctx().memory_mut(|m| {
                                     if m.has_focus(r_id) {

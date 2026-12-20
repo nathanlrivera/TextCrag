@@ -624,49 +624,11 @@ pub(crate) fn paint_list_row_bg(
 const DEFERRED_MODAL_SCRIM_PASS_KEY: &str = "textcrag_deferred_modal_scrim_pass";
 const FRAME_MODAL_SCRIM_LAYER_KEY: &str = "textcrag_frame_modal_scrim_layer";
 const APP_MODAL_OPEN_PASS_KEY: &str = "textcrag_app_modal_open_pass";
-const EGUI_CONTEXT_MENU_ID: &str = "__egui::context_menu";
-const OPEN_DROPDOWN_BAR_IDS_KEY: &str = "textcrag_open_dropdown_bar_ids";
 const OVERLAY_OPEN_AT_FRAME_START_KEY: &str = "textcrag_overlay_open_at_frame_start";
 
-fn bar_open_menu_layer(ctx: &egui::Context, bar_id: egui::Id) -> Option<egui::LayerId> {
-    ctx.data(|d| {
-        d.get_temp::<egui::menu::BarState>(bar_id)
-            .and_then(|state| {
-                state
-                    .as_ref()
-                    .map(|root| egui::LayerId::new(egui::Order::Foreground, root.id.with("__menu")))
-            })
-    })
-}
-
-fn any_tracked_dropdown_open(ctx: &egui::Context) -> bool {
-    let tracked = ctx
-        .data(|d| d.get_temp::<Vec<egui::Id>>(egui::Id::new(OPEN_DROPDOWN_BAR_IDS_KEY)))
-        .unwrap_or_default();
-    tracked
-        .into_iter()
-        .any(|bar_id| bar_open_menu_layer(ctx, bar_id).is_some())
-}
-
-/// Immediately clears any open `egui` context menu and any tracked background dropdown menu
-/// (including orphaned menus whose owning widget is no longer mounted).
+/// Immediately closes any open `egui` popup, context menu, or dropdown menu.
 pub(crate) fn close_open_context_and_dropdown_menus(ctx: &egui::Context) {
-    let tracked = ctx
-        .data(|d| d.get_temp::<Vec<egui::Id>>(egui::Id::new(OPEN_DROPDOWN_BAR_IDS_KEY)))
-        .unwrap_or_default();
-    ctx.data_mut(|d| {
-        d.insert_temp(
-            egui::Id::new(EGUI_CONTEXT_MENU_ID),
-            egui::menu::BarState::default(),
-        );
-        for bar_id in tracked {
-            d.insert_temp(bar_id, egui::menu::BarState::default());
-        }
-        d.insert_temp(
-            egui::Id::new(OPEN_DROPDOWN_BAR_IDS_KEY),
-            Vec::<egui::Id>::new(),
-        );
-    });
+    egui::Popup::close_all(ctx);
 }
 
 /// Surrenders any active `egui` widget focus and stops IME text input.
@@ -685,21 +647,19 @@ pub(crate) fn clear_egui_focus(ctx: &egui::Context) {
 /// on this pass for Frame-1 background click/popup isolation.
 pub(crate) fn begin_app_modal_layer_frame(ctx: &egui::Context, modal_open_at_start: bool) {
     let pass = ctx.cumulative_pass_nr();
-    let overlay_open_at_start = ctx.memory(egui::Memory::any_popup_open)
-        || ctx.is_context_menu_open()
-        || any_tracked_dropdown_open(ctx);
+    let overlay_open_at_start = egui::Popup::is_any_open(ctx);
     ctx.data_mut(|d| {
-        d.insert_temp(egui::Id::new(DEFERRED_MODAL_SCRIM_PASS_KEY), pass);
+        d.insert_temp(egui::Id::unique(DEFERRED_MODAL_SCRIM_PASS_KEY), pass);
         d.insert_temp(
-            egui::Id::new(APP_MODAL_OPEN_PASS_KEY),
+            egui::Id::unique(APP_MODAL_OPEN_PASS_KEY),
             (pass, modal_open_at_start),
         );
         d.insert_temp(
-            egui::Id::new(OVERLAY_OPEN_AT_FRAME_START_KEY),
+            egui::Id::unique(OVERLAY_OPEN_AT_FRAME_START_KEY),
             (pass, overlay_open_at_start),
         );
         d.insert_temp(
-            egui::Id::new(FRAME_MODAL_SCRIM_LAYER_KEY),
+            egui::Id::unique(FRAME_MODAL_SCRIM_LAYER_KEY),
             None::<(u64, egui::LayerId)>,
         );
     });
@@ -710,7 +670,7 @@ pub(crate) fn begin_app_modal_layer_frame(ctx: &egui::Context, modal_open_at_sta
 pub(crate) fn mark_app_modal_open_this_pass(ctx: &egui::Context) {
     let pass = ctx.cumulative_pass_nr();
     ctx.data_mut(|d| {
-        d.insert_temp(egui::Id::new(APP_MODAL_OPEN_PASS_KEY), (pass, true));
+        d.insert_temp(egui::Id::unique(APP_MODAL_OPEN_PASS_KEY), (pass, true));
     });
 }
 
@@ -718,7 +678,7 @@ pub(crate) fn mark_app_modal_open_this_pass(ctx: &egui::Context) {
 /// before `top_modal_layer` activates and after a modal opens mid-frame).
 pub(crate) fn app_modal_open_this_pass(ctx: &egui::Context) -> bool {
     let pass = ctx.cumulative_pass_nr();
-    ctx.data(|d| d.get_temp::<(u64, bool)>(egui::Id::new(APP_MODAL_OPEN_PASS_KEY)))
+    ctx.data(|d| d.get_temp::<(u64, bool)>(egui::Id::unique(APP_MODAL_OPEN_PASS_KEY)))
         .is_some_and(|(recorded_pass, open)| recorded_pass == pass && open)
 }
 
@@ -729,42 +689,17 @@ pub(crate) fn background_blocked_by_modal(ui: &egui::Ui) -> bool {
     app_modal_open_this_pass(ui.ctx()) && ui.layer_id().order < egui::Order::Foreground
 }
 
-/// Updates tracked non-modal dropdown menu bar state from `egui::menu::BarState` right after a
-/// `menu_button` / `menu_custom_button` finishes rendering (so clicking an item that calls
-/// `ui.close_menu()` immediately untracks it, while an open menu is visible to every keyboard
-/// handler on subsequent passes regardless of render order).
-pub(crate) fn track_dropdown_menu_bar(ui: &egui::Ui) {
-    let bar_id = ui.id();
-    let is_open = bar_open_menu_layer(ui.ctx(), bar_id).is_some();
-    ui.ctx().data_mut(|d| {
-        let mut bars = d
-            .get_temp::<Vec<egui::Id>>(egui::Id::new(OPEN_DROPDOWN_BAR_IDS_KEY))
-            .unwrap_or_default();
-        if is_open {
-            if !bars.contains(&bar_id) {
-                bars.push(bar_id);
-            }
-        } else {
-            bars.retain(|&id| id != bar_id);
-        }
-        d.insert_temp(egui::Id::new(OPEN_DROPDOWN_BAR_IDS_KEY), bars);
-    });
-}
-
-/// Returns `true` when any `egui` popup (`ComboBox` / `popup_below_widget`), context menu, or
-/// tracked non-modal dropdown menu is currently open — or was open at the start of this pass and
-/// is being dismissed by `Escape` on this pass — so background keyboard handlers and shortcuts
-/// never mutate buffers or cascade `Escape` underneath an open overlay.
+/// Returns `true` when any `egui` popup (`ComboBox` / `Popup`), context menu, or dropdown menu is
+/// currently open — or was open at the start of this pass and is being dismissed by `Escape` on
+/// this pass — so background keyboard handlers and shortcuts never mutate buffers or cascade
+/// `Escape` underneath an open overlay.
 pub(crate) fn any_overlay_menu_or_popup_open(ctx: &egui::Context) -> bool {
-    if ctx.memory(egui::Memory::any_popup_open)
-        || ctx.is_context_menu_open()
-        || any_tracked_dropdown_open(ctx)
-    {
+    if egui::Popup::is_any_open(ctx) {
         return true;
     }
     let pass = ctx.cumulative_pass_nr();
     let overlay_at_start = ctx
-        .data(|d| d.get_temp::<(u64, bool)>(egui::Id::new(OVERLAY_OPEN_AT_FRAME_START_KEY)))
+        .data(|d| d.get_temp::<(u64, bool)>(egui::Id::unique(OVERLAY_OPEN_AT_FRAME_START_KEY)))
         .is_some_and(|(recorded_pass, open)| recorded_pass == pass && open);
     overlay_at_start && ctx.input(|i| i.key_pressed(egui::Key::Escape))
 }
@@ -780,7 +715,9 @@ pub(crate) fn finish_app_modal_layer_frame(
     let pass = ctx.cumulative_pass_nr();
     let scrim_this_pass = ctx
         .data(|d| {
-            d.get_temp::<Option<(u64, egui::LayerId)>>(egui::Id::new(FRAME_MODAL_SCRIM_LAYER_KEY))
+            d.get_temp::<Option<(u64, egui::LayerId)>>(egui::Id::unique(
+                FRAME_MODAL_SCRIM_LAYER_KEY,
+            ))
         })
         .flatten()
         .and_then(|(recorded_pass, lid)| (recorded_pass == pass).then_some(lid));
@@ -792,71 +729,16 @@ pub(crate) fn finish_app_modal_layer_frame(
         clear_egui_focus(ctx);
         ctx.request_repaint();
     }
-    // Reap orphaned `Memory::popup` entries (e.g., if a tab switch, panel hide, or FindBar close
-    // unmounted the owning `popup_below_widget` / `ComboBox` before it could call `close_popup`).
-    let open_popup_layer = ctx.memory(|m| {
-        m.any_popup_open().then(|| {
-            m.areas()
-                .visible_layer_ids()
-                .into_iter()
-                .find(|lid| lid.order == egui::Order::Foreground && m.is_popup_open(lid.id))
-        })
-    });
-    if let Some(layer_opt) = open_popup_layer {
-        let rendered_this_pass = layer_opt
-            .is_some_and(|lid| ctx.graphics(|g| g.get(lid).is_some_and(|pl| !pl.is_empty())));
-        if !rendered_this_pass {
-            ctx.memory_mut(egui::Memory::close_popup);
-        }
-    }
-    // Reap orphaned `egui` context menus (e.g., if the owning tab closed, panel hid, or a
-    // virtualized `show_rows` row scrolled out of view) so `is_context_menu_open()` never stays
-    // stuck `true` and deadlocks keyboard input.
-    if let Some(ctx_menu_layer) = bar_open_menu_layer(ctx, egui::Id::new(EGUI_CONTEXT_MENU_ID)) {
-        let rendered_this_pass =
-            ctx.graphics(|g| g.get(ctx_menu_layer).is_some_and(|pl| !pl.is_empty()));
-        if !rendered_this_pass {
-            ctx.data_mut(|d| {
-                d.insert_temp(
-                    egui::Id::new(EGUI_CONTEXT_MENU_ID),
-                    egui::menu::BarState::default(),
-                );
-            });
-        }
-    }
-    // Reap orphaned tracked non-modal dropdown menus whose owning toolbar/tab/panel unmounted.
-    let tracked_bars = ctx
-        .data(|d| d.get_temp::<Vec<egui::Id>>(egui::Id::new(OPEN_DROPDOWN_BAR_IDS_KEY)))
-        .unwrap_or_default();
-    if !tracked_bars.is_empty() {
-        let mut still_open = Vec::with_capacity(tracked_bars.len());
-        let mut stale_bars = Vec::new();
-        for bar_id in tracked_bars {
-            if let Some(menu_layer) = bar_open_menu_layer(ctx, bar_id) {
-                let rendered_this_pass =
-                    ctx.graphics(|g| g.get(menu_layer).is_some_and(|pl| !pl.is_empty()));
-                if rendered_this_pass {
-                    still_open.push(bar_id);
-                } else {
-                    stale_bars.push(bar_id);
-                }
-            }
-        }
-        ctx.data_mut(|d| {
-            for bar_id in stale_bars {
-                d.insert_temp(bar_id, egui::menu::BarState::default());
-            }
-            d.insert_temp(egui::Id::new(OPEN_DROPDOWN_BAR_IDS_KEY), still_open);
-        });
-    }
+    // `egui 0.38` natively tracks `OpenPopup::open_this_frame` and reaps abandoned popups in
+    // `Memory::end_pass`, so we must not prematurely close Frame-1 `sizing_pass` popups here.
 }
 
 /// Paints an interactive translucent backdrop scrim on `Order::Middle` behind floating
 /// `Order::Foreground` modals and the Command Palette, absorbing background pointer clicks
 /// and locking keyboard focus / `Tab` traversal out of underlying layers.
 pub(crate) fn paint_modal_scrim(ctx: &egui::Context, id_salt: &str, pal: &ThemePalette) {
-    let screen = ctx.screen_rect();
-    let resp = egui::Area::new(egui::Id::new(("textcrag_scrim", id_salt)))
+    let screen = ctx.content_rect();
+    let resp = egui::Area::new(egui::Id::unique(("textcrag_scrim", id_salt)))
         .order(egui::Order::Middle)
         .fade_in(false)
         .fixed_pos(screen.min)
@@ -871,8 +753,8 @@ pub(crate) fn paint_modal_scrim(ctx: &egui::Context, id_salt: &str, pal: &ThemeP
     let scrim_layer = resp.response.layer_id;
     ctx.move_to_top(scrim_layer);
     let pass = ctx.cumulative_pass_nr();
-    let deferred =
-        ctx.data(|d| d.get_temp::<u64>(egui::Id::new(DEFERRED_MODAL_SCRIM_PASS_KEY))) == Some(pass);
+    let deferred = ctx.data(|d| d.get_temp::<u64>(egui::Id::unique(DEFERRED_MODAL_SCRIM_PASS_KEY)))
+        == Some(pass);
     if deferred {
         mark_app_modal_open_this_pass(ctx);
     }
@@ -884,7 +766,6 @@ pub(crate) fn paint_modal_scrim(ctx: &egui::Context, id_salt: &str, pal: &ThemeP
                 m.surrender_focus(id);
             }
             m.stop_text_input();
-            m.close_popup();
         }
         if !deferred {
             m.set_modal_layer(scrim_layer);
@@ -896,7 +777,7 @@ pub(crate) fn paint_modal_scrim(ctx: &egui::Context, id_salt: &str, pal: &ThemeP
     if deferred {
         ctx.data_mut(|d| {
             d.insert_temp(
-                egui::Id::new(FRAME_MODAL_SCRIM_LAYER_KEY),
+                egui::Id::unique(FRAME_MODAL_SCRIM_LAYER_KEY),
                 Some((pass, scrim_layer)),
             );
         });
@@ -916,20 +797,17 @@ pub(crate) fn keep_popups_above_modal(
             ctx.set_sublayer(modal_layer, child);
         }
     }
-    if !ctx.memory(egui::Memory::any_popup_open) {
+    if !egui::Popup::is_any_open(ctx) {
         return;
     }
-    let popup_layers: Vec<egui::LayerId> = ctx.memory(|m| {
-        m.areas()
-            .visible_layer_ids()
-            .into_iter()
-            .filter(|lid| {
-                lid.order == modal_layer.order && *lid != modal_layer && m.is_popup_open(lid.id)
-            })
-            .collect()
-    });
-    for lid in popup_layers {
-        ctx.set_sublayer(modal_layer, lid);
+    let visible_layers = ctx.memory(|m| m.areas().visible_layer_ids());
+    for lid in visible_layers {
+        if lid.order == modal_layer.order
+            && lid != modal_layer
+            && egui::Popup::is_id_open(ctx, lid.id)
+        {
+            ctx.set_sublayer(modal_layer, lid);
+        }
     }
 }
 
@@ -1290,7 +1168,7 @@ pub(crate) fn embedded_font_definitions() -> FontDefinitions {
                     scale: 1.0,
                     y_offset_factor: 0.0,
                     y_offset: 0.0,
-                    baseline_offset_factor: 0.0,
+                    ..egui::FontTweak::default()
                 });
             fonts
                 .font_data
@@ -1302,7 +1180,7 @@ pub(crate) fn embedded_font_definitions() -> FontDefinitions {
                     scale: 1.0,
                     y_offset_factor: 0.0,
                     y_offset: 0.0,
-                    baseline_offset_factor: 0.0,
+                    ..egui::FontTweak::default()
                 });
             fonts
                 .font_data
@@ -1708,7 +1586,7 @@ pub(crate) fn build_app_font_definitions(editor_font_family: &str) -> (FontDefin
 /// on `ctx` so unchanged frames are an O(1) no-op and changes apply live without restart.
 pub(crate) fn sync_app_fonts(ctx: &egui::Context, editor_font_family: &str) {
     let trimmed = editor_font_family.trim();
-    let font_key_id = egui::Id::new("textcrag_editor_font_key");
+    let font_key_id = egui::Id::unique("textcrag_editor_font_key");
     if ctx.data(|d| d.get_temp::<String>(font_key_id).as_deref() == Some(trimmed)) {
         return;
     }
@@ -1720,6 +1598,9 @@ pub(crate) fn sync_app_fonts(ctx: &egui::Context, editor_font_family: &str) {
 #[cfg(test)]
 pub(crate) fn test_egui_ctx() -> egui::Context {
     let ctx = egui::Context::default();
+    ctx.options_mut(|o| {
+        o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Presses;
+    });
     sync_app_fonts(&ctx, "");
     ctx
 }
@@ -1740,16 +1621,21 @@ pub(crate) fn apply_app_theme(ctx: &egui::Context, cfg: &AppConfig) -> ThemePale
     } else {
         egui::Theme::Dark
     };
+    if ctx.options(|opt| opt.input_options.surrender_focus_on != egui::SurrenderFocusOn::Presses) {
+        ctx.options_mut(|o| {
+            o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Presses;
+        });
+    }
     let theme_pref = egui::ThemePreference::from(egui_theme);
     let style_key: (u8, u32) = (cfg.theme as u8, (cfg.ui_font_size * 10.0).round() as u32);
-    let key_id = egui::Id::new("textcrag_theme_style_key");
+    let key_id = egui::Id::unique("textcrag_theme_style_key");
     if ctx.options(|opt| opt.theme_preference == theme_pref)
         && ctx.data(|d| d.get_temp::<(u8, u32)>(key_id) == Some(style_key))
     {
         return pal;
     }
     ctx.set_theme(egui_theme);
-    let mut style: Style = (*ctx.style()).clone();
+    let mut style: Style = (*ctx.global_style()).clone();
 
     style.text_styles = [
         (TextStyle::Heading, font_ui_medium(pal.m.font_lg)),
@@ -1772,6 +1658,9 @@ pub(crate) fn apply_app_theme(ctx: &egui::Context, cfg: &AppConfig) -> ThemePale
     style.spacing.interact_size = egui::vec2(28.0, (pal.m.row_h - 2.0).max(24.0));
     // Dialogs & popups snap open instantaneously at 100% opacity (no ghosted fade-in)
     style.animation_time = 0.0;
+    // Desktop scroll panes and programmatic offset jumps stop hard at bounds instead of
+    // rubber-banding past edges and retaining spring velocity across offset resets.
+    style.spacing.scroll.kinetic.rubber_band = false;
 
     let mut vis = if cfg.theme == ThemeKind::LimestoneLight {
         Visuals::light()
@@ -1853,7 +1742,7 @@ pub(crate) fn apply_app_theme(ctx: &egui::Context, cfg: &AppConfig) -> ThemePale
     // Sync the native OS window frame / Windows titlebar only when the active theme changes,
     // avoiding redundant `SetTheme` / `SetWindowTheme` calls on DPI or UI font size changes.
     let theme_key = cfg.theme as u8;
-    let native_theme_id = egui::Id::new("textcrag_native_theme_key");
+    let native_theme_id = egui::Id::unique("textcrag_native_theme_key");
     if ctx.data(|d| d.get_temp::<u8>(native_theme_id) != Some(theme_key)) {
         let sys_theme = if pal.is_light {
             egui::SystemTheme::Light
@@ -1993,28 +1882,29 @@ mod tests {
             std_win.shortcut_label(ActionId::ToggleProjectPanel),
             std_mac.shortcut_label(ActionId::NextTab),
         ];
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                for sc in &samples {
-                    let measured = measure_shortcut_keycaps_width(ui.painter(), sc, &pal);
-                    assert!(measured > 0.0, "expected positive width for {sc}");
-                    let right_x = 400.0;
-                    let left_x = paint_shortcut_keycaps(
-                        ui.painter(),
-                        right_x,
-                        20.0,
-                        sc,
-                        pal.text_muted,
-                        &pal,
-                    );
-                    assert!(
-                        ((right_x - left_x) - measured).abs() < 0.01,
-                        "painted span ({}) must match measured width ({measured}) for {sc}",
-                        right_x - left_x
-                    );
-                }
-            });
-        });
+        let _ =
+            crate::test_support::discard_textures(ctx.run_ui(egui::RawInput::default(), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    for sc in &samples {
+                        let measured = measure_shortcut_keycaps_width(ui.painter(), sc, &pal);
+                        assert!(measured > 0.0, "expected positive width for {sc}");
+                        let right_x = 400.0;
+                        let left_x = paint_shortcut_keycaps(
+                            ui.painter(),
+                            right_x,
+                            20.0,
+                            sc,
+                            pal.text_muted,
+                            &pal,
+                        );
+                        assert!(
+                            ((right_x - left_x) - measured).abs() < 0.01,
+                            "painted span ({}) must match measured width ({measured}) for {sc}",
+                            right_x - left_x
+                        );
+                    }
+                });
+            }));
     }
 
     #[test]
@@ -2061,18 +1951,19 @@ mod tests {
             theme: ThemeKind::HighContrast,
             ..Default::default()
         };
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            let pal = apply_app_theme(ctx, &hc_cfg);
-            let menu_r = ctx.style().visuals.menu_corner_radius;
-            assert!(
-                menu_r.nw <= pal.popup_radius
-                    && menu_r.ne <= pal.popup_radius
-                    && menu_r.sw <= pal.popup_radius
-                    && menu_r.se <= pal.popup_radius,
-                "HighContrast menu_corner_radius {menu_r:?} exceeds popup_radius {}",
-                pal.popup_radius
-            );
-        });
+        let _ =
+            crate::test_support::discard_textures(ctx.run_pass(egui::RawInput::default(), |ctx| {
+                let pal = apply_app_theme(ctx, &hc_cfg);
+                let menu_r = ctx.global_style().visuals.menu_corner_radius;
+                assert!(
+                    menu_r.nw <= pal.popup_radius
+                        && menu_r.ne <= pal.popup_radius
+                        && menu_r.sw <= pal.popup_radius
+                        && menu_r.se <= pal.popup_radius,
+                    "HighContrast menu_corner_radius {menu_r:?} exceeds popup_radius {}",
+                    pal.popup_radius
+                );
+            }));
     }
 
     #[test]
@@ -2083,36 +1974,36 @@ mod tests {
         let mut btn_rect = Rect::NOTHING;
 
         // First frame: render enabled primary + disabled primary buttons
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(screen),
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     btn_rect = dialog_button(ui, "OK", true, &pal).rect;
                     ui.add_enabled_ui(false, |ui| {
                         let _ = dialog_button(ui, "Disabled", true, &pal);
                     });
                 });
             },
-        );
+        ));
         // Hover over enabled primary button in HighContrast -> text must be dark on cyan fill
-        let out_hover = ctx.run(
+        let out_hover = crate::test_support::discard_textures(ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(screen),
                 events: vec![egui::Event::PointerMoved(btn_rect.center())],
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let _ = dialog_button(ui, "OK", true, &pal);
                     ui.add_enabled_ui(false, |ui| {
                         let _ = dialog_button(ui, "Disabled", true, &pal);
                     });
                 });
             },
-        );
+        ));
         assert!(out.shapes.len() > 2);
         let ok_color = out_hover.shapes.iter().find_map(|cs| {
             fn walk(s: &egui::Shape, needle: &str) -> Option<Color32> {
@@ -2401,10 +2292,10 @@ mod tests {
     fn keep_popups_above_modal_breaks_same_frame_move_to_top_ties_without_raising_unrelated() {
         let ctx = test_egui_ctx();
         let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
-        let modal_id = egui::Id::new("test_z_modal");
-        let popup_id = egui::Id::new("test_z_combo_popup");
-        let submenu_id = egui::Id::new("test_z_explicit_submenu");
-        let unrelated_id = egui::Id::new("test_z_unrelated_fg");
+        let modal_id = egui::Id::unique("test_z_modal");
+        let popup_id = egui::Id::unique("test_z_combo_popup");
+        let submenu_id = egui::Id::unique("test_z_explicit_submenu");
+        let unrelated_id = egui::Id::unique("test_z_unrelated_fg");
 
         let mut modal_layer = egui::LayerId::new(egui::Order::Foreground, modal_id);
         let mut popup_layer = egui::LayerId::new(egui::Order::Foreground, popup_id);
@@ -2412,13 +2303,13 @@ mod tests {
         let mut unrelated_layer = egui::LayerId::new(egui::Order::Foreground, unrelated_id);
 
         // Frame 1: register all four Foreground layers and force modal_layer onto the top
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_pass(
             egui::RawInput {
                 screen_rect: Some(screen),
                 ..Default::default()
             },
             |ctx| {
-                ctx.memory_mut(|m| m.open_popup(popup_id));
+                egui::Popup::open_id(ctx, popup_id);
                 unrelated_layer = egui::Area::new(unrelated_id)
                     .order(egui::Order::Foreground)
                     .fade_in(false)
@@ -2449,19 +2340,19 @@ mod tests {
                     .layer_id;
                 ctx.move_to_top(modal_layer);
             },
-        );
+        ));
 
         // Frame 2: simulate same-frame move_to_top tie (modal was already on top, and both
         // modal and popup call move_to_top on the same frame). set_sublayer must still place
         // both the open ComboBox popup and explicit submenu strictly above modal_layer while
         // leaving unrelated_layer strictly below modal_layer.
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_pass(
             egui::RawInput {
                 screen_rect: Some(screen),
                 ..Default::default()
             },
             |ctx| {
-                ctx.memory_mut(|m| m.open_popup(popup_id));
+                egui::Popup::open_id(ctx, popup_id);
                 let _ = egui::Area::new(unrelated_id)
                     .order(egui::Order::Foreground)
                     .fade_in(false)
@@ -2487,7 +2378,7 @@ mod tests {
                 ctx.move_to_top(popup_layer);
                 keep_popups_above_modal(ctx, modal_layer, Some(submenu_layer));
             },
-        );
+        ));
 
         let shape_index_of = |needle: &str| -> usize {
             fn contains_text(shape: &egui::Shape, needle: &str) -> bool {

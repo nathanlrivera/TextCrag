@@ -166,79 +166,90 @@ fn empty_graph_state_and_filter_toolbar() {
         ..GitLogPaneState::default()
     };
 
-    let out = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, true, &pal);
         });
-    });
+    }));
     assert!(find_text_pos(&out.shapes, "No Git commits found").is_some());
 
     // Branch combobox selection: select "feature", then back to "All"
     let br_pos = find_text_pos(&out.shapes, "All").expect("Branch combo");
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw_with(click_at(br_pos, egui::PointerButton::Primary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 st.show(ui, true, &pal);
             });
         },
-    );
-    let out_dd = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    ));
+    let out_dd = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, true, &pal);
         });
-    });
+    }));
     let feat_pos = find_text_pos(&out_dd.shapes, "feature").expect("feature opt");
     let mut act = GitLogAction::default();
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw_with(click_at(feat_pos, egui::PointerButton::Primary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 act = st.show(ui, true, &pal);
             });
         },
-    );
+    ));
     assert_eq!(st.filter.branch.as_deref(), Some("feature"));
     assert!(act.filter_changed);
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            st.show(ui, true, &pal);
+        });
+    }));
 
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw_with(click_at(br_pos, egui::PointerButton::Primary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 st.show(ui, true, &pal);
             });
         },
-    );
-    let out_dd2 = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    ));
+    let out_dd2 = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, true, &pal);
         });
-    });
+    }));
     let all_opt = find_text_pos(&out_dd2.shapes, "All").expect("All opt");
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw_with(click_at(all_opt, egui::PointerButton::Primary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 act = st.show(ui, true, &pal);
             });
         },
-    );
+    ));
     assert!(st.filter.branch.is_none());
     assert!(act.filter_changed);
 
     // Edit Search, User, and Path filter TextEdits
     for hint in ["Message or hash", "Author", "Filter path"] {
         let p = find_text_pos(&out.shapes, hint).expect(hint);
-        let _ = ctx.run(raw_with(click_at(p, egui::PointerButton::Primary)), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                st.show(ui, true, &pal);
-            });
-        });
-        let _ = ctx.run(raw_with(vec![egui::Event::Text("x".into())]), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                act = st.show(ui, true, &pal);
-            });
-        });
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
+            raw_with(click_at(p, egui::PointerButton::Primary)),
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    st.show(ui, true, &pal);
+                });
+            },
+        ));
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
+            raw_with(vec![egui::Event::Text("x".into())]),
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    act = st.show(ui, true, &pal);
+                });
+            },
+        ));
         assert!(
             act.filter_changed,
             "expected filter_changed for filter {hint}"
@@ -250,14 +261,14 @@ fn empty_graph_state_and_filter_toolbar() {
 
     // Click Refresh icon button on right end of toolbar
     let refresh_p = Pos2::new(978.0, br_pos.y);
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw_with(click_at(refresh_p, egui::PointerButton::Primary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 act = st.show(ui, true, &pal);
             });
         },
-    );
+    ));
     assert!(act.refresh_graph);
 }
 
@@ -276,33 +287,36 @@ fn commit_graph_selection_files_context_menu_and_branch_tag_modals() {
     };
 
     // Render focused & unfocused
-    let out = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, true, &pal);
         });
-    });
-    let _ = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    }));
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, false, &pal);
         });
-    });
+    }));
 
     // Hover & click second commit row
     let row2_p = find_text_pos(&out.shapes, "Feature branch work").expect("row 2");
-    let _ = ctx.run(raw_with(vec![egui::Event::PointerMoved(row2_p)]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            st.show(ui, true, &pal);
-        });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw_with(vec![egui::Event::PointerMoved(row2_p)]),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                st.show(ui, true, &pal);
+            });
+        },
+    ));
     let mut act = GitLogAction::default();
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw_with(click_at(row2_p, egui::PointerButton::Primary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 act = st.show(ui, true, &pal);
             });
         },
-    );
+    ));
     assert_eq!(st.selected_idx, 1);
     assert_eq!(
         act.select_commit_oid.as_deref(),
@@ -311,19 +325,22 @@ fn commit_graph_selection_files_context_menu_and_branch_tag_modals() {
 
     // Hover & click changed file in right pane -> open_commit_file_diff
     let file_p = find_text_pos(&out.shapes, "src/main.rs").expect("changed file");
-    let _ = ctx.run(raw_with(vec![egui::Event::PointerMoved(file_p)]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            st.show(ui, true, &pal);
-        });
-    });
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw_with(vec![egui::Event::PointerMoved(file_p)]),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                st.show(ui, true, &pal);
+            });
+        },
+    ));
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw_with(click_at(file_p, egui::PointerButton::Primary)),
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 act = st.show(ui, true, &pal);
             });
         },
-    );
+    ));
     assert_eq!(
         act.open_commit_file_diff,
         Some((
@@ -340,25 +357,28 @@ fn commit_graph_selection_files_context_menu_and_branch_tag_modals() {
         "New Branch from Commit...",
         "New Tag...",
     ] {
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             raw_with(click_at(row2_p, egui::PointerButton::Secondary)),
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     st.show(ui, true, &pal);
                 });
             },
-        );
-        let out_cm = ctx.run(raw_with(vec![]), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        ));
+        let out_cm = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 st.show(ui, true, &pal);
             });
-        });
+        }));
         let p = find_text_pos(&out_cm.shapes, item).expect(item);
-        let _ = ctx.run(raw_with(click_at(p, egui::PointerButton::Primary)), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                act = st.show(ui, true, &pal);
-            });
-        });
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
+            raw_with(click_at(p, egui::PointerButton::Primary)),
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    act = st.show(ui, true, &pal);
+                });
+            },
+        ));
         match item {
             "Checkout Revision" => assert!(act.checkout_revision.is_some()),
             "Cherry-Pick" => assert!(act.cherry_pick.is_some()),
@@ -366,20 +386,20 @@ fn commit_graph_selection_files_context_menu_and_branch_tag_modals() {
             "New Branch from Commit..." => {
                 assert!(st.modal_new_branch_oid.is_some());
                 st.modal_new_branch_oid = None;
-                let _ = ctx.run(raw_with(vec![]), |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
                         st.show(ui, true, &pal);
                     });
-                });
+                }));
             }
             "New Tag..." => {
                 assert!(st.modal_new_tag_oid.is_some());
                 st.modal_new_tag_oid = None;
-                let _ = ctx.run(raw_with(vec![]), |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
                         st.show(ui, true, &pal);
                     });
-                });
+                }));
             }
             _ => unreachable!(),
         }
@@ -391,60 +411,72 @@ fn commit_graph_selection_files_context_menu_and_branch_tag_modals() {
         ("Mixed (keep working changes)", GitResetMode::Mixed),
         ("Hard (discard all local changes)", GitResetMode::Hard),
     ] {
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             raw_with(click_at(row2_p, egui::PointerButton::Secondary)),
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     st.show(ui, true, &pal);
                 });
             },
-        );
-        let out_cm = ctx.run(raw_with(vec![]), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        ));
+        let out_cm = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 st.show(ui, true, &pal);
             });
-        });
+        }));
         let sub_p =
             find_text_pos(&out_cm.shapes, "Reset Current Branch to Here...").expect("Reset sub");
-        let _ = ctx.run(raw_with(vec![egui::Event::PointerMoved(sub_p)]), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                st.show(ui, true, &pal);
-            });
-        });
-        let out_sub = ctx.run(raw_with(vec![egui::Event::PointerMoved(sub_p)]), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                st.show(ui, true, &pal);
-            });
-        });
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
+            raw_with(vec![egui::Event::PointerMoved(sub_p)]),
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    st.show(ui, true, &pal);
+                });
+            },
+        ));
+        let out_sub = crate::test_support::discard_textures(ctx.run_ui(
+            raw_with(vec![egui::Event::PointerMoved(sub_p)]),
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    st.show(ui, true, &pal);
+                });
+            },
+        ));
         let opt_p = find_text_pos(&out_sub.shapes, lbl).expect(lbl);
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             raw_with(click_at(opt_p, egui::PointerButton::Primary)),
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     act = st.show(ui, true, &pal);
                 });
             },
-        );
+        ));
         assert_eq!(act.reset_to.as_ref().map(|(_, m)| *m), Some(expected));
     }
 
     // New Branch modal: Escape closes, Enter creates branch
     st.modal_new_branch_oid = Some("2222222222222222222222222222222222222222".into());
     st.modal_input = "topic-branch".into();
-    let _ = ctx.run(raw_with(key_press(egui::Key::Escape)), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            st.show(ui, true, &pal);
-        });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw_with(key_press(egui::Key::Escape)),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                st.show(ui, true, &pal);
+            });
+        },
+    ));
     assert!(st.modal_new_branch_oid.is_none());
 
     st.modal_new_branch_oid = Some("2222222222222222222222222222222222222222".into());
     st.modal_input = "topic-branch".into();
-    let _ = ctx.run(raw_with(key_press(egui::Key::Enter)), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            act = st.show(ui, true, &pal);
-        });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw_with(key_press(egui::Key::Enter)),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                act = st.show(ui, true, &pal);
+            });
+        },
+    ));
     assert_eq!(
         act.create_branch_at,
         Some((
@@ -457,20 +489,26 @@ fn commit_graph_selection_files_context_menu_and_branch_tag_modals() {
     // New Tag modal: Escape closes, Enter creates tag
     st.modal_new_tag_oid = Some("2222222222222222222222222222222222222222".into());
     st.modal_input = "v2.0".into();
-    let _ = ctx.run(raw_with(key_press(egui::Key::Escape)), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            st.show(ui, true, &pal);
-        });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw_with(key_press(egui::Key::Escape)),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                st.show(ui, true, &pal);
+            });
+        },
+    ));
     assert!(st.modal_new_tag_oid.is_none());
 
     st.modal_new_tag_oid = Some("2222222222222222222222222222222222222222".into());
     st.modal_input = "v2.0".into();
-    let _ = ctx.run(raw_with(key_press(egui::Key::Enter)), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            act = st.show(ui, true, &pal);
-        });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw_with(key_press(egui::Key::Enter)),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                act = st.show(ui, true, &pal);
+            });
+        },
+    ));
     assert_eq!(
         act.create_tag_at,
         Some((
@@ -492,19 +530,22 @@ fn git_log_pane_keyboard_navigation_and_enter_diff() {
     };
 
     let mut act = GitLogAction::default();
-    let _ = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             act = st.show(ui, true, &pal);
         });
-    });
+    }));
 
     // Initial selected_idx is 0; ArrowDown moves to index 1 ("2222..."), ArrowUp returns to 0 ("1111...")
     assert_eq!(st.selected_idx, 0);
-    let _ = ctx.run(raw_with(key_press(egui::Key::ArrowDown)), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            act = st.show(ui, true, &pal);
-        });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw_with(key_press(egui::Key::ArrowDown)),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                act = st.show(ui, true, &pal);
+            });
+        },
+    ));
     assert_eq!(st.selected_idx, 1);
     assert_eq!(
         act.select_commit_oid.as_deref(),
@@ -512,11 +553,14 @@ fn git_log_pane_keyboard_navigation_and_enter_diff() {
     );
 
     // ArrowUp moves back to first commit (index 0)
-    let _ = ctx.run(raw_with(key_press(egui::Key::ArrowUp)), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            act = st.show(ui, true, &pal);
-        });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw_with(key_press(egui::Key::ArrowUp)),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                act = st.show(ui, true, &pal);
+            });
+        },
+    ));
     assert_eq!(st.selected_idx, 0);
     assert_eq!(
         act.select_commit_oid.as_deref(),
@@ -524,11 +568,14 @@ fn git_log_pane_keyboard_navigation_and_enter_diff() {
     );
 
     // Enter opens diff for first changed file of selected commit
-    let _ = ctx.run(raw_with(key_press(egui::Key::Enter)), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            act = st.show(ui, true, &pal);
-        });
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
+        raw_with(key_press(egui::Key::Enter)),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                act = st.show(ui, true, &pal);
+            });
+        },
+    ));
     assert_eq!(
         act.open_commit_file_diff,
         Some((
@@ -599,11 +646,11 @@ fn git_log_pane_virtualizes_large_commit_history_and_lazily_formats_timestamps()
         ..GitLogPaneState::default()
     };
 
-    let out = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, true, &pal);
         });
-    });
+    }));
 
     assert!(
         find_text_pos(&out.shapes, "Commit entry #000").is_some(),
@@ -631,11 +678,11 @@ fn git_log_pane_labels_merge_commit_changed_files_against_first_parent() {
         ..GitLogPaneState::default()
     };
 
-    let out = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, true, &pal);
         });
-    });
+    }));
     assert!(
         find_text_pos(&out.shapes, "Changed Files vs 1st parent (1)").is_some(),
         "merge commit details header must label first-parent comparison"
@@ -643,11 +690,11 @@ fn git_log_pane_labels_merge_commit_changed_files_against_first_parent() {
 
     // Selecting the non-merge parent commit renders the standard header.
     st.selected_idx = 1;
-    let out_single = ctx.run(raw_with(vec![]), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let out_single = crate::test_support::discard_textures(ctx.run_ui(raw_with(vec![]), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             st.show(ui, true, &pal);
         });
-    });
+    }));
     assert!(find_text_pos(&out_single.shapes, "Changed Files (1)").is_some());
 }
 
@@ -704,20 +751,20 @@ fn git_log_ref_badges_respect_author_date_bound_and_hc_remote_contrast() {
         ..GitLogPaneState::default()
     };
 
-    let out = ctx.run(
+    let out = crate::test_support::discard_textures(ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(720.0, 420.0))),
             focused: true,
             ..Default::default()
         },
-        |ctx| {
+        |ui| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     st.show(ui, true, &pal);
                 });
         },
-    );
+    ));
 
     fn collect_texts(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
         match shape {
@@ -805,7 +852,7 @@ fn commit_row_column_layout_and_short_oid_bounds() {
 #[test]
 fn git_log_hash_column_alignment_hover_tooltip_and_copy_menu() {
     let ctx = crate::test_support::make_ctx();
-    ctx.style_mut(|s| s.interaction.tooltip_delay = 0.0);
+    ctx.global_style_mut(|s| s.interaction.tooltip_delay = 0.0);
     let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 14.0);
     let mut rows = sample_graph_rows();
     rows[0].author = "Ada Lovelace".into();
@@ -822,14 +869,14 @@ fn git_log_hash_column_alignment_hover_tooltip_and_copy_menu() {
     let render =
         |st: &mut GitLogPaneState, events: Vec<egui::Event>| -> (egui::FullOutput, GitLogAction) {
             let mut act = GitLogAction::default();
-            let out = ctx.run(
+            let out = crate::test_support::discard_textures(ctx.run_ui(
                 crate::test_support::raw_input_sized(1100.0, 620.0, events),
-                |c| {
-                    egui::CentralPanel::default().show(c, |ui| {
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
                         act = st.show(ui, true, &pal);
                     });
                 },
-            );
+            ));
             (out, act)
         };
 

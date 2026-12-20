@@ -7,36 +7,34 @@ mod window_dpi_and_theme;
 
 pub(crate) fn update_test_textures(
     textures: &mut std::collections::HashMap<egui::TextureId, (usize, usize, Vec<[u8; 4]>)>,
-    delta: &egui::TexturesDelta,
+    delta: &mut egui::TexturesDelta,
 ) {
-    for (id, img_delta) in &delta.set {
-        let (w, h, pixels): (usize, usize, Vec<[u8; 4]>) = match &img_delta.image {
-            egui::ImageData::Color(c) => (
-                c.size[0],
-                c.size[1],
-                c.pixels.iter().map(egui::Color32::to_array).collect(),
-            ),
-            egui::ImageData::Font(f) => (
-                f.size[0],
-                f.size[1],
-                f.srgba_pixels(None).map(|p| p.to_array()).collect(),
-            ),
-        };
-        if let Some([px, py]) = img_delta.pos {
-            if let Some((tw, _th, dst)) = textures.get_mut(id) {
-                for y in 0..h {
-                    for x in 0..w {
-                        dst[(py + y) * (*tw) + (px + x)] = pixels[y * w + x];
+    for (id, deltas) in &delta.set {
+        for img_delta in deltas {
+            let (w, h, pixels): (usize, usize, Vec<[u8; 4]>) = match &img_delta.image {
+                egui::ImageData::Color(c) => (
+                    c.resolution()[0],
+                    c.resolution()[1],
+                    c.pixels().iter().map(egui::Color32::to_array).collect(),
+                ),
+            };
+            if let Some([px, py]) = img_delta.pos {
+                if let Some((tw, _th, dst)) = textures.get_mut(id) {
+                    for y in 0..h {
+                        for x in 0..w {
+                            dst[(py + y) * (*tw) + (px + x)] = pixels[y * w + x];
+                        }
                     }
                 }
+            } else {
+                textures.insert(*id, (w, h, pixels));
             }
-        } else {
-            textures.insert(*id, (w, h, pixels));
         }
     }
     for id in &delta.free {
         textures.remove(id);
     }
+    delta.clear();
 }
 
 pub(crate) fn rasterize_egui_rgba(

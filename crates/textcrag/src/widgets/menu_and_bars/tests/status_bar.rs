@@ -25,16 +25,16 @@ fn status_bar_all_widgets_menus_and_caret_modes() {
                   c: &AppConfig|
      -> (StatusBarAction, egui::FullOutput) {
         let mut act = StatusBarAction::default();
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 events,
                 ..Default::default()
             },
-            |ctx| {
-                egui::TopBottomPanel::bottom("status")
-                    .exact_height(pal.m.status_bar_h)
-                    .show(ctx, |ui| {
+            |ui| {
+                egui::Panel::bottom("status")
+                    .exact_size(pal.m.status_bar_h)
+                    .show(ui, |ui| {
                         act = show_status_bar(
                             ui,
                             &StatusBarContext {
@@ -55,7 +55,7 @@ fn status_bar_all_widgets_menus_and_caret_modes() {
                         );
                     });
             },
-        );
+        ));
         (act, out)
     };
 
@@ -493,6 +493,15 @@ fn status_bar_all_widgets_menus_and_caret_modes() {
             &cfg,
         );
         assert_eq!(a.set_language, Some(Some(LanguageId::Python)));
+        let _ = run_sb(
+            &ctx_l,
+            vec![],
+            Some(&buf),
+            Some(&cs),
+            Some("main"),
+            false,
+            &cfg,
+        );
 
         let _ = run_sb(
             &ctx_l,
@@ -541,8 +550,8 @@ fn status_bar_tooltips_fix_pull_typo_and_omit_hardcoded_shortcuts() {
     let buf = TextBuffer::from_str(BufferId(1), "a.rs", "hello\nworld\n");
     let carets = CaretSet::single(0);
     let run = |events: Vec<Event>| {
-        crate::test_support::run_frame(&ctx, crate::test_support::raw_input(events), |ctx| {
-            egui::TopBottomPanel::bottom("sb_tooltip_reg").show(ctx, |ui| {
+        crate::test_support::run_frame_ui(&ctx, crate::test_support::raw_input(events), |ui| {
+            egui::Panel::bottom("sb_tooltip_reg").show(ui, |ui| {
                 let _ = show_status_bar(
                     ui,
                     &StatusBarContext {
@@ -592,16 +601,16 @@ fn status_bar_git_ahead_behind_badges_dispatch_and_disable_when_in_flight() {
                events: Vec<Event>|
      -> (StatusBarAction, egui::FullOutput) {
         let mut act = StatusBarAction::default();
-        let out = ctx.run(
+        let out = crate::test_support::discard_textures(ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 events,
                 ..Default::default()
             },
-            |ctx| {
-                egui::TopBottomPanel::bottom("sb_ab")
-                    .exact_height(pal.m.status_bar_h)
-                    .show(ctx, |ui| {
+            |ui| {
+                egui::Panel::bottom("sb_ab")
+                    .exact_size(pal.m.status_bar_h)
+                    .show(ui, |ui| {
                         act = show_status_bar(
                             ui,
                             &StatusBarContext {
@@ -622,7 +631,7 @@ fn status_bar_git_ahead_behind_badges_dispatch_and_disable_when_in_flight() {
                         );
                     });
             },
-        );
+        ));
         (act, out)
     };
 
@@ -706,22 +715,23 @@ fn status_bar_git_ahead_behind_badges_dispatch_and_disable_when_in_flight() {
     for (step, ev) in [
         vec![Event::PointerMoved(Pos2::new(1.0, 1.0))],
         vec![Event::PointerMoved(ahead_pos)],
-        vec![Event::PointerMoved(ahead_pos)],
+        vec![],
+        vec![],
     ]
     .into_iter()
     .enumerate()
     {
-        out_tip = Some(ctx_tip.run(
+        out_tip = Some(crate::test_support::discard_textures(ctx_tip.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 time: Some((step + 1) as f64),
                 events: ev,
                 ..Default::default()
             },
-            |c| {
-                egui::TopBottomPanel::bottom("sb_ab_tip")
-                    .exact_height(pal.m.status_bar_h)
-                    .show(c, |ui| {
+            |ui| {
+                egui::Panel::bottom("sb_ab_tip")
+                    .exact_size(pal.m.status_bar_h)
+                    .show(ui, |ui| {
                         let _ = show_status_bar(
                             ui,
                             &StatusBarContext {
@@ -744,7 +754,7 @@ fn status_bar_git_ahead_behind_badges_dispatch_and_disable_when_in_flight() {
                         );
                     });
             },
-        ));
+        )));
     }
     let tip_texts = collect_all_texts(&out_tip.unwrap().shapes);
     assert!(
@@ -766,16 +776,16 @@ fn status_bar_git_ahead_behind_badges_dispatch_and_disable_when_in_flight() {
     for (w, expect_msg_visible) in [(760.0_f32, false), (800.0, false), (1000.0, true)] {
         let narrow_screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 400.0));
         let ctx_n = crate::theme::test_egui_ctx();
-        let out_n = ctx_n.run(
+        let out_n = crate::test_support::discard_textures(ctx_n.run_ui(
             RawInput {
                 screen_rect: Some(narrow_screen),
                 ..Default::default()
             },
-            |c| {
-                egui::TopBottomPanel::bottom("sb_narrow")
+            |ui| {
+                egui::Panel::bottom("sb_narrow")
                     .frame(egui::Frame::NONE)
-                    .exact_height(pal.m.status_bar_h)
-                    .show(c, |ui| {
+                    .exact_size(pal.m.status_bar_h)
+                    .show(ui, |ui| {
                         let _ = show_status_bar(
                             ui,
                             &StatusBarContext {
@@ -796,7 +806,7 @@ fn status_bar_git_ahead_behind_badges_dispatch_and_disable_when_in_flight() {
                         );
                     });
             },
-        );
+        ));
         let caret_r = crate::test_support::find_text_rect(&out_n, "1:1")
             .unwrap_or_else(|| panic!("w={w}: missing 1:1 pill"));
         assert!(
@@ -855,7 +865,7 @@ fn status_bar_git_ahead_behind_badges_dispatch_and_disable_when_in_flight() {
     let mut focused_push_pill = false;
     let mut activated_push_pill = false;
     for _ in 0..8 {
-        let out_tab = ctx_kb.run(
+        let out_tab = crate::test_support::discard_textures(ctx_kb.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 focused: true,
@@ -868,10 +878,10 @@ fn status_bar_git_ahead_behind_badges_dispatch_and_disable_when_in_flight() {
                 }],
                 ..Default::default()
             },
-            |c| {
-                egui::TopBottomPanel::bottom("sb_ab_kb")
-                    .exact_height(pal.m.status_bar_h)
-                    .show(c, |ui| {
+            |ui| {
+                egui::Panel::bottom("sb_ab_kb")
+                    .exact_size(pal.m.status_bar_h)
+                    .show(ui, |ui| {
                         let _ = show_status_bar(
                             ui,
                             &StatusBarContext {
@@ -892,7 +902,7 @@ fn status_bar_git_ahead_behind_badges_dispatch_and_disable_when_in_flight() {
                         );
                     });
             },
-        );
+        ));
         if out_tab
             .shapes
             .iter()
@@ -900,7 +910,7 @@ fn status_bar_git_ahead_behind_badges_dispatch_and_disable_when_in_flight() {
         {
             focused_push_pill = true;
             let mut sp_act = StatusBarAction::default();
-            let _ = ctx_kb.run(
+            let _ = crate::test_support::discard_textures(ctx_kb.run_ui(
                 RawInput {
                     screen_rect: Some(screen),
                     focused: true,
@@ -913,10 +923,10 @@ fn status_bar_git_ahead_behind_badges_dispatch_and_disable_when_in_flight() {
                     }],
                     ..Default::default()
                 },
-                |c| {
-                    egui::TopBottomPanel::bottom("sb_ab_kb")
-                        .exact_height(pal.m.status_bar_h)
-                        .show(c, |ui| {
+                |ui| {
+                    egui::Panel::bottom("sb_ab_kb")
+                        .exact_size(pal.m.status_bar_h)
+                        .show(ui, |ui| {
                             sp_act = show_status_bar(
                                 ui,
                                 &StatusBarContext {
@@ -937,7 +947,7 @@ fn status_bar_git_ahead_behind_badges_dispatch_and_disable_when_in_flight() {
                             );
                         });
                 },
-            );
+            ));
             activated_push_pill = sp_act.git_push;
             break;
         }

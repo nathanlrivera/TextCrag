@@ -12,7 +12,7 @@ use super::model::{
 use super::MacMenuHost;
 use crate::app::{init_app_context, PendingEncodingAction, PendingGitConfirm, TextCragApp};
 use crate::popups::diff_and_merge::{DiffPaneSpec, DiffTabSpec};
-use crate::test_support::{click_at, find_text_pos, raw_input_sized, run_frame};
+use crate::test_support::{click_at, find_text_pos, raw_input_sized, run_frame_ui};
 use crate::widgets::menu_and_bars::{
     MenuEntry, EDIT_BOTTOM_ENTRIES, EDIT_TOP_ENTRIES, GIT_ACTIVE_MENU, NAVIGATE_MENU,
     PANELS_SUBMENU, VIEW_COMPARE_ENTRIES, WINDOW_EDITOR_TABS_SUBMENU,
@@ -680,17 +680,17 @@ fn macos_native_chrome_gates_modals_text_edit_close_requests_titles_and_fullscre
     app.runtime
         .macos_menu
         .push_test_command(MacMenuCommand::Action(ActionId::AboutTextCrag));
-    let (out_settings, ()) = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let (out_settings, ()) = run_frame_ui(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
     assert!(app.modals.settings_dialog.open);
     assert!(!app.modals.about_dialog.open);
     if let Some(search_pos) = find_text_pos(&out_settings, "Search All...") {
-        let _ = run_frame(
+        let _ = run_frame_ui(
             &ctx,
             raw_input_sized(1200.0, 760.0, click_at(search_pos)),
-            |ctx| {
-                app.render_frame(ctx);
+            |ui| {
+                app.render_frame(ui);
             },
         );
         assert!(
@@ -724,8 +724,8 @@ fn macos_native_chrome_gates_modals_text_edit_close_requests_titles_and_fullscre
         .or_default()
         .events
         .push(egui::ViewportEvent::Close);
-    let (out_close, ()) = run_frame(&ctx, close_inp, |ctx| {
-        app.render_frame(ctx);
+    let (out_close, ()) = run_frame_ui(&ctx, close_inp, |ui| {
+        app.render_frame(ui);
     });
     assert!(
         app.modals.pending_close.is_none(),
@@ -746,8 +746,8 @@ fn macos_native_chrome_gates_modals_text_edit_close_requests_titles_and_fullscre
     app.runtime
         .macos_menu
         .push_test_command(MacMenuCommand::Action(ActionId::ExitApp));
-    let (out_git_confirm, ()) = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let (out_git_confirm, ()) = run_frame_ui(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
     let git_cmds = &out_git_confirm
         .viewport_output
@@ -768,11 +768,11 @@ fn macos_native_chrome_gates_modals_text_edit_close_requests_titles_and_fullscre
         tab.view.find_bar.open = true;
         tab.view.find_bar.request_focus_query = true;
     }
-    let _ = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let _ = run_frame_ui(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
     assert!(
-        ctx.wants_keyboard_input(),
+        ctx.egui_wants_keyboard_input(),
         "Find bar TextEdit should hold keyboard focus"
     );
     let before_text = app.workspace.vfs.get(bid).map_or_default(TextBuffer::text);
@@ -786,8 +786,8 @@ fn macos_native_chrome_gates_modals_text_edit_close_requests_titles_and_fullscre
     app.runtime
         .macos_menu
         .push_test_command(MacMenuCommand::Action(ActionId::ToggleSoftWrap));
-    let _ = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let _ = run_frame_ui(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
     assert_eq!(
         app.workspace.vfs.get(bid).map_or_default(TextBuffer::text),
@@ -821,8 +821,8 @@ fn macos_native_chrome_gates_modals_text_edit_close_requests_titles_and_fullscre
         },
         target_right_path: None,
     });
-    let (out_diff, ()) = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let (out_diff, ()) = run_frame_ui(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
     assert!(
         find_text_pos(&out_diff, "Diff: left.rs ↔ right.rs").is_some(),
@@ -831,8 +831,8 @@ fn macos_native_chrome_gates_modals_text_edit_close_requests_titles_and_fullscre
 
     let merge_doc = ThreeWayDocument::from_three_blobs("a\n", "ours\n", "theirs\n");
     let _mid = app.open_merge_tab("conflict.rs".into(), merge_doc, None);
-    let (out_merge, ()) = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let (out_merge, ()) = run_frame_ui(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
     assert!(
         find_text_pos(&out_merge, "Merge: conflict.rs").is_some(),
@@ -860,8 +860,8 @@ fn macos_native_chrome_gates_modals_text_edit_close_requests_titles_and_fullscre
         egui::Pos2::ZERO,
         egui::vec2(2560.0, 1440.0),
     ));
-    let (out_fs, ()) = run_frame(&ctx, fs_inp, |ctx| {
-        app.render_frame(ctx);
+    let (out_fs, ()) = run_frame_ui(&ctx, fs_inp, |ui| {
+        app.render_frame(ui);
     });
     assert_eq!(app.cfg.window_width, 1280.0);
     assert_eq!(app.cfg.window_height, 760.0);
@@ -1221,33 +1221,33 @@ fn macos_menu_host_tracks_settings_shortcut_recording_state() {
     let mut app = TextCragApp::new_with_config(cfg, None, None, None, true);
     app.runtime.native_menu_bar_active = true;
 
-    let _ = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let _ = run_frame_ui(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
     assert!(!app.runtime.macos_menu.is_shortcut_recording());
 
     app.modals.settings_dialog.open = true;
-    let _ = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let _ = run_frame_ui(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
     assert!(!app.runtime.macos_menu.is_shortcut_recording());
 
     app.modals.settings_dialog.listening_find_shortcut = true;
-    let _ = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let _ = run_frame_ui(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
     assert!(app.runtime.macos_menu.is_shortcut_recording());
 
     app.modals.settings_dialog.listening_find_shortcut = false;
     app.modals.settings_dialog.rebinding_action = Some(ActionId::ExitApp);
-    let _ = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let _ = run_frame_ui(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
     assert!(app.runtime.macos_menu.is_shortcut_recording());
 
     app.modals.settings_dialog.open = false;
-    let _ = run_frame(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ctx| {
-        app.render_frame(ctx);
+    let _ = run_frame_ui(&ctx, raw_input_sized(1200.0, 760.0, vec![]), |ui| {
+        app.render_frame(ui);
     });
     assert!(!app.runtime.macos_menu.is_shortcut_recording());
 }

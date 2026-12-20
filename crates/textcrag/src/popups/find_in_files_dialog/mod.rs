@@ -347,7 +347,7 @@ impl FindInFilesDialog {
 
         self.selected = FindInFilesModel::clamp_selection(self.selected, self.matches.len());
 
-        if !ctx.memory(egui::Memory::any_popup_open) {
+        if !egui::Popup::is_any_open(ctx) {
             ctx.input(|i| {
                 if i.key_pressed(Key::Escape) {
                     close = true;
@@ -380,7 +380,7 @@ impl FindInFilesDialog {
         };
 
         paint_modal_scrim(ctx, "find_in_files", pal);
-        let safe_screen = ctx.screen_rect().shrink(16.0);
+        let safe_screen = ctx.content_rect().shrink(16.0);
         let max_inner_w = (safe_screen.width() - 40.0).max(360.0);
         let max_inner_h = (safe_screen.height() - 104.0).max(240.0);
         let min_inner_w = (540.0 * pal.m.scale.min(1.1)).min(max_inner_w);
@@ -393,11 +393,11 @@ impl FindInFilesDialog {
             .clamp(min_inner_h, max_inner_h);
 
         let dpi_epoch = ctx.data(|d| {
-            d.get_temp::<u32>(egui::Id::new("crag_dpi_epoch"))
+            d.get_temp::<u32>(egui::Id::unique("crag_dpi_epoch"))
                 .unwrap_or(0)
         });
         let mut win = egui::Window::new(title)
-            .id(egui::Id::new(("find_in_files_v2", dpi_epoch)))
+            .id(egui::Id::unique(("find_in_files_v2", dpi_epoch)))
             .order(egui::Order::Foreground)
             .frame(dialog_frame(ctx, pal))
             .fade_in(false)
@@ -734,7 +734,7 @@ impl FindInFilesDialog {
                     if nav_scroll && !self.matches.is_empty() {
                         let scroll_id = ui.make_persistent_id(scroll_salt);
                         let cur_offset = egui::scroll_area::State::load(ui.ctx(), scroll_id)
-                            .map_or(0.0, |s| s.offset.y);
+                            .map_or(0.0, |s| s.clamped_offset().y);
                         let target_offset = FindInFilesModel::scroll_offset_for_row(
                             self.selected,
                             row_h,
@@ -923,7 +923,7 @@ impl FindInFilesDialog {
             && !action_button_clicked
             && out.open_in_editor.is_none()
             && !self.matches.is_empty()
-            && (input_had_enter || !ctx.wants_keyboard_input())
+            && (input_had_enter || !ctx.egui_wants_keyboard_input())
         {
             if let Some(m) = self.matches.get(self.selected) {
                 out.open_in_editor = Some((m.path.clone(), m.line, m.col_start));

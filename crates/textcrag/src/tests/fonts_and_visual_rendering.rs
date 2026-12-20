@@ -74,8 +74,8 @@ fn render_visual_polish_preview_png() {
         t += 0.1;
         let mut frame_inp = inp.clone();
         frame_inp.time = Some(t);
-        let out = ctx.run(frame_inp, |ctx| app.render_frame(ctx));
-        update_test_textures(&mut textures, &out.textures_delta);
+        let mut out = ctx.run_ui(frame_inp, |ui| app.render_frame(ui));
+        update_test_textures(&mut textures, &mut out.textures_delta);
         last_out = Some(out);
     }
 
@@ -100,8 +100,8 @@ fn render_visual_polish_preview_png() {
         t += 0.1;
         let mut frame_inp = inp.clone();
         frame_inp.time = Some(t);
-        let out = ctx.run(frame_inp, |ctx| app.render_frame(ctx));
-        update_test_textures(&mut textures, &out.textures_delta);
+        let mut out = ctx.run_ui(frame_inp, |ui| app.render_frame(ui));
+        update_test_textures(&mut textures, &mut out.textures_delta);
         last_out2 = Some(out);
     }
     if let Some(out) = last_out2 {
@@ -123,8 +123,8 @@ fn render_visual_polish_preview_png() {
         t += 0.1;
         let mut frame_inp = inp.clone();
         frame_inp.time = Some(t);
-        let out = ctx.run(frame_inp, |ctx| app.render_frame(ctx));
-        update_test_textures(&mut textures, &out.textures_delta);
+        let mut out = ctx.run_ui(frame_inp, |ui| app.render_frame(ui));
+        update_test_textures(&mut textures, &mut out.textures_delta);
         light_cb_rects.clear();
         for cs in &out.shapes {
             if let egui::Shape::Rect(rs) = &cs.shape {
@@ -149,8 +149,8 @@ fn render_visual_polish_preview_png() {
             frame_inp
                 .events
                 .push(egui::Event::PointerMoved(hover_cb.center()));
-            let out = ctx.run(frame_inp, |ctx| app.render_frame(ctx));
-            update_test_textures(&mut textures, &out.textures_delta);
+            let mut out = ctx.run_ui(frame_inp, |ui| app.render_frame(ui));
+            update_test_textures(&mut textures, &mut out.textures_delta);
             last_out2_hover = Some(out);
         }
         if let Some(out) = last_out2_hover {
@@ -208,8 +208,8 @@ fn render_visual_polish_preview_png() {
         let mut frame_inp = inp.clone();
         frame_inp.time = Some(t);
         frame_inp.events = evs;
-        let out = ctx.run(frame_inp, |ctx| app.render_frame(ctx));
-        update_test_textures(&mut textures, &out.textures_delta);
+        let mut out = ctx.run_ui(frame_inp, |ui| app.render_frame(ui));
+        update_test_textures(&mut textures, &mut out.textures_delta);
         last_out4 = Some(out);
     }
     if let Some(out) = last_out4 {
@@ -235,8 +235,8 @@ fn render_visual_polish_preview_png() {
         repeat: false,
         modifiers: egui::Modifiers::NONE,
     }];
-    let out_esc = ctx.run(esc_inp, |ctx| app.render_frame(ctx));
-    update_test_textures(&mut textures, &out_esc.textures_delta);
+    let mut out_esc = ctx.run_ui(esc_inp, |ui| app.render_frame(ui));
+    update_test_textures(&mut textures, &mut out_esc.textures_delta);
 
     app.cfg.theme = crag_core::ThemeKind::LimestoneLight;
     if theme_rs.is_file() {
@@ -254,8 +254,8 @@ fn render_visual_polish_preview_png() {
         t += 0.1;
         let mut frame_inp = inp.clone();
         frame_inp.time = Some(t);
-        let out = ctx.run(frame_inp, |ctx| app.render_frame(ctx));
-        update_test_textures(&mut textures, &out.textures_delta);
+        let mut out = ctx.run_ui(frame_inp, |ui| app.render_frame(ui));
+        update_test_textures(&mut textures, &mut out.textures_delta);
         last_out5 = Some(out);
     }
     if let Some(out) = last_out5 {
@@ -289,8 +289,8 @@ fn render_visual_polish_preview_png() {
         t += 0.1;
         let mut frame_inp = inp.clone();
         frame_inp.time = Some(t);
-        let out = ctx.run(frame_inp, |ctx| app.render_frame(ctx));
-        update_test_textures(&mut textures, &out.textures_delta);
+        let mut out = ctx.run_ui(frame_inp, |ui| app.render_frame(ui));
+        update_test_textures(&mut textures, &mut out.textures_delta);
         last_brand_empty_dark = Some(out);
     }
     if let Some(out) = last_brand_empty_dark {
@@ -312,8 +312,8 @@ fn render_visual_polish_preview_png() {
         t += 0.1;
         let mut frame_inp = inp.clone();
         frame_inp.time = Some(t);
-        let out = ctx.run(frame_inp, |ctx| app.render_frame(ctx));
-        update_test_textures(&mut textures, &out.textures_delta);
+        let mut out = ctx.run_ui(frame_inp, |ui| app.render_frame(ui));
+        update_test_textures(&mut textures, &mut out.textures_delta);
         last_brand_empty_light = Some(out);
     }
     if let Some(out) = last_brand_empty_light {
@@ -339,8 +339,8 @@ fn render_visual_polish_preview_png() {
         t += 0.1;
         let mut frame_inp = inp.clone();
         frame_inp.time = Some(t);
-        let out = ctx.run(frame_inp, |ctx| app.render_frame(ctx));
-        update_test_textures(&mut textures, &out.textures_delta);
+        let mut out = ctx.run_ui(frame_inp, |ui| app.render_frame(ui));
+        update_test_textures(&mut textures, &mut out.textures_delta);
         last_brand_about = Some(out);
     }
     if let Some(out) = last_brand_about {
@@ -372,8 +372,8 @@ fn render_visual_polish_preview_png() {
         t += 0.1;
         let mut frame_inp = inp.clone();
         frame_inp.time = Some(t);
-        let out = ctx.run(frame_inp, |ctx| app.render_frame(ctx));
-        update_test_textures(&mut textures, &out.textures_delta);
+        let mut out = ctx.run_ui(frame_inp, |ui| app.render_frame(ui));
+        update_test_textures(&mut textures, &mut out.textures_delta);
         last_brand_basalt = Some(out);
     }
     if let Some(out) = last_brand_basalt {
@@ -489,8 +489,8 @@ fn render_visual_polish_preview_png() {
         t += 0.1;
         let mut frame_inp = inp.clone();
         frame_inp.time = Some(t);
-        let out = ctx.run(frame_inp, |ctx| app.render_frame(ctx));
-        update_test_textures(&mut textures, &out.textures_delta);
+        let mut out = ctx.run_ui(frame_inp, |ui| app.render_frame(ui));
+        update_test_textures(&mut textures, &mut out.textures_delta);
         last_diff_tab = Some(out);
     }
     if let Some(out) = last_diff_tab {
@@ -514,8 +514,8 @@ fn render_visual_polish_preview_png() {
         t += 0.1;
         let mut frame_inp = inp.clone();
         frame_inp.time = Some(t);
-        let out = ctx.run(frame_inp, |ctx| app.render_frame(ctx));
-        update_test_textures(&mut textures, &out.textures_delta);
+        let mut out = ctx.run_ui(frame_inp, |ui| app.render_frame(ui));
+        update_test_textures(&mut textures, &mut out.textures_delta);
         last_diff_uni = Some(out);
     }
     if let Some(out) = last_diff_uni {
@@ -587,8 +587,8 @@ fn render_visual_polish_preview_png() {
         t += 0.1;
         let mut frame_inp = inp.clone();
         frame_inp.time = Some(t);
-        let out = ctx.run(frame_inp, |ctx| app.render_frame(ctx));
-        update_test_textures(&mut textures, &out.textures_delta);
+        let mut out = ctx.run_ui(frame_inp, |ui| app.render_frame(ui));
+        update_test_textures(&mut textures, &mut out.textures_delta);
         last_commit_pane = Some(out);
     }
     if let Some(out) = last_commit_pane {
@@ -729,7 +729,7 @@ fn embedded_fonts_exclude_emoji_icon_font_and_render_symbols_and_emoji() {
 
     let ctx = egui::Context::default();
     init_app_context(&ctx);
-    let _ = ctx.run(
+    let _ = test_support::discard_textures(ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -737,15 +737,15 @@ fn embedded_fonts_exclude_emoji_icon_font_and_render_symbols_and_emoji() {
             )),
             ..Default::default()
         },
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 ui.label("probe");
             });
         },
-    );
+    ));
 
     let required_glyphs = ['✓', '⚠', '▾', '▶', '◀', '→', '↗', '🚀', '❤', '❄', '☆', '©'];
-    ctx.fonts(|f| {
+    ctx.fonts_mut(|f| {
         for ch in required_glyphs {
             assert!(
                 f.has_glyph(&egui::FontId::proportional(14.0), ch),
@@ -770,7 +770,7 @@ fn embedded_fonts_exclude_emoji_icon_font_and_render_symbols_and_emoji() {
     // Also verify the pure embedded font stack (without any host OS fonts) covers symbols & emoji
     // on both Proportional and Monospace families
     let pure_ctx = theme::test_egui_ctx();
-    let _ = pure_ctx.run(
+    let _ = test_support::discard_textures(pure_ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -778,13 +778,13 @@ fn embedded_fonts_exclude_emoji_icon_font_and_render_symbols_and_emoji() {
             )),
             ..Default::default()
         },
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 ui.label("probe");
             });
         },
-    );
-    pure_ctx.fonts(|f| {
+    ));
+    pure_ctx.fonts_mut(|f| {
         for ch in required_glyphs {
             assert!(
                 f.has_glyph(&egui::FontId::proportional(14.0), ch),
@@ -809,7 +809,7 @@ fn embedded_fonts_exclude_emoji_icon_font_and_render_symbols_and_emoji() {
     for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
         let mut out = egui::FullOutput::default();
         for _ in 0..2 {
-            out = ctx.run(
+            out = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -817,10 +817,10 @@ fn embedded_fonts_exclude_emoji_icon_font_and_render_symbols_and_emoji() {
                     )),
                     ..Default::default()
                 },
-                |ctx| {
+                |ui| {
                     egui::CentralPanel::default()
                         .frame(egui::Frame::NONE.fill(egui::Color32::BLACK))
-                        .show(ctx, |ui| {
+                        .show(ui, |ui| {
                             ui.label(
                                 egui::RichText::new(sample_text)
                                     .font(egui::FontId::new(22.0, family.clone()))
@@ -829,7 +829,7 @@ fn embedded_fonts_exclude_emoji_icon_font_and_render_symbols_and_emoji() {
                         });
                 },
             );
-            update_test_textures(&mut textures, &out.textures_delta);
+            update_test_textures(&mut textures, &mut out.textures_delta);
         }
         let (_w, _h, rgba) =
             rasterize_egui_rgba(&ctx, out, &textures, (480, 96), 1.0, [0, 0, 0, 255]);
@@ -957,7 +957,7 @@ fn diff_inline_highlight_aligns_horizontally_and_vertically_with_ibm_plex_mono_a
     let logical_size = (560u32, 64u32);
 
     for _ in 0..2 {
-        out = ctx.run(
+        out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -965,10 +965,10 @@ fn diff_inline_highlight_aligns_horizontally_and_vertically_with_ibm_plex_mono_a
                 )),
                 ..Default::default()
             },
-            |ctx| {
+            |ui| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE.fill(egui::Color32::WHITE))
-                    .show(ctx, |ui| {
+                    .show(ui, |ui| {
                         let char_w = editor_char_width(ui, &font_id);
                         let text_y_off = editor_text_y_offset(ui, &font_id, line_height);
                         let x_base = (x_origin_raw * ppp).round() / ppp;
@@ -1015,7 +1015,7 @@ fn diff_inline_highlight_aligns_horizontally_and_vertically_with_ibm_plex_mono_a
                     });
             },
         );
-        update_test_textures(&mut textures, &out.textures_delta);
+        update_test_textures(&mut textures, &mut out.textures_delta);
     }
 
     // 1. Horizontal cell width must match epaint's exact per-glyph advance with zero cumulative drift
@@ -1080,7 +1080,7 @@ fn diff_inline_highlight_aligns_horizontally_and_vertically_with_ibm_plex_mono_a
 fn default_editor_font_renders_japanese_and_climbing_emoji_and_preserves_utf8_on_save() {
     let ctx = egui::Context::default();
     init_app_context(&ctx);
-    let _ = ctx.run(
+    let _ = test_support::discard_textures(ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -1088,19 +1088,19 @@ fn default_editor_font_renders_japanese_and_climbing_emoji_and_preserves_utf8_on
             )),
             ..Default::default()
         },
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 ui.label("probe");
             });
         },
-    );
+    ));
 
     // On Windows (and any OS with installed CJK + emoji system fallback fonts), verify the
     // default Monospace & Proportional stacks resolve real glyphs rather than placeholders.
     #[cfg(target_os = "windows")]
     {
         let unicode_chars = ['日', '本', '語', '🧗'];
-        ctx.fonts(|f| {
+        ctx.fonts_mut(|f| {
             for ch in unicode_chars {
                 assert!(
                     f.has_glyph(&egui::FontId::monospace(14.0), ch),
@@ -1119,7 +1119,7 @@ fn default_editor_font_renders_japanese_and_climbing_emoji_and_preserves_utf8_on
             let mut textures = std::collections::HashMap::new();
             let mut out = egui::FullOutput::default();
             for _ in 0..2 {
-                out = ctx.run(
+                out = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
@@ -1127,10 +1127,10 @@ fn default_editor_font_renders_japanese_and_climbing_emoji_and_preserves_utf8_on
                         )),
                         ..Default::default()
                     },
-                    |ctx| {
+                    |ui| {
                         egui::CentralPanel::default()
                             .frame(egui::Frame::NONE.fill(egui::Color32::BLACK))
-                            .show(ctx, |ui| {
+                            .show(ui, |ui| {
                                 ui.label(
                                     egui::RichText::new(text)
                                         .font(egui::FontId::monospace(24.0))
@@ -1139,7 +1139,7 @@ fn default_editor_font_renders_japanese_and_climbing_emoji_and_preserves_utf8_on
                             });
                     },
                 );
-                update_test_textures(&mut textures, &out.textures_delta);
+                update_test_textures(&mut textures, &mut out.textures_delta);
             }
             let (_w, _h, rgba) =
                 rasterize_egui_rgba(&ctx, out, &textures, (240, 64), 1.0, [0, 0, 0, 255]);
@@ -1186,7 +1186,7 @@ fn default_editor_font_renders_japanese_and_climbing_emoji_and_preserves_utf8_on
 fn ui_medium_family_resolves_glyphs_and_rasterizes_distinct_medium_weight() {
     let ctx = egui::Context::default();
     init_app_context(&ctx);
-    let _ = ctx.run(
+    let _ = test_support::discard_textures(ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -1194,16 +1194,16 @@ fn ui_medium_family_resolves_glyphs_and_rasterizes_distinct_medium_weight() {
             )),
             ..Default::default()
         },
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 ui.label("probe");
             });
         },
-    );
+    ));
 
     let medium_font = theme::font_ui_medium(14.0);
     let required_glyphs = ['A', 'g', '0', '✓', '⚠', '▾', '→', '🚀', '©'];
-    ctx.fonts(|f| {
+    ctx.fonts_mut(|f| {
         for ch in required_glyphs {
             assert!(
                 f.has_glyph(&medium_font, ch),
@@ -1215,7 +1215,7 @@ fn ui_medium_family_resolves_glyphs_and_rasterizes_distinct_medium_weight() {
 
     // Also verify pure embedded stack covers ui_medium_family without host OS fonts
     let pure_ctx = theme::test_egui_ctx();
-    let _ = pure_ctx.run(
+    let _ = test_support::discard_textures(pure_ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -1223,13 +1223,13 @@ fn ui_medium_family_resolves_glyphs_and_rasterizes_distinct_medium_weight() {
             )),
             ..Default::default()
         },
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 ui.label("probe");
             });
         },
-    );
-    pure_ctx.fonts(|f| {
+    ));
+    pure_ctx.fonts_mut(|f| {
         for ch in required_glyphs {
             assert!(
                 f.has_glyph(&medium_font, ch),
@@ -1246,7 +1246,7 @@ fn ui_medium_family_resolves_glyphs_and_rasterizes_distinct_medium_weight() {
         let mut textures = std::collections::HashMap::new();
         let mut out = egui::FullOutput::default();
         for _ in 0..2 {
-            out = pure_ctx.run(
+            out = pure_ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -1254,10 +1254,10 @@ fn ui_medium_family_resolves_glyphs_and_rasterizes_distinct_medium_weight() {
                     )),
                     ..Default::default()
                 },
-                |ctx| {
+                |ui| {
                     egui::CentralPanel::default()
                         .frame(egui::Frame::NONE.fill(egui::Color32::BLACK))
-                        .show(ctx, |ui| {
+                        .show(ui, |ui| {
                             ui.label(
                                 egui::RichText::new(sample)
                                     .font(egui::FontId::new(20.0, family.clone()))
@@ -1266,7 +1266,7 @@ fn ui_medium_family_resolves_glyphs_and_rasterizes_distinct_medium_weight() {
                         });
                 },
             );
-            update_test_textures(&mut textures, &out.textures_delta);
+            update_test_textures(&mut textures, &mut out.textures_delta);
         }
         let (_w, _h, rgba) =
             rasterize_egui_rgba(&pure_ctx, out, &textures, (420, 72), 1.0, [0, 0, 0, 255]);

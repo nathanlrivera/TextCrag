@@ -49,15 +49,15 @@ pub(super) fn settle<R>(
     ctx: &egui::Context,
     w: f32,
     h: f32,
-    mut f: impl FnMut(&egui::Context) -> R,
+    mut f: impl FnMut(&mut egui::Ui) -> R,
 ) -> (egui::FullOutput, R) {
-    let _ = ctx.run(raw(vec![], w, h), |c| {
-        let _ = f(c);
-    });
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], w, h), |ui| {
+        let _ = f(ui);
+    }));
     let mut res = None;
-    let full = ctx.run(raw(vec![], w, h), |c| {
-        res = Some(f(c));
-    });
+    let full = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], w, h), |ui| {
+        res = Some(f(ui));
+    }));
     (full, res.unwrap())
 }
 

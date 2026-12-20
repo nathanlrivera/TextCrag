@@ -13,24 +13,25 @@ fn working_tree_stage_unstage_hunk_targets_exact_clicked_hunk_after_inline_commi
     let pal = ThemePalette::for_theme(cfg.theme, cfg.ui_font_size);
 
     let click_toolbar_label = |st: &mut DiffTabState, label: &str| {
-        let out0 = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
-            egui::CentralPanel::default().show(c, |ui| {
-                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-            });
-        });
+        let out0 =
+            crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+                });
+            }));
         let pos = crate::test_support::find_text_pos(&out0, label)
             .unwrap_or_else(|| panic!("expected toolbar button {label:?}"));
         let mut tab_out = None;
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             raw(crate::test_support::click_at(pos), 1280.0, 800.0),
-            |c| {
-                egui::CentralPanel::default().show(c, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     tab_out = Some(
                         st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal)),
                     );
                 });
             },
-        );
+        ));
         tab_out.unwrap()
     };
 
@@ -108,16 +109,16 @@ fn unified_toolbar_controls_commit_active_inline_edit() {
 
     let click_at_pos = |st: &mut DiffTabState, pos: egui::Pos2| {
         let mut tab_out = None;
-        let _ = ctx.run(
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             raw(crate::test_support::click_at(pos), 1280.0, 800.0),
-            |c| {
-                egui::CentralPanel::default().show(c, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     tab_out = Some(
                         st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal)),
                     );
                 });
             },
-        );
+        ));
         tab_out.unwrap()
     };
 
@@ -155,11 +156,12 @@ fn unified_toolbar_controls_commit_active_inline_edit() {
 
     // 1. Clicking Next Diff commits active inline edit before stepping.
     st.editing_unified_line = Some((0, "same_0_next_edit".into()));
-    let out0 = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let out0 =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     let next_pos = crate::test_support::find_text_pos(&out0, "Next").expect("Next button");
     let _ = click_at_pos(&mut st, next_pos);
     assert!(st.editing_unified_line.is_none());
@@ -167,11 +169,12 @@ fn unified_toolbar_controls_commit_active_inline_edit() {
 
     // 2. Clicking Next File series stepper commits active inline edit.
     st.editing_unified_line = Some((1, "same_1_series_edit".into()));
-    let out1 = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let out1 =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     let counter_rect =
         crate::test_support::find_text_rect(&out1, "1/2").expect("series 1/2 counter");
     let fwd_pos = egui::Pos2::new(counter_rect.max.x + 14.0, counter_rect.center().y);
@@ -182,25 +185,27 @@ fn unified_toolbar_controls_commit_active_inline_edit() {
 
     // 3. Clicking Ignore dropdown item commits active inline edit.
     st.editing_unified_line = Some((2, "same_2_ignore_edit".into()));
-    let out2 = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let out2 =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     let ignore_pos = crate::test_support::find_text_pos(&out2, "Ignore:").expect("Ignore dropdown");
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(crate::test_support::click_at(ignore_pos), 1280.0, 800.0),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
-    let out_menu = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    ));
+    let out_menu =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     let item_pos = crate::test_support::find_text_pos(&out_menu, "Ignore whitespaces")
         .expect("Ignore whitespaces menu item");
     let _ = click_at_pos(&mut st, item_pos);
@@ -210,11 +215,12 @@ fn unified_toolbar_controls_commit_active_inline_edit() {
     // 4. Clicking Collapse Unchanged icon commits active inline edit BEFORE collapsing, so line 10
     //    becomes a visible Modified hunk instead of vanishing inside a CollapsedBanner.
     st.editing_unified_line = Some((10, "same_10_collapse_edit".into()));
-    let out3 = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let out3 =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     let hl_rect =
         crate::test_support::find_text_rect(&out3, "Highlight:").expect("Highlight dropdown");
     let mut collapse_x = None;
@@ -237,11 +243,11 @@ fn unified_toolbar_controls_commit_active_inline_edit() {
     // 5. Clicking Open in Editor (F4) toolbar icon (two icon slots right of Collapse Unchanged,
     //    past Swap Sides) commits active inline edit.
     st.editing_unified_line = Some((3, "same_3_f4_edit".into()));
-    let _ = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
     let icon_stride = ((pal.m.row_h + 14.0).round() - 10.0).max(22.0) + 8.0;
     let f4_pos = egui::Pos2::new(collapse_x + 2.0 * icon_stride, hl_rect.center().y);
     let out_f4 = click_at_pos(&mut st, f4_pos);
@@ -306,48 +312,50 @@ fn collapse_unchanged_keeps_newly_clicked_inline_edit_expanded_after_adjacent_co
     st.expanded_unified_hunks.insert(unchanged_h_idx);
     st.editing_unified_line = Some((5, "same_5_edited".into()));
 
-    let out_expanded = ctx.run(raw(vec![], 1280.0, 900.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let out_expanded =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 900.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     let line12_pos =
         crate::test_support::find_text_pos(&out_expanded, "same_12").expect("same_12 visible");
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(crate::test_support::click_at(line12_pos), 1280.0, 900.0),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(st.right_buf.text().contains("same_5_edited\n"));
     assert_eq!(st.editing_unified_line, Some((12, "same_12".into())));
 
     // Next frame runs recompute_diff_and_folds(); line 12 MUST remain expanded (not collapsed
     // behind a CollapsedBanner) and Escape must cancel it + request an immediate repaint.
-    let out_after = ctx.run(raw(vec![], 1280.0, 900.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let out_after =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 900.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     assert!(
         crate::test_support::find_text_pos(&out_after, "same_12").is_some(),
         "newly clicked inline-edit line 12 must stay expanded after adjacent commit recomputes folds"
     );
 
-    let out_esc = ctx.run(
+    let out_esc = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             vec![super::key_ev(egui::Key::Escape, egui::Modifiers::NONE)],
             1280.0,
             900.0,
         ),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(
         st.editing_unified_line.is_none(),
         "Escape must cancel active inline edit when line 12 stays expanded"
@@ -362,14 +370,15 @@ fn collapse_unchanged_keeps_newly_clicked_inline_edit_expanded_after_adjacent_co
     // PointerUp on Frame 2 arrives after recompute_diff_and_folds): the expanded unchanged
     // block must stay expanded across recompute so PointerUp still opens line 12!
     st.editing_unified_line = Some((6, "same_6_twoframe_edit".into()));
-    let out_pre_2f = ctx.run(raw(vec![], 1280.0, 900.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let out_pre_2f =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 900.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     let line12_pos2 =
         crate::test_support::find_text_pos(&out_pre_2f, "same_12").expect("same_12 visible");
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             vec![
                 egui::Event::PointerMoved(line12_pos2),
@@ -383,15 +392,15 @@ fn collapse_unchanged_keeps_newly_clicked_inline_edit_expanded_after_adjacent_co
             1280.0,
             900.0,
         ),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(st.right_buf.text().contains("same_6_twoframe_edit\n"));
     assert!(st.editing_unified_line.is_none());
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             vec![egui::Event::PointerButton {
                 pos: line12_pos2,
@@ -402,12 +411,12 @@ fn collapse_unchanged_keeps_newly_clicked_inline_edit_expanded_after_adjacent_co
             1280.0,
             900.0,
         ),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert_eq!(
         st.editing_unified_line,
         Some((12, "same_12".into())),
@@ -461,13 +470,13 @@ fn unified_cancelled_release_repaints_prev_clears_snapshot_and_swap_checks_diff_
     // 1. Cancelled 2-frame release in Unified mode must schedule an immediate repaint
     //    (not bypassed by an early return) so stale Unstage Hunk clears on the next frame.
     st.editing_unified_line = Some((4, "DD".into()));
-    let _ = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
     let empty_pos = egui::Pos2::new(1000.0, 28.0);
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             vec![
                 egui::Event::PointerMoved(empty_pos),
@@ -481,14 +490,14 @@ fn unified_cancelled_release_repaints_prev_clears_snapshot_and_swap_checks_diff_
             1280.0,
             800.0,
         ),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(st.same_frame_inline_commit.is_some());
-    let out_release = ctx.run(
+    let out_release = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             vec![egui::Event::PointerButton {
                 pos: empty_pos,
@@ -499,22 +508,23 @@ fn unified_cancelled_release_repaints_prev_clears_snapshot_and_swap_checks_diff_
             1280.0,
             800.0,
         ),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert_eq!(
         out_release.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
         std::time::Duration::ZERO,
         "Unified mode release frame with stale same_frame_inline_commit must request immediate repaint"
     );
-    let out_settled = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let out_settled =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     assert!(st.same_frame_inline_commit.is_none());
     assert!(crate::test_support::find_text_pos(&out_settled, "Stage Hunk").is_some());
 
@@ -526,13 +536,14 @@ fn unified_cancelled_release_repaints_prev_clears_snapshot_and_swap_checks_diff_
     st.set_staged_hunk_ids([d_hunk_id].into_iter().collect());
     st.current_diff_idx = 1; // d->D (staged)
     st.editing_unified_line = Some((0, "A".into()));
-    let out_before_prev = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let out_before_prev =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     let prev_pos = crate::test_support::find_text_pos(&out_before_prev, "Prev").expect("Prev btn");
-    let _ = ctx.run(
+    let _ = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             vec![
                 egui::Event::PointerMoved(prev_pos),
@@ -546,13 +557,13 @@ fn unified_cancelled_release_repaints_prev_clears_snapshot_and_swap_checks_diff_
             1280.0,
             800.0,
         ),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
-    let out_prev_up = ctx.run(
+    ));
+    let out_prev_up = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             vec![egui::Event::PointerButton {
                 pos: prev_pos,
@@ -563,12 +574,12 @@ fn unified_cancelled_release_repaints_prev_clears_snapshot_and_swap_checks_diff_
             1280.0,
             800.0,
         ),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(st.same_frame_inline_commit.is_none());
     assert!(
         crate::test_support::find_text_pos(&out_prev_up, "Stage Hunk").is_some(),
@@ -668,21 +679,22 @@ fn refresh_if_clean_resets_expanded_and_staged_keyboard_clears_snapshot_and_anch
 
     // 2. LOW #6 (Unified CollapsedBanner click): clicking banner clears same_frame_inline_commit
     //    and schedules an immediate repaint.
-    let out_banner = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let out_banner =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
     let banner_pos =
         crate::test_support::find_text_pos(&out_banner, "unchanged").expect("collapsed banner");
-    let out_exp = ctx.run(
+    let out_exp = crate::test_support::discard_textures(ctx.run_ui(
         raw(crate::test_support::click_at(banner_pos), 1280.0, 800.0),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(!st.expanded_unified_hunks.is_empty());
     assert_eq!(
         out_exp.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
@@ -728,12 +740,13 @@ fn refresh_if_clean_resets_expanded_and_staged_keyboard_clears_snapshot_and_anch
     ] {
         // Seed same_frame_inline_commit via an active inline edit committed on blur/enter first.
         kst.editing_unified_line = Some((0, format!("A_{key:?}")));
-        let _ = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
-            egui::CentralPanel::default().show(c, |ui| {
-                let _ = kst.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-            });
-        });
-        let _ = ctx.run(
+        let _ =
+            crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = kst.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+                });
+            }));
+        let _ = crate::test_support::discard_textures(ctx.run_ui(
             raw(
                 vec![
                     egui::Event::PointerMoved(egui::Pos2::new(1000.0, 28.0)),
@@ -747,18 +760,21 @@ fn refresh_if_clean_resets_expanded_and_staged_keyboard_clears_snapshot_and_anch
                 1280.0,
                 800.0,
             ),
-            |c| {
-                egui::CentralPanel::default().show(c, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let _ = kst.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
                 });
             },
-        );
+        ));
         assert!(kst.same_frame_inline_commit.is_some());
-        let out_k = ctx.run(raw(vec![super::key_ev(key, mods)], 1280.0, 800.0), |c| {
-            egui::CentralPanel::default().show(c, |ui| {
-                let _ = kst.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-            });
-        });
+        let out_k = crate::test_support::discard_textures(ctx.run_ui(
+            raw(vec![super::key_ev(key, mods)], 1280.0, 800.0),
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = kst.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+                });
+            },
+        ));
         assert!(
             kst.same_frame_inline_commit.is_none(),
             "shortcut {key:?} must clear same_frame_inline_commit"
@@ -858,21 +874,22 @@ fn refresh_if_clean_resets_expanded_and_staged_keyboard_clears_snapshot_and_anch
     sbs.collapse_unchanged = true;
     sbs.pending_scroll_to_first_hunk = false;
     sbs.recompute_diff_and_folds();
-    let out_sbs0 = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ = sbs.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
-        });
-    });
+    let out_sbs0 =
+        crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = sbs.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
+            });
+        }));
 
     // Direct typing in right pane must request an immediate repaint so overlays/toolbar sync.
-    let out_edit = ctx.run(
+    let out_edit = crate::test_support::discard_textures(ctx.run_ui(
         raw(vec![egui::Event::Text("Z".into())], 1280.0, 800.0),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = sbs.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(sbs.right_buf.text().starts_with('Z'));
     assert_eq!(
         out_edit.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
@@ -884,19 +901,19 @@ fn refresh_if_clean_resets_expanded_and_staged_keyboard_clears_snapshot_and_anch
     // AND requests an immediate repaint.
     let pill_pos = crate::test_support::find_text_pos(&out_sbs0, "unchanged lines")
         .expect("Side-by-Side unchanged fold pill");
-    let _ = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = sbs.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
-    let out_fold = ctx.run(
+    }));
+    let out_fold = crate::test_support::discard_textures(ctx.run_ui(
         raw(crate::test_support::click_at(pill_pos), 1280.0, 800.0),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = sbs.show_in_tab(ui, &render_ctx(1, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(
         sbs.left_view.collapsed_folds.is_empty() && sbs.right_view.collapsed_folds.is_empty(),
         "clicking Side-by-Side unchanged fold pill must mirror expand to both panes"
@@ -943,12 +960,13 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
     st_wrap.pending_scroll_to_first_hunk = false;
 
     let ctx_wrap = make_ctx();
-    let _ = ctx_wrap.run(raw(vec![], 1000.0, 560.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ =
-                st_wrap.show_in_tab(ui, &render_ctx(10, 1, true, &wrap_cfg, test_keymap(), &pal));
-        });
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx_wrap.run_ui(raw(vec![], 1000.0, 560.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st_wrap
+                    .show_in_tab(ui, &render_ctx(10, 1, true, &wrap_cfg, test_keymap(), &pal));
+            });
+        }));
 
     // Wheel left pane all the way to the bottom (into the multi-row soft-wrapped last line).
     let left_pt = egui::Pos2::new(220.0, 260.0);
@@ -957,36 +975,49 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
         egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, -4000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
             modifiers: egui::Modifiers::NONE,
         },
     ];
-    let _ = ctx_wrap.run(raw(wheel_to_bottom, 1000.0, 560.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ =
-                st_wrap.show_in_tab(ui, &render_ctx(10, 1, true, &wrap_cfg, test_keymap(), &pal));
-        });
-    });
-    // Drain egui's internal mouse-wheel smooth-scroll animation, then verify idle frames settle
-    // cleanly without any 0ms sync_scroll ping-pong loop.
-    for _ in 0..25 {
-        let _ = ctx_wrap.run(raw(vec![], 1000.0, 560.0), |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+    let _ = crate::test_support::discard_textures(ctx_wrap.run_ui(
+        raw(wheel_to_bottom, 1000.0, 560.0),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st_wrap
                     .show_in_tab(ui, &render_ctx(10, 1, true, &wrap_cfg, test_keymap(), &pal));
             });
-        });
-        if ctx_wrap.input(|i| i.smooth_scroll_delta.length() < 0.01) {
+        },
+    ));
+    // Drain egui's internal mouse-wheel smooth-scroll animation, then verify idle frames settle
+    // cleanly without any 0ms sync_scroll ping-pong loop.
+    for _ in 0..35 {
+        let _ = crate::test_support::discard_textures(ctx_wrap.run_ui(
+            raw(vec![], 1000.0, 560.0),
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = st_wrap
+                        .show_in_tab(ui, &render_ctx(10, 1, true, &wrap_cfg, test_keymap(), &pal));
+                });
+            },
+        ));
+        if ctx_wrap
+            .input(|i| i.smooth_scroll_delta.length() < 0.01 && i.time_since_last_scroll() >= 0.55)
+        {
             break;
         }
     }
     let mut settled_delay = std::time::Duration::ZERO;
     for _ in 0..4 {
-        let out = ctx_wrap.run(raw(vec![], 1000.0, 560.0), |c| {
-            egui::CentralPanel::default().show(c, |ui| {
-                let _ = st_wrap
-                    .show_in_tab(ui, &render_ctx(10, 1, true, &wrap_cfg, test_keymap(), &pal));
-            });
-        });
+        let out = crate::test_support::discard_textures(ctx_wrap.run_ui(
+            raw(vec![], 1000.0, 560.0),
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = st_wrap
+                        .show_in_tab(ui, &render_ctx(10, 1, true, &wrap_cfg, test_keymap(), &pal));
+                });
+            },
+        ));
         settled_delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
     }
     assert!(
@@ -1037,45 +1068,59 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
     st_uneq.pending_scroll_to_first_hunk = false;
 
     let ctx_uneq = make_ctx();
-    let _ = ctx_uneq.run(raw(vec![], 1000.0, 560.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ =
-                st_uneq.show_in_tab(ui, &render_ctx(11, 1, true, &cfg, test_keymap(), &pal_std));
-        });
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx_uneq.run_ui(raw(vec![], 1000.0, 560.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st_uneq
+                    .show_in_tab(ui, &render_ctx(11, 1, true, &cfg, test_keymap(), &pal_std));
+            });
+        }));
     let wheel_down_600 = vec![
         egui::Event::PointerMoved(left_pt),
         egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, -600.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
             modifiers: egui::Modifiers::NONE,
         },
     ];
-    let _ = ctx_uneq.run(raw(wheel_down_600, 1000.0, 560.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ =
-                st_uneq.show_in_tab(ui, &render_ctx(11, 1, true, &cfg, test_keymap(), &pal_std));
-        });
-    });
-    for _ in 0..25 {
-        let _ = ctx_uneq.run(raw(vec![], 1000.0, 560.0), |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+    let _ = crate::test_support::discard_textures(ctx_uneq.run_ui(
+        raw(wheel_down_600, 1000.0, 560.0),
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st_uneq
                     .show_in_tab(ui, &render_ctx(11, 1, true, &cfg, test_keymap(), &pal_std));
             });
-        });
-        if ctx_uneq.input(|i| i.smooth_scroll_delta.length() < 0.01) {
+        },
+    ));
+    for _ in 0..35 {
+        let _ = crate::test_support::discard_textures(ctx_uneq.run_ui(
+            raw(vec![], 1000.0, 560.0),
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = st_uneq
+                        .show_in_tab(ui, &render_ctx(11, 1, true, &cfg, test_keymap(), &pal_std));
+                });
+            },
+        ));
+        if ctx_uneq
+            .input(|i| i.smooth_scroll_delta.length() < 0.01 && i.time_since_last_scroll() >= 0.55)
+        {
             break;
         }
     }
     let mut uneq_delay = std::time::Duration::ZERO;
     for _ in 0..3 {
-        let out = ctx_uneq.run(raw(vec![], 1000.0, 560.0), |c| {
-            egui::CentralPanel::default().show(c, |ui| {
-                let _ = st_uneq
-                    .show_in_tab(ui, &render_ctx(11, 1, true, &cfg, test_keymap(), &pal_std));
-            });
-        });
+        let out = crate::test_support::discard_textures(ctx_uneq.run_ui(
+            raw(vec![], 1000.0, 560.0),
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = st_uneq
+                        .show_in_tab(ui, &render_ctx(11, 1, true, &cfg, test_keymap(), &pal_std));
+                });
+            },
+        ));
         uneq_delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
     }
     assert!(
@@ -1111,32 +1156,34 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
     st_mode.pending_scroll_to_first_hunk = false;
 
     let ctx_mode = make_ctx();
-    let _ = ctx_mode.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ =
-                st_mode.show_in_tab(ui, &render_ctx(12, 1, true, &cfg, test_keymap(), &pal_std));
-        });
-    });
-    let out_m0 = ctx_mode.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ =
-                st_mode.show_in_tab(ui, &render_ctx(12, 1, true, &cfg, test_keymap(), &pal_std));
-        });
-    });
+    let _ =
+        crate::test_support::discard_textures(ctx_mode.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st_mode
+                    .show_in_tab(ui, &render_ctx(12, 1, true, &cfg, test_keymap(), &pal_std));
+            });
+        }));
+    let out_m0 =
+        crate::test_support::discard_textures(ctx_mode.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st_mode
+                    .show_in_tab(ui, &render_ctx(12, 1, true, &cfg, test_keymap(), &pal_std));
+            });
+        }));
     let sbs_pill = crate::test_support::find_text_pos(&out_m0, "Side-by-Side")
         .expect("Side-by-Side mode pill");
     let unified_pill =
         crate::test_support::find_text_pos(&out_m0, "Unified").expect("Unified mode pill");
 
-    let out_to_sbs = ctx_mode.run(
+    let out_to_sbs = crate::test_support::discard_textures(ctx_mode.run_ui(
         raw(crate::test_support::click_at(sbs_pill), 1280.0, 800.0),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st_mode
                     .show_in_tab(ui, &render_ctx(12, 1, true, &cfg, test_keymap(), &pal_std));
             });
         },
-    );
+    ));
     assert!(!st_mode.unified_mode);
     assert_eq!(
         out_to_sbs.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
@@ -1145,21 +1192,22 @@ fn side_by_side_sync_scroll_clamps_without_ping_pong_or_snap_back_and_mode_pill_
     );
 
     // Clicking Unified switches back AND requests immediate repaint.
-    let _ = ctx_mode.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
-            let _ =
-                st_mode.show_in_tab(ui, &render_ctx(12, 1, true, &cfg, test_keymap(), &pal_std));
-        });
-    });
-    let out_to_uni = ctx_mode.run(
+    let _ =
+        crate::test_support::discard_textures(ctx_mode.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = st_mode
+                    .show_in_tab(ui, &render_ctx(12, 1, true, &cfg, test_keymap(), &pal_std));
+            });
+        }));
+    let out_to_uni = crate::test_support::discard_textures(ctx_mode.run_ui(
         raw(crate::test_support::click_at(unified_pill), 1280.0, 800.0),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st_mode
                     .show_in_tab(ui, &render_ctx(12, 1, true, &cfg, test_keymap(), &pal_std));
             });
         },
-    );
+    ));
     assert!(st_mode.unified_mode);
     assert_eq!(
         out_to_uni.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
@@ -1194,25 +1242,25 @@ fn two_editable_side_by_side_pane_focus_switch_requests_immediate_repaint() {
     st.active_pane_right = true;
     st.pending_scroll_to_first_hunk = false;
 
-    let _ = ctx.run(raw(vec![], 1280.0, 800.0), |c| {
-        egui::CentralPanel::default().show(c, |ui| {
+    let _ = crate::test_support::discard_textures(ctx.run_ui(raw(vec![], 1280.0, 800.0), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let _ = st.show_in_tab(ui, &render_ctx(13, 1, true, &cfg, test_keymap(), &pal));
         });
-    });
+    }));
 
     // Click inside Left pane: switches active_pane_right true -> false and requests immediate repaint.
-    let out_l = ctx.run(
+    let out_l = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             crate::test_support::click_at(egui::Pos2::new(240.0, 260.0)),
             1280.0,
             800.0,
         ),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st.show_in_tab(ui, &render_ctx(13, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(!st.active_pane_right);
     assert_eq!(
         out_l.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
@@ -1221,18 +1269,18 @@ fn two_editable_side_by_side_pane_focus_switch_requests_immediate_repaint() {
     );
 
     // Click inside Right pane: switches active_pane_right false -> true and requests immediate repaint.
-    let out_r = ctx.run(
+    let out_r = crate::test_support::discard_textures(ctx.run_ui(
         raw(
             crate::test_support::click_at(egui::Pos2::new(960.0, 260.0)),
             1280.0,
             800.0,
         ),
-        |c| {
-            egui::CentralPanel::default().show(c, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let _ = st.show_in_tab(ui, &render_ctx(13, 1, true, &cfg, test_keymap(), &pal));
             });
         },
-    );
+    ));
     assert!(st.active_pane_right);
     assert_eq!(
         out_r.viewport_output[&egui::ViewportId::ROOT].repaint_delay,

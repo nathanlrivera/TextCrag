@@ -32,7 +32,7 @@ fn dialogs_fit_screen_and_never_change_size_on_mouse_move() {
                 (120.0 + (frame as f32) * 31.0).min(vp_w - 20.0),
                 (100.0 + (frame as f32) * 19.0).min(vp_h - 20.0),
             )));
-            let _ = ctx.run(inp, |ctx| app.render_frame(ctx));
+            let _ = test_support::discard_textures(ctx.run_ui(inp, |ui| app.render_frame(ui)));
             let rect = app
                 .modals
                 .settings_dialog
@@ -71,7 +71,7 @@ fn dialogs_fit_screen_and_never_change_size_on_mouse_move() {
                 180.0 + (frame as f32) * 35.0,
                 160.0 + (frame as f32) * 18.0,
             )));
-            let _ = ctx.run(inp, |ctx| app.render_frame(ctx));
+            let _ = test_support::discard_textures(ctx.run_ui(inp, |ui| app.render_frame(ui)));
             let rect = app
                 .modals
                 .find_in_files
@@ -121,10 +121,10 @@ fn cross_monitor_dpi_transition_preserves_panels_and_dialogs() {
                 egui::vec2(w, h),
             )),
             focused: true,
-            modifiers: egui::Modifiers {
+            events: vec![egui::Event::ModifiersChanged(egui::Modifiers {
                 shift,
                 ..Default::default()
-            },
+            })],
             ..Default::default()
         };
         inp.viewports
@@ -136,38 +136,51 @@ fn cross_monitor_dpi_transition_preserves_panels_and_dialogs() {
 
     // 1. Settled on 4K monitor (225% DPI, 1380x800 logical)
     for _ in 0..3 {
-        let _ = ctx.run(make_input(1380.0, 800.0, 2.25, false), |ctx| {
-            app.render_frame(ctx);
-        });
+        let _ = test_support::discard_textures(ctx.run_ui(
+            make_input(1380.0, 800.0, 2.25, false),
+            |ui| {
+                app.render_frame(ui);
+            },
+        ));
     }
 
     // 2. Desynced drag frame onto 1080p monitor (ppp drops 2.25 -> 1.0 before WM_SIZE shrinks physical size)
     //    plus Shift tap (simulating Win+Shift+Left/Right)
-    let _ = ctx.run(make_input(3105.0, 1800.0, 1.0, true), |ctx| {
-        app.render_frame(ctx);
-    });
-    let _ = ctx.run(make_input(1380.0, 800.0, 1.0, false), |ctx| {
-        app.render_frame(ctx);
-    });
+    let _ =
+        test_support::discard_textures(ctx.run_ui(make_input(3105.0, 1800.0, 1.0, true), |ui| {
+            app.render_frame(ui);
+        }));
+    let _ =
+        test_support::discard_textures(ctx.run_ui(make_input(1380.0, 800.0, 1.0, false), |ui| {
+            app.render_frame(ui);
+        }));
     // Settle on 1080p monitor
     for _ in 0..4 {
-        let _ = ctx.run(make_input(1380.0, 800.0, 1.0, false), |ctx| {
-            app.render_frame(ctx);
-        });
+        let _ = test_support::discard_textures(ctx.run_ui(
+            make_input(1380.0, 800.0, 1.0, false),
+            |ui| {
+                app.render_frame(ui);
+            },
+        ));
     }
 
     // 3. Reverse desynced drag frame back onto 4K monitor (ppp jumps 1.0 -> 2.25 before WM_SIZE grows -> 613x355 collapse!)
-    let _ = ctx.run(make_input(613.0, 355.0, 2.25, true), |ctx| {
-        app.render_frame(ctx);
-    });
-    let _ = ctx.run(make_input(613.0, 355.0, 2.25, false), |ctx| {
-        app.render_frame(ctx);
-    });
+    let _ =
+        test_support::discard_textures(ctx.run_ui(make_input(613.0, 355.0, 2.25, true), |ui| {
+            app.render_frame(ui);
+        }));
+    let _ =
+        test_support::discard_textures(ctx.run_ui(make_input(613.0, 355.0, 2.25, false), |ui| {
+            app.render_frame(ui);
+        }));
     // Settle back on 4K monitor (1380x800 logical)
     for _ in 0..6 {
-        let _ = ctx.run(make_input(1380.0, 800.0, 2.25, false), |ctx| {
-            app.render_frame(ctx);
-        });
+        let _ = test_support::discard_textures(ctx.run_ui(
+            make_input(1380.0, 800.0, 2.25, false),
+            |ui| {
+                app.render_frame(ui);
+            },
+        ));
     }
 
     assert!(
@@ -226,9 +239,9 @@ fn native_window_theme_syncs_with_app_theme() {
 
     for (theme_kind, expected_sys) in cases {
         cfg.theme = theme_kind;
-        let out = ctx.run(egui::RawInput::default(), |ctx| {
+        let out = test_support::discard_textures(ctx.run_pass(egui::RawInput::default(), |ctx| {
             let _ = theme::apply_app_theme(ctx, &cfg);
-        });
+        }));
         let cmds = &out
             .viewport_output
             .get(&egui::ViewportId::ROOT)
@@ -260,9 +273,9 @@ fn dpi_scale_change_does_not_reemit_native_set_theme() {
     };
 
     // Initial frame syncs native theme once.
-    let init_out = ctx.run(make_ppp_input(1.0), |ctx| {
+    let init_out = test_support::discard_textures(ctx.run_pass(make_ppp_input(1.0), |ctx| {
         let _ = theme::apply_app_theme(ctx, &cfg);
-    });
+    }));
     let init_cmds = &init_out
         .viewport_output
         .get(&egui::ViewportId::ROOT)
@@ -272,9 +285,9 @@ fn dpi_scale_change_does_not_reemit_native_set_theme() {
 
     // Cross-monitor DPI scale changes must not re-emit `ViewportCommand::SetTheme`.
     for ppp in [1.5, 2.25, 1.0] {
-        let out = ctx.run(make_ppp_input(ppp), |ctx| {
+        let out = test_support::discard_textures(ctx.run_pass(make_ppp_input(ppp), |ctx| {
             let _ = theme::apply_app_theme(ctx, &cfg);
-        });
+        }));
         let cmds = &out
             .viewport_output
             .get(&egui::ViewportId::ROOT)
@@ -290,9 +303,9 @@ fn dpi_scale_change_does_not_reemit_native_set_theme() {
 
     // Actual theme change still emits `ViewportCommand::SetTheme`.
     cfg.theme = crag_core::ThemeKind::LimestoneLight;
-    let changed_out = ctx.run(make_ppp_input(1.0), |ctx| {
+    let changed_out = test_support::discard_textures(ctx.run_pass(make_ppp_input(1.0), |ctx| {
         let _ = theme::apply_app_theme(ctx, &cfg);
-    });
+    }));
     let changed_cmds = &changed_out
         .viewport_output
         .get(&egui::ViewportId::ROOT)
@@ -324,14 +337,17 @@ fn startup_theme_ignores_mismatched_os_system_theme_on_first_frame() {
     };
     let pal = theme::apply_app_theme(&ctx, &cfg);
 
-    let _ = ctx.run(make_input(1.5, Some(egui::Theme::Light)), |ctx| {
-        let _ = theme::apply_app_theme(ctx, &cfg);
-    });
+    let _ = test_support::discard_textures(ctx.run_pass(
+        make_input(1.5, Some(egui::Theme::Light)),
+        |ctx| {
+            let _ = theme::apply_app_theme(ctx, &cfg);
+        },
+    ));
     assert_eq!(
         ctx.options(|o| o.theme_preference),
         egui::ThemePreference::Dark
     );
-    let style = ctx.style();
+    let style = ctx.global_style();
     assert!(style.visuals.dark_mode);
     assert_eq!(
         style.visuals.widgets.noninteractive.bg_stroke.color,
@@ -345,9 +361,9 @@ fn startup_theme_ignores_mismatched_os_system_theme_on_first_frame() {
         (2.25, Some(egui::Theme::Dark)),
         (1.0, Some(egui::Theme::Light)),
     ] {
-        let out = ctx.run(make_input(ppp, sys), |ctx| {
+        let out = test_support::discard_textures(ctx.run_pass(make_input(ppp, sys), |ctx| {
             let _ = theme::apply_app_theme(ctx, &cfg);
-        });
+        }));
         let cmds = &out
             .viewport_output
             .get(&egui::ViewportId::ROOT)
@@ -360,7 +376,12 @@ fn startup_theme_ignores_mismatched_os_system_theme_on_first_frame() {
             "System theme/DPI change ({ppp}, {sys:?}) should not emit SetTheme, got {cmds:?}"
         );
         assert_eq!(
-            ctx.style().visuals.widgets.noninteractive.bg_stroke.color,
+            ctx.global_style()
+                .visuals
+                .widgets
+                .noninteractive
+                .bg_stroke
+                .color,
             pal.border_hairline
         );
     }
@@ -374,14 +395,17 @@ fn startup_theme_ignores_mismatched_os_system_theme_on_first_frame() {
     };
     let light_pal = theme::apply_app_theme(&light_ctx, &light_cfg);
 
-    let _ = light_ctx.run(make_input(1.5, Some(egui::Theme::Dark)), |ctx| {
-        let _ = theme::apply_app_theme(ctx, &light_cfg);
-    });
+    let _ = test_support::discard_textures(light_ctx.run_pass(
+        make_input(1.5, Some(egui::Theme::Dark)),
+        |ctx| {
+            let _ = theme::apply_app_theme(ctx, &light_cfg);
+        },
+    ));
     assert_eq!(
         light_ctx.options(|o| o.theme_preference),
         egui::ThemePreference::Light
     );
-    let light_style = light_ctx.style();
+    let light_style = light_ctx.global_style();
     assert!(!light_style.visuals.dark_mode);
     assert_eq!(
         light_style.visuals.widgets.noninteractive.bg_stroke.color,
@@ -405,7 +429,9 @@ fn about_dialog_fits_screen() {
         app.modals.about_dialog.open = true;
         let mut out_shapes = 0usize;
         for _ in 0..3 {
-            let out = ctx.run(base_input.clone(), |ctx| app.render_frame(ctx));
+            let out = test_support::discard_textures(
+                ctx.run_ui(base_input.clone(), |ui| app.render_frame(ui)),
+            );
             out_shapes = out.shapes.len();
         }
         assert!(out_shapes > 10, "Expected AboutDialog shapes");
@@ -493,7 +519,9 @@ fn checkboxes_and_radios_never_clip_on_hover() {
         let mut warmup_out = None;
         for _ in 0..3 {
             t += 0.1;
-            warmup_out = Some(ctx.run(make_inp(t, None), |ctx| app.render_frame(ctx)));
+            warmup_out = Some(test_support::discard_textures(
+                ctx.run_ui(make_inp(t, None), |ui| app.render_frame(ui)),
+            ));
         }
         let mut rects = Vec::new();
         for cs in &warmup_out.unwrap().shapes {
@@ -525,9 +553,12 @@ fn checkboxes_and_radios_never_clip_on_hover() {
         let mut hover_out = None;
         for _ in 0..3 {
             t += 0.1;
-            hover_out = Some(ctx.run(make_inp(t, Some(target_cb.center())), |ctx| {
-                app.render_frame(ctx);
-            }));
+            hover_out = Some(test_support::discard_textures(ctx.run_ui(
+                make_inp(t, Some(target_cb.center())),
+                |ui| {
+                    app.render_frame(ui);
+                },
+            )));
         }
         let mut hover_rects = Vec::new();
         for cs in &hover_out.unwrap().shapes {
@@ -568,7 +599,9 @@ fn checkboxes_and_radios_never_clip_on_hover() {
         let mut fif_out = None;
         for _ in 0..3 {
             t += 0.1;
-            fif_out = Some(ctx.run(make_inp(t, None), |ctx| app.render_frame(ctx)));
+            fif_out = Some(test_support::discard_textures(
+                ctx.run_ui(make_inp(t, None), |ui| app.render_frame(ui)),
+            ));
         }
         let mut fif_rects = Vec::new();
         for cs in &fif_out.unwrap().shapes {
@@ -585,7 +618,9 @@ fn checkboxes_and_radios_never_clip_on_hover() {
             let mut fif_hover = None;
             for _ in 0..3 {
                 t += 0.1;
-                fif_hover = Some(ctx.run(make_inp(t, Some(center)), |ctx| app.render_frame(ctx)));
+                fif_hover = Some(test_support::discard_textures(
+                    ctx.run_ui(make_inp(t, Some(center)), |ui| app.render_frame(ui)),
+                ));
             }
             let mut h_rects = Vec::new();
             for cs in &fif_hover.unwrap().shapes {
@@ -613,7 +648,9 @@ fn checkboxes_and_radios_never_clip_on_hover() {
         let mut upd_out = None;
         for _ in 0..3 {
             t += 0.1;
-            upd_out = Some(ctx.run(make_inp(t, None), |ctx| app.render_frame(ctx)));
+            upd_out = Some(test_support::discard_textures(
+                ctx.run_ui(make_inp(t, None), |ui| app.render_frame(ui)),
+            ));
         }
         let mut circles = Vec::new();
         for cs in &upd_out.unwrap().shapes {
@@ -627,7 +664,9 @@ fn checkboxes_and_radios_never_clip_on_hover() {
         let mut upd_hover = None;
         for _ in 0..3 {
             t += 0.1;
-            upd_hover = Some(ctx.run(make_inp(t, Some(radio_center)), |ctx| app.render_frame(ctx)));
+            upd_hover = Some(test_support::discard_textures(
+                ctx.run_ui(make_inp(t, Some(radio_center)), |ui| app.render_frame(ui)),
+            ));
         }
         let mut h_circles = Vec::new();
         for cs in &upd_hover.unwrap().shapes {

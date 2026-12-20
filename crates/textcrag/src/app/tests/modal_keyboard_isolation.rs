@@ -14,14 +14,16 @@ fn send_key(
     modifiers: Modifiers,
 ) -> egui::FullOutput {
     let mut r = make_raw(1400.0, 900.0);
-    r.modifiers = modifiers;
-    r.events.push(egui::Event::Key {
-        key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers,
-    });
+    r.events = vec![
+        egui::Event::ModifiersChanged(modifiers),
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        },
+    ];
     run_frame(ctx, app, r)
 }
 
@@ -81,15 +83,14 @@ fn project_tree_file_op_modal_header_close_enter_does_not_mutate_disk_and_error_
     app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Project);
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
 
-    // 1. ConfirmDelete: Tab must never land on the scrim, pressing Enter on Window frame focus
-    //    must not delete, and pressing Enter on the focused header `×` close button must dismiss
-    //    without deleting the file from disk.
+    // 1. ConfirmDelete: Tab must skip both the scrim and the non-focusable Window frame,
+    //    landing directly on the header `×` close button so Enter dismisses without deleting.
     app.panels.project_tree.file_op_modal = Some(FileOpModal::ConfirmDelete {
         target: main_rs.clone(),
     });
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
-    let scrim_move_id = egui::Id::new(("textcrag_scrim", "Delete File")).with("move");
+    let scrim_move_id = egui::Id::unique(("textcrag_scrim", "Delete File")).with("move");
     let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::NONE);
     let focused_first = ctx.memory(egui::Memory::focused);
     assert!(focused_first.is_some());
@@ -98,21 +99,11 @@ fn project_tree_file_op_modal_header_close_enter_does_not_mutate_disk_and_error_
         Some(scrim_move_id),
         "Tab inside ConfirmDelete must never land on the non-focusable scrim"
     );
-    // Pressing Enter while the Window frame itself has focus must NOT delete or dismiss.
     let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
-    assert!(
-        app.panels.project_tree.file_op_modal.is_some(),
-        "Enter on focused ConfirmDelete Window frame must NOT dismiss or confirm"
-    );
     assert!(
         main_rs.exists(),
-        "Enter on focused ConfirmDelete Window frame must NEVER delete file from disk"
+        "Enter on focused header close button must NEVER delete file from disk"
     );
-    let _ = send_key(&ctx, &mut app, Key::Tab, Modifiers::NONE);
-    let focused_x = ctx.memory(egui::Memory::focused);
-    assert!(focused_x.is_some());
-    assert_ne!(focused_x, Some(scrim_move_id));
-    let _ = send_key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
     assert!(
         app.panels.project_tree.file_op_modal.is_none(),
         "Enter on focused header close button must dismiss ConfirmDelete"
@@ -562,14 +553,14 @@ fn background_context_menu_and_combobox_close_when_modal_opens_without_resurrect
     let _ = click_primary(&ctx, &mut app, combo_btn.center());
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     assert!(
-        ctx.memory(egui::Memory::any_popup_open),
+        egui::Popup::is_any_open(&ctx),
         "precondition: GitLog Branch ComboBox popup must be open"
     );
 
     app.execute_action(&ctx, ActionId::Settings);
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     assert!(
-        !ctx.memory(egui::Memory::any_popup_open),
+        !egui::Popup::is_any_open(&ctx),
         "opening Settings must close stale background GitLog Branch ComboBox popup"
     );
     let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
@@ -739,6 +730,8 @@ fn modal_frame1_blocks_commit_find_results_and_diff_while_foreground_preview_scr
         egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, -120.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
             modifiers: Modifiers::NONE,
         },
     ];
@@ -982,7 +975,7 @@ fn open_findbar_filter_context_menu_and_status_dropdown_block_editor_keyboard_an
     let _ = click_primary(&ctx, &mut app, filter_btn.center());
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     assert!(
-        ctx.memory(egui::Memory::any_popup_open),
+        egui::Popup::is_any_open(&ctx),
         "precondition: FindBar Filter popup must be open"
     );
 
@@ -1002,7 +995,7 @@ fn open_findbar_filter_context_menu_and_status_dropdown_block_editor_keyboard_an
     //    and multi-carets, and clearing Memory::popup with zero leak).
     let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
     assert!(
-        !ctx.memory(egui::Memory::any_popup_open),
+        !egui::Popup::is_any_open(&ctx),
         "Escape must cleanly close FindBar Filter popup without leaking Memory::popup"
     );
     let mut find_open = false;
@@ -1024,11 +1017,11 @@ fn open_findbar_filter_context_menu_and_status_dropdown_block_editor_keyboard_an
     //    so it never poisons the newly active tab.
     let _ = click_primary(&ctx, &mut app, filter_btn.center());
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
-    assert!(ctx.memory(egui::Memory::any_popup_open));
+    assert!(egui::Popup::is_any_open(&ctx));
     app.execute_action(&ctx, ActionId::NextTab);
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     assert!(
-        !ctx.memory(egui::Memory::any_popup_open),
+        !egui::Popup::is_any_open(&ctx),
         "switching away from tab with open FindBar Filter popup must reap orphaned Memory::popup"
     );
     app.execute_action(&ctx, ActionId::PrevTab);
@@ -1039,7 +1032,7 @@ fn open_findbar_filter_context_menu_and_status_dropdown_block_editor_keyboard_an
     let _ = click_secondary(&ctx, &mut app, ed_pos);
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     assert!(
-        ctx.is_context_menu_open(),
+        egui::Popup::is_any_open(&ctx),
         "precondition: editor right-click context menu must be open"
     );
     let _ = send_text(&ctx, &mut app, "Q");
@@ -1054,7 +1047,7 @@ fn open_findbar_filter_context_menu_and_status_dropdown_block_editor_keyboard_an
     );
     let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
     assert!(
-        !ctx.is_context_menu_open(),
+        !egui::Popup::is_any_open(&ctx),
         "Escape must close editor context menu"
     );
     app.with_active_editor(|_, tab, _, _| {
@@ -1086,7 +1079,12 @@ fn open_findbar_filter_context_menu_and_status_dropdown_block_editor_keyboard_an
         text_after_enc, initial_text,
         "typing/Backspace while status bar dropdown menu is open must NOT edit the buffer"
     );
-    let f_esc_enc = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    let _ = send_key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+    assert!(
+        !egui::Popup::is_any_open(&ctx),
+        "Escape must close status bar dropdown menu"
+    );
+    let f_esc_enc = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     assert!(
         find_text_rect_where(&f_esc_enc, "UTF-16 LE", |_| true).is_none(),
         "Escape must close status bar dropdown menu"
@@ -1133,7 +1131,7 @@ fn orphaned_context_menus_global_shortcuts_and_render_order_dropdowns() {
     let _ = click_secondary(&ctx, &mut app, Pos2::new(400.0, 350.0));
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     assert!(
-        ctx.is_context_menu_open(),
+        egui::Popup::is_any_open(&ctx),
         "precondition: editor context menu must be open before tab switch"
     );
 
@@ -1146,24 +1144,24 @@ fn orphaned_context_menus_global_shortcuts_and_render_order_dropdowns() {
         ..Modifiers::NONE
     };
     let mut r_paste_and_chord = make_raw(1400.0, 900.0);
-    r_paste_and_chord.modifiers = cmd_mod;
-    r_paste_and_chord
-        .events
-        .push(egui::Event::Paste("PASTED_BLOCKED".into()));
-    r_paste_and_chord.events.push(egui::Event::Key {
-        key: Key::D,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: cmd_mod,
-    });
-    r_paste_and_chord.events.push(egui::Event::Key {
-        key: Key::F,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: cmd_mod,
-    });
+    r_paste_and_chord.events = vec![
+        egui::Event::ModifiersChanged(cmd_mod),
+        egui::Event::Paste("PASTED_BLOCKED".into()),
+        egui::Event::Key {
+            key: Key::D,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: cmd_mod,
+        },
+        egui::Event::Key {
+            key: Key::F,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: cmd_mod,
+        },
+    ];
     let _ = run_frame(&ctx, &mut app, r_paste_and_chord);
     let main_text = app
         .active_buffer_id()
@@ -1186,7 +1184,7 @@ fn orphaned_context_menus_global_shortcuts_and_render_order_dropdowns() {
     app.execute_action(&ctx, ActionId::NextTab);
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     assert!(
-        !ctx.is_context_menu_open(),
+        !egui::Popup::is_any_open(&ctx),
         "switching away from tab with open context menu must reap orphaned egui context menu"
     );
     let _ = send_text(&ctx, &mut app, "X");
@@ -1248,22 +1246,22 @@ fn orphaned_context_menus_global_shortcuts_and_render_order_dropdowns() {
         checked_before,
         "Space must NOT toggle Commit file checkbox behind open History dropdown"
     );
-    // Click HEAD item (calls ui.close_menu()) -> must immediately untrack dropdown bar.
+    // Click HEAD item (calls ui.close()) -> must immediately untrack dropdown bar.
     let _ = click_primary(&ctx, &mut app, head_item.center());
     assert!(
         !crate::theme::any_overlay_menu_or_popup_open(&ctx),
-        "clicking a History menu item that calls ui.close_menu() must immediately untrack the dropdown"
+        "clicking a History menu item that calls ui.close() must immediately untrack the dropdown"
     );
     // Also verify hiding Commit panel while a file context menu is open reaps the orphaned menu.
     let main_row = find_text_rect_where(&f_cm, "main.rs", |r| r.max.x < 400.0 && r.min.y > 80.0)
         .expect("main.rs row in Commit panel");
     let _ = click_secondary(&ctx, &mut app, main_row.center());
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
-    assert!(ctx.is_context_menu_open());
+    assert!(egui::Popup::is_any_open(&ctx));
     app.panels.open_left_tw = None;
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     assert!(
-        !ctx.is_context_menu_open(),
+        !egui::Popup::is_any_open(&ctx),
         "hiding Commit panel with an open context menu must reap orphaned context menu"
     );
 

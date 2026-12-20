@@ -193,20 +193,22 @@ fn file_history_across_rename_diffs_compare_and_ephemeral_revision_end_to_end() 
     let _ = send_click(&ctx, &mut app, c3_rect.center(), 1400.0, 900.0);
     // Ctrl-click c1 row to form 2-commit selection pair.
     let mut r_ctrl = make_raw(1400.0, 900.0);
-    r_ctrl.modifiers = Modifiers::CTRL;
-    r_ctrl.events.push(Event::PointerMoved(c1_rect3.center()));
-    r_ctrl.events.push(Event::PointerButton {
-        pos: c1_rect3.center(),
-        button: PointerButton::Primary,
-        pressed: true,
-        modifiers: Modifiers::CTRL,
-    });
-    r_ctrl.events.push(Event::PointerButton {
-        pos: c1_rect3.center(),
-        button: PointerButton::Primary,
-        pressed: false,
-        modifiers: Modifiers::CTRL,
-    });
+    r_ctrl.events = vec![
+        Event::ModifiersChanged(Modifiers::CTRL),
+        Event::PointerMoved(c1_rect3.center()),
+        Event::PointerButton {
+            pos: c1_rect3.center(),
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::CTRL,
+        },
+        Event::PointerButton {
+            pos: c1_rect3.center(),
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::CTRL,
+        },
+    ];
     let _ = run_frame(&ctx, &mut app, r_ctrl);
 
     let out_menu_pair = send_right_click(&ctx, &mut app, c3_rect.center(), 1400.0, 900.0);

@@ -45,11 +45,11 @@ fn h1_ctrl_shift_v_toggles_preview_without_pasting_and_plain_ctrl_v_pastes() {
         alt: false,
     };
     let mut raw_paste = make_raw(1400.0, 900.0);
-    raw_paste.modifiers = cmd_shift;
-    raw_paste
-        .events
-        .push(Event::Paste("CLIPBOARD_SHOULD_NOT_PASTE".into()));
-    app.preprocess_raw_input(&mut raw_paste);
+    raw_paste.events = vec![
+        Event::ModifiersChanged(cmd_shift),
+        Event::Paste("CLIPBOARD_SHOULD_NOT_PASTE".into()),
+    ];
+    app.preprocess_raw_input(&ctx, &mut raw_paste);
     let _ = run_frame(&ctx, &mut app, raw_paste);
 
     assert_eq!(
@@ -73,15 +73,17 @@ fn h1_ctrl_shift_v_toggles_preview_without_pasting_and_plain_ctrl_v_pastes() {
 
     // Key::V release following the rewritten Event::Paste must NOT double-toggle back to Code!
     let mut raw_rel_after_paste = make_raw(1400.0, 900.0);
-    raw_rel_after_paste.modifiers = cmd_shift;
-    raw_rel_after_paste.events.push(Event::Key {
-        key: Key::V,
-        physical_key: Some(Key::V),
-        pressed: false,
-        repeat: false,
-        modifiers: cmd_shift,
-    });
-    app.preprocess_raw_input(&mut raw_rel_after_paste);
+    raw_rel_after_paste.events = vec![
+        Event::ModifiersChanged(cmd_shift),
+        Event::Key {
+            key: Key::V,
+            physical_key: Some(Key::V),
+            pressed: false,
+            repeat: false,
+            modifiers: cmd_shift,
+        },
+    ];
+    app.preprocess_raw_input(&ctx, &mut raw_rel_after_paste);
     let _ = run_frame(&ctx, &mut app, raw_rel_after_paste);
     assert_eq!(
         active_md_mode(&app),
@@ -91,15 +93,17 @@ fn h1_ctrl_shift_v_toggles_preview_without_pasting_and_plain_ctrl_v_pastes() {
 
     // 2. Empty clipboard: egui-winit swallows key-down completely and emits only Key::V release.
     let mut raw_empty_rel = make_raw(1400.0, 900.0);
-    raw_empty_rel.modifiers = cmd_shift;
-    raw_empty_rel.events.push(Event::Key {
-        key: Key::V,
-        physical_key: Some(Key::V),
-        pressed: false,
-        repeat: false,
-        modifiers: cmd_shift,
-    });
-    app.preprocess_raw_input(&mut raw_empty_rel);
+    raw_empty_rel.events = vec![
+        Event::ModifiersChanged(cmd_shift),
+        Event::Key {
+            key: Key::V,
+            physical_key: Some(Key::V),
+            pressed: false,
+            repeat: false,
+            modifiers: cmd_shift,
+        },
+    ];
+    app.preprocess_raw_input(&ctx, &mut raw_empty_rel);
     let _ = run_frame(&ctx, &mut app, raw_empty_rel);
     assert_eq!(
         active_md_mode(&app),
@@ -111,10 +115,10 @@ fn h1_ctrl_shift_v_toggles_preview_without_pasting_and_plain_ctrl_v_pastes() {
 
     // 3. Fallback path without preprocess_raw_input (headless ctx.run directly with Event::Paste + command+shift)
     let mut raw_direct = make_raw(1400.0, 900.0);
-    raw_direct.modifiers = Modifiers::COMMAND | Modifiers::SHIFT;
-    raw_direct
-        .events
-        .push(Event::Paste("DIRECT_SHOULD_NOT_PASTE".into()));
+    raw_direct.events = vec![
+        Event::ModifiersChanged(Modifiers::COMMAND | Modifiers::SHIFT),
+        Event::Paste("DIRECT_SHOULD_NOT_PASTE".into()),
+    ];
     let _ = run_frame(&ctx, &mut app, raw_direct);
     assert_eq!(
         active_md_mode(&app),
@@ -136,11 +140,11 @@ fn h1_ctrl_shift_v_toggles_preview_without_pasting_and_plain_ctrl_v_pastes() {
         alt: false,
     };
     let mut raw_plain_paste = make_raw(1400.0, 900.0);
-    raw_plain_paste.modifiers = plain_cmd;
-    raw_plain_paste
-        .events
-        .push(Event::Paste("PASTED_OK".into()));
-    app.preprocess_raw_input(&mut raw_plain_paste);
+    raw_plain_paste.events = vec![
+        Event::ModifiersChanged(plain_cmd),
+        Event::Paste("PASTED_OK".into()),
+    ];
+    app.preprocess_raw_input(&ctx, &mut raw_plain_paste);
     let _ = run_frame(&ctx, &mut app, raw_plain_paste);
 
     assert_eq!(active_md_mode(&app), Some(MarkdownViewMode::Code));

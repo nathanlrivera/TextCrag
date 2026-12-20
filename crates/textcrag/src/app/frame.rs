@@ -35,24 +35,26 @@ use std::time::{Duration, Instant};
 pub(super) const GIT_BRANCH_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 impl TextCragApp {
-    /// Main per-frame UI layout & update pass (called by both `eframe::App::update` and `--self-test`).
-    pub(crate) fn render_frame(&mut self, ctx: &egui::Context) {
+    /// Main per-frame UI layout & update pass (called by both `eframe::App::ui` and `--self-test`).
+    pub(crate) fn render_frame(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
         if !std::mem::take(&mut self.runtime.raw_input_normalized_this_frame) {
             ctx.input_mut(|i| {
+                let frame_mods = i.modifiers;
                 let mut tmp = egui::RawInput {
-                    modifiers: i.modifiers,
                     events: std::mem::take(&mut i.events),
                     ..Default::default()
                 };
                 crate::input::normalize_winit_clipboard_chords(
                     &mut tmp,
+                    frame_mods,
                     &mut self.runtime.shifted_v_keydown_seen,
                 );
                 i.events = tmp.events;
             });
         }
-        self.poll_background_workers(ctx);
-        let pal = apply_app_theme(ctx, &self.cfg);
+        self.poll_background_workers(&ctx);
+        let pal = apply_app_theme(&ctx, &self.cfg);
         if let Some(hwnd) = self.runtime.native_hwnd {
             if self.runtime.last_dwm_theme != Some(self.cfg.theme) {
                 crate::win_dwm::sync_dwm_window_colors(
@@ -74,39 +76,38 @@ impl TextCragApp {
                 self.runtime.last_macos_theme = Some(self.cfg.theme);
             }
         }
-        let in_dpi_transition = self.sync_window_and_dpi(ctx);
-        let idle_poll_wait = self.poll_autosave_and_fs(ctx, in_dpi_transition);
+        let in_dpi_transition = self.sync_window_and_dpi(&ctx);
+        let idle_poll_wait = self.poll_autosave_and_fs(&ctx, in_dpi_transition);
 
         // Guard OS window close when dirty buffers/tabs remain (attempting Auto-Save first if enabled)
         if ctx.input(|i| i.viewport().close_requested()) && !self.runtime.allow_immediate_close {
-            self.handle_window_close_request(ctx);
+            self.handle_window_close_request(&ctx);
         }
 
         let modal_open_at_start = self.any_modal_open();
-        crate::theme::begin_app_modal_layer_frame(ctx, modal_open_at_start);
+        crate::theme::begin_app_modal_layer_frame(&ctx, modal_open_at_start);
         if modal_open_at_start && ctx.memory(|m| m.top_modal_layer().is_none()) {
-            crate::theme::clear_egui_focus(ctx);
-            ctx.memory_mut(egui::Memory::close_popup);
-            crate::theme::close_open_context_and_dropdown_menus(ctx);
+            crate::theme::clear_egui_focus(&ctx);
+            crate::theme::close_open_context_and_dropdown_menus(&ctx);
         }
 
         let mut dispatched = Vec::new();
-        self.collect_frame_shortcuts(ctx, &mut dispatched);
-        self.render_top_bars(ctx, &pal, modal_open_at_start, &mut dispatched);
-        self.render_status_and_stripes(ctx, &pal, modal_open_at_start, &mut dispatched);
+        self.collect_frame_shortcuts(&ctx, &mut dispatched);
+        self.render_top_bars(ui, &pal, modal_open_at_start, &mut dispatched);
+        self.render_status_and_stripes(ui, &pal, modal_open_at_start, &mut dispatched);
         self.render_docked_and_floating_panels(
-            ctx,
+            ui,
             &pal,
             in_dpi_transition,
             modal_open_at_start,
             &mut dispatched,
         );
-        self.render_central_canvas(ctx, &pal, modal_open_at_start, &mut dispatched);
-        self.render_all_popups(ctx, &pal, &mut dispatched);
+        self.render_central_canvas(ui, &pal, modal_open_at_start, &mut dispatched);
+        self.render_all_popups(&ctx, &pal, &mut dispatched);
 
         if !dispatched.is_empty() {
             for act in dispatched {
-                self.execute_action(ctx, act);
+                self.execute_action(&ctx, act);
             }
             ctx.request_repaint();
         }
@@ -119,12 +120,16 @@ impl TextCragApp {
                 ctx.request_repaint();
             }
         }
-        crate::theme::finish_app_modal_layer_frame(ctx, modal_open_at_start, self.any_modal_open());
-        self.commit_unfocused_diff_inline_edits(ctx);
+        crate::theme::finish_app_modal_layer_frame(
+            &ctx,
+            modal_open_at_start,
+            self.any_modal_open(),
+        );
+        self.commit_unfocused_diff_inline_edits(&ctx);
         self.request_diff_tab_staged_hunks_refresh();
 
         #[cfg(any(target_os = "macos", test))]
-        self.sync_macos_native_chrome(ctx);
+        self.sync_macos_native_chrome(&ctx);
 
         if self.diff_merge.pending_cli_close {
             self.diff_merge.pending_cli_close = false;
@@ -134,7 +139,7 @@ impl TextCragApp {
         // Schedule reactive repaints while idle so external disk reloads, conflict banners,
         // Follow Tail log updates, and idle Auto-Save run without waiting for keyboard input.
         // Scheduling at the end of `render_frame` with a 50ms floor ensures slow frames never
-        // expire the timer before `ctx.run` finishes (preserving `repaint_delay > 0`).
+        // expire the timer before `ctx.run_ui` finishes (preserving `repaint_delay > 0`).
         if let Some(wait) = idle_poll_wait {
             ctx.request_repaint_after(wait);
         }
@@ -214,13 +219,22 @@ impl TextCragApp {
                     })
                     .or_else(|| ctx.input(|i| i.pointer.latest_pos()))
                     .unwrap_or(Pos2::ZERO);
+                let release_mods = raw_input
+                    .events
+                    .iter()
+                    .rev()
+                    .find_map(|ev| match ev {
+                        egui::Event::ModifiersChanged(m) => Some(*m),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| ctx.input(|i| i.modifiers));
                 raw_input.events.insert(
                     0,
                     egui::Event::PointerButton {
                         pos,
                         button: egui::PointerButton::Primary,
                         pressed: false,
-                        modifiers: raw_input.modifiers,
+                        modifiers: release_mods,
                     },
                 );
             }
@@ -349,7 +363,7 @@ impl TextCragApp {
         }
         if dpi_step.settled_now {
             let epoch = self.runtime.dpi_epoch;
-            ctx.data_mut(|d| d.insert_temp(egui::Id::new("crag_dpi_epoch"), epoch));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("crag_dpi_epoch"), epoch));
             self.modals.settings_dialog.was_open = false;
             self.modals.find_in_files.was_open = false;
         }
@@ -653,7 +667,7 @@ impl TextCragApp {
             if crate::theme::any_overlay_menu_or_popup_open(ctx) {
                 return;
             }
-            let text_focused = ctx.wants_keyboard_input();
+            let text_focused = ctx.egui_wants_keyboard_input();
             if !text_focused && self.panels.focus == FocusTarget::Editor {
                 let pasted = ctx.input(|i| {
                     i.events.iter().find_map(|ev| {
@@ -709,11 +723,12 @@ impl TextCragApp {
 
     fn render_top_bars(
         &mut self,
-        ctx: &egui::Context,
+        root_ui: &mut egui::Ui,
         pal: &ThemePalette,
         modal_open_at_start: bool,
         dispatched: &mut Vec<ActionId>,
     ) {
+        let ctx = root_ui.ctx().clone();
         let any_modal_open = modal_open_at_start || self.any_modal_open();
         let active_bid = self.active_buffer_id();
         let column_mode = self
@@ -729,7 +744,7 @@ impl TextCragApp {
             #[cfg(any(target_os = "macos", test))]
             {
                 let blocking_confirm_open = self.modals.blocking_confirm_modal_open();
-                let text_input_focused = ctx.wants_keyboard_input();
+                let text_input_focused = ctx.egui_wants_keyboard_input();
                 let mut mac_cmds = Vec::new();
                 self.runtime.macos_menu.drain_commands(&mut mac_cmds);
                 for cmd in mac_cmds {
@@ -777,10 +792,10 @@ impl TextCragApp {
             let window_focused = self.runtime.currently_focused;
 
             let mut title_out = MacTitlebarOutput::default();
-            egui::TopBottomPanel::top("macos_titlebar")
-                .exact_height(macos_titlebar_height(pal))
+            egui::Panel::top("macos_titlebar")
+                .exact_size(macos_titlebar_height(pal))
                 .frame(egui::Frame::NONE.fill(pal.chrome_bg))
-                .show(ctx, |ui| {
+                .show(root_ui, |ui| {
                     title_out = show_macos_titlebar(
                         ui,
                         &MacTitlebarContext {
@@ -831,10 +846,10 @@ impl TextCragApp {
             #[cfg(not(target_os = "macos"))]
             let _ = title_out.double_clicked;
         } else {
-            egui::TopBottomPanel::top("menu_bar")
-                .exact_height(pal.m.menu_bar_h)
+            egui::Panel::top("menu_bar")
+                .exact_size(pal.m.menu_bar_h)
                 .frame(egui::Frame::NONE.fill(pal.chrome_bg))
-                .show(ctx, |ui| {
+                .show(root_ui, |ui| {
                     let active_buf = active_bid.and_then(|id| self.workspace.vfs.get(id));
                     let markdown_preview_active = self.is_active_tab_markdown_preview_visible();
                     let bar_out = show_menu_bar(
@@ -875,10 +890,10 @@ impl TextCragApp {
         if self.cfg.show_navigation_bar {
             let active_diff_id = self.active_diff_tab_id();
             let mut open_nav_file = None;
-            egui::TopBottomPanel::top("nav_bar")
-                .exact_height(pal.m.nav_bar_h)
+            egui::Panel::top("nav_bar")
+                .exact_size(pal.m.nav_bar_h)
                 .frame(egui::Frame::NONE.fill(pal.chrome_bg))
-                .show(ctx, |ui| {
+                .show(root_ui, |ui| {
                     let active_path = active_bid
                         .and_then(|id| self.workspace.vfs.get(id))
                         .and_then(|b| b.path.as_deref())
@@ -904,7 +919,7 @@ impl TextCragApp {
 
     fn render_status_and_stripes(
         &mut self,
-        ctx: &egui::Context,
+        root_ui: &mut egui::Ui,
         pal: &ThemePalette,
         modal_open_at_start: bool,
         dispatched: &mut Vec<ActionId>,
@@ -920,10 +935,10 @@ impl TextCragApp {
                 self.cached_buffer_language(id)
                     .unwrap_or_else(|| self.detect_buffer_language(id))
             });
-            egui::TopBottomPanel::bottom("status_bar")
-                .exact_height(pal.m.status_bar_h)
+            egui::Panel::bottom("status_bar")
+                .exact_size(pal.m.status_bar_h)
                 .frame(egui::Frame::NONE.fill(pal.chrome_bg))
-                .show(ctx, |ui| {
+                .show(root_ui, |ui| {
                     let active_buf = active_bid.and_then(|id| self.workspace.vfs.get(id));
                     let active_tab = self
                         .workspace
@@ -1069,11 +1084,11 @@ impl TextCragApp {
             Some(self.panels.find_results.matches.len().to_string())
         };
 
-        egui::SidePanel::left("left_stripe")
-            .exact_width(pal.m.stripe_w)
+        egui::Panel::left("left_stripe")
+            .exact_size(pal.m.stripe_w)
             .resizable(false)
             .frame(egui::Frame::NONE.fill(pal.stripe_bg))
-            .show(ctx, |ui| {
+            .show(root_ui, |ui| {
                 let r = ui.max_rect();
                 ui.painter().line_segment(
                     [
@@ -1153,13 +1168,13 @@ impl TextCragApp {
 
     fn render_docked_and_floating_panels(
         &mut self,
-        ctx: &egui::Context,
+        root_ui: &mut egui::Ui,
         pal: &ThemePalette,
         in_dpi_transition: bool,
         modal_open_at_start: bool,
         dispatched: &mut Vec<ActionId>,
     ) {
-        let screen_rect = ctx.screen_rect();
+        let screen_rect = root_ui.ctx().content_rect();
 
         // Open Left Panel (`Project` / `Commit`) — sits on outer Inverted-L shell
         if let Some(tw) = self.panels.open_left_tw {
@@ -1167,13 +1182,13 @@ impl TextCragApp {
             let max_left_w = (screen_rect.width() * 0.65).max(min_left_w + 20.0);
             let width = self.panels.left_panel_width.clamp(min_left_w, max_left_w);
             let panel_resp =
-                egui::SidePanel::left(egui::Id::new(("left_tw_panel", self.runtime.dpi_epoch)))
-                    .default_width(width)
-                    .width_range(min_left_w..=max_left_w)
+                egui::Panel::left(egui::Id::unique(("left_tw_panel", self.runtime.dpi_epoch)))
+                    .default_size(width)
+                    .size_range(min_left_w..=max_left_w)
                     .resizable(true)
                     .show_separator_line(false)
                     .frame(egui::Frame::NONE.fill(pal.panel_bg))
-                    .show(ctx, |ui| {
+                    .show(root_ui, |ui| {
                         self.render_tool_window_body(ui, tw, pal, modal_open_at_start, dispatched);
                         if pal.inset_gap <= 0.0 {
                             let pr = ui.max_rect();
@@ -1198,16 +1213,16 @@ impl TextCragApp {
             let height = self.panels.bottom_panel_height.clamp(min_bot_h, max_bot_h);
             let gap = pal.inset_gap;
             let rad = pal.inset_radius;
-            let panel_resp = egui::TopBottomPanel::bottom(egui::Id::new((
+            let panel_resp = egui::Panel::bottom(egui::Id::unique((
                 "bottom_tw_panel",
                 self.runtime.dpi_epoch,
             )))
-            .default_height(height)
-            .height_range(min_bot_h..=max_bot_h)
+            .default_size(height)
+            .size_range(min_bot_h..=max_bot_h)
             .resizable(true)
             .show_separator_line(false)
             .frame(egui::Frame::NONE.fill(pal.shell_bg))
-            .show(ctx, |ui| {
+            .show(root_ui, |ui| {
                 let (_, outer) = ui.allocate_space(ui.available_size());
                 if gap > 0.0 {
                     let card_rect = Rect::from_min_max(
@@ -1257,7 +1272,7 @@ impl TextCragApp {
 
     fn render_central_canvas(
         &mut self,
-        ctx: &egui::Context,
+        root_ui: &mut egui::Ui,
         pal: &ThemePalette,
         modal_open_at_start: bool,
         dispatched: &mut Vec<ActionId>,
@@ -1266,7 +1281,7 @@ impl TextCragApp {
         let rad = pal.inset_radius;
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(pal.shell_bg))
-            .show(ctx, |ui| {
+            .show(root_ui, |ui| {
                 let (_, outer) = ui.allocate_space(ui.available_size());
                 let card_rect = if gap > 0.0 {
                     Rect::from_min_max(
@@ -1505,6 +1520,7 @@ impl TextCragApp {
 
                     let mut active_img_tabs = Vec::new();
                     collect_active_image_tabs(&self.workspace.splits, &mut active_img_tabs);
+                    let ctx = ui.ctx().clone();
                     let ppp = ctx.pixels_per_point().max(1.0);
                     // Aggregate active image tabs by `BufferId` (taking the max desired SVG
                     // raster bucket across splits) so opening the same SVG in multiple splits at
@@ -1584,7 +1600,7 @@ impl TextCragApp {
                     }
 
                     let avail = ui.available_rect_before_wrap();
-                    self.commit_unfocused_diff_inline_edits(ctx);
+                    self.commit_unfocused_diff_inline_edits(&ctx);
                     self.request_diff_tab_staged_hunks_refresh();
                     let any_modal_open = any_modal_open || self.any_modal_open();
                     let mut sctx = SplitRenderCtx {

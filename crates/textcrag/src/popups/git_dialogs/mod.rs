@@ -72,7 +72,7 @@ impl PushDialog {
             close = true;
         }
         paint_modal_scrim(ctx, "git_push", pal);
-        let safe_screen = ctx.screen_rect().shrink(12.0);
+        let safe_screen = ctx.content_rect().shrink(12.0);
         let max_w = (safe_screen.width() - 20.0).max(260.0);
         egui::Window::new("Push Commits")
             .order(egui::Order::Foreground)
@@ -272,7 +272,7 @@ impl UpdateProjectDialog {
             close = true;
         }
         paint_modal_scrim(ctx, "git_update", pal);
-        let safe_screen = ctx.screen_rect().shrink(12.0);
+        let safe_screen = ctx.content_rect().shrink(12.0);
         let max_w = (safe_screen.width() - 20.0).max(260.0);
         egui::Window::new("Pull")
             .order(egui::Order::Foreground)
@@ -365,7 +365,7 @@ impl StashDialog {
             "Stash Changes"
         };
         paint_modal_scrim(ctx, "git_stash", pal);
-        let safe_screen = ctx.screen_rect().shrink(12.0);
+        let safe_screen = ctx.content_rect().shrink(12.0);
         let max_w = (safe_screen.width() - 20.0).max(260.0);
         egui::Window::new(title)
             .order(egui::Order::Foreground)

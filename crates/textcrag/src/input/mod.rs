@@ -268,15 +268,22 @@ fn find_matching_shifted_release_mods(
     None
 }
 
-/// Normalizes `egui-winit 0.31.1` clipboard events emitted for shifted/alt command chords
+/// Normalizes `egui-winit` clipboard events emitted for shifted/alt command chords
 /// (`Ctrl/Cmd+Shift+V/C/X`, `Ctrl/Cmd+Alt+...`) back into `Event::Key` presses, and synthesizes
 /// a `Key::V` press before release when an empty or non-text clipboard caused `egui-winit` to
 /// drop the `Ctrl/Cmd+Shift+V` key-down event completely.
 pub(crate) fn normalize_winit_clipboard_chords(
     raw_input: &mut egui::RawInput,
+    initial_mods: egui::Modifiers,
     shifted_v_keydown_seen: &mut bool,
 ) {
-    let frame_mods = raw_input.modifiers;
+    let mut current_mods = initial_mods;
+    let mut last_mods = initial_mods;
+    for ev in &raw_input.events {
+        if let Event::ModifiersChanged(m) = *ev {
+            last_mods = m;
+        }
+    }
     let needs_rewrite = raw_input.events.iter().any(|ev| {
         matches!(
             ev,
@@ -288,7 +295,7 @@ pub(crate) fn normalize_winit_clipboard_chords(
         )
     });
     if !needs_rewrite {
-        if !is_shifted_v_modifiers(frame_mods) {
+        if !is_shifted_v_modifiers(last_mods) {
             *shifted_v_keydown_seen = false;
         }
         return;
@@ -299,9 +306,14 @@ pub(crate) fn normalize_winit_clipboard_chords(
     let mut saw_shifted_v_keydown = false;
 
     for (idx, ev) in orig_events.iter().enumerate() {
+        if let Event::ModifiersChanged(m) = *ev {
+            current_mods = m;
+            out.push(ev.clone());
+            continue;
+        }
         if let Some(target_key) = clipboard_event_key(ev) {
-            let effective_mods = if is_shifted_or_alt_command(frame_mods) {
-                Some(frame_mods)
+            let effective_mods = if is_shifted_or_alt_command(current_mods) {
+                Some(current_mods)
             } else {
                 find_matching_shifted_release_mods(&orig_events, idx + 1, target_key)
             };
@@ -371,6 +383,7 @@ pub(crate) fn normalize_winit_clipboard_chords(
             Event::WindowFocused(false) => {
                 *shifted_v_keydown_seen = false;
                 saw_shifted_v_keydown = false;
+                current_mods = egui::Modifiers::NONE;
                 out.push(ev.clone());
             }
             _ => {
@@ -379,7 +392,7 @@ pub(crate) fn normalize_winit_clipboard_chords(
         }
     }
 
-    if !saw_shifted_v_keydown && !is_shifted_v_modifiers(frame_mods) {
+    if !saw_shifted_v_keydown && !is_shifted_v_modifiers(current_mods) {
         *shifted_v_keydown_seen = false;
     }
 

@@ -228,7 +228,7 @@ impl SearchAllState {
         }
 
         paint_modal_scrim(ctx, "search_all", pal);
-        let safe_screen = ctx.screen_rect().shrink(12.0);
+        let safe_screen = ctx.content_rect().shrink(12.0);
         let max_w = (safe_screen.width() - 20.0).max(260.0);
         let def_w = (660.0 * pal.m.scale.min(1.15)).min(max_w);
         let win_resp = egui::Window::new("Search All")
@@ -243,7 +243,7 @@ impl SearchAllState {
             .default_width(def_w)
             .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 72.0))
             .frame(
-                egui::Frame::window(ctx.style().as_ref())
+                egui::Frame::window(ctx.global_style().as_ref())
                     .fill(pal.popup_bg)
                     .stroke(Stroke::new(1.0_f32, pal.border_control))
                     .corner_radius(CornerRadius::same(pal.popup_radius))
@@ -294,7 +294,7 @@ impl SearchAllState {
 
                             let resp = ui.add(
                                 egui::TextEdit::singleline(&mut self.query)
-                                    .frame(false)
+                                    .frame(egui::Frame::NONE)
                                     .lock_focus(true)
                                     .return_key(None)
                                     .font(FontId::proportional(pal.m.font_md))

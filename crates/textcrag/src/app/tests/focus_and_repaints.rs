@@ -34,8 +34,8 @@ fn click_once(
     modifiers: egui::Modifiers,
 ) -> egui::FullOutput {
     let mut r = make_raw(1400.0, 900.0);
-    r.modifiers = modifiers;
     r.events = vec![
+        egui::Event::ModifiersChanged(modifiers),
         egui::Event::PointerMoved(pos),
         egui::Event::PointerButton {
             pos,
@@ -60,14 +60,15 @@ fn assert_causes_and_settle(
     label: &str,
 ) -> egui::FullOutput {
     let mut causes = Vec::new();
-    let follow = ctx.run(make_raw(1400.0, 900.0), |c| {
+    let follow = crate::test_support::discard_textures(ctx.run_ui(make_raw(1400.0, 900.0), |ui| {
+        let c = ui.ctx();
         causes = c
             .repaint_causes()
             .into_iter()
             .map(|cause| format!("{cause:?}").replace('\\', "/"))
             .collect();
-        app.render_frame(c);
-    });
+        app.render_frame(ui);
+    }));
     for site in expected_sites {
         assert!(
             causes.iter().any(|c| c.contains(site)),
@@ -79,14 +80,16 @@ fn assert_causes_and_settle(
     let mut last_causes = Vec::new();
     for _ in 0..5 {
         let mut frame_causes = Vec::new();
-        let out = ctx.run(make_raw(1400.0, 900.0), |c| {
-            frame_causes = c
-                .repaint_causes()
-                .into_iter()
-                .map(|cause| format!("{cause:?}").replace('\\', "/"))
-                .collect();
-            app.render_frame(c);
-        });
+        let out =
+            crate::test_support::discard_textures(ctx.run_ui(make_raw(1400.0, 900.0), |ui| {
+                let c = ui.ctx();
+                frame_causes = c
+                    .repaint_causes()
+                    .into_iter()
+                    .map(|cause| format!("{cause:?}").replace('\\', "/"))
+                    .collect();
+                app.render_frame(ui);
+            }));
         last_delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         last_causes = frame_causes;
         if last_delay > std::time::Duration::ZERO {
@@ -289,14 +292,16 @@ fn tool_window_body_clicks_transfer_focus_from_editor_and_ctrl_enter_commit_repa
     }
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     let mut r_commit = make_raw(1400.0, 900.0);
-    r_commit.modifiers = egui::Modifiers::COMMAND;
-    r_commit.events = vec![egui::Event::Key {
-        key: Key::Enter,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::COMMAND,
-    }];
+    r_commit.events = vec![
+        egui::Event::ModifiersChanged(egui::Modifiers::COMMAND),
+        egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        },
+    ];
     let out_ce = run_frame(&ctx, &mut app, r_commit);
     assert!(
         app.runtime.status_msg.contains("read-only")
@@ -456,14 +461,16 @@ fn modals_isolate_tool_window_shortcuts_and_background_text_edits() {
     assert!(app.modals.find_in_files.open);
 
     let mut r_pin = make_raw(1400.0, 900.0);
-    r_pin.modifiers = egui::Modifiers::COMMAND;
-    r_pin.events = vec![egui::Event::Key {
-        key: Key::Enter,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::COMMAND,
-    }];
+    r_pin.events = vec![
+        egui::Event::ModifiersChanged(egui::Modifiers::COMMAND),
+        egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        },
+    ];
     let _ = run_frame(&ctx, &mut app, r_pin);
     assert!(
         !app.modals.find_in_files.open,
@@ -510,8 +517,8 @@ fn modals_isolate_tool_window_shortcuts_and_background_text_edits() {
     app.execute_action(&ctx, ActionId::Settings);
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     let mut r_leak = make_raw(1400.0, 900.0);
-    r_leak.modifiers = egui::Modifiers::COMMAND;
     r_leak.events = vec![
+        egui::Event::ModifiersChanged(egui::Modifiers::COMMAND),
         egui::Event::Text("LEAK".into()),
         egui::Event::Key {
             key: Key::Enter,
@@ -717,7 +724,7 @@ fn round17_modal_layer_tab_isolation_header_guards_and_unified_click() {
 
     // Press Tab repeatedly while Settings is open; focus must never escape to the background
     // Commit button or land on the non-focusable scrim Area move widget, and Enter/Space must not commit.
-    let scrim_move_id = egui::Id::new(("textcrag_scrim", "settings_dialog")).with("move");
+    let scrim_move_id = egui::Id::unique(("textcrag_scrim", "settings_dialog")).with("move");
     for _ in 0..8 {
         let mut r_tab = make_raw(1400.0, 900.0);
         r_tab.events.push(egui::Event::Key {
@@ -776,7 +783,7 @@ fn round17_modal_layer_tab_isolation_header_guards_and_unified_click() {
         "closing Settings must immediately clear top_modal_layer for the very next frame"
     );
     assert!(
-        !ctx.wants_keyboard_input(),
+        !ctx.egui_wants_keyboard_input(),
         "closing Settings must not leave stale widget focus"
     );
 
@@ -973,19 +980,21 @@ fn round17_find_bar_log_filter_focus_blocks_commit_ctrl_enter_and_one_shot_modal
         FocusTarget::Editor,
         "clicking FindBar query input must transfer focus from Commit to Editor"
     );
-    assert!(ctx.wants_keyboard_input());
+    assert!(ctx.egui_wants_keyboard_input());
     // Also force FocusTarget::ToolWindow(Commit) while FindBar still holds egui keyboard focus
     // to prove the belt-and-suspenders guard in CommitPane blocks Cmd/Ctrl+Enter.
     app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Commit);
     let mut r_ce = make_raw(1400.0, 900.0);
-    r_ce.modifiers = commit_mods;
-    r_ce.events.push(egui::Event::Key {
-        key: Key::Enter,
-        physical_key: Some(Key::Enter),
-        pressed: true,
-        repeat: false,
-        modifiers: commit_mods,
-    });
+    r_ce.events = vec![
+        egui::Event::ModifiersChanged(commit_mods),
+        egui::Event::Key {
+            key: Key::Enter,
+            physical_key: Some(Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: commit_mods,
+        },
+    ];
     let _ = run_frame(&ctx, &mut app, r_ce);
     assert_eq!(
         ws.commit_graph(&crag_vcs::LogFilter::default(), 5)
@@ -1019,14 +1028,16 @@ fn round17_find_bar_log_filter_focus_blocks_commit_ctrl_enter_and_one_shot_modal
     );
     app.panels.focus = FocusTarget::ToolWindow(ToolWindowId::Commit);
     let mut r_ce2 = make_raw(1400.0, 900.0);
-    r_ce2.modifiers = commit_mods;
-    r_ce2.events.push(egui::Event::Key {
-        key: Key::Enter,
-        physical_key: Some(Key::Enter),
-        pressed: true,
-        repeat: false,
-        modifiers: commit_mods,
-    });
+    r_ce2.events = vec![
+        egui::Event::ModifiersChanged(commit_mods),
+        egui::Event::Key {
+            key: Key::Enter,
+            physical_key: Some(Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: commit_mods,
+        },
+    ];
     let _ = run_frame(&ctx, &mut app, r_ce2);
     assert_eq!(
         ws.commit_graph(&crag_vcs::LogFilter::default(), 5)
@@ -1113,7 +1124,7 @@ fn round17_find_bar_log_filter_focus_blocks_commit_ctrl_enter_and_one_shot_modal
     );
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     assert!(
-        !ctx.wants_keyboard_input(),
+        !ctx.egui_wants_keyboard_input(),
         "Frame N+1 after ProjectTree modal close must have zero dead TextEdit focus"
     );
     assert!(ctx.memory(egui::Memory::top_modal_layer).is_none());
@@ -1152,7 +1163,7 @@ fn round17_find_bar_log_filter_focus_blocks_commit_ctrl_enter_and_one_shot_modal
     assert!(app.panels.git_log_pane.modal_new_branch_oid.is_none());
     let _ = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
     assert!(
-        !ctx.wants_keyboard_input(),
+        !ctx.egui_wants_keyboard_input(),
         "Frame N+1 after GitLog ref modal close must have zero dead TextEdit focus"
     );
 

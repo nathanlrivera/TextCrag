@@ -72,8 +72,8 @@ impl DecodedImageAsset {
 /// Converts any `egui::ColorImage` (stored as premultiplied `Color32`) into tightly packed
 /// unmultiplied RGBA8 bytes suitable for `arboard::ImageData`.
 pub(crate) fn color_image_to_unmultiplied_rgba(img: &egui::ColorImage) -> Vec<u8> {
-    let mut out = Vec::with_capacity(img.pixels.len().saturating_mul(4));
-    for px in &img.pixels {
+    let mut out = Vec::with_capacity(img.pixels().len().saturating_mul(4));
+    for px in img.pixels() {
         let [r, g, b, a] = px.to_srgba_unmultiplied();
         out.extend_from_slice(&[r, g, b, a]);
     }
@@ -433,7 +433,7 @@ fn collect_animation_frames<'a, D: AnimationDecoder<'a>>(
         let (num, den) = frame.delay().numer_denom_ms();
         let delay = normalize_frame_delay(num, den);
         let color_img = rgba_to_bounded_color_image(frame.into_buffer());
-        let frame_bytes = color_img.pixels.len().saturating_mul(4);
+        let frame_bytes = color_img.pixels().len().saturating_mul(4);
         if !frames.is_empty() && total_bytes.saturating_add(frame_bytes) > MAX_ANIMATION_TOTAL_BYTES
         {
             truncated = true;
