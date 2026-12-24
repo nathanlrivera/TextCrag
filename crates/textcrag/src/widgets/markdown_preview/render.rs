@@ -1330,8 +1330,9 @@ fn render_code_block(
             let full_w = fui.available_width().max(80.0);
             fui.set_min_width(full_w);
 
-            // Header bar: language label + Copy button
-            let hdr_h = (pal.m.row_h - 2.0).max(24.0);
+            // Header bar: language label + Copy button (tall enough for `compact_button` + padding)
+            let copy_btn_h = pal.m.row_h.max(26.0);
+            let hdr_h = (copy_btn_h + 6.0).round();
             let (hdr_rect, hdr_resp) =
                 fui.allocate_exact_size(Vec2::new(full_w, hdr_h), Sense::click());
             fui.painter().rect_filled(

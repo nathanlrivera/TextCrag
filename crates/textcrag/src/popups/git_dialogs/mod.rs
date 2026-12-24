@@ -123,6 +123,14 @@ impl PushDialog {
         paint_modal_scrim(ctx, "git_push", pal);
         let safe_screen = ctx.content_rect().shrink(12.0);
         let max_w = (safe_screen.width() - 20.0).max(260.0);
+        let max_inner_h = (safe_screen.height() - 96.0).max(240.0);
+        let btn_h = (pal.m.row_h + 4.0).round();
+        // Reserve vertical space for wrapped option checkboxes + spacing + Push/Cancel footer so
+        // the commit ScrollArea can never push footer controls past the modal's bottom clip rect.
+        let footer_reserve = (btn_h + pal.m.row_h * 2.0 + 42.0).round();
+        let desired_scroll_h = (240.0 * pal.m.scale).min(safe_screen.height() * 0.38);
+        let def_inner_h =
+            (desired_scroll_h + footer_reserve + pal.m.row_h * 2.5 + 32.0).min(max_inner_h);
         egui::Window::new("Push Commits")
             .order(egui::Order::Foreground)
             .frame(dialog_frame(ctx, pal))
@@ -131,7 +139,9 @@ impl PushDialog {
             .resizable(true)
             .constrain_to(safe_screen)
             .max_width(max_w)
+            .max_height(max_inner_h)
             .default_width((540.0 * pal.m.scale).min(max_w))
+            .default_height(def_inner_h)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -181,11 +191,11 @@ impl PushDialog {
                     );
                 }
                 ui.add_space(8.0);
+                let max_h = (ui.available_height() - footer_reserve).clamp(64.0, desired_scroll_h);
                 egui::Frame::NONE
                     .fill(pal.editor_bg)
                     .stroke(Stroke::new(1.0_f32, pal.border_dark))
                     .show(ui, |ui| {
-                        let max_h = (240.0 * pal.m.scale).min(safe_screen.height() * 0.45);
                         if self.loading || self.preview_error.is_some() || self.outgoing.is_empty()
                         {
                             let (empty_msg, msg_color): (&str, Color32) = if self.loading {
@@ -555,7 +565,11 @@ impl StashDialog {
         paint_modal_scrim(ctx, "git_stash", pal);
         let safe_screen = ctx.content_rect().shrink(12.0);
         let max_w = (safe_screen.width() - 20.0).max(260.0);
-        egui::Window::new(title)
+        let max_inner_h = (safe_screen.height() - 96.0).max(200.0);
+        let btn_h = (pal.m.row_h + 4.0).round();
+        let unstash_footer_reserve = (btn_h + 26.0).round();
+        let desired_stash_h = (220.0 * pal.m.scale).min(safe_screen.height() * 0.42);
+        let mut win = egui::Window::new(title)
             .order(egui::Order::Foreground)
             .frame(dialog_frame(ctx, pal))
             .fade_in(false)
@@ -563,139 +577,143 @@ impl StashDialog {
             .resizable(true)
             .constrain_to(safe_screen)
             .max_width(max_w)
+            .max_height(max_inner_h)
             .default_width((480.0 * pal.m.scale).min(max_w))
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .show(ctx, |ui| {
-                if !self.unstash_mode {
-                    ui.label("Stash message:");
-                    ui.add_space(4.0);
-                    let te = ui.add(
-                        egui::TextEdit::singleline(&mut self.message)
-                            .desired_width(ui.available_width())
-                            .hint_text("WIP..."),
-                    );
-                    if just_opened {
-                        te.request_focus();
-                    }
-                    ui.add_space(10.0);
-                    let enter =
-                        ui.input(|i| i.key_pressed(Key::Enter) && !i.key_pressed(Key::Escape));
-                    ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            let create_clicked =
-                                dialog_button(ui, "Create Stash", true, pal).clicked();
-                            let cancel_clicked = dialog_button(ui, "Cancel", false, pal).clicked();
-                            if cancel_clicked {
-                                close = true;
-                            } else if !close
-                                && (create_clicked
-                                    || (enter
-                                        && (just_opened || te.has_focus() || te.lost_focus())))
-                            {
-                                let msg = if self.message.trim().is_empty() {
-                                    "TextCrag WIP".into()
-                                } else {
-                                    self.message.trim().to_string()
-                                };
-                                out.save_stash = Some(msg);
-                                self.message.clear();
-                                close = true;
-                            }
-                        });
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0));
+        if self.unstash_mode {
+            win = win
+                .default_height((desired_stash_h + unstash_footer_reserve + 24.0).min(max_inner_h));
+        }
+        win.show(ctx, |ui| {
+            if !self.unstash_mode {
+                ui.label("Stash message:");
+                ui.add_space(4.0);
+                let te = ui.add(
+                    egui::TextEdit::singleline(&mut self.message)
+                        .desired_width(ui.available_width())
+                        .hint_text("WIP..."),
+                );
+                if just_opened {
+                    te.request_focus();
+                }
+                ui.add_space(10.0);
+                let enter = ui.input(|i| i.key_pressed(Key::Enter) && !i.key_pressed(Key::Escape));
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let create_clicked = dialog_button(ui, "Create Stash", true, pal).clicked();
+                        let cancel_clicked = dialog_button(ui, "Cancel", false, pal).clicked();
+                        if cancel_clicked {
+                            close = true;
+                        } else if !close
+                            && (create_clicked
+                                || (enter && (just_opened || te.has_focus() || te.lost_focus())))
+                        {
+                            let msg = if self.message.trim().is_empty() {
+                                "TextCrag WIP".into()
+                            } else {
+                                self.message.trim().to_string()
+                            };
+                            out.save_stash = Some(msg);
+                            self.message.clear();
+                            close = true;
+                        }
                     });
-                } else {
-                    egui::Frame::NONE
-                        .fill(pal.editor_bg)
-                        .stroke(Stroke::new(1.0_f32, pal.border_dark))
-                        .show(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .id_salt("stash_entries")
-                                .auto_shrink([false, false])
-                                .max_height((220.0 * pal.m.scale).min(safe_screen.height() * 0.42))
-                                .show(ui, |ui| {
-                                    ui.spacing_mut().item_spacing.y = 0.0;
-                                    if self.entries.is_empty() {
-                                        egui::Frame::NONE.inner_margin(Margin::same(10)).show(
-                                            ui,
-                                            |ui| {
-                                                ui.label(
-                                                    egui::RichText::new("No stashes found.")
-                                                        .size(pal.m.font_sm)
-                                                        .color(pal.text_muted),
-                                                );
-                                            },
+                });
+            } else {
+                let stash_scroll_h =
+                    (ui.available_height() - unstash_footer_reserve).clamp(64.0, desired_stash_h);
+                egui::Frame::NONE
+                    .fill(pal.editor_bg)
+                    .stroke(Stroke::new(1.0_f32, pal.border_dark))
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("stash_entries")
+                            .auto_shrink([false, false])
+                            .max_height(stash_scroll_h)
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                if self.entries.is_empty() {
+                                    egui::Frame::NONE.inner_margin(Margin::same(10)).show(
+                                        ui,
+                                        |ui| {
+                                            ui.label(
+                                                egui::RichText::new("No stashes found.")
+                                                    .size(pal.m.font_sm)
+                                                    .color(pal.text_muted),
+                                            );
+                                        },
+                                    );
+                                } else {
+                                    let row_h = (pal.m.row_h + 2.0).round();
+                                    let id_col_w = (88.0 * pal.m.scale).round();
+                                    for (idx, s) in self.entries.iter().enumerate() {
+                                        let is_sel = idx == self.selected;
+                                        let w = ui.available_width().max(240.0);
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            Vec2::new(w, row_h),
+                                            Sense::click(),
                                         );
-                                    } else {
-                                        let row_h = (pal.m.row_h + 2.0).round();
-                                        let id_col_w = (88.0 * pal.m.scale).round();
-                                        for (idx, s) in self.entries.iter().enumerate() {
-                                            let is_sel = idx == self.selected;
-                                            let w = ui.available_width().max(240.0);
-                                            let (rect, resp) = ui.allocate_exact_size(
-                                                Vec2::new(w, row_h),
-                                                Sense::click(),
-                                            );
-                                            paint_list_row_bg(
-                                                ui.painter(),
-                                                rect,
-                                                Vec2::new(6.0, 0.5),
-                                                is_sel,
-                                                true,
-                                                resp.hovered(),
-                                                pal,
-                                            );
-                                            ui.painter().text(
-                                                Pos2::new(rect.min.x + 12.0, rect.center().y),
-                                                egui::Align2::LEFT_CENTER,
-                                                format!("stash@{{{}}}", s.index),
-                                                FontId::monospace(pal.m.font_sm),
-                                                pal.row_fg(is_sel, true, pal.text_accent),
-                                            );
-                                            let msg_x = rect.min.x + id_col_w + 12.0;
-                                            let clip = Rect::from_min_max(
-                                                Pos2::new(msg_x, rect.min.y),
-                                                Pos2::new(rect.max.x - 14.0, rect.max.y),
-                                            )
-                                            .intersect(ui.clip_rect());
-                                            ui.painter().with_clip_rect(clip).text(
-                                                Pos2::new(msg_x, rect.center().y),
-                                                egui::Align2::LEFT_CENTER,
-                                                &s.message,
-                                                FontId::proportional(pal.m.font_md),
-                                                pal.row_fg(is_sel, true, pal.text_primary),
-                                            );
-                                            if resp.clicked() {
-                                                self.selected = idx;
-                                            }
+                                        paint_list_row_bg(
+                                            ui.painter(),
+                                            rect,
+                                            Vec2::new(6.0, 0.5),
+                                            is_sel,
+                                            true,
+                                            resp.hovered(),
+                                            pal,
+                                        );
+                                        ui.painter().text(
+                                            Pos2::new(rect.min.x + 12.0, rect.center().y),
+                                            egui::Align2::LEFT_CENTER,
+                                            format!("stash@{{{}}}", s.index),
+                                            FontId::monospace(pal.m.font_sm),
+                                            pal.row_fg(is_sel, true, pal.text_accent),
+                                        );
+                                        let msg_x = rect.min.x + id_col_w + 12.0;
+                                        let clip = Rect::from_min_max(
+                                            Pos2::new(msg_x, rect.min.y),
+                                            Pos2::new(rect.max.x - 14.0, rect.max.y),
+                                        )
+                                        .intersect(ui.clip_rect());
+                                        ui.painter().with_clip_rect(clip).text(
+                                            Pos2::new(msg_x, rect.center().y),
+                                            egui::Align2::LEFT_CENTER,
+                                            &s.message,
+                                            FontId::proportional(pal.m.font_md),
+                                            pal.row_fg(is_sel, true, pal.text_primary),
+                                        );
+                                        if resp.clicked() {
+                                            self.selected = idx;
                                         }
-                                    }
-                                });
-                        });
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            if dialog_button(ui, "Close", false, pal).clicked() {
-                                close = true;
-                            }
-                            ui.add_enabled_ui(!self.entries.is_empty(), |ui| {
-                                if dialog_button(ui, "Drop", false, pal).clicked() {
-                                    if let Some(s) = self.entries.get(self.selected) {
-                                        out.drop_stash = Some(s.index);
-                                    }
-                                }
-                                if dialog_button(ui, "Pop Stash", true, pal).clicked() {
-                                    if let Some(s) = self.entries.get(self.selected) {
-                                        out.pop_stash = Some(s.index);
-                                        close = true;
                                     }
                                 }
                             });
+                    });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if dialog_button(ui, "Close", false, pal).clicked() {
+                            close = true;
+                        }
+                        ui.add_enabled_ui(!self.entries.is_empty(), |ui| {
+                            if dialog_button(ui, "Drop", false, pal).clicked() {
+                                if let Some(s) = self.entries.get(self.selected) {
+                                    out.drop_stash = Some(s.index);
+                                }
+                            }
+                            if dialog_button(ui, "Pop Stash", true, pal).clicked() {
+                                if let Some(s) = self.entries.get(self.selected) {
+                                    out.pop_stash = Some(s.index);
+                                    close = true;
+                                }
+                            }
                         });
                     });
-                }
-            });
+                });
+            }
+        });
         if close {
             self.open = false;
             self.was_open = false;

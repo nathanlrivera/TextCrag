@@ -235,22 +235,50 @@ fn paint_unified_visual_row(
     if is_editing_this {
         if let Some((edit_r, ref mut edit_buf)) = ev.editing_state {
             let edit_rect = Rect::from_min_max(
-                Pos2::new(code_x - 2.0, rect.min.y + 1.0),
-                Pos2::new((rect.max.x - 6.0).max(code_x + 120.0), rect.max.y - 1.0),
+                Pos2::new(code_x - 2.0, rect.min.y),
+                Pos2::new((rect.max.x - 6.0).max(code_x + 120.0), rect.max.y),
             );
             if layout.is_focused && !modal_open {
-                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(edit_rect));
+                let rad = f32::from(pal.control_radius).min(4.0);
+                let te_id =
+                    ui.scope_id()
+                        .with(("uni_edit", layout.group_id, layout.tab_id, *edit_r));
+                let focused = ui.ctx().memory(|m| m.has_focus(te_id));
+                let stroke_col = if focused {
+                    pal.tab_underline
+                } else {
+                    pal.border_control
+                };
+                painter.rect_filled(edit_rect, rad, pal.surface_raised);
+                painter.rect_stroke(
+                    edit_rect,
+                    rad,
+                    Stroke::new(1.0_f32, stroke_col),
+                    egui::StrokeKind::Inside,
+                );
+                let text_rect = edit_rect.shrink2(Vec2::new(4.0, 0.0));
+                let font_row_h = ui.fonts_mut(|f| f.row_height(layout.font_id));
+                let v_slack = ((font_row_h - text_rect.height()) * 0.5).max(0.0).ceil();
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(text_rect)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                child.set_clip_rect(
+                    edit_rect
+                        .expand2(Vec2::new(0.0, v_slack))
+                        .intersect(ui.clip_rect()),
+                );
+                child.spacing_mut().interact_size.y = text_rect.height();
                 let te_resp = child.add_sized(
-                    edit_rect.size(),
+                    text_rect.size(),
                     egui::TextEdit::singleline(edit_buf)
-                        .id(ui.scope_id().with((
-                            "uni_edit",
-                            layout.group_id,
-                            layout.tab_id,
-                            *edit_r,
-                        )))
+                        .id(te_id)
+                        .frame(egui::Frame::NONE)
+                        .margin(egui::Margin::ZERO)
+                        .align(egui::Align2::LEFT_CENTER)
                         .font(layout.font_id.clone())
-                        .desired_width(edit_rect.width()),
+                        .desired_width(text_rect.width()),
                 );
                 if !te_resp.has_focus() && !te_resp.lost_focus() {
                     te_resp.request_focus();
@@ -273,8 +301,11 @@ fn paint_unified_visual_row(
                     Stroke::new(1.0_f32, pal.border_control),
                     egui::StrokeKind::Inside,
                 );
+                let font_row_h = ui.fonts_mut(|f| f.row_height(layout.font_id));
+                let v_slack = ((font_row_h - edit_rect.height()) * 0.5).max(0.0).ceil();
                 let text_clip = edit_rect
                     .shrink2(Vec2::new(4.0, 0.0))
+                    .expand2(Vec2::new(0.0, v_slack))
                     .intersect(ui.clip_rect());
                 painter.with_clip_rect(text_clip).text(
                     Pos2::new(edit_rect.min.x + 4.0, edit_rect.center().y),

@@ -1191,3 +1191,168 @@ fn git_error_dialog_displays_multiline_output_copies_and_dismisses() {
     assert!(dlg.operation.is_empty());
     assert!(dlg.details.is_empty());
 }
+
+#[test]
+fn push_and_unstash_dialogs_never_clip_footer_buttons_at_large_fonts_or_short_viewports() {
+    use crate::test_support::{discard_textures, raw_input_sized};
+    use crate::theme::{apply_app_theme, test_egui_ctx};
+
+    fn assert_controls_unclipped(
+        label: &str,
+        out: &egui::FullOutput,
+        expected_labels: &[&str],
+        require_button_frame: &[&str],
+    ) {
+        fn find_text_and_clip(
+            clip: Rect,
+            shape: &egui::Shape,
+            needle: &str,
+            res: &mut Option<(Rect, Rect)>,
+        ) {
+            match shape {
+                egui::Shape::Text(ts) => {
+                    if ts.galley.text() == needle {
+                        *res = Some((Rect::from_min_size(ts.pos, ts.galley.size()), clip));
+                    }
+                }
+                egui::Shape::Vec(children) => {
+                    for c in children {
+                        find_text_and_clip(clip, c, needle, res);
+                    }
+                }
+                _ => {}
+            }
+        }
+        fn check_frame(
+            label: &str,
+            needle: &str,
+            center: Pos2,
+            clip: Rect,
+            shape: &egui::Shape,
+            found: &mut bool,
+        ) {
+            match shape {
+                egui::Shape::Rect(rs) => {
+                    if rs.stroke.width > 0.0
+                        && rs.rect.contains(center)
+                        && rs.rect.height() >= 20.0
+                        && rs.rect.height() <= 80.0
+                    {
+                        *found = true;
+                        let vbr = rs.visual_bounding_rect();
+                        assert!(
+                            vbr.min.y >= clip.min.y - 0.1 && vbr.max.y <= clip.max.y + 0.1,
+                            "{label}: button frame for {needle:?} clipped vertically: vbr={vbr:?}, clip={clip:?}"
+                        );
+                    }
+                }
+                egui::Shape::Vec(children) => {
+                    for c in children {
+                        check_frame(label, needle, center, clip, c, found);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        for &needle in expected_labels {
+            let mut found_txt = None;
+            for cs in &out.shapes {
+                find_text_and_clip(cs.clip_rect, &cs.shape, needle, &mut found_txt);
+            }
+            let (r, clip) =
+                found_txt.unwrap_or_else(|| panic!("{label}: expected control text {needle:?}"));
+            assert!(
+                r.min.y >= clip.min.y - 0.25 && r.max.y <= clip.max.y + 0.25,
+                "{label}: control text {needle:?} clipped vertically: r={r:?}, clip={clip:?}"
+            );
+            if require_button_frame.contains(&needle) {
+                let mut found_frame = false;
+                for cs in &out.shapes {
+                    check_frame(
+                        label,
+                        needle,
+                        r.center(),
+                        cs.clip_rect,
+                        &cs.shape,
+                        &mut found_frame,
+                    );
+                }
+                assert!(
+                    found_frame,
+                    "{label}: expected bordered button rect around {needle:?}"
+                );
+            }
+        }
+    }
+
+    for (vw, vh) in [(1280.0_f32, 800.0_f32), (960.0, 540.0)] {
+        for font_sz in [11.0_f32, 14.0, 18.0, 24.0] {
+            let cfg = crag_core::AppConfig {
+                theme: ThemeKind::LimestoneLight,
+                ui_font_size: font_sz,
+                ..crag_core::AppConfig::default()
+            };
+
+            // 1. PushDialog (with publish hint + checkboxes + Push/Cancel footer)
+            let ctx = test_egui_ctx();
+            let pal = apply_app_theme(&ctx, &cfg, None);
+            let mut push = PushDialog {
+                open: true,
+                branch: "main".into(),
+                head_oid: Some("1234567".into()),
+                publish_destination: Some(PushDestination {
+                    remote: "origin".into(),
+                    remote_ref: "refs/heads/main".into(),
+                    push_urls: Vec::new(),
+                }),
+                preview_gen: 1,
+                ..PushDialog::default()
+            };
+            let _ = discard_textures(ctx.run_pass(raw_input_sized(vw, vh, vec![]), |c| {
+                let _ = push.show(c, &pal);
+            }));
+            let out = discard_textures(ctx.run_pass(raw_input_sized(vw, vh, vec![]), |c| {
+                let _ = push.show(c, &pal);
+            }));
+            assert_controls_unclipped(
+                &format!("push {vw}x{vh} f={font_sz}"),
+                &out,
+                &[
+                    "Set upstream (-u)",
+                    "Push tags",
+                    "Force (--force-with-lease)",
+                    "Push",
+                    "Cancel",
+                ],
+                &["Push", "Cancel"],
+            );
+
+            // 2. StashDialog in unstash_mode with entries + Pop Stash / Drop / Close footer
+            let ctx = test_egui_ctx();
+            let pal = apply_app_theme(&ctx, &cfg, None);
+            let mut stash = StashDialog {
+                open: true,
+                unstash_mode: true,
+                entries: vec![StashEntry {
+                    index: 0,
+                    oid: "1234567".into(),
+                    message: "WIP on main".into(),
+                }],
+                ..StashDialog::default()
+            };
+            let _ = discard_textures(ctx.run_pass(raw_input_sized(vw, vh, vec![]), |c| {
+                let _ = stash.show(c, &pal);
+            }));
+            let out = discard_textures(ctx.run_pass(raw_input_sized(vw, vh, vec![]), |c| {
+                let _ = stash.show(c, &pal);
+            }));
+            assert_controls_unclipped(
+                &format!("unstash {vw}x{vh} f={font_sz}"),
+                &out,
+                &["Pop Stash", "Drop", "Close"],
+                &["Pop Stash", "Drop", "Close"],
+            );
+        }
+    }
+}

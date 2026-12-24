@@ -903,3 +903,180 @@ fn git_log_toolbar_pure_layout_and_width_sweep_with_long_branch_never_overlap() 
         "Pressing Space on the focused Git Log Fetch button must trigger fetch_requested"
     );
 }
+
+#[test]
+fn git_log_and_history_toolbar_controls_never_clip_vertically_under_app_theme() {
+    use crate::test_support::raw_input_sized;
+    use std::collections::HashMap;
+
+    fn assert_no_vertical_clip_in_band(
+        label: &str,
+        out: &egui::FullOutput,
+        band_max_y: f32,
+        min_expected_controls: usize,
+    ) {
+        fn visit(
+            label: &str,
+            clip: Rect,
+            shape: &egui::Shape,
+            band_max_y: f32,
+            controls_checked: &mut usize,
+        ) {
+            match shape {
+                egui::Shape::Rect(rs) => {
+                    if rs.stroke.width > 0.0 && rs.rect.height() >= 14.0 && rs.rect.height() <= 64.0
+                    {
+                        let vbr = rs.visual_bounding_rect();
+                        if vbr.max.y <= band_max_y && vbr.intersects(clip) {
+                            *controls_checked += 1;
+                            assert!(
+                                vbr.min.y >= clip.min.y - 0.1 && vbr.max.y <= clip.max.y + 0.1,
+                                "{label}: toolbar control rect vertically clipped: vbr={vbr:?}, clip={clip:?}"
+                            );
+                        }
+                    }
+                }
+                egui::Shape::Text(ts) => {
+                    let r = Rect::from_min_size(ts.pos, ts.galley.size());
+                    if r.max.y <= band_max_y && r.intersects(clip) {
+                        assert!(
+                            r.min.y >= clip.min.y - 0.25 && r.max.y <= clip.max.y + 0.25,
+                            "{label}: toolbar text {:?} vertically clipped: rect={r:?}, clip={clip:?}",
+                            ts.galley.text()
+                        );
+                    }
+                }
+                egui::Shape::Vec(children) => {
+                    for child in children {
+                        visit(label, clip, child, band_max_y, controls_checked);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut controls_checked = 0usize;
+        for cs in &out.shapes {
+            visit(
+                label,
+                cs.clip_rect,
+                &cs.shape,
+                band_max_y,
+                &mut controls_checked,
+            );
+        }
+        assert!(
+            controls_checked >= min_expected_controls,
+            "{label}: expected at least {min_expected_controls} bordered toolbar controls in y<= {band_max_y}, found {controls_checked}"
+        );
+    }
+
+    let km = KeymapRegistry::from_preset(crag_core::KeymapPreset::Standard, &HashMap::new());
+    for ppp in [1.0_f32, 1.25, 1.5] {
+        for font_sz in [11.0_f32, 12.0, 14.0, 16.0, 18.0, 24.0] {
+            let ctx = crate::theme::test_egui_ctx();
+            let cfg = crag_core::AppConfig {
+                theme: ThemeKind::LimestoneLight,
+                ui_font_size: font_sz,
+                ..crag_core::AppConfig::default()
+            };
+            let pal = crate::theme::apply_app_theme(&ctx, &cfg, None);
+
+            // 1. Log tab across 1-row wide, 1-row compact, 2-row, and 4 single-field rows
+            //    (with both empty hints and non-empty filter text).
+            for (filled, width) in [
+                (false, 1200.0_f32),
+                (true, 1200.0),
+                (false, 820.0),
+                (false, 720.0),
+                (false, 520.0),
+                (false, 320.0),
+            ] {
+                let mut st = GitLogPaneState {
+                    rows: sample_graph_rows(),
+                    branch_list: vec!["main".into(), "feature/test".into()],
+                    ..GitLogPaneState::default()
+                };
+                if filled {
+                    st.filter.text = "init".into();
+                    st.filter.author = "alice".into();
+                    st.filter.path = "src/".into();
+                    st.filter.branch = Some("main".into());
+                }
+                let mut raw = raw_input_sized(width, 600.0, vec![]);
+                if let Some(vp) = raw.viewports.get_mut(&egui::ViewportId::ROOT) {
+                    vp.native_pixels_per_point = Some(ppp);
+                }
+                let mut toolbar_bottom = 0.0_f32;
+                let out = crate::test_support::discard_textures(ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            let _ = st.show_with_ctx(
+                                ui,
+                                &GitLogPaneContext {
+                                    focused: true,
+                                    modal_open: false,
+                                    git_active: true,
+                                    git_network_in_flight: false,
+                                    git_busy_note: None,
+                                    keymap: &km,
+                                    pal: &pal,
+                                },
+                            );
+                            toolbar_bottom = ui.max_rect().max.y;
+                        });
+                }));
+                // Only inspect the toolbar region above the commit table (upper half of 600pt).
+                let band_y = (320.0_f32).min(toolbar_bottom);
+                assert_no_vertical_clip_in_band(
+                    &format!("log ppp={ppp} f={font_sz} w={width} filled={filled}"),
+                    &out,
+                    band_y,
+                    4,
+                );
+            }
+
+            // 2. History sub-tab (including sub-tab strip + Branch ComboBox across wide & stacked)
+            for width in [1200.0_f32, 600.0, 360.0] {
+                let mut st = GitLogPaneState {
+                    rows: sample_graph_rows(),
+                    branch_list: vec!["main".into(), "feature/test".into()],
+                    ..GitLogPaneState::default()
+                };
+                let _ = st.open_or_focus_history_tab(
+                    PathBuf::from("/repo/src/main.rs"),
+                    "src/main.rs".into(),
+                    HistoryTargetKind::File,
+                );
+                let mut raw = raw_input_sized(width, 600.0, vec![]);
+                if let Some(vp) = raw.viewports.get_mut(&egui::ViewportId::ROOT) {
+                    vp.native_pixels_per_point = Some(ppp);
+                }
+                let out = crate::test_support::discard_textures(ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            let _ = st.show_with_ctx(
+                                ui,
+                                &GitLogPaneContext {
+                                    focused: true,
+                                    modal_open: false,
+                                    git_active: true,
+                                    git_network_in_flight: false,
+                                    git_busy_note: None,
+                                    keymap: &km,
+                                    pal: &pal,
+                                },
+                            );
+                        });
+                }));
+                assert_no_vertical_clip_in_band(
+                    &format!("history ppp={ppp} f={font_sz} w={width}"),
+                    &out,
+                    260.0,
+                    1,
+                );
+            }
+        }
+    }
+}

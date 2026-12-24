@@ -207,6 +207,27 @@ pub(super) struct BranchComboSpec<'a> {
     pub(super) modal_open: bool,
 }
 
+/// Computes the vertical row height needed so toolbar icon buttons, single-line filter
+/// `TextEdit`s (`Margin::symmetric(8, 5)`), and the themed `Branch:` `ComboBox` fit vertically
+/// without bottom-border clipping at any UI font size or fractional DPI scale.
+pub(super) fn toolbar_control_row_height(ui: &Ui, btn_w: f32, pal: &ThemePalette) -> f32 {
+    let btn_font = egui::TextStyle::Button.resolve(ui.style());
+    let body_font = egui::TextStyle::Body.resolve(ui.style());
+    let sm_font = FontId::proportional(pal.m.font_sm);
+    let (btn_line_h, edit_line_h) = ui.fonts_mut(|f| {
+        (
+            f.row_height(&btn_font),
+            f.row_height(&sm_font).max(f.row_height(&body_font)),
+        )
+    });
+    let interact_h = ui.spacing().interact_size.y;
+    let combo_h = (btn_line_h + ui.spacing().button_padding.y * 2.0)
+        .max(interact_h)
+        .ceil();
+    let edit_h = (edit_line_h + 10.0).max(interact_h).ceil();
+    btn_w.max(pal.m.row_h).max(combo_h + 2.0).max(edit_h + 2.0)
+}
+
 /// Renders a width-bounded branch selector `ComboBox` that ellipsizes its selected label so long
 /// branch names cannot push sibling controls off the toolbar, showing the full name on hover.
 pub(super) fn render_bounded_branch_combo(
@@ -571,7 +592,7 @@ impl GitLogPaneState {
                 ui.set_min_width(total_inner_w);
                 let scale = pal.m.scale;
                 let btn_w = pal.m.row_h.max((pal.m.icon_sz + 12.0).round());
-                let row_h = btn_w.max(pal.m.row_h);
+                let row_h = toolbar_control_row_height(ui, btn_w, pal);
                 let sm_font = FontId::proportional(pal.m.font_sm);
                 let measure_w = |s: &str| {
                     ui.painter()

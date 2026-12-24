@@ -1049,3 +1049,107 @@ fn scroll_sync_mapping_is_continuous_monotonic_and_roundtrips_cleanly() {
     assert_eq!(editor_line_to_preview_y(f32::NAN, 12, &anchors, 500.0), 0.0);
     assert_eq!(preview_y_to_editor_line(f32::NAN, 12, &anchors, 500.0), 0.0);
 }
+
+#[test]
+fn code_block_copy_button_fits_within_header_across_font_sizes() {
+    use crate::test_support::{discard_textures, find_text_rect, raw_input_sized};
+    use crate::theme::{apply_app_theme, test_egui_ctx};
+    use crate::widgets::markdown_preview::{
+        show_markdown_preview, MarkdownPreviewCtx, MarkdownViewState,
+    };
+
+    let md = "# Title\n\n```rust\nfn main() {}\n```\n";
+    let doc = parse_markdown_document(md, None, None);
+    let empty_images = HashMap::new();
+    for font_sz in [11.0_f32, 12.0, 14.0, 16.0, 18.0, 24.0] {
+        let ctx = test_egui_ctx();
+        let cfg = crag_core::AppConfig {
+            theme: crag_core::ThemeKind::LimestoneLight,
+            ui_font_size: font_sz,
+            ..crag_core::AppConfig::default()
+        };
+        let pal = apply_app_theme(&ctx, &cfg, None);
+        let mut view = MarkdownViewState::default();
+        let out = discard_textures(ctx.run_ui(raw_input_sized(900.0, 600.0, vec![]), |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    let _ = show_markdown_preview(
+                        ui,
+                        &doc,
+                        &mut view,
+                        &MarkdownPreviewCtx {
+                            id_salt: egui::Id::unique(("md_code_hdr_fit", font_sz as u32)),
+                            doc_version: 1,
+                            theme: pal.resolved_theme,
+                            editor_font_size: cfg.font_size,
+                            is_read_only: false,
+                            allow_input: true,
+                            has_file_path: false,
+                            in_project: false,
+                            markdown_images: &empty_images,
+                            pal: &pal,
+                        },
+                    );
+                });
+        }));
+
+        let copy_txt = find_text_rect(&out, "Copy")
+            .unwrap_or_else(|| panic!("f={font_sz}: expected Copy button label in code block"));
+        let mut copy_btn_rect = None;
+        let mut copy_btn_clip = egui::Rect::EVERYTHING;
+        let mut hdr_rect = None;
+        fn visit(
+            clip: egui::Rect,
+            shape: &egui::Shape,
+            center: egui::Pos2,
+            copy_btn: &mut Option<egui::Rect>,
+            copy_clip: &mut egui::Rect,
+            hdr: &mut Option<egui::Rect>,
+        ) {
+            match shape {
+                egui::Shape::Rect(rs) => {
+                    if rs.rect.contains(center) && rs.stroke.width > 0.0 && rs.rect.width() < 160.0
+                    {
+                        *copy_btn = Some(rs.visual_bounding_rect());
+                        *copy_clip = clip;
+                    } else if rs.rect.contains(center)
+                        && rs.stroke.width == 0.0
+                        && rs.rect.width() > 200.0
+                        && rs.rect.height() < 100.0
+                    {
+                        *hdr = Some(rs.rect);
+                    }
+                }
+                egui::Shape::Vec(children) => {
+                    for child in children {
+                        visit(clip, child, center, copy_btn, copy_clip, hdr);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for cs in &out.shapes {
+            visit(
+                cs.clip_rect,
+                &cs.shape,
+                copy_txt.center(),
+                &mut copy_btn_rect,
+                &mut copy_btn_clip,
+                &mut hdr_rect,
+            );
+        }
+        let btn = copy_btn_rect
+            .unwrap_or_else(|| panic!("f={font_sz}: expected painted Copy button rect"));
+        let hdr =
+            hdr_rect.unwrap_or_else(|| panic!("f={font_sz}: expected painted code header rect"));
+        assert!(
+            btn.min.y >= hdr.min.y - 0.1 && btn.max.y <= hdr.max.y + 0.1,
+            "f={font_sz}: Copy button ({btn:?}) overflowed code block header ({hdr:?})"
+        );
+        assert!(
+            btn.min.y >= copy_btn_clip.min.y - 0.1 && btn.max.y <= copy_btn_clip.max.y + 0.1,
+            "f={font_sz}: Copy button ({btn:?}) was clipped by {copy_btn_clip:?}"
+        );
+    }
+}

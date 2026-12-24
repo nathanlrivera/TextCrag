@@ -729,3 +729,125 @@ fn html_with_inline_svg_stays_text_diff_png_skips_find_prefill_and_dirty_svg_dif
         "re-attaching a dirty SVG diff tab must not clobber its existing image_diff"
     );
 }
+
+#[test]
+fn image_viewer_and_svg_toolbar_buttons_never_clip_vertically_across_font_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let png_path = dir.path().join("toolbar_check.png");
+    let svg_path = dir.path().join("toolbar_check.svg");
+    write_png(&png_path, 32, 24, [40, 120, 240, 255]);
+    std::fs::write(
+        &svg_path,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="24"><rect width="32" height="24" fill="blue"/></svg>"#,
+    )
+    .unwrap();
+
+    fn assert_toolbar_controls_unclipped(
+        label: &str,
+        out: &egui::FullOutput,
+        expected_labels: &[&str],
+    ) {
+        for &btn_text in expected_labels {
+            let txt_r = find_text_rect(out, btn_text)
+                .unwrap_or_else(|| panic!("{label}: expected toolbar button label {btn_text:?}"));
+            let mut found_btn = false;
+            fn visit(
+                label: &str,
+                btn_text: &str,
+                center: egui::Pos2,
+                clip: egui::Rect,
+                shape: &egui::Shape,
+                found: &mut bool,
+            ) {
+                match shape {
+                    egui::Shape::Rect(rs) => {
+                        if rs.stroke.width > 0.0
+                            && rs.rect.contains(center)
+                            && rs.rect.height() >= 14.0
+                            && rs.rect.height() <= 80.0
+                        {
+                            *found = true;
+                            let vbr = rs.visual_bounding_rect();
+                            assert!(
+                                vbr.min.y >= clip.min.y - 0.1 && vbr.max.y <= clip.max.y + 0.1,
+                                "{label}: button {btn_text:?} clipped vertically: vbr={vbr:?}, clip={clip:?}"
+                            );
+                        }
+                    }
+                    egui::Shape::Vec(children) => {
+                        for c in children {
+                            visit(label, btn_text, center, clip, c, found);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for cs in &out.shapes {
+                visit(
+                    label,
+                    btn_text,
+                    txt_r.center(),
+                    cs.clip_rect,
+                    &cs.shape,
+                    &mut found_btn,
+                );
+            }
+            assert!(
+                found_btn,
+                "{label}: expected bordered button rect around {btn_text:?}"
+            );
+        }
+    }
+
+    for ppp in [1.0_f32, 1.25, 1.5] {
+        for ui_font_sz in [11.0_f32, 12.0, 14.0, 16.0, 18.0, 24.0] {
+            let mut raw = make_raw(1280.0, 800.0);
+            if let Some(vp) = raw.viewports.get_mut(&egui::ViewportId::ROOT) {
+                vp.native_pixels_per_point = Some(ppp);
+            }
+
+            // 1. Ready PNG viewer (right-aligned Copy Image / Fit / 1:1 / + / - compact buttons)
+            let ctx = make_ctx();
+            let mut app = TextCragApp::new(None, None, None, true);
+            app.cfg.theme = crag_core::ThemeKind::LimestoneLight;
+            app.cfg.ui_font_size = ui_font_sz;
+            app.open_file_at(&png_path, None, None);
+            let _ = run_frame(&ctx, &mut app, raw.clone());
+            let out = run_frame(&ctx, &mut app, raw.clone());
+            assert_toolbar_controls_unclipped(
+                &format!("png ppp={ppp} f={ui_font_sz}"),
+                &out,
+                &["Copy Image", "Fit", "1:1", "+", "-"],
+            );
+
+            // 2. Ready SVG viewer across Preview, Split, and Code modes
+            for mode in [SvgViewMode::Preview, SvgViewMode::Split, SvgViewMode::Code] {
+                let ctx = make_ctx();
+                let mut app = TextCragApp::new(None, None, None, true);
+                app.cfg.theme = crag_core::ThemeKind::LimestoneLight;
+                app.cfg.ui_font_size = ui_font_sz;
+                app.open_file_at(&svg_path, None, None);
+                if let Some(t) = app
+                    .workspace
+                    .splits
+                    .find_group_mut(app.workspace.active_group_id)
+                    .and_then(|g| g.active_tab_mut())
+                {
+                    t.view.image_view.svg_mode = mode;
+                }
+                let _ = run_frame(&ctx, &mut app, raw.clone());
+                let out = run_frame(&ctx, &mut app, raw.clone());
+                let expected: &[&str] = if mode == SvgViewMode::Code {
+                    &["Preview", "Split", "Code"]
+                } else {
+                    &["Preview", "Split", "Code", "Copy Image", "Fit", "1:1"]
+                };
+                assert_toolbar_controls_unclipped(
+                    &format!("svg({mode:?}) ppp={ppp} f={ui_font_sz}"),
+                    &out,
+                    expected,
+                );
+            }
+        }
+    }
+}

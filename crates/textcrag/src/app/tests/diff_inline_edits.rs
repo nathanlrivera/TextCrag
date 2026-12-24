@@ -1224,3 +1224,113 @@ fn diff_readonly_pane_click_preserves_copy_and_routes_mutating_actions_and_serie
         "deferred SplitUiAction::StepDiffSeries button click must request an immediate repaint"
     );
 }
+
+#[test]
+fn unified_inline_edit_text_edit_fits_within_diff_row_under_app_theme() {
+    for ui_font_sz in [11.0_f32, 14.0, 24.0] {
+        for ed_font_sz in [11.0_f32, 13.0, 16.0, 24.0] {
+            let ctx = make_ctx();
+            let mut app = TextCragApp::new(None, None, None, true);
+            app.cfg.theme = crag_core::ThemeKind::LimestoneLight;
+            app.cfg.ui_font_size = ui_font_sz;
+            app.cfg.font_size = ed_font_sz;
+            let line_h = crate::theme::editor_line_height(&app.cfg);
+
+            let did = app.open_diff_tab(DiffTabSpec {
+                dedup_key: Some(format!("uni_inline_fit_{ui_font_sz}_{ed_font_sz}")),
+                tab_title: "Unified Inline Fit".into(),
+                tooltip: "Unified Inline Fit".into(),
+                left: DiffPaneSpec {
+                    label: "Left".into(),
+                    text: "alpha\nbeta_old\ngamma\n",
+                    editable: false,
+                },
+                right: DiffPaneSpec {
+                    label: "Right".into(),
+                    text: "alpha\npgy_UNIQUE_INLINE_TOKEN\ngamma\n",
+                    editable: true,
+                },
+                target_right_path: None,
+            });
+            if let Some(d) = app.diff_merge.diff_tabs.get_mut(&did) {
+                d.unified_mode = true;
+                d.pending_scroll_to_first_hunk = false;
+                d.editing_unified_line = Some((1, "pgy_UNIQUE_INLINE_TOKEN".into()));
+            }
+            app.panels.focus = FocusTarget::Editor;
+
+            let _ = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+            let out = run_frame(&ctx, &mut app, make_raw(1280.0, 800.0));
+
+            let mut token_and_clip = None;
+            fn find_token_and_clip(
+                clip: Rect,
+                shape: &egui::Shape,
+                needle: &str,
+                out: &mut Option<(Rect, Rect)>,
+            ) {
+                match shape {
+                    egui::Shape::Text(ts) => {
+                        if ts.galley.text().contains(needle) {
+                            *out = Some((Rect::from_min_size(ts.pos, ts.galley.size()), clip));
+                        }
+                    }
+                    egui::Shape::Vec(children) => {
+                        for child in children {
+                            find_token_and_clip(clip, child, needle, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for cs in &out.shapes {
+                find_token_and_clip(
+                    cs.clip_rect,
+                    &cs.shape,
+                    "pgy_UNIQUE_INLINE_TOKEN",
+                    &mut token_and_clip,
+                );
+            }
+            let (token_r, token_clip) = token_and_clip.unwrap_or_else(|| {
+                panic!("ui={ui_font_sz} ed={ed_font_sz}: expected inline edit text")
+            });
+            assert!(
+                token_r.min.y >= token_clip.min.y - 0.1 && token_r.max.y <= token_clip.max.y + 0.1,
+                "ui={ui_font_sz} ed={ed_font_sz}: inline unified TextEdit text was vertically clipped: token={token_r:?}, clip={token_clip:?}"
+            );
+
+            let mut edit_box = None;
+            fn find_edit_box(shape: &egui::Shape, center: egui::Pos2, out: &mut Option<Rect>) {
+                match shape {
+                    egui::Shape::Rect(rs) => {
+                        if rs.stroke.width > 0.0
+                            && rs.rect.contains(center)
+                            && rs.rect.width() > 200.0
+                            && rs.rect.height() <= 80.0
+                        {
+                            *out = Some(rs.visual_bounding_rect());
+                        }
+                    }
+                    egui::Shape::Vec(children) => {
+                        for child in children {
+                            find_edit_box(child, center, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for cs in &out.shapes {
+                find_edit_box(&cs.shape, token_r.center(), &mut edit_box);
+            }
+            let edit_r = edit_box.unwrap_or_else(|| {
+                panic!("ui={ui_font_sz} ed={ed_font_sz}: expected inline TextEdit frame")
+            });
+            assert!(
+                edit_r.height() <= line_h + 1.0,
+                "ui={ui_font_sz} ed={ed_font_sz}: inline unified TextEdit height ({:.1}) exceeded diff row line_height ({:.1})",
+                edit_r.height(),
+                line_h
+            );
+        }
+    }
+}

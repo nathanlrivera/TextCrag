@@ -6,8 +6,8 @@ use super::model::{
     HistoryTabState, HISTORY_PAGE_SIZE,
 };
 use super::{
-    render_bounded_branch_combo, render_toolbar_actions, BranchComboSpec, CommitRowRightMeta,
-    GitLogAction, GitLogPaneContext, GitLogPaneState,
+    render_bounded_branch_combo, render_toolbar_actions, toolbar_control_row_height,
+    BranchComboSpec, CommitRowRightMeta, GitLogAction, GitLogPaneContext, GitLogPaneState,
 };
 use crate::theme::{compact_button, font_ui_medium, paint_list_row_bg, ThemePalette};
 use crate::widgets::icons::{paint_file_or_image_icon, paint_icon, UiIcon};
@@ -33,7 +33,7 @@ impl GitLogPaneState {
         modal_open: bool,
         pal: &ThemePalette,
     ) {
-        let strip_h = (pal.m.tab_h - 2.0).clamp(24.0, 28.0);
+        let strip_h = (28.0 * pal.m.scale).round().max(24.0);
         let icon_sz = (pal.m.icon_sz - 2.0).max(12.0);
         let close_sz = icon_sz.clamp(11.0, 14.0);
         let font_regular = FontId::proportional(pal.m.font_sm);
@@ -338,7 +338,7 @@ fn render_history_toolbar(
             let total_inner_w = ui.available_width().max(96.0);
             ui.set_min_width(total_inner_w);
             let btn_w = pal.m.row_h.max((pal.m.icon_sz + 12.0).round());
-            let row_h = btn_w.max(pal.m.row_h);
+            let row_h = toolbar_control_row_height(ui, btn_w, pal);
             let ic_sz = (pal.m.icon_sz - 2.0).max(12.0);
             let icon_slot_w = ic_sz + 2.0;
             let sm_font = FontId::proportional(pal.m.font_sm);

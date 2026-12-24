@@ -308,6 +308,13 @@ pub(crate) fn toolbar_icon_btn(
     resp.clicked()
 }
 
+/// Computes the image viewer / SVG header toolbar height so both left segment/icon buttons and
+/// right-aligned `compact_button` controls (`pal.m.row_h.max(26.0)`) fit inside `inner_bar`
+/// (`shrink2(8, 3)`) with vertical breathing room across all UI font sizes (11–24pt).
+fn image_toolbar_height(pal: &ThemePalette) -> f32 {
+    (pal.m.row_h.max(26.0) + 8.0).round()
+}
+
 /// Renders a slim SVG header bar (`Preview | Split | Code`) above the XML editor when in `Code` mode.
 pub(crate) fn show_svg_code_header(
     ui: &mut Ui,
@@ -316,7 +323,7 @@ pub(crate) fn show_svg_code_header(
     pal: &ThemePalette,
 ) -> bool {
     let mut clicked_focus = false;
-    let bar_h = (pal.m.row_h + 6.0).max(28.0);
+    let bar_h = image_toolbar_height(pal);
     let (bar_rect, bar_resp) = ui.allocate_exact_size(
         Vec2::new(ui.available_width().max(1.0), bar_h),
         Sense::click(),
@@ -548,7 +555,7 @@ pub(crate) fn show_image_viewer(
         let _ = ui.allocate_rect(total_rect, Sense::hover());
         return out;
     }
-    let bar_h = (pal.m.row_h + 6.0).max(28.0);
+    let bar_h = image_toolbar_height(pal);
     let bar_rect = Rect::from_min_size(total_rect.min, Vec2::new(total_rect.width(), bar_h));
     let canvas_rect = Rect::from_min_max(
         Pos2::new(
