@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-24
+
+Bug-fix release resolving vertical UI clipping across toolbars, inline diff editing, and Git dialogs.
+
+### Fixed
+
+- **Git Log & History Toolbar Clipping:** Sized Git Log filter and Path History toolbar rows from resolved font metrics, button padding, and input margins so `Branch:` dropdowns and `Search`/`User`/`Path` text inputs never clip their bottom borders across UI font sizes (11–24pt), fractional DPI scales, and responsive breakpoints.
+- **Image Viewer, Markdown & Diff Clipping:** Increased Image Viewer / SVG header bar and Markdown fenced code-block header heights so right-aligned `compact_button` controls never clip at smaller UI font sizes, and adjusted Unified Diff inline `TextEdit` sizing and vertical glyph clip slack so borders and text descenders stay unclipped inside diff rows.
+- **Git Push & Stash Modal Footer Layout:** Bounded `Push Commits` and `Stash` (unstash mode) modal heights and dynamically sized their inner scroll areas so option checkboxes and footer action buttons remain visible and unclipped at large UI fonts (18–24pt) and short viewports.
+- **Follow-Tail Test Isolation:** Isolated follow-tail test state from prior tailed buffers to prevent cross-test interference.
+
 ## [1.5.0] - 2026-12-20
 
 Native offline Markdown preview (`Code` / `Split` / `Preview`), cross-platform **Auto (System)** dark/light theme mode, Git remote sync toolbars with ahead/behind status indicators, branch publishing, push options, and full **Git Error** diagnostics, enriched right-click context menus across editor and tool panes, supply-chain hardening, and major dependency upgrades.
@@ -168,7 +179,8 @@ Initial MIT-licensed open-source release of **TextCrag**, a fast, native Rust co
 - **Six-Crate Rust Workspace:** Modular `crag-core`, `crag-lang`, `crag-syntax`, `crag-search`, `crag-vcs`, and `textcrag` crates targeting Windows, Linux (X11 & Wayland), and macOS, verified in GitHub Actions CI (`cargo fmt`, `cargo clippy`, workspace tests, and headless `--self-test`).
 - **Automated Release Packaging & Attribution:** Windows x64 static-CRT (`+crt-static`) GitHub Release workflow and deterministic packager (`scripts/package_release.py`) producing the clean Git source archive, binary ZIP with provenance verification, and `SHA256SUMS.txt`, alongside `cargo-deny` policy checks and full target-scoped third-party license bundles (`cargo-about`, SIL OFL 1.1 font licenses, adapted Tree-sitter highlight query notices, `regex-syntax` Unicode Data Files notice, Tree-sitter Unicode/ICU notice, and Rust standard-library notices).
 
-[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/nathanlrivera/TextCrag/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/nathanlrivera/TextCrag/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.3.0...v1.4.0
