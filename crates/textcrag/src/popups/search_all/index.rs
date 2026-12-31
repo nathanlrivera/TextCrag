@@ -69,6 +69,7 @@ impl SearchAllIndex {
             cfg.show_navigation_bar,
             cfg.show_status_bar,
             cfg.compact_folders,
+            cfg.commit_group_by_directory,
         ];
         let mut bits = 0u32;
         for (i, &on) in flags.iter().enumerate() {

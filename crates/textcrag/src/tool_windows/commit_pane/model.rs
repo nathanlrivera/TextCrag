@@ -2,7 +2,8 @@
 //! zero-allocation commit readiness, amend draft preservation, and keyboard navigation.
 
 use crag_vcs::{ChangedFileEntry, FileVcsStatus, PartialCommitFile};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 
 /// Tri-state checkbox selection state for files, groups, and "Select All".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,6 +11,311 @@ pub(crate) enum TriState {
     Unchecked,
     Indeterminate,
     Checked,
+}
+
+/// Single virtualized display row rendered inside the `Commit` file list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CommitDisplayRow {
+    TrackedHeader {
+        count: usize,
+    },
+    EmptyTrackedMessage,
+    UntrackedHeader {
+        count: usize,
+    },
+    Directory(usize),
+    File {
+        file_idx: usize,
+        depth: usize,
+        grouped: bool,
+    },
+}
+
+/// Metadata for a single compacted directory node in grouped-by-directory view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct CommitDirNode {
+    pub(super) untracked: bool,
+    pub(super) dir_path: String,
+    pub(super) label: String,
+    pub(super) depth: usize,
+    pub(super) is_open: bool,
+    pub(super) file_count: usize,
+    pub(super) pool_start: usize,
+    pub(super) pool_end: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CommitRowsCacheKey {
+    files_epoch: u64,
+    files_len: usize,
+    collapsed_epoch: u64,
+    collapsed_tracked_len: usize,
+    collapsed_untracked_len: usize,
+    group_by_directory: bool,
+}
+
+#[derive(Debug, Default)]
+struct CommitRowCache {
+    key: Option<CommitRowsCacheKey>,
+    rows: Vec<CommitDisplayRow>,
+    dir_nodes: Vec<CommitDirNode>,
+    dir_file_pool: Vec<usize>,
+}
+
+#[derive(Default)]
+struct DirTrieNode<'a> {
+    subdirs: BTreeMap<&'a str, DirTrieNode<'a>>,
+    direct_files: Vec<usize>,
+}
+
+/// Returns `true` when `rel_path` lies strictly underneath directory `dir_path` on a path boundary.
+pub(crate) fn file_is_under_dir(rel_path: &str, dir_path: &str) -> bool {
+    let dir = dir_path.trim_matches(['/', '\\']);
+    if dir.is_empty() {
+        return false;
+    }
+    if !rel_path.contains('\\') && !dir.contains('\\') {
+        return rel_path
+            .trim_start_matches('/')
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/') && rest.len() > 1);
+    }
+    let mut rel_segs = rel_path.split(['/', '\\']).filter(|s| !s.is_empty());
+    for d_seg in dir.split(['/', '\\']).filter(|s| !s.is_empty()) {
+        if rel_segs.next() != Some(d_seg) {
+            return false;
+        }
+    }
+    rel_segs.next().is_some()
+}
+
+/// Resolves an absolute path for a grouped directory node without issuing OS syscalls.
+pub(super) fn resolve_dir_abs_path(
+    git_workdir: Option<&Path>,
+    dir_path: &str,
+    sample_file: &ChangedFileEntry,
+) -> PathBuf {
+    if let Some(wd) = git_workdir {
+        return wd.join(dir_path);
+    }
+    let dir_seg_count = dir_path
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty())
+        .count();
+    let rel_seg_count = sample_file
+        .rel_path
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty())
+        .count();
+    let hops = rel_seg_count.saturating_sub(dir_seg_count);
+    let mut cur = sample_file.abs_path.as_path();
+    for _ in 0..hops {
+        if let Some(parent) = cur.parent() {
+            cur = parent;
+        } else {
+            break;
+        }
+    }
+    cur.to_path_buf()
+}
+
+fn rel_file_name(rel_path: &str) -> &str {
+    rel_path
+        .rsplit(['/', '\\'])
+        .find(|s| !s.is_empty())
+        .unwrap_or(rel_path)
+}
+
+fn build_section_trie<'a>(files: &'a [ChangedFileEntry], untracked: bool) -> DirTrieNode<'a> {
+    let mut root = DirTrieNode::default();
+    for (idx, f) in files.iter().enumerate() {
+        if (f.status == FileVcsStatus::Untracked) != untracked {
+            continue;
+        }
+        let segs: Vec<&str> = f
+            .rel_path
+            .split(['/', '\\'])
+            .filter(|s| !s.is_empty())
+            .collect();
+        if segs.len() <= 1 {
+            root.direct_files.push(idx);
+        } else {
+            let mut cur = &mut root;
+            for &seg in &segs[..segs.len() - 1] {
+                cur = cur.subdirs.entry(seg).or_default();
+            }
+            cur.direct_files.push(idx);
+        }
+    }
+    sort_trie_direct_files(&mut root, files);
+    root
+}
+
+fn sort_trie_direct_files(node: &mut DirTrieNode<'_>, files: &[ChangedFileEntry]) {
+    node.direct_files.sort_by(|&a, &b| {
+        let fa = &files[a].rel_path;
+        let fb = &files[b].rel_path;
+        rel_file_name(fa).cmp(rel_file_name(fb)).then(fa.cmp(fb))
+    });
+    for child in node.subdirs.values_mut() {
+        sort_trie_direct_files(child, files);
+    }
+}
+
+fn collect_trie_descendant_files(node: &DirTrieNode<'_>, out: &mut Vec<usize>) {
+    for child in node.subdirs.values() {
+        collect_trie_descendant_files(child, out);
+    }
+    out.extend_from_slice(&node.direct_files);
+}
+
+fn collect_compacted_dir_paths(
+    node: &DirTrieNode<'_>,
+    parent_prefix: &str,
+    depth: usize,
+    all_dirs: &mut Vec<String>,
+    top_level_dirs: &mut Vec<String>,
+) {
+    for (&seg_name, child_node) in &node.subdirs {
+        let mut cur_node = child_node;
+        let mut dir_path = if parent_prefix.is_empty() {
+            seg_name.to_string()
+        } else {
+            format!("{parent_prefix}/{seg_name}")
+        };
+        while cur_node.direct_files.is_empty() && cur_node.subdirs.len() == 1 {
+            let Some((&next_seg, next_node)) = cur_node.subdirs.iter().next() else {
+                break;
+            };
+            dir_path.push('/');
+            dir_path.push_str(next_seg);
+            cur_node = next_node;
+        }
+        if depth == 0 {
+            top_level_dirs.push(dir_path.clone());
+        }
+        all_dirs.push(dir_path.clone());
+        collect_compacted_dir_paths(cur_node, &dir_path, depth + 1, all_dirs, top_level_dirs);
+    }
+}
+
+struct SectionFlattenBuilder<'a> {
+    rows: &'a mut Vec<CommitDisplayRow>,
+    dir_nodes: &'a mut Vec<CommitDirNode>,
+    dir_file_pool: &'a mut Vec<usize>,
+    collapsed_migrations: Vec<(bool, String, String)>,
+    selected_dir_migration: Option<(bool, String)>,
+}
+
+struct SectionFlattenScope<'a> {
+    untracked: bool,
+    collapsed_set: &'a HashSet<String>,
+    selected_dir: Option<&'a (bool, String)>,
+}
+
+impl SectionFlattenBuilder<'_> {
+    fn flatten_section_trie(
+        &mut self,
+        root: &DirTrieNode<'_>,
+        untracked: bool,
+        collapsed_set: &HashSet<String>,
+        selected_dir: Option<&(bool, String)>,
+    ) {
+        let scope = SectionFlattenScope {
+            untracked,
+            collapsed_set,
+            selected_dir,
+        };
+        for (&seg_name, child_trie) in &root.subdirs {
+            self.emit_compacted_dir(seg_name, child_trie, "", 0, &scope);
+        }
+        for &file_idx in &root.direct_files {
+            self.rows.push(CommitDisplayRow::File {
+                file_idx,
+                depth: 0,
+                grouped: true,
+            });
+        }
+    }
+
+    fn emit_compacted_dir(
+        &mut self,
+        seg_name: &str,
+        trie_node: &DirTrieNode<'_>,
+        parent_prefix: &str,
+        depth: usize,
+        scope: &SectionFlattenScope<'_>,
+    ) {
+        let mut chain_prefixes: Vec<String> = Vec::new();
+        let mut cur_node = trie_node;
+        let mut label = seg_name.to_string();
+        let mut dir_path = if parent_prefix.is_empty() {
+            seg_name.to_string()
+        } else {
+            format!("{parent_prefix}/{seg_name}")
+        };
+        while cur_node.direct_files.is_empty() && cur_node.subdirs.len() == 1 {
+            let Some((&next_seg, next_node)) = cur_node.subdirs.iter().next() else {
+                break;
+            };
+            chain_prefixes.push(dir_path.clone());
+            label.push('/');
+            label.push_str(next_seg);
+            dir_path.push('/');
+            dir_path.push_str(next_seg);
+            cur_node = next_node;
+        }
+
+        let mut is_collapsed = scope.collapsed_set.contains(&dir_path);
+        for old_prefix in chain_prefixes {
+            if scope.collapsed_set.contains(&old_prefix) {
+                is_collapsed = true;
+                self.collapsed_migrations.push((
+                    scope.untracked,
+                    old_prefix.clone(),
+                    dir_path.clone(),
+                ));
+            }
+            if scope
+                .selected_dir
+                .is_some_and(|(u, d)| *u == scope.untracked && *d == old_prefix)
+            {
+                self.selected_dir_migration = Some((scope.untracked, dir_path.clone()));
+            }
+        }
+
+        let pool_start = self.dir_file_pool.len();
+        collect_trie_descendant_files(cur_node, self.dir_file_pool);
+        let pool_end = self.dir_file_pool.len();
+        let file_count = pool_end - pool_start;
+
+        let is_open = !is_collapsed;
+        let dir_idx = self.dir_nodes.len();
+        self.dir_nodes.push(CommitDirNode {
+            untracked: scope.untracked,
+            dir_path: dir_path.clone(),
+            label,
+            depth,
+            is_open,
+            file_count,
+            pool_start,
+            pool_end,
+        });
+        self.rows.push(CommitDisplayRow::Directory(dir_idx));
+
+        if is_open {
+            for (&child_seg, child_node) in &cur_node.subdirs {
+                self.emit_compacted_dir(child_seg, child_node, &dir_path, depth + 1, scope);
+            }
+            for &file_idx in &cur_node.direct_files {
+                self.rows.push(CommitDisplayRow::File {
+                    file_idx,
+                    depth: depth + 1,
+                    grouped: true,
+                });
+            }
+        }
+    }
 }
 
 /// Pure, UI-independent state and staging logic for the `Commit` panel.
@@ -22,6 +328,13 @@ pub(crate) struct CommitStagingModel {
     /// Tracks which files were staged on the previous sync so newly staged files (via Diff/Gutter) auto-check.
     prev_staged_files: HashSet<String>,
     pub(crate) selected_rel: Option<String>,
+    /// Selected directory row `(untracked, dir_path)` when `Group by Directory` is active.
+    pub(crate) selected_dir: Option<(bool, String)>,
+    collapsed_tracked_dirs: HashSet<String>,
+    collapsed_untracked_dirs: HashSet<String>,
+    files_epoch: u64,
+    collapsed_epoch: u64,
+    row_cache: CommitRowCache,
     pub(crate) message: String,
     pub(crate) amend: bool,
     pub(crate) is_merging: bool,
@@ -70,12 +383,211 @@ impl CommitStagingModel {
         {
             self.selected_rel = None;
         }
+        let prev_tracked_collapsed = self.collapsed_tracked_dirs.len();
+        self.collapsed_tracked_dirs.retain(|dir| {
+            new_files.iter().any(|f| {
+                f.status != FileVcsStatus::Untracked && file_is_under_dir(&f.rel_path, dir)
+            })
+        });
+        let prev_untracked_collapsed = self.collapsed_untracked_dirs.len();
+        self.collapsed_untracked_dirs.retain(|dir| {
+            new_files.iter().any(|f| {
+                f.status == FileVcsStatus::Untracked && file_is_under_dir(&f.rel_path, dir)
+            })
+        });
+        if self.collapsed_tracked_dirs.len() != prev_tracked_collapsed
+            || self.collapsed_untracked_dirs.len() != prev_untracked_collapsed
+        {
+            self.collapsed_epoch = self.collapsed_epoch.wrapping_add(1);
+        }
+        if let Some((untracked, ref dir)) = self.selected_dir {
+            let still_present = new_files.iter().any(|f| {
+                (f.status == FileVcsStatus::Untracked) == untracked
+                    && file_is_under_dir(&f.rel_path, dir)
+            });
+            if !still_present {
+                self.selected_dir = None;
+            }
+        }
         self.prev_staged_files = new_files
             .iter()
             .filter(|f| f.is_staged)
             .map(|f| f.rel_path.clone())
             .collect();
         self.files = new_files;
+        self.files_epoch = self.files_epoch.wrapping_add(1);
+    }
+
+    /// Resets transient directory-tree UI state and invalidates the display-row cache.
+    pub(crate) fn clear_directory_tree_state(&mut self) {
+        self.collapsed_tracked_dirs.clear();
+        self.collapsed_untracked_dirs.clear();
+        self.selected_dir = None;
+        self.row_cache.key = None;
+        self.row_cache.rows.clear();
+        self.row_cache.dir_nodes.clear();
+        self.row_cache.dir_file_pool.clear();
+        self.collapsed_epoch = self.collapsed_epoch.wrapping_add(1);
+    }
+
+    /// Selects a changed file row and clears any active directory row selection.
+    pub(crate) fn select_file_rel(&mut self, rel: String) {
+        self.selected_rel = Some(rel);
+        self.selected_dir = None;
+    }
+
+    /// Selects a grouped directory row and clears any active file row selection.
+    pub(crate) fn select_directory(&mut self, untracked: bool, dir_path: String) {
+        self.selected_dir = Some((untracked, dir_path));
+        self.selected_rel = None;
+    }
+
+    /// Clears or resolves any directory selection when switching into flat list mode.
+    pub(crate) fn normalize_selection_for_mode(&mut self, group_by_directory: bool) {
+        if !group_by_directory {
+            if let Some((untracked, dir)) = self.selected_dir.take() {
+                if self.selected_rel.is_none() {
+                    self.selected_rel = self
+                        .files
+                        .iter()
+                        .find(|f| {
+                            (f.status == FileVcsStatus::Untracked) == untracked
+                                && file_is_under_dir(&f.rel_path, &dir)
+                        })
+                        .map(|f| f.rel_path.clone());
+                }
+            }
+        }
+    }
+
+    fn collapsed_set(&self, untracked: bool) -> &HashSet<String> {
+        if untracked {
+            &self.collapsed_untracked_dirs
+        } else {
+            &self.collapsed_tracked_dirs
+        }
+    }
+
+    fn collapsed_set_mut(&mut self, untracked: bool) -> &mut HashSet<String> {
+        if untracked {
+            &mut self.collapsed_untracked_dirs
+        } else {
+            &mut self.collapsed_tracked_dirs
+        }
+    }
+
+    /// Returns `true` when directory `(untracked, dir_path)` is currently collapsed.
+    pub(crate) fn is_dir_collapsed(&self, untracked: bool, dir_path: &str) -> bool {
+        self.collapsed_set(untracked).contains(dir_path)
+    }
+
+    /// Collapses or expands `(untracked, dir_path)`. When collapsing hides the active file or
+    /// descendant directory selection, promotes selection to `(untracked, dir_path)`.
+    pub(crate) fn set_dir_collapsed(
+        &mut self,
+        untracked: bool,
+        dir_path: &str,
+        collapsed: bool,
+    ) -> bool {
+        let changed = if collapsed {
+            self.collapsed_set_mut(untracked)
+                .insert(dir_path.to_string())
+        } else {
+            self.collapsed_set_mut(untracked).remove(dir_path)
+        };
+        if changed {
+            self.collapsed_epoch = self.collapsed_epoch.wrapping_add(1);
+        }
+        if collapsed {
+            let hide_selected_file = self.selected_rel.as_deref().is_some_and(|sel| {
+                self.files.iter().any(|f| {
+                    f.rel_path == sel
+                        && (f.status == FileVcsStatus::Untracked) == untracked
+                        && file_is_under_dir(sel, dir_path)
+                })
+            });
+            let hide_selected_dir = self
+                .selected_dir
+                .as_ref()
+                .is_some_and(|(u, d)| *u == untracked && file_is_under_dir(d, dir_path));
+            if hide_selected_file || hide_selected_dir {
+                self.select_directory(untracked, dir_path.to_string());
+            }
+        }
+        changed
+    }
+
+    /// Toggles collapse/expand state for `(untracked, dir_path)`.
+    pub(crate) fn toggle_dir_collapsed(&mut self, untracked: bool, dir_path: &str) -> bool {
+        let next = !self.is_dir_collapsed(untracked, dir_path);
+        self.set_dir_collapsed(untracked, dir_path, next)
+    }
+
+    /// Expands all collapsed directory rows across both Tracked and Untracked sections.
+    pub(crate) fn expand_all_dirs(&mut self) {
+        if !self.collapsed_tracked_dirs.is_empty() || !self.collapsed_untracked_dirs.is_empty() {
+            self.collapsed_tracked_dirs.clear();
+            self.collapsed_untracked_dirs.clear();
+            self.collapsed_epoch = self.collapsed_epoch.wrapping_add(1);
+        }
+    }
+
+    /// Collapses every compacted directory node across Tracked and Untracked sections and promotes
+    /// any newly hidden selection to its top-level collapsed directory.
+    pub(crate) fn collapse_all_dirs(&mut self) {
+        let mut tracked_all = Vec::new();
+        let mut tracked_top = Vec::new();
+        let tracked_trie = build_section_trie(&self.files, false);
+        collect_compacted_dir_paths(&tracked_trie, "", 0, &mut tracked_all, &mut tracked_top);
+
+        let mut untracked_all = Vec::new();
+        let mut untracked_top = Vec::new();
+        let untracked_trie = build_section_trie(&self.files, true);
+        collect_compacted_dir_paths(
+            &untracked_trie,
+            "",
+            0,
+            &mut untracked_all,
+            &mut untracked_top,
+        );
+
+        let mut changed = false;
+        for dir in tracked_all {
+            if self.collapsed_tracked_dirs.insert(dir) {
+                changed = true;
+            }
+        }
+        for dir in untracked_all {
+            if self.collapsed_untracked_dirs.insert(dir) {
+                changed = true;
+            }
+        }
+        if changed {
+            self.collapsed_epoch = self.collapsed_epoch.wrapping_add(1);
+        }
+
+        if let Some(sel_rel) = self.selected_rel.as_deref() {
+            if let Some(file) = self.files.iter().find(|f| f.rel_path == sel_rel) {
+                let untracked = file.status == FileVcsStatus::Untracked;
+                let tops = if untracked {
+                    &untracked_top
+                } else {
+                    &tracked_top
+                };
+                if let Some(top_dir) = tops.iter().find(|d| file_is_under_dir(sel_rel, d)) {
+                    self.select_directory(untracked, top_dir.clone());
+                }
+            }
+        } else if let Some((untracked, ref sel_dir)) = self.selected_dir {
+            let tops = if untracked {
+                &untracked_top
+            } else {
+                &tracked_top
+            };
+            if let Some(top_dir) = tops.iter().find(|d| file_is_under_dir(sel_dir, d)) {
+                self.select_directory(untracked, top_dir.clone());
+            }
+        }
     }
 
     pub(crate) fn whole_index_op_label(&self) -> Option<&'static str> {
@@ -225,6 +737,51 @@ impl CommitStagingModel {
                 .iter()
                 .filter(|f| (f.status == FileVcsStatus::Untracked) == untracked),
         )
+    }
+
+    /// Computes tri-state for all descendant files under `(untracked, dir_path)` without allocating.
+    pub(crate) fn dir_tri_state(&self, untracked: bool, dir_path: &str) -> TriState {
+        self.iter_tri_state(self.files.iter().filter(|f| {
+            (f.status == FileVcsStatus::Untracked) == untracked
+                && file_is_under_dir(&f.rel_path, dir_path)
+        }))
+    }
+
+    /// Computes tri-state directly from a cached directory node's descendant file indices.
+    pub(super) fn dir_node_tri_state(&self, dir_idx: usize) -> TriState {
+        let Some(node) = self.row_cache.dir_nodes.get(dir_idx) else {
+            return TriState::Unchecked;
+        };
+        let pool = &self.row_cache.dir_file_pool[node.pool_start..node.pool_end];
+        self.iter_tri_state(pool.iter().filter_map(|&idx| self.files.get(idx)))
+    }
+
+    /// Returns a representative descendant file for deriving a directory node's absolute path.
+    pub(super) fn dir_node_sample_file(&self, dir_idx: usize) -> Option<&ChangedFileEntry> {
+        let node = self.row_cache.dir_nodes.get(dir_idx)?;
+        let &file_idx = self.row_cache.dir_file_pool.get(node.pool_start)?;
+        self.files.get(file_idx)
+    }
+
+    /// Checks or unchecks every file in section `untracked` underneath `dir_path`.
+    pub(crate) fn set_dir_checked(&mut self, untracked: bool, dir_path: &str, check: bool) {
+        if self.is_whole_index_commit_mode() {
+            return;
+        }
+        for f in &self.files {
+            if (f.status == FileVcsStatus::Untracked) == untracked
+                && file_is_under_dir(&f.rel_path, dir_path)
+            {
+                if !self.seen_files.contains(&f.rel_path) {
+                    self.seen_files.insert(f.rel_path.clone());
+                }
+                if check {
+                    self.checked_files.insert(f.rel_path.clone());
+                } else {
+                    self.checked_files.remove(&f.rel_path);
+                }
+            }
+        }
     }
 
     pub(crate) fn group_count(&self, untracked: bool) -> usize {
@@ -407,9 +964,397 @@ impl CommitStagingModel {
         tracked.chain(untracked)
     }
 
-    /// Moves selection down one row in display order (tracked then untracked).
+    /// Ensures the cached display-row list matches the current file list, collapse state, and
+    /// grouping mode, performing zero allocations on steady-state cache hits.
+    pub(crate) fn ensure_display_rows(&mut self, group_by_directory: bool) {
+        let key = CommitRowsCacheKey {
+            files_epoch: self.files_epoch,
+            files_len: self.files.len(),
+            collapsed_epoch: self.collapsed_epoch,
+            collapsed_tracked_len: self.collapsed_tracked_dirs.len(),
+            collapsed_untracked_len: self.collapsed_untracked_dirs.len(),
+            group_by_directory,
+        };
+        if self.row_cache.key == Some(key) {
+            return;
+        }
+
+        let mut rows = std::mem::take(&mut self.row_cache.rows);
+        let mut dir_nodes = std::mem::take(&mut self.row_cache.dir_nodes);
+        let mut dir_file_pool = std::mem::take(&mut self.row_cache.dir_file_pool);
+        rows.clear();
+        dir_nodes.clear();
+        dir_file_pool.clear();
+
+        let tracked_count = self.group_count(false);
+        let untracked_count = self.group_count(true);
+
+        if !group_by_directory {
+            rows.push(CommitDisplayRow::TrackedHeader {
+                count: tracked_count,
+            });
+            if tracked_count == 0 {
+                rows.push(CommitDisplayRow::EmptyTrackedMessage);
+            } else {
+                for (idx, f) in self.files.iter().enumerate() {
+                    if f.status != FileVcsStatus::Untracked {
+                        rows.push(CommitDisplayRow::File {
+                            file_idx: idx,
+                            depth: 0,
+                            grouped: false,
+                        });
+                    }
+                }
+            }
+            rows.push(CommitDisplayRow::UntrackedHeader {
+                count: untracked_count,
+            });
+            for (idx, f) in self.files.iter().enumerate() {
+                if f.status == FileVcsStatus::Untracked {
+                    rows.push(CommitDisplayRow::File {
+                        file_idx: idx,
+                        depth: 0,
+                        grouped: false,
+                    });
+                }
+            }
+        } else {
+            let mut builder = SectionFlattenBuilder {
+                rows: &mut rows,
+                dir_nodes: &mut dir_nodes,
+                dir_file_pool: &mut dir_file_pool,
+                collapsed_migrations: Vec::new(),
+                selected_dir_migration: None,
+            };
+
+            builder.rows.push(CommitDisplayRow::TrackedHeader {
+                count: tracked_count,
+            });
+            if tracked_count == 0 {
+                builder.rows.push(CommitDisplayRow::EmptyTrackedMessage);
+            } else {
+                let trie = build_section_trie(&self.files, false);
+                builder.flatten_section_trie(
+                    &trie,
+                    false,
+                    &self.collapsed_tracked_dirs,
+                    self.selected_dir.as_ref(),
+                );
+            }
+
+            builder.rows.push(CommitDisplayRow::UntrackedHeader {
+                count: untracked_count,
+            });
+            if untracked_count > 0 {
+                let trie = build_section_trie(&self.files, true);
+                builder.flatten_section_trie(
+                    &trie,
+                    true,
+                    &self.collapsed_untracked_dirs,
+                    self.selected_dir.as_ref(),
+                );
+            }
+
+            let collapsed_migrations = builder.collapsed_migrations;
+            let selected_dir_migration = builder.selected_dir_migration;
+            if !collapsed_migrations.is_empty() {
+                for (untracked, old_prefix, new_dir_path) in collapsed_migrations {
+                    let set = self.collapsed_set_mut(untracked);
+                    set.remove(&old_prefix);
+                    set.insert(new_dir_path);
+                }
+                self.collapsed_epoch = self.collapsed_epoch.wrapping_add(1);
+            }
+            if let Some((untracked, new_dir_path)) = selected_dir_migration {
+                self.selected_dir = Some((untracked, new_dir_path));
+            }
+        }
+
+        let final_key = CommitRowsCacheKey {
+            files_epoch: self.files_epoch,
+            files_len: self.files.len(),
+            collapsed_epoch: self.collapsed_epoch,
+            collapsed_tracked_len: self.collapsed_tracked_dirs.len(),
+            collapsed_untracked_len: self.collapsed_untracked_dirs.len(),
+            group_by_directory,
+        };
+        self.row_cache.rows = rows;
+        self.row_cache.dir_nodes = dir_nodes;
+        self.row_cache.dir_file_pool = dir_file_pool;
+        self.row_cache.key = Some(final_key);
+    }
+
+    pub(super) fn display_rows(&self) -> &[CommitDisplayRow] {
+        &self.row_cache.rows
+    }
+
+    pub(super) fn dir_node(&self, dir_idx: usize) -> &CommitDirNode {
+        &self.row_cache.dir_nodes[dir_idx]
+    }
+
+    /// Returns the display-row index of the currently selected file or directory.
+    pub(super) fn selected_display_row(&self, group_by_directory: bool) -> Option<usize> {
+        if let Some(sel_rel) = self.selected_rel.as_deref() {
+            return self.row_cache.rows.iter().position(|row| match *row {
+                CommitDisplayRow::File { file_idx, .. } => self
+                    .files
+                    .get(file_idx)
+                    .is_some_and(|f| f.rel_path == sel_rel),
+                _ => false,
+            });
+        }
+        if group_by_directory {
+            if let Some((untracked, ref dir_path)) = self.selected_dir {
+                return self.row_cache.rows.iter().position(|row| match *row {
+                    CommitDisplayRow::Directory(dir_idx) => {
+                        let node = &self.row_cache.dir_nodes[dir_idx];
+                        node.untracked == untracked && node.dir_path == *dir_path
+                    }
+                    _ => false,
+                });
+            }
+        }
+        None
+    }
+
+    fn visible_anchor_row(&self) -> Option<usize> {
+        if let Some(pos) = self.selected_display_row(true) {
+            return Some(pos);
+        }
+        let (target_untracked, target_path): (bool, &str) =
+            if let Some(sel_rel) = self.selected_rel.as_deref() {
+                let file = self.files.iter().find(|f| f.rel_path == sel_rel)?;
+                (file.status == FileVcsStatus::Untracked, sel_rel)
+            } else if let Some((u, ref dir)) = self.selected_dir {
+                (u, dir.as_str())
+            } else {
+                return None;
+            };
+        self.row_cache
+            .rows
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(pos, row)| match *row {
+                CommitDisplayRow::Directory(dir_idx) => {
+                    let node = &self.row_cache.dir_nodes[dir_idx];
+                    (node.untracked == target_untracked
+                        && file_is_under_dir(target_path, &node.dir_path))
+                    .then_some(pos)
+                }
+                _ => None,
+            })
+    }
+
+    fn select_display_row(&mut self, row_pos: usize) -> bool {
+        let Some(&row) = self.row_cache.rows.get(row_pos) else {
+            return false;
+        };
+        match row {
+            CommitDisplayRow::File { file_idx, .. } => {
+                if let Some(f) = self.files.get(file_idx) {
+                    self.select_file_rel(f.rel_path.clone());
+                    true
+                } else {
+                    false
+                }
+            }
+            CommitDisplayRow::Directory(dir_idx) => {
+                if let Some(node) = self.row_cache.dir_nodes.get(dir_idx) {
+                    self.select_directory(node.untracked, node.dir_path.clone());
+                    true
+                } else {
+                    false
+                }
+            }
+            CommitDisplayRow::TrackedHeader { .. }
+            | CommitDisplayRow::EmptyTrackedMessage
+            | CommitDisplayRow::UntrackedHeader { .. } => false,
+        }
+    }
+
+    /// Moves selection down one row in display order (flat files, or visible directories + files).
+    pub(crate) fn select_next_row(&mut self, group_by_directory: bool) -> bool {
+        if self.files.is_empty() {
+            return false;
+        }
+        if !group_by_directory {
+            return self.select_next_flat();
+        }
+        self.ensure_display_rows(true);
+        let is_navigable = |row: &CommitDisplayRow| {
+            matches!(
+                row,
+                CommitDisplayRow::Directory(_) | CommitDisplayRow::File { .. }
+            )
+        };
+        let target_pos = match self.visible_anchor_row() {
+            None => self.row_cache.rows.iter().position(is_navigable),
+            Some(cur) => self
+                .row_cache
+                .rows
+                .iter()
+                .enumerate()
+                .skip(cur + 1)
+                .find_map(|(i, r)| is_navigable(r).then_some(i))
+                .or(Some(cur)),
+        };
+        target_pos.is_some_and(|pos| self.select_display_row(pos))
+    }
+
+    /// Moves selection up one row in display order (flat files, or visible directories + files).
+    pub(crate) fn select_prev_row(&mut self, group_by_directory: bool) -> bool {
+        if self.files.is_empty() {
+            return false;
+        }
+        if !group_by_directory {
+            return self.select_prev_flat();
+        }
+        self.ensure_display_rows(true);
+        let is_navigable = |row: &CommitDisplayRow| {
+            matches!(
+                row,
+                CommitDisplayRow::Directory(_) | CommitDisplayRow::File { .. }
+            )
+        };
+        let target_pos = match self.visible_anchor_row() {
+            None => self.row_cache.rows.iter().rposition(is_navigable),
+            Some(cur) => self
+                .row_cache
+                .rows
+                .iter()
+                .enumerate()
+                .take(cur)
+                .rev()
+                .find_map(|(i, r)| is_navigable(r).then_some(i))
+                .or(Some(cur)),
+        };
+        target_pos.is_some_and(|pos| self.select_display_row(pos))
+    }
+
+    /// Applies `ArrowRight` (`expand_or_into == true`) or `ArrowLeft` (`expand_or_into == false`)
+    /// in grouped-by-directory mode. Returns `true` when selection moved and scroll-into-view is needed.
+    pub(crate) fn apply_tree_horizontal_key(&mut self, expand_or_into: bool) -> bool {
+        if self.files.is_empty() {
+            return false;
+        }
+        self.ensure_display_rows(true);
+        if expand_or_into {
+            let Some((untracked, dir_path)) = self.selected_dir.clone() else {
+                return false;
+            };
+            if self.is_dir_collapsed(untracked, &dir_path) {
+                self.set_dir_collapsed(untracked, &dir_path, false);
+                return false;
+            }
+            let Some(cur_pos) = self.selected_display_row(true) else {
+                return false;
+            };
+            let Some(&next_row) = self.row_cache.rows.get(cur_pos + 1) else {
+                return false;
+            };
+            let is_child = match next_row {
+                CommitDisplayRow::Directory(child_idx) => {
+                    let child = &self.row_cache.dir_nodes[child_idx];
+                    child.untracked == untracked && file_is_under_dir(&child.dir_path, &dir_path)
+                }
+                CommitDisplayRow::File { file_idx, .. } => {
+                    self.files.get(file_idx).is_some_and(|f| {
+                        (f.status == FileVcsStatus::Untracked) == untracked
+                            && file_is_under_dir(&f.rel_path, &dir_path)
+                    })
+                }
+                _ => false,
+            };
+            if is_child {
+                return self.select_display_row(cur_pos + 1);
+            }
+            false
+        } else {
+            if let Some((untracked, dir_path)) = self.selected_dir.clone() {
+                if !self.is_dir_collapsed(untracked, &dir_path) {
+                    self.set_dir_collapsed(untracked, &dir_path, true);
+                    return false;
+                }
+                let Some(cur_pos) = self.selected_display_row(true) else {
+                    return false;
+                };
+                if let Some(parent_pos) = self.row_cache.rows[..cur_pos]
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find_map(|(i, row)| match *row {
+                        CommitDisplayRow::Directory(p_idx) => {
+                            let p = &self.row_cache.dir_nodes[p_idx];
+                            (p.untracked == untracked && file_is_under_dir(&dir_path, &p.dir_path))
+                                .then_some(i)
+                        }
+                        _ => None,
+                    })
+                {
+                    return self.select_display_row(parent_pos);
+                }
+                return false;
+            }
+            let Some(sel_rel) = self.selected_rel.clone() else {
+                return false;
+            };
+            let Some(file_idx) = self.files.iter().position(|f| f.rel_path == sel_rel) else {
+                return false;
+            };
+            let untracked = self.files[file_idx].status == FileVcsStatus::Untracked;
+            let Some(cur_pos) = self.selected_display_row(true) else {
+                return false;
+            };
+            if let Some(parent_pos) = self.row_cache.rows[..cur_pos]
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(i, row)| match *row {
+                    CommitDisplayRow::Directory(p_idx) => {
+                        let p = &self.row_cache.dir_nodes[p_idx];
+                        (p.untracked == untracked && file_is_under_dir(&sel_rel, &p.dir_path))
+                            .then_some(i)
+                    }
+                    _ => None,
+                })
+            {
+                return self.select_display_row(parent_pos);
+            }
+            false
+        }
+    }
+
+    /// Toggles the checkbox of the currently selected file or directory row.
+    pub(crate) fn toggle_selected_row_checked(&mut self, group_by_directory: bool) {
+        if self.is_whole_index_commit_mode() {
+            return;
+        }
+        if group_by_directory {
+            if let Some((untracked, dir_path)) = self.selected_dir.clone() {
+                let check = self.dir_tri_state(untracked, &dir_path) != TriState::Checked;
+                self.set_dir_checked(untracked, &dir_path, check);
+                return;
+            }
+        }
+        self.toggle_selected_checked();
+    }
+
+    /// Moves selection down one row in flat display order (tracked then untracked).
     /// Returns `true` when selection was updated.
+    #[cfg(test)]
     pub(crate) fn select_next(&mut self) -> bool {
+        self.select_next_row(false)
+    }
+
+    /// Moves selection up one row in flat display order (tracked then untracked).
+    /// Returns `true` when selection was updated.
+    #[cfg(test)]
+    pub(crate) fn select_prev(&mut self) -> bool {
+        self.select_prev_row(false)
+    }
+
+    fn select_next_flat(&mut self) -> bool {
         if self.files.is_empty() {
             return false;
         }
@@ -446,13 +1391,11 @@ impl CommitStagingModel {
                 }
             }
         };
-        self.selected_rel = Some(self.files[target_idx].rel_path.clone());
+        self.select_file_rel(self.files[target_idx].rel_path.clone());
         true
     }
 
-    /// Moves selection up one row in display order (tracked then untracked).
-    /// Returns `true` when selection was updated.
-    pub(crate) fn select_prev(&mut self) -> bool {
+    fn select_prev_flat(&mut self) -> bool {
         if self.files.is_empty() {
             return false;
         }
@@ -471,7 +1414,7 @@ impl CommitStagingModel {
         let Some(chosen) = target_idx.or(last_idx) else {
             return false;
         };
-        self.selected_rel = Some(self.files[chosen].rel_path.clone());
+        self.select_file_rel(self.files[chosen].rel_path.clone());
         true
     }
 

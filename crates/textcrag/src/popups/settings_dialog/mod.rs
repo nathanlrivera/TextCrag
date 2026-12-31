@@ -63,7 +63,7 @@ impl SettingsSection {
                 "system settings autosave auto save focus loss idle trailing whitespace newline startup reopen last project confirm exit portable storage data directory"
             }
             SettingsSection::Appearance => {
-                "appearance theme auto system dark light basalt monolith graphite slate limestone light high contrast ui font size scale zoom navigation status bar compact project tree"
+                "appearance theme auto system dark light basalt monolith graphite slate limestone light high contrast ui font size scale zoom navigation status bar compact project tree commit group directory"
             }
             SettingsSection::EditorGeneral => {
                 "editor general smart keys soft wrap highlight"
@@ -705,6 +705,18 @@ fn show_appearance_section(
                 "Reveal Active File in Tree",
             )
             .changed()
+    {
+        changed = true;
+    }
+    if matches_filter(
+        q,
+        "group commit changes by directory commit panel folder tree",
+    ) && ui
+        .checkbox(
+            &mut cfg.commit_group_by_directory,
+            "Group Commit Changes by Directory",
+        )
+        .changed()
     {
         changed = true;
     }

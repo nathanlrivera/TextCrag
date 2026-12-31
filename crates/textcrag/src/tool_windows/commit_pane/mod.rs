@@ -21,26 +21,17 @@ use crag_syntax::LanguageId;
 use crag_vcs::{ChangedFileEntry, FileVcsStatus, PartialCommitFile};
 use egui::{Color32, CornerRadius, FontId, Key, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use model::{
-    pick_commit_toolbar_density, CommitButtonMetrics, CommitCheckboxMetrics, CommitToolbarDensity,
-    CommitToolbarLabelWidths, CommitToolbarScaleInput,
+    pick_commit_toolbar_density, resolve_dir_abs_path, CommitButtonMetrics, CommitCheckboxMetrics,
+    CommitDisplayRow, CommitToolbarDensity, CommitToolbarLabelWidths, CommitToolbarScaleInput,
 };
 use std::ops::{Deref, DerefMut};
-use std::path::PathBuf;
-
-#[derive(Debug, Clone, Copy)]
-enum CommitDisplayRow {
-    TrackedHeader { count: usize },
-    EmptyTrackedMessage,
-    File(usize),
-    UntrackedHeader { count: usize },
-}
+use std::path::{Path, PathBuf};
 
 /// Persistent UI state for the `Commit` panel.
 #[derive(Debug, Default)]
 pub(crate) struct CommitPaneState {
     pub(crate) model: CommitStagingModel,
     nav_scroll_needed: bool,
-    display_rows: Vec<CommitDisplayRow>,
 }
 
 impl Deref for CommitPaneState {
@@ -71,6 +62,7 @@ pub(crate) struct CommitPaneOutcome {
     pub(crate) stage_file: Option<PathBuf>,
     pub(crate) unstage_file: Option<PathBuf>,
     pub(crate) show_git_history: Option<PathBuf>,
+    pub(crate) show_dir_git_history: Option<PathBuf>,
     pub(crate) copy_path: Option<(PathBuf, CopyPathKind)>,
     pub(crate) reveal_in_project: Option<PathBuf>,
     pub(crate) reveal_in_os: Option<PathBuf>,
@@ -90,6 +82,8 @@ pub(crate) struct CommitPaneContext<'a> {
     pub(crate) git_active: bool,
     pub(crate) git_network_in_flight: bool,
     pub(crate) git_busy_note: Option<&'a str>,
+    pub(crate) group_by_directory: bool,
+    pub(crate) git_workdir: Option<&'a Path>,
     pub(crate) keymap: &'a KeymapRegistry,
     pub(crate) pal: &'a ThemePalette,
 }
@@ -131,6 +125,16 @@ enum RowInteraction {
     Select,
 }
 
+/// Deferred row interaction produced while borrowing `&CommitDirNode` immutably.
+enum DirRowInteraction {
+    None,
+    ToggleCheck(bool),
+    ToggleCollapse,
+    SelectOnly,
+    ExpandAll,
+    CollapseAll,
+}
+
 impl CommitPaneState {
     /// Renders the `Commit` panel and returns any triggered actions.
     pub(crate) fn show(&mut self, ui: &mut Ui, ctx: &CommitPaneContext<'_>) -> CommitPaneOutcome {
@@ -138,6 +142,8 @@ impl CommitPaneState {
         if ctx.git_active {
             self.model.normalize_amend_state();
         }
+        self.model
+            .normalize_selection_for_mode(ctx.group_by_directory);
 
         if ctx.focused
             && !ctx.modal_open
@@ -148,20 +154,35 @@ impl CommitPaneState {
         {
             ui.input(|i| {
                 if i.key_pressed(Key::ArrowDown) {
-                    if self.model.select_next() {
+                    if self.model.select_next_row(ctx.group_by_directory) {
                         self.nav_scroll_needed = true;
                     }
                 } else if i.key_pressed(Key::ArrowUp) {
-                    if self.model.select_prev() {
+                    if self.model.select_prev_row(ctx.group_by_directory) {
+                        self.nav_scroll_needed = true;
+                    }
+                } else if ctx.group_by_directory && i.key_pressed(Key::ArrowRight) {
+                    if self.model.apply_tree_horizontal_key(true) {
+                        self.nav_scroll_needed = true;
+                    }
+                } else if ctx.group_by_directory && i.key_pressed(Key::ArrowLeft) {
+                    if self.model.apply_tree_horizontal_key(false) {
                         self.nav_scroll_needed = true;
                     }
                 } else if i.key_pressed(Key::Space) {
-                    self.model.toggle_selected_checked();
-                } else if crate::input::input_has_unmodified_enter(i, ctx.keymap)
-                    || crate::input::input_matches_compare_files(i, ctx.keymap)
-                {
-                    if let Some(idx) = self.model.selected_index() {
-                        outcome.open_diff = Some(self.model.files[idx].clone());
+                    self.model
+                        .toggle_selected_row_checked(ctx.group_by_directory);
+                } else {
+                    let is_enter = crate::input::input_has_unmodified_enter(i, ctx.keymap);
+                    let is_compare = crate::input::input_matches_compare_files(i, ctx.keymap);
+                    if is_enter || is_compare {
+                        if let Some(idx) = self.model.selected_index() {
+                            outcome.open_diff = Some(self.model.files[idx].clone());
+                        } else if ctx.group_by_directory && is_enter {
+                            if let Some((untracked, dir_path)) = self.model.selected_dir.clone() {
+                                self.model.toggle_dir_collapsed(untracked, &dir_path);
+                            }
+                        }
                     }
                 }
             });
@@ -419,45 +440,13 @@ impl CommitPaneState {
         let cb_left_offset = 12.0;
         let row_h = pal.m.row_h.max(26.0);
 
-        let tracked_count = self.model.group_count(false);
-        let untracked_count = self.model.group_count(true);
         let tracked_state = self.model.group_tri_state(false);
         let untracked_state = self.model.group_tri_state(true);
         let allow_partial = !self.model.is_whole_index_commit_mode();
 
-        let mut rows = std::mem::take(&mut self.display_rows);
-        rows.clear();
-        let mut target_display_row: Option<usize> = None;
-        let selected_rel = self.model.selected_rel.as_deref();
-
-        rows.push(CommitDisplayRow::TrackedHeader {
-            count: tracked_count,
-        });
-        if tracked_count == 0 {
-            rows.push(CommitDisplayRow::EmptyTrackedMessage);
-        } else {
-            for (idx, f) in self.model.files.iter().enumerate() {
-                if f.status != FileVcsStatus::Untracked {
-                    if selected_rel == Some(f.rel_path.as_str()) {
-                        target_display_row = Some(rows.len());
-                    }
-                    rows.push(CommitDisplayRow::File(idx));
-                }
-            }
-        }
-        rows.push(CommitDisplayRow::UntrackedHeader {
-            count: untracked_count,
-        });
-        for (idx, f) in self.model.files.iter().enumerate() {
-            if f.status == FileVcsStatus::Untracked {
-                if selected_rel == Some(f.rel_path.as_str()) {
-                    target_display_row = Some(rows.len());
-                }
-                rows.push(CommitDisplayRow::File(idx));
-            }
-        }
-
-        let total_rows = rows.len();
+        self.model.ensure_display_rows(ctx.group_by_directory);
+        let target_display_row = self.model.selected_display_row(ctx.group_by_directory);
+        let total_rows = self.model.display_rows().len();
         let nav_scroll = self.nav_scroll_needed;
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -481,7 +470,10 @@ impl CommitPaneState {
                     }
 
                     let end = row_range.end.min(total_rows);
-                    for row in rows[row_range.start..end].iter().copied() {
+                    for row_pos in row_range.start..end {
+                        let Some(&row) = self.model.display_rows().get(row_pos) else {
+                            break;
+                        };
                         match row {
                             CommitDisplayRow::TrackedHeader { count } => {
                                 if Self::paint_group_header(
@@ -534,15 +526,20 @@ impl CommitPaneState {
                                     );
                                 }
                             }
-                            CommitDisplayRow::File(idx) => {
-                                self.render_file_item(ui, idx, ctx, outcome);
+                            CommitDisplayRow::Directory(dir_idx) => {
+                                self.render_directory_item(ui, dir_idx, ctx, outcome);
+                            }
+                            CommitDisplayRow::File {
+                                file_idx,
+                                depth,
+                                grouped,
+                            } => {
+                                self.render_file_item(ui, file_idx, depth, grouped, ctx, outcome);
                             }
                         }
                     }
                 });
         });
-        rows.clear();
-        self.display_rows = rows;
     }
 
     fn render_commit_footer(
@@ -990,10 +987,253 @@ impl CommitPaneState {
         }
     }
 
+    fn render_directory_item(
+        &mut self,
+        ui: &mut Ui,
+        dir_idx: usize,
+        ctx: &CommitPaneContext<'_>,
+        outcome: &mut CommitPaneOutcome,
+    ) {
+        let (untracked, dir_path, interaction) = {
+            let node = self.model.dir_node(dir_idx);
+            let pal = ctx.pal;
+            let focused = ctx.focused;
+            let dir_state = self.model.dir_node_tri_state(dir_idx);
+            let is_selected = self
+                .model
+                .selected_dir
+                .as_ref()
+                .is_some_and(|(u, d)| *u == node.untracked && d == &node.dir_path);
+
+            let row_w = ui.available_width().max(160.0);
+            let row_h = pal.m.row_h.max(26.0);
+            let (row_r, _) = ui.allocate_exact_size(Vec2::new(row_w, row_h), Sense::hover());
+            let row_resp = ui.interact(
+                row_r,
+                ui.scope_id()
+                    .with(("commit_dir_row", node.untracked, &node.dir_path)),
+                Sense::click(),
+            );
+
+            paint_list_row_bg(
+                ui.painter(),
+                row_r,
+                Vec2::new(8.0, 1.0),
+                is_selected,
+                focused,
+                row_resp.hovered(),
+                pal,
+            );
+
+            let indent_step = (14.0 * pal.m.scale).round();
+            let max_indent = (row_w - 110.0 * pal.m.scale).max(0.0);
+            let indent = (node.depth as f32 * indent_step).min(max_indent);
+            let base_x = row_r.min.x + 10.0 + indent;
+
+            let chev_sz = (pal.m.icon_sz - 4.0).max(11.0);
+            let chev_cx = base_x + chev_sz * 0.5;
+            paint_icon(
+                ui.painter(),
+                Pos2::new(chev_cx, row_r.center().y),
+                chev_sz,
+                if node.is_open {
+                    UiIcon::ChevronDown
+                } else {
+                    UiIcon::ChevronRight
+                },
+                pal.row_muted_fg(is_selected, focused),
+            );
+
+            let cb_sz = (14.0 * pal.m.scale).round();
+            let cb_left = base_x + chev_sz + 4.0;
+            let cb_rect = Rect::from_center_size(
+                Pos2::new(cb_left + cb_sz * 0.5, row_r.center().y),
+                Vec2::splat(cb_sz),
+            );
+            let cb_hit = cb_rect.expand(3.0);
+            Self::paint_tri_checkbox(
+                ui.painter(),
+                cb_rect,
+                dir_state,
+                is_selected && focused,
+                !self.model.is_whole_index_commit_mode(),
+                pal,
+            );
+
+            let ic_sz = (pal.m.icon_sz - 1.0).max(13.0);
+            let ic_cx = cb_rect.max.x + 7.0 + ic_sz * 0.5;
+            paint_icon(
+                ui.painter(),
+                Pos2::new(ic_cx, row_r.center().y),
+                ic_sz,
+                if node.is_open {
+                    UiIcon::FolderOpen
+                } else {
+                    UiIcon::Folder
+                },
+                if is_selected && focused {
+                    pal.text_bright
+                } else {
+                    pal.folder_color
+                },
+            );
+
+            let text_x = ic_cx + ic_sz * 0.5 + 7.0;
+            let text_right_edge = row_r.max.x - 14.0;
+            let clip_r = Rect::from_min_max(
+                Pos2::new(text_x, row_r.min.y),
+                Pos2::new(text_right_edge.max(text_x + 16.0), row_r.max.y),
+            )
+            .intersect(ui.clip_rect());
+            let clipped = ui.painter().with_clip_rect(clip_r);
+            let name_col = pal.row_fg(is_selected, focused, pal.text_primary);
+            let name_font = if is_selected && focused {
+                font_ui_medium(pal.m.font_sm)
+            } else {
+                FontId::proportional(pal.m.font_sm)
+            };
+            let name_g = ui
+                .painter()
+                .layout_no_wrap(node.label.clone(), name_font, name_col);
+            let cur_x = text_x + name_g.size().x + 6.0;
+            clipped.galley(
+                Pos2::new(text_x, (row_r.center().y - name_g.size().y * 0.5).round()),
+                name_g,
+                Color32::TRANSPARENT,
+            );
+
+            if cur_x < text_right_edge - 8.0 {
+                let count_g = ui.painter().layout_no_wrap(
+                    format!("({})", node.file_count),
+                    FontId::proportional(pal.m.font_xs),
+                    pal.row_muted_fg(is_selected, focused),
+                );
+                clipped.galley(
+                    Pos2::new(cur_x, (row_r.center().y - count_g.size().y * 0.5).round()),
+                    count_g,
+                    Color32::TRANSPARENT,
+                );
+            }
+
+            let mut dir_action = DirRowInteraction::None;
+            if !ctx.modal_open && row_resp.double_clicked() {
+                let ppos = row_resp.interact_pointer_pos();
+                if ppos.is_some_and(|p| cb_hit.contains(p))
+                    && !self.model.is_whole_index_commit_mode()
+                {
+                    dir_action = DirRowInteraction::ToggleCheck(dir_state != TriState::Checked);
+                } else {
+                    dir_action = DirRowInteraction::ToggleCollapse;
+                }
+            } else if !ctx.modal_open && row_resp.clicked() {
+                let ppos = row_resp.interact_pointer_pos();
+                if ppos.is_some_and(|p| cb_hit.contains(p))
+                    && !self.model.is_whole_index_commit_mode()
+                {
+                    dir_action = DirRowInteraction::ToggleCheck(dir_state != TriState::Checked);
+                } else {
+                    dir_action = DirRowInteraction::ToggleCollapse;
+                }
+            } else if !ctx.modal_open && row_resp.secondary_clicked() {
+                dir_action = DirRowInteraction::SelectOnly;
+            }
+
+            let dir_abs = self
+                .model
+                .dir_node_sample_file(dir_idx)
+                .map(|sf| resolve_dir_abs_path(ctx.git_workdir, &node.dir_path, sf));
+            let is_open = node.is_open;
+            let is_untracked = node.untracked;
+            let allow_partial = !self.model.is_whole_index_commit_mode();
+
+            row_resp.context_menu(|ui| {
+                if ctx.modal_open {
+                    ui.close();
+                    return;
+                }
+                let toggle_lbl = if is_open { "Collapse" } else { "Expand" };
+                if menu_row(ui, None, toggle_lbl, "", pal) {
+                    dir_action = DirRowInteraction::ToggleCollapse;
+                    ui.close();
+                }
+                if menu_row(ui, None, "Expand All", "", pal) {
+                    dir_action = DirRowInteraction::ExpandAll;
+                    ui.close();
+                }
+                if menu_row(ui, None, "Collapse All", "", pal) {
+                    dir_action = DirRowInteraction::CollapseAll;
+                    ui.close();
+                }
+                if allow_partial {
+                    menu_separator(ui, pal);
+                    let check_lbl = if dir_state == TriState::Checked {
+                        "Uncheck Directory"
+                    } else {
+                        "Check Directory"
+                    };
+                    if menu_row(ui, None, check_lbl, "", pal) {
+                        dir_action = DirRowInteraction::ToggleCheck(dir_state != TriState::Checked);
+                        ui.close();
+                    }
+                }
+                if let Some(ref abs) = dir_abs {
+                    menu_separator(ui, pal);
+                    if !is_untracked {
+                        let hist_sc = ctx.keymap.shortcut_label(ActionId::GitShowHistory);
+                        if menu_row(ui, None, "Show History", &hist_sc, pal) {
+                            outcome.show_dir_git_history = Some(abs.clone());
+                            ui.close();
+                        }
+                    }
+                    if menu_row(ui, None, "Copy Path", "", pal) {
+                        outcome.copy_path = Some((abs.clone(), CopyPathKind::Absolute));
+                        ui.close();
+                    }
+                    if menu_row(ui, None, "Copy Relative Path", "", pal) {
+                        outcome.copy_path = Some((abs.clone(), CopyPathKind::Relative));
+                        ui.close();
+                    }
+                    if menu_row(ui, None, "Reveal in Project Panel", "", pal) {
+                        outcome.reveal_in_project = Some(abs.clone());
+                        ui.close();
+                    }
+                    if menu_row(ui, None, reveal_in_os_label(), "", pal) {
+                        outcome.reveal_in_os = Some(abs.clone());
+                        ui.close();
+                    }
+                }
+            });
+
+            (node.untracked, node.dir_path.clone(), dir_action)
+        };
+
+        match interaction {
+            DirRowInteraction::None => {}
+            DirRowInteraction::ToggleCheck(check) => {
+                self.model.set_dir_checked(untracked, &dir_path, check);
+            }
+            DirRowInteraction::ToggleCollapse => {
+                self.model.select_directory(untracked, dir_path.clone());
+                self.model.toggle_dir_collapsed(untracked, &dir_path);
+            }
+            DirRowInteraction::SelectOnly => {
+                self.model.select_directory(untracked, dir_path);
+            }
+            DirRowInteraction::ExpandAll => {
+                self.model.expand_all_dirs();
+            }
+            DirRowInteraction::CollapseAll => {
+                self.model.collapse_all_dirs();
+            }
+        }
+    }
+
     fn render_file_item(
         &mut self,
         ui: &mut Ui,
         idx: usize,
+        depth: usize,
+        grouped: bool,
         ctx: &CommitPaneContext<'_>,
         outcome: &mut CommitPaneOutcome,
     ) {
@@ -1037,7 +1277,15 @@ impl CommitPaneState {
 
             // Crisp scaled painted checkbox
             let cb_sz = (14.0 * pal.m.scale).round();
-            let cb_left = row_r.min.x + 12.0;
+            let cb_left = if grouped {
+                let indent_step = (14.0 * pal.m.scale).round();
+                let max_indent = (row_w - 110.0 * pal.m.scale).max(0.0);
+                let indent = (depth as f32 * indent_step).min(max_indent);
+                let chev_sz = (pal.m.icon_sz - 4.0).max(11.0);
+                row_r.min.x + 10.0 + indent + chev_sz + 4.0
+            } else {
+                row_r.min.x + 12.0
+            };
             let cb_rect = Rect::from_center_size(
                 Pos2::new(cb_left + cb_sz * 0.5, row_r.center().y),
                 Vec2::splat(cb_sz),
@@ -1138,7 +1386,7 @@ impl CommitPaneState {
             );
 
             let muted_col = pal.row_muted_fg(is_selected, focused);
-            if !dir_part.is_empty() && cur_x < text_right_edge - 8.0 {
+            if !grouped && !dir_part.is_empty() && cur_x < text_right_edge - 8.0 {
                 let dir_g = ui.painter().layout_no_wrap(
                     dir_part.to_string(),
                     FontId::proportional(pal.m.font_xs),
@@ -1274,7 +1522,8 @@ impl CommitPaneState {
                 self.model.set_rel_checked(&rel, check);
             }
             RowInteraction::Select => {
-                self.model.selected_rel = Some(self.model.files[idx].rel_path.clone());
+                let rel = self.model.files[idx].rel_path.clone();
+                self.model.select_file_rel(rel);
             }
         }
     }

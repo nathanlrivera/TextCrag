@@ -653,6 +653,7 @@ impl PanelDockState {
         self.commit_pane.has_unresolved_conflicts = false;
         self.commit_pane.sync_files(Vec::new());
         self.commit_pane.selected_rel = None;
+        self.commit_pane.clear_directory_tree_state();
 
         self.git_log_pane.branch_list.clear();
         self.git_log_pane.rows.clear();

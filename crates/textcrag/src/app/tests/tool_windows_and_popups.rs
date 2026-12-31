@@ -1084,7 +1084,7 @@ fn tool_window_header_project_options_hide_compare_rerun_and_confirm_modals() {
         "clicking Hide on bottom panel must close open_bottom_tw"
     );
 
-    // 4. CommitPane Refresh button with Auto-Save ON flushes dirty buffer before refreshing Git
+    // 4. CommitPane header Gear menu toggles Group by Directory, and Refresh with Auto-Save ON flushes dirty buffer
     app.cfg.auto_save_on_focus_loss = true;
     app.open_file_at(&main_rs, Some(0), Some(0));
     if let Some(b) = app.workspace.vfs.get_mut(main_bid) {
@@ -1100,6 +1100,59 @@ fn tool_window_header_project_options_hide_compare_rerun_and_confirm_modals() {
     assert!(std::fs::read_to_string(&main_rs)
         .unwrap()
         .contains("commit_refresh_autosave"));
+
+    assert!(!app.cfg.commit_group_by_directory);
+    let out_commit = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    let commit_hdr_r = find_text_rect_where(&out_commit, "Commit", |r| {
+        r.min.x > pal.m.stripe_w && r.min.x < left_panel_right && r.min.y < 140.0
+    })
+    .expect("Commit panel header title");
+    let commit_hdr_rect = egui::Rect::from_min_max(
+        Pos2::new(
+            pal.m.stripe_w,
+            commit_hdr_r.center().y - pal.m.header_h * 0.5,
+        ),
+        Pos2::new(
+            left_panel_right,
+            commit_hdr_r.center().y + pal.m.header_h * 0.5,
+        ),
+    );
+    let commit_hdr_layout =
+        crate::widgets::tool_window::compute_commit_header_layout(commit_hdr_rect, &pal);
+    let commit_gear_menu = send_click(
+        &ctx,
+        &mut app,
+        commit_hdr_layout.gear_r.center(),
+        1400.0,
+        900.0,
+    );
+    assert!(
+        click_in(
+            &ctx,
+            &mut app,
+            &commit_gear_menu,
+            "Group by Directory",
+            1400.0,
+            900.0,
+        )
+        .is_some(),
+        "expected Group by Directory option in Commit header gear popup"
+    );
+    assert!(
+        app.cfg.commit_group_by_directory,
+        "clicking Group by Directory in Commit header gear popup must enable commit_group_by_directory"
+    );
+    let out_grouped = run_frame(&ctx, &mut app, make_raw(1400.0, 900.0));
+    assert!(
+        find_text_rect_where(&out_grouped, "src", |r| {
+            r.min.x > pal.m.stripe_w
+                && r.min.x < left_panel_right
+                && r.min.y > commit_hdr_rect.max.y
+        })
+        .is_some(),
+        "enabling Group by Directory should render the `src` folder row in the Commit pane"
+    );
+    app.cfg.commit_group_by_directory = false;
     app.panels.open_left_tw = None;
 
     // 5. SearchAll direct Theme & Keymap switching

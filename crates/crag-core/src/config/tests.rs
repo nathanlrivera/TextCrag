@@ -190,11 +190,13 @@ fn save_to_path_and_load_from_path_roundtrip_and_corrupt_fallback() {
     assert_eq!(missing.tab_limit, 25);
     assert!(missing.show_line_numbers);
     assert!(missing.compact_folders);
+    assert!(!missing.commit_group_by_directory);
 
     // Save and reload roundtrip
     let mut cfg = AppConfig {
         theme: ThemeKind::HighContrast,
         font_size: 16.0,
+        commit_group_by_directory: true,
         ..Default::default()
     };
     cfg.custom_shortcuts
@@ -204,6 +206,7 @@ fn save_to_path_and_load_from_path_roundtrip_and_corrupt_fallback() {
     let reloaded = AppConfig::load_from_path(&nested);
     assert_eq!(reloaded.theme, ThemeKind::HighContrast);
     assert_eq!(reloaded.font_size, 16.0);
+    assert!(reloaded.commit_group_by_directory);
     assert_eq!(
         reloaded.custom_shortcuts.get("SaveAll").map(String::as_str),
         Some("Ctrl+Shift+S")

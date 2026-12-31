@@ -1,3 +1,4 @@
+mod group_by_dir;
 mod toolbar_sync;
 
 use super::*;
@@ -153,6 +154,8 @@ fn run_commit_frame(
                     git_active: true,
                     git_network_in_flight: false,
                     git_busy_note: None,
+                    group_by_directory: false,
+                    git_workdir: None,
                     keymap: test_keymap(),
                     pal,
                 },
@@ -961,6 +964,8 @@ fn commit_pane_toolbar_fits_select_all_refresh_and_diff_within_280px() {
                             git_active: true,
                             git_network_in_flight: false,
                             git_busy_note: None,
+                            group_by_directory: false,
+                            git_workdir: None,
                             keymap: test_keymap(),
                             pal: &pal,
                         },
@@ -1041,6 +1046,8 @@ fn commit_pane_narrow_160px_toolbar_uses_compact_icons_without_clipping_and_live
                                 git_active: true,
                                 git_network_in_flight: false,
                                 git_busy_note: None,
+                                group_by_directory: false,
+                                git_workdir: None,
                                 keymap: &custom_km,
                                 pal: &pal,
                             },
@@ -1185,6 +1192,8 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
                                 git_active: true,
                                 git_network_in_flight: false,
                                 git_busy_note: None,
+                                group_by_directory: false,
+                                git_workdir: None,
                                 keymap: &km,
                                 pal: &pal,
                             },
@@ -1274,6 +1283,8 @@ fn commit_pane_cherry_pick_disabled_checkbox_selects_row_and_ctrl_enter_requests
                             git_active: true,
                             git_network_in_flight: false,
                             git_busy_note: None,
+                            group_by_directory: false,
+                            git_workdir: None,
                             keymap: &km,
                             pal: &pal,
                         },
@@ -1338,6 +1349,8 @@ fn commit_pane_virtualizes_large_file_list_via_show_rows() {
                             git_active: true,
                             git_network_in_flight: false,
                             git_busy_note: None,
+                            group_by_directory: false,
+                            git_workdir: None,
                             keymap: &km,
                             pal: &pal,
                         },
@@ -1352,7 +1365,7 @@ fn commit_pane_virtualizes_large_file_list_via_show_rows() {
             egui::Shape::Text(ts) => {
                 let txt = ts.galley.text();
                 if txt.starts_with("file_")
-                    && std::path::Path::new(txt)
+                    && Path::new(txt)
                         .extension()
                         .is_some_and(|e| e.eq_ignore_ascii_case("rs"))
                 {

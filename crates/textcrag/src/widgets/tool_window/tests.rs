@@ -59,7 +59,7 @@ fn tool_window_header_focus_hide_and_project_options_popup() {
                                 ToolWindowId::Project,
                                 focused,
                                 subtitle,
-                                Some(ProjectViewOptions::default()),
+                                ToolWindowHeaderOptions::Project(ProjectViewOptions::default()),
                                 &pal,
                             );
                         });
@@ -91,7 +91,7 @@ fn tool_window_header_focus_hide_and_project_options_popup() {
                         ToolWindowId::Project,
                         true,
                         Some("workspace"),
-                        Some(ProjectViewOptions::default()),
+                        ToolWindowHeaderOptions::Project(ProjectViewOptions::default()),
                         &pal,
                     );
                 });
@@ -159,7 +159,7 @@ fn project_header_buttons_click_live_tooltips_and_narrow_160px_layout_safety() {
                             ToolWindowId::Project,
                             true,
                             subtitle,
-                            Some(opts),
+                            ToolWindowHeaderOptions::Project(opts),
                             &pal,
                         );
                     });
@@ -264,4 +264,76 @@ fn project_header_buttons_click_live_tooltips_and_narrow_160px_layout_safety() {
             narrow_l.title_right_edge
         );
     }
+}
+
+#[test]
+fn commit_header_gear_popup_toggles_group_by_directory_and_fits_160px() {
+    let ctx = crate::theme::test_egui_ctx();
+    let pal = ThemePalette::for_theme(ThemeKind::BasaltMonolith, 14.0);
+    let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 220.0));
+
+    let run_header = |group_by_dir: bool, events: Vec<Event>| {
+        let mut act = ToolHeaderAction::default();
+        let mut header_rect = Rect::NOTHING;
+        let out = crate::test_support::discard_textures(ctx.run_ui(
+            RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        let start = ui.cursor().min;
+                        header_rect = Rect::from_min_size(
+                            start,
+                            Vec2::new(ui.available_width().max(80.0), pal.m.header_h),
+                        );
+                        act = paint_tool_window_header(
+                            ui,
+                            ToolWindowId::Commit,
+                            true,
+                            None,
+                            ToolWindowHeaderOptions::Commit(CommitViewOptions {
+                                group_by_directory: group_by_dir,
+                            }),
+                            &pal,
+                        );
+                    });
+            },
+        ));
+        (act, header_rect, out)
+    };
+
+    let (_, rect, _) = run_header(false, vec![]);
+    let layout = compute_commit_header_layout(rect, &pal);
+    assert!(layout.hide_r.max.x <= rect.max.x);
+    assert!(layout.gear_r.max.x <= layout.hide_r.min.x);
+    assert_eq!(layout.title_right_edge, layout.gear_r.min.x);
+
+    // Narrow 160px panel width keeps Commit title clear of Gear + Hide buttons.
+    let narrow_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(160.0, pal.m.header_h));
+    let narrow = compute_commit_header_layout(narrow_rect, &pal);
+    let icon_right = narrow_rect.min.x + narrow.left_pad + narrow.ic_sz + narrow.icon_gap;
+    assert!(narrow.gear_r.max.x <= narrow.hide_r.min.x);
+    assert!(
+        narrow.title_right_edge >= icon_right + 48.0,
+        "at 160px Commit header buttons collided with icon/title: title_right={}, icon_right={}",
+        narrow.title_right_edge,
+        icon_right
+    );
+
+    // Click Commit gear icon -> opens popup -> click "Group by Directory".
+    let gear_c = layout.gear_r.center();
+    let _ = run_header(false, click_events(gear_c));
+    let (_, _, popup_out) = run_header(false, vec![]);
+    assert!(
+        find_text_center(&popup_out.shapes, "Commit Panel").is_some(),
+        "Commit Panel header should appear in Commit gear popup"
+    );
+    let group_pos = find_text_center(&popup_out.shapes, "Group by Directory")
+        .expect("Group by Directory option should appear in Commit gear popup");
+    let (act, _, _) = run_header(false, click_events(group_pos));
+    assert!(act.toggle_commit_group_by_dir);
 }

@@ -14,7 +14,9 @@ use crate::tool_windows::project_tree::ProjectTreeContext;
 use crate::widgets::editor_viewport::editor_line_height;
 use crate::widgets::stripe::ToolWindowId;
 use crate::widgets::tabs_and_splits::TabKind;
-use crate::widgets::tool_window::{paint_tool_window_header, ProjectViewOptions};
+use crate::widgets::tool_window::{
+    paint_tool_window_header, CommitViewOptions, ProjectViewOptions, ToolWindowHeaderOptions,
+};
 
 use crag_core::{
     ActionId, BufferId, CaretSet, ClipboardPayload, FileEncoding, KeymapPreset, KeymapRegistry,
@@ -65,16 +67,22 @@ impl TextCragApp {
         } else {
             (String::new(), String::new(), String::new())
         };
-        let project_opts = (tw == ToolWindowId::Project).then_some(ProjectViewOptions {
-            compact_folders: self.cfg.compact_folders,
-            always_select_open_file: self.cfg.always_select_open_file,
-            show_compare: self.panels.project_tree.selected.len() == 2,
-            new_file_shortcut: &new_file_sc,
-            new_dir_shortcut: &new_dir_sc,
-            compare_shortcut: &compare_sc,
-        });
+        let header_opts = match tw {
+            ToolWindowId::Project => ToolWindowHeaderOptions::Project(ProjectViewOptions {
+                compact_folders: self.cfg.compact_folders,
+                always_select_open_file: self.cfg.always_select_open_file,
+                show_compare: self.panels.project_tree.selected.len() == 2,
+                new_file_shortcut: &new_file_sc,
+                new_dir_shortcut: &new_dir_sc,
+                compare_shortcut: &compare_sc,
+            }),
+            ToolWindowId::Commit => ToolWindowHeaderOptions::Commit(CommitViewOptions {
+                group_by_directory: self.cfg.commit_group_by_directory,
+            }),
+            _ => ToolWindowHeaderOptions::None,
+        };
         let modal_open_before_hdr = modal_open_at_start || self.any_modal_open();
-        let hdr = paint_tool_window_header(ui, tw, focused, sub.as_deref(), project_opts, pal);
+        let hdr = paint_tool_window_header(ui, tw, focused, sub.as_deref(), header_opts, pal);
         if !modal_open_before_hdr {
             if hdr.clicked_focus {
                 self.panels.focus = FocusTarget::ToolWindow(tw);
@@ -120,6 +128,11 @@ impl TextCragApp {
             }
             if hdr.toggle_always_select_open {
                 self.cfg.always_select_open_file = !self.cfg.always_select_open_file;
+                self.save_config();
+                ui.ctx().request_repaint();
+            }
+            if hdr.toggle_commit_group_by_dir {
+                self.cfg.commit_group_by_directory = !self.cfg.commit_group_by_directory;
                 self.save_config();
                 ui.ctx().request_repaint();
             }
@@ -293,6 +306,8 @@ impl TextCragApp {
                         git_active: self.vcs.git.is_some(),
                         git_network_in_flight: self.workers.is_git_network_in_flight(),
                         git_busy_note: git_busy_note.as_deref(),
+                        group_by_directory: self.cfg.commit_group_by_directory,
+                        git_workdir: self.vcs.git.as_ref().map(crag_vcs::GitWorkspace::workdir),
                         keymap: &self.keymap,
                         pal,
                     },
@@ -431,6 +446,9 @@ impl TextCragApp {
                 }
                 if let Some(p) = act.show_git_history {
                     self.open_path_history(&p, false);
+                }
+                if let Some(p) = act.show_dir_git_history {
+                    self.open_path_history(&p, true);
                 }
                 if let Some((p, kind)) = act.copy_path {
                     self.copy_path_to_clipboard(&p, kind);

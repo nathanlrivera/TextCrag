@@ -29,6 +29,7 @@ impl SettingsDraft {
             && a.show_status_bar == b.show_status_bar
             && a.compact_folders == b.compact_folders
             && a.always_select_open_file == b.always_select_open_file
+            && a.commit_group_by_directory == b.commit_group_by_directory
             && a.tab_limit == b.tab_limit
             && a.show_modified_asterisk == b.show_modified_asterisk
             && a.editor_font_family == b.editor_font_family

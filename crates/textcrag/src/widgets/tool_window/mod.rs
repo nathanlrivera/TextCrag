@@ -22,6 +22,21 @@ pub(crate) struct ProjectViewOptions<'a> {
     pub(crate) compare_shortcut: &'a str,
 }
 
+/// Commit-specific view toggles surfaced on the `Commit` panel header gear menu.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CommitViewOptions {
+    pub(crate) group_by_directory: bool,
+}
+
+/// Per-panel header action/options payload passed to [`paint_tool_window_header`].
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) enum ToolWindowHeaderOptions<'a> {
+    #[default]
+    None,
+    Project(ProjectViewOptions<'a>),
+    Commit(CommitViewOptions),
+}
+
 /// Pure geometry layout for a docked tool-window header bar.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ToolHeaderLayout {
@@ -44,14 +59,28 @@ pub(crate) fn compute_tool_header_layout(
     show_compare: bool,
     pal: &ThemePalette,
 ) -> ToolHeaderLayout {
-    let scale = pal.m.scale;
-    let btn_count: f32 = if !has_project_opts {
-        1.0
+    let btn_count = if !has_project_opts {
+        1
     } else if show_compare {
-        5.0
+        5
     } else {
-        4.0
+        4
     };
+    compute_tool_header_layout_with_count(rect, btn_count, pal)
+}
+
+/// Computes non-overlapping header button geometry for the `Commit` panel header (`Hide` + `Gear`).
+pub(crate) fn compute_commit_header_layout(rect: Rect, pal: &ThemePalette) -> ToolHeaderLayout {
+    compute_tool_header_layout_with_count(rect, 2, pal)
+}
+
+fn compute_tool_header_layout_with_count(
+    rect: Rect,
+    btn_count_usize: usize,
+    pal: &ThemePalette,
+) -> ToolHeaderLayout {
+    let scale = pal.m.scale;
+    let btn_count = btn_count_usize as f32;
     let base_btn_sz = (pal.m.header_h - 10.0).clamp(20.0, 26.0);
     let base_right_pad = (8.0 * scale).round();
     let base_gap = (4.0 * scale).round();
@@ -106,12 +135,11 @@ pub(crate) fn compute_tool_header_layout(
         Pos2::new(new_file_r.min.x - gap - btn_sz * 0.5, cy),
         Vec2::splat(btn_sz),
     );
-    let title_right_edge = if !has_project_opts {
-        hide_r.min.x
-    } else if show_compare {
-        compare_r.min.x
-    } else {
-        new_file_r.min.x
+    let title_right_edge = match btn_count_usize {
+        1 => hide_r.min.x,
+        2 => gear_r.min.x,
+        4 => new_file_r.min.x,
+        _ => compare_r.min.x,
     };
 
     ToolHeaderLayout {
@@ -187,6 +215,7 @@ pub(crate) struct ToolHeaderAction {
     pub(crate) clicked_compare_selected: bool,
     pub(crate) toggle_compact_folders: bool,
     pub(crate) toggle_always_select_open: bool,
+    pub(crate) toggle_commit_group_by_dir: bool,
 }
 
 /// Renders the docked panel header bar (quiet surface; focus shown via title brightness).
@@ -195,7 +224,7 @@ pub(crate) fn paint_tool_window_header(
     tw: ToolWindowId,
     focused: bool,
     extra_subtitle: Option<&str>,
-    project_opts: Option<ProjectViewOptions<'_>>,
+    opts: ToolWindowHeaderOptions<'_>,
     pal: &ThemePalette,
 ) -> ToolHeaderAction {
     let mut act = ToolHeaderAction::default();
@@ -225,12 +254,13 @@ pub(crate) fn paint_tool_window_header(
     let title_col = pal.header_fg(focused);
     let icon_col = pal.header_icon_fg(focused, false);
 
-    let layout = compute_tool_header_layout(
-        rect,
-        project_opts.is_some(),
-        project_opts.is_some_and(|po| po.show_compare),
-        pal,
-    );
+    let layout = match opts {
+        ToolWindowHeaderOptions::None => compute_tool_header_layout(rect, false, false, pal),
+        ToolWindowHeaderOptions::Project(po) => {
+            compute_tool_header_layout(rect, true, po.show_compare, pal)
+        }
+        ToolWindowHeaderOptions::Commit(_) => compute_commit_header_layout(rect, pal),
+    };
     let ic_sz = layout.ic_sz;
     let act_ic_sz = layout.act_ic_sz;
     let ic_center = Pos2::new(rect.min.x + layout.left_pad + ic_sz * 0.5, rect.center().y);
@@ -331,129 +361,180 @@ pub(crate) fn paint_tool_window_header(
         act.clicked_hide = true;
     }
 
-    // Project Panel inline creation / compare actions & Options Gear button
-    if let Some(po) = project_opts {
-        let new_dir_tip = format_shortcut_tooltip("New Directory", po.new_dir_shortcut);
-        let new_dir_resp = ui
-            .interact(
-                new_dir_r,
-                ui.scope_id().with(("tw_new_dir", tw.title())),
-                Sense::click(),
-            )
-            .on_hover_text(new_dir_tip);
-        if new_dir_resp.hovered() {
-            ui.painter().rect_filled(new_dir_r, btn_rad, hover_bg);
-        }
-        paint_icon(
-            ui.painter(),
-            new_dir_r.center(),
-            act_ic_sz,
-            UiIcon::FolderPlus,
-            pal.header_icon_fg(focused, new_dir_resp.hovered()),
-        );
-        if new_dir_resp.clicked() {
-            act.clicked_new_dir = true;
-        }
-
-        let new_file_tip = format_shortcut_tooltip("New File", po.new_file_shortcut);
-        let new_file_resp = ui
-            .interact(
-                new_file_r,
-                ui.scope_id().with(("tw_new_file", tw.title())),
-                Sense::click(),
-            )
-            .on_hover_text(new_file_tip);
-        if new_file_resp.hovered() {
-            ui.painter().rect_filled(new_file_r, btn_rad, hover_bg);
-        }
-        paint_icon(
-            ui.painter(),
-            new_file_r.center(),
-            act_ic_sz,
-            UiIcon::FilePlus,
-            pal.header_icon_fg(focused, new_file_resp.hovered()),
-        );
-        if new_file_resp.clicked() {
-            act.clicked_new_file = true;
-        }
-
-        if po.show_compare {
-            let cmp_tip = format_shortcut_tooltip("Compare Selected Files", po.compare_shortcut);
-            let cmp_resp = ui
+    // Project / Commit panel inline actions & Options Gear button
+    match opts {
+        ToolWindowHeaderOptions::None => {}
+        ToolWindowHeaderOptions::Project(po) => {
+            let new_dir_tip = format_shortcut_tooltip("New Directory", po.new_dir_shortcut);
+            let new_dir_resp = ui
                 .interact(
-                    compare_r,
-                    ui.scope_id().with(("tw_compare", tw.title())),
+                    new_dir_r,
+                    ui.scope_id().with(("tw_new_dir", tw.title())),
                     Sense::click(),
                 )
-                .on_hover_text(cmp_tip);
-            if cmp_resp.hovered() {
-                ui.painter().rect_filled(compare_r, btn_rad, hover_bg);
+                .on_hover_text(new_dir_tip);
+            if new_dir_resp.hovered() {
+                ui.painter().rect_filled(new_dir_r, btn_rad, hover_bg);
             }
             paint_icon(
                 ui.painter(),
-                compare_r.center(),
+                new_dir_r.center(),
                 act_ic_sz,
-                UiIcon::DiffArrows,
-                pal.text_accent,
+                UiIcon::FolderPlus,
+                pal.header_icon_fg(focused, new_dir_resp.hovered()),
             );
-            if cmp_resp.clicked() {
-                act.clicked_compare_selected = true;
+            if new_dir_resp.clicked() {
+                act.clicked_new_dir = true;
             }
-        }
 
-        let gear_popup_id = ui.scope_id().with(("tw_gear_popup", tw.title()));
-        let gear_resp = ui
-            .interact(
-                gear_r,
-                ui.scope_id().with(("tw_gear", tw.title())),
-                Sense::click(),
-            )
-            .on_hover_text("Project Panel Options");
-        if gear_resp.hovered() || egui::Popup::is_id_open(ui.ctx(), gear_popup_id) {
-            ui.painter().rect_filled(gear_r, btn_rad, hover_bg);
-        }
-        paint_icon(
-            ui.painter(),
-            gear_r.center(),
-            act_ic_sz,
-            UiIcon::SettingsGear,
-            pal.header_icon_fg(focused, gear_resp.hovered()),
-        );
-        let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
-        let gear_toggle_cmd = (gear_resp.clicked() && !modal_open)
-            .then(|| egui::SetOpenCommand::Bool(!egui::Popup::is_id_open(ui.ctx(), gear_popup_id)));
-        egui::Popup::from_response(&gear_resp)
-            .id(gear_popup_id)
-            .open_memory(gear_toggle_cmd)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                if modal_open {
-                    egui::Popup::close_id(ui.ctx(), gear_popup_id);
-                    return;
+            let new_file_tip = format_shortcut_tooltip("New File", po.new_file_shortcut);
+            let new_file_resp = ui
+                .interact(
+                    new_file_r,
+                    ui.scope_id().with(("tw_new_file", tw.title())),
+                    Sense::click(),
+                )
+                .on_hover_text(new_file_tip);
+            if new_file_resp.hovered() {
+                ui.painter().rect_filled(new_file_r, btn_rad, hover_bg);
+            }
+            paint_icon(
+                ui.painter(),
+                new_file_r.center(),
+                act_ic_sz,
+                UiIcon::FilePlus,
+                pal.header_icon_fg(focused, new_file_resp.hovered()),
+            );
+            if new_file_resp.clicked() {
+                act.clicked_new_file = true;
+            }
+
+            if po.show_compare {
+                let cmp_tip =
+                    format_shortcut_tooltip("Compare Selected Files", po.compare_shortcut);
+                let cmp_resp = ui
+                    .interact(
+                        compare_r,
+                        ui.scope_id().with(("tw_compare", tw.title())),
+                        Sense::click(),
+                    )
+                    .on_hover_text(cmp_tip);
+                if cmp_resp.hovered() {
+                    ui.painter().rect_filled(compare_r, btn_rad, hover_bg);
                 }
-                ui.set_min_width(180.0 * pal.m.scale);
-                menu_header(ui, "Project Panel", pal);
-                if menu_row(
-                    ui,
-                    Some(po.compact_folders),
-                    "Compact Nested Folders",
-                    "",
-                    pal,
-                ) {
-                    act.toggle_compact_folders = true;
-                    egui::Popup::close_id(ui.ctx(), gear_popup_id);
+                paint_icon(
+                    ui.painter(),
+                    compare_r.center(),
+                    act_ic_sz,
+                    UiIcon::DiffArrows,
+                    pal.text_accent,
+                );
+                if cmp_resp.clicked() {
+                    act.clicked_compare_selected = true;
                 }
-                if menu_row(
-                    ui,
-                    Some(po.always_select_open_file),
-                    "Reveal Active File in Tree",
-                    "",
-                    pal,
-                ) {
-                    act.toggle_always_select_open = true;
-                    egui::Popup::close_id(ui.ctx(), gear_popup_id);
-                }
+            }
+
+            let gear_popup_id = ui.scope_id().with(("tw_gear_popup", tw.title()));
+            let gear_resp = ui
+                .interact(
+                    gear_r,
+                    ui.scope_id().with(("tw_gear", tw.title())),
+                    Sense::click(),
+                )
+                .on_hover_text("Project Panel Options");
+            if gear_resp.hovered() || egui::Popup::is_id_open(ui.ctx(), gear_popup_id) {
+                ui.painter().rect_filled(gear_r, btn_rad, hover_bg);
+            }
+            paint_icon(
+                ui.painter(),
+                gear_r.center(),
+                act_ic_sz,
+                UiIcon::SettingsGear,
+                pal.header_icon_fg(focused, gear_resp.hovered()),
+            );
+            let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
+            let gear_toggle_cmd = (gear_resp.clicked() && !modal_open).then(|| {
+                egui::SetOpenCommand::Bool(!egui::Popup::is_id_open(ui.ctx(), gear_popup_id))
             });
+            egui::Popup::from_response(&gear_resp)
+                .id(gear_popup_id)
+                .open_memory(gear_toggle_cmd)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    if modal_open {
+                        egui::Popup::close_id(ui.ctx(), gear_popup_id);
+                        return;
+                    }
+                    ui.set_min_width(180.0 * pal.m.scale);
+                    menu_header(ui, "Project Panel", pal);
+                    if menu_row(
+                        ui,
+                        Some(po.compact_folders),
+                        "Compact Nested Folders",
+                        "",
+                        pal,
+                    ) {
+                        act.toggle_compact_folders = true;
+                        egui::Popup::close_id(ui.ctx(), gear_popup_id);
+                    }
+                    if menu_row(
+                        ui,
+                        Some(po.always_select_open_file),
+                        "Reveal Active File in Tree",
+                        "",
+                        pal,
+                    ) {
+                        act.toggle_always_select_open = true;
+                        egui::Popup::close_id(ui.ctx(), gear_popup_id);
+                    }
+                });
+        }
+        ToolWindowHeaderOptions::Commit(co) => {
+            let gear_popup_id = ui.scope_id().with(("tw_gear_popup", tw.title()));
+            let gear_resp = ui
+                .interact(
+                    gear_r,
+                    ui.scope_id().with(("tw_gear", tw.title())),
+                    Sense::click(),
+                )
+                .on_hover_text("Commit Panel Options");
+            if gear_resp.hovered() || egui::Popup::is_id_open(ui.ctx(), gear_popup_id) {
+                ui.painter().rect_filled(gear_r, btn_rad, hover_bg);
+            }
+            paint_icon(
+                ui.painter(),
+                gear_r.center(),
+                act_ic_sz,
+                UiIcon::SettingsGear,
+                pal.header_icon_fg(focused, gear_resp.hovered()),
+            );
+            let modal_open = crate::theme::app_modal_open_this_pass(ui.ctx());
+            let gear_toggle_cmd = (gear_resp.clicked() && !modal_open).then(|| {
+                egui::SetOpenCommand::Bool(!egui::Popup::is_id_open(ui.ctx(), gear_popup_id))
+            });
+            egui::Popup::from_response(&gear_resp)
+                .id(gear_popup_id)
+                .open_memory(gear_toggle_cmd)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    if modal_open {
+                        egui::Popup::close_id(ui.ctx(), gear_popup_id);
+                        return;
+                    }
+                    ui.set_min_width(180.0 * pal.m.scale);
+                    menu_header(ui, "Commit Panel", pal);
+                    if menu_row(
+                        ui,
+                        Some(co.group_by_directory),
+                        "Group by Directory",
+                        "",
+                        pal,
+                    ) {
+                        act.toggle_commit_group_by_dir = true;
+                        egui::Popup::close_id(ui.ctx(), gear_popup_id);
+                    }
+                });
+        }
     }
 
     act
