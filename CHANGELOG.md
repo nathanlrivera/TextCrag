@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-31
+
+Collapsible directory grouping with tri-state folder checkboxes in the **Commit** pane, plus Tree-sitter grammar and D-Bus security dependency updates.
+
+### Added
+
+- **Commit Pane Directory Grouping:** Added a **Group by Directory** view mode to the **Commit** panel (`Alt+2` / `Ctrl+K`), accessible from the Commit panel header **Options** gear menu and **Settings → Appearance** (`commit_group_by_directory`). Groups **Tracked Changes** and **Untracked Files** independently into virtualized, collapsible directory trees with single-child folder chain compaction (e.g., `crates/textcrag/src`), tri-state directory checkboxes across nested and collapsed subtrees, full tree keyboard navigation (`ArrowUp`/`ArrowDown`/`ArrowLeft`/`ArrowRight`/`Space`/`Enter`), and directory context menu actions (`Expand`/`Collapse`, `Expand All`/`Collapse All`, `Check`/`Uncheck Directory`, `Show History`, path copying, and Project/OS reveal).
+
+### Changed
+
+- **Updated Tree-sitter Grammars:** Updated `tree-sitter-c-sharp` (`0.24.0` → `0.25.1`) and `tree-sitter-scala` (`0.26.14` → `0.26.15`).
+
+### Fixed
+
+- **Linux D-Bus Transitive Dependency Advisories:** Updated `zbus` / `zbus_macros` (`5.19.0` → `5.19.2`), `zvariant` (`5.15.1` → `5.15.2`), and `zvariant_utils` (`4.2.0` → `4.2.1`) to resolve `RUSTSEC-2026-0724`, `RUSTSEC-2026-0740`, and `RUSTSEC-2026-0741` (transitive via `dark-light` on Linux).
+
 ## [1.5.1] - 2026-12-24
 
 Bug-fix release resolving vertical UI clipping across toolbars, inline diff editing, and Git dialogs.
@@ -179,7 +195,8 @@ Initial MIT-licensed open-source release of **TextCrag**, a fast, native Rust co
 - **Six-Crate Rust Workspace:** Modular `crag-core`, `crag-lang`, `crag-syntax`, `crag-search`, `crag-vcs`, and `textcrag` crates targeting Windows, Linux (X11 & Wayland), and macOS, verified in GitHub Actions CI (`cargo fmt`, `cargo clippy`, workspace tests, and headless `--self-test`).
 - **Automated Release Packaging & Attribution:** Windows x64 static-CRT (`+crt-static`) GitHub Release workflow and deterministic packager (`scripts/package_release.py`) producing the clean Git source archive, binary ZIP with provenance verification, and `SHA256SUMS.txt`, alongside `cargo-deny` policy checks and full target-scoped third-party license bundles (`cargo-about`, SIL OFL 1.1 font licenses, adapted Tree-sitter highlight query notices, `regex-syntax` Unicode Data Files notice, Tree-sitter Unicode/ICU notice, and Rust standard-library notices).
 
-[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/nathanlrivera/TextCrag/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/nathanlrivera/TextCrag/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/nathanlrivera/TextCrag/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/nathanlrivera/TextCrag/compare/v1.4.0...v1.4.1

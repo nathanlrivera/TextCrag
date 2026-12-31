@@ -88,7 +88,7 @@ textcrag --install-git-tools       # Register globally as git difftool & mergeto
 
 ### Git, Diff & 3-Way Merge
 - **Standalone Diff & Merge Tool:** 2-way intra-line diff with hunk apply/rollback, visual side-by-side image diffing (with a `Visual` / `XML Diff` toggle for SVGs), and a dedicated 3-way merge conflict resolver—launchable directly from the CLI or via `git difftool` / `git mergetool`.
-- **Git UI Integration:** Powered by your system `git` CLI (`git` on `PATH`), featuring an interactive Commit Graph lane layout with short commit hashes, per-file and directory commit history, Fetch/Pull/Push remote sync toolbars in the **Commit** and **Git Log** panes, status bar ahead/behind indicators, branch publishing (`-u`), `--tags` and `--force-with-lease` push options, full **Git Error** diagnostics, branch/stash workflows, inline blame, gutter-hunk rollback, and partial line/hunk staging and committing.
+- **Git UI Integration:** Powered by your system `git` CLI (`git` on `PATH`), featuring an interactive Commit Graph lane layout with short commit hashes, per-file and directory commit history, Fetch/Pull/Push remote sync toolbars in the **Commit** and **Git Log** panes, status bar ahead/behind indicators, branch publishing (`-u`), `--tags` and `--force-with-lease` push options, full **Git Error** diagnostics, branch/stash workflows, inline blame, gutter-hunk rollback, partial line/hunk staging and committing, and collapsible directory grouping in the **Commit** pane.
 
 <p align="center">
   <img src="docs/screenshots/diff-and-commit.png" alt="TextCrag side-by-side intra-line diff and Commit pane for partial hunk review" width="900">
